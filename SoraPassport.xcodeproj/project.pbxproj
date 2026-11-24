@@ -108,6 +108,7 @@
 		A66F00012F5D000000000003 /* NotoSansEgyptianHieroglyphs-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = A66F00012F5D000000000102 /* NotoSansEgyptianHieroglyphs-OFL.txt */; };
 		A66F00012F5D000000000004 /* NotoSansEgyptianHieroglyphs-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = A66F00012F5D000000000102 /* NotoSansEgyptianHieroglyphs-OFL.txt */; };
 		FA1C179D69061DA806EFAEC5 /* WalletKeySafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B466099ADD8FA5F04A3CA016 /* WalletKeySafetyTests.swift */; };
+		A478BDDE0E7DF8C0234DDB91 /* WalletSecretSealTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE8FB983A68D89525303632 /* WalletSecretSealTests.swift */; };
 		9611D764BC61401681B1219D /* SendAmountLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E22731999D44EE482EFCA1B /* SendAmountLifecycleTests.swift */; };
 		38F8702CECF3453EAAB740D5 /* GeneratedQRCodeLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E937ED7AF5C4B4BA0D2D6BF /* GeneratedQRCodeLifecycleTests.swift */; };
 		85B44A4D352344639B90FAE9 /* FarmingEditLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CAD581B9334A7BB940DB09 /* FarmingEditLifecycleTests.swift */; };
@@ -383,6 +384,7 @@
 		2CDD62BDF4AFAF446E92DEBD /* WalletRecoveryOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96BD737CCB8A942ACEE7F5BC /* WalletRecoveryOptions.swift */; };
 		B1C960879F03A1D2F017E2D0 /* WalletKeySafety.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5851377C99649922C92E298 /* WalletKeySafety.swift */; };
 		5C17ECAC1C48107260000002 /* WalletOwnerPIN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C17ECAC1C48107260000001 /* WalletOwnerPIN.swift */; };
+		E67D131E5A0A14D0270923C4 /* WalletSecretSeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E88FC5F312DFDDEB282537F /* WalletSecretSeal.swift */; };
 		CD101226C001000000000002 /* WalletCredentialRepair.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226C001000000000001 /* WalletCredentialRepair.swift */; };
 		CD101226D005000000000002 /* WalletMissingAccountRepairFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226D005000000000001 /* WalletMissingAccountRepairFlow.swift */; };
 		CD101226C004000000000002 /* WalletAccountCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226C004000000000001 /* WalletAccountCapability.swift */; };
@@ -1356,6 +1358,7 @@
 		484E6D59134A9EEDE73C1355 /* WalletRecoveryOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96BD737CCB8A942ACEE7F5BC /* WalletRecoveryOptions.swift */; };
 		9B5D6B7335ECE0E900A6903C /* WalletKeySafety.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5851377C99649922C92E298 /* WalletKeySafety.swift */; };
 		5C17ECAC1C48107260000003 /* WalletOwnerPIN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C17ECAC1C48107260000001 /* WalletOwnerPIN.swift */; };
+		C76C1A02F7CFABCD017D3A76 /* WalletSecretSeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E88FC5F312DFDDEB282537F /* WalletSecretSeal.swift */; };
 		CD101226C001000000000003 /* WalletCredentialRepair.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226C001000000000001 /* WalletCredentialRepair.swift */; };
 		CD101226D005000000000003 /* WalletMissingAccountRepairFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226D005000000000001 /* WalletMissingAccountRepairFlow.swift */; };
 		CD101226C004000000000003 /* WalletAccountCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226C004000000000001 /* WalletAccountCapability.swift */; };
@@ -2575,6 +2578,7 @@
 		A66B00012F5B000000000110 /* IrohaConnectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectTests.swift; sourceTree = "<group>"; };
 		B66B00012F5B000000000110 /* WalletUXTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletUXTests.swift; sourceTree = "<group>"; };
 		B466099ADD8FA5F04A3CA016 /* WalletKeySafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletKeySafetyTests.swift; sourceTree = "<group>"; };
+		8CE8FB983A68D89525303632 /* WalletSecretSealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletSecretSealTests.swift; sourceTree = "<group>"; };
 		3E22731999D44EE482EFCA1B /* SendAmountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendAmountLifecycleTests.swift; sourceTree = "<group>"; };
 		7E937ED7AF5C4B4BA0D2D6BF /* GeneratedQRCodeLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedQRCodeLifecycleTests.swift; sourceTree = "<group>"; };
 		F2CAD581B9334A7BB940DB09 /* FarmingEditLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FarmingEditLifecycleTests.swift; sourceTree = "<group>"; };
@@ -3469,6 +3473,7 @@
 		96BD737CCB8A942ACEE7F5BC /* WalletRecoveryOptions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletRecoveryOptions.swift; sourceTree = "<group>"; };
 		D5851377C99649922C92E298 /* WalletKeySafety.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletKeySafety.swift; sourceTree = "<group>"; };
 		5C17ECAC1C48107260000001 /* WalletOwnerPIN.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletOwnerPIN.swift; sourceTree = "<group>"; };
+		5E88FC5F312DFDDEB282537F /* WalletSecretSeal.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletSecretSeal.swift; sourceTree = "<group>"; };
 		CD101226C001000000000001 /* WalletCredentialRepair.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletCredentialRepair.swift; sourceTree = "<group>"; };
 		CD101226D005000000000001 /* WalletMissingAccountRepairFlow.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletMissingAccountRepairFlow.swift; sourceTree = "<group>"; };
 		CD101226C004000000000001 /* WalletAccountCapability.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WalletAccountCapability.swift; sourceTree = "<group>"; };
@@ -4177,6 +4182,7 @@
 				CD101226F001000000000001 /* SimulatorReleased386AccountItemMapper.swift */,
 				CD101226F001000000000000 /* SimulatorReleased386AccountOperationFactory.swift */,
 				B466099ADD8FA5F04A3CA016 /* WalletKeySafetyTests.swift */,
+				8CE8FB983A68D89525303632 /* WalletSecretSealTests.swift */,
 				3E22731999D44EE482EFCA1B /* SendAmountLifecycleTests.swift */,
 				7E937ED7AF5C4B4BA0D2D6BF /* GeneratedQRCodeLifecycleTests.swift */,
 				F2CAD581B9334A7BB940DB09 /* FarmingEditLifecycleTests.swift */,
@@ -6403,6 +6409,7 @@
 				96BD737CCB8A942ACEE7F5BC /* WalletRecoveryOptions.swift */,
 				D5851377C99649922C92E298 /* WalletKeySafety.swift */,
 				5C17ECAC1C48107260000001 /* WalletOwnerPIN.swift */,
+				5E88FC5F312DFDDEB282537F /* WalletSecretSeal.swift */,
 				CD101226C001000000000001 /* WalletCredentialRepair.swift */,
 				CD101226D005000000000001 /* WalletMissingAccountRepairFlow.swift */,
 				CD101226C004000000000001 /* WalletAccountCapability.swift */,
@@ -8665,6 +8672,7 @@
 				484E6D59134A9EEDE73C1355 /* WalletRecoveryOptions.swift in Sources */,
 				9B5D6B7335ECE0E900A6903C /* WalletKeySafety.swift in Sources */,
 				5C17ECAC1C48107260000003 /* WalletOwnerPIN.swift in Sources */,
+				C76C1A02F7CFABCD017D3A76 /* WalletSecretSeal.swift in Sources */,
 				CD101226C001000000000003 /* WalletCredentialRepair.swift in Sources */,
 				CD101226D005000000000003 /* WalletMissingAccountRepairFlow.swift in Sources */,
 				CD101226C004000000000003 /* WalletAccountCapability.swift in Sources */,
@@ -9079,6 +9087,7 @@
 				CD101226F002000000000001 /* SimulatorReleased386AccountItemMapper.swift in Sources */,
 				CD101226F002000000000000 /* SimulatorReleased386AccountOperationFactory.swift in Sources */,
 				FA1C179D69061DA806EFAEC5 /* WalletKeySafetyTests.swift in Sources */,
+				A478BDDE0E7DF8C0234DDB91 /* WalletSecretSealTests.swift in Sources */,
 				9611D764BC61401681B1219D /* SendAmountLifecycleTests.swift in Sources */,
 				38F8702CECF3453EAAB740D5 /* GeneratedQRCodeLifecycleTests.swift in Sources */,
 				85B44A4D352344639B90FAE9 /* FarmingEditLifecycleTests.swift in Sources */,
@@ -9986,6 +9995,7 @@
 				2CDD62BDF4AFAF446E92DEBD /* WalletRecoveryOptions.swift in Sources */,
 				B1C960879F03A1D2F017E2D0 /* WalletKeySafety.swift in Sources */,
 				5C17ECAC1C48107260000002 /* WalletOwnerPIN.swift in Sources */,
+				E67D131E5A0A14D0270923C4 /* WalletSecretSeal.swift in Sources */,
 				CD101226C001000000000002 /* WalletCredentialRepair.swift in Sources */,
 				CD101226D005000000000002 /* WalletMissingAccountRepairFlow.swift in Sources */,
 				CD101226C004000000000002 /* WalletAccountCapability.swift in Sources */,

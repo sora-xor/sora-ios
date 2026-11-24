@@ -768,7 +768,7 @@ final class PreservedWalletReturnUICoverageTests: RootActionFixtureTests {
         var restored = 0; let c = open(f) { restored += 1 }; try await choosePIN(c)
         await wait { restored == 1 }; XCTAssertTrue(c.view.isUserInteractionEnabled)
         XCTAssertEqual(try Data(contentsOf: f.paths.storeURL), before)
-        XCTAssertEqual(try f.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("2468".utf8))
+        XCTAssertTrue(f.keys.storedPINOpens(with: "2468"))
         XCTAssertEqual(try f.rows().map(\.address), [account.address])
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("CoreData/" + f.paths.storeURL.lastPathComponent).path))
     }
@@ -1021,7 +1021,7 @@ final class RetainedWalletRestoreLifecycleTests: RootActionFixtureTests {
         let host = begin(f); try await enter("111111", on: host)
         restored(try await completed(f), count: 1)
         XCTAssertEqual(try f.rows().map(\.address), [account.address]); XCTAssertEqual(f.selection.currentAccount?.address, account.address)
-        XCTAssertEqual(try f.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("111111".utf8))
+        XCTAssertTrue(f.keys.storedPINOpens(with: "111111"))
         XCTAssertEqual(try f.keys.fetchSecretKeyForAddress(account.address), original)
         XCTAssertNoThrow(try f.owner.authenticateCurrent("111111", accounts: f.rows()))
         XCTAssertEqual(f.busy, [true, false, true, false])
@@ -1053,7 +1053,7 @@ final class RetainedWalletRestoreLifecycleTests: RootActionFixtureTests {
         let f = Fixture(); let current = try await f.current(); _ = try f.retained()
         let host = begin(f); try await enter("111111", on: host)
         nothing(try await completed(f)); XCTAssertEqual(try f.rows().map(\.address), [current.address])
-        XCTAssertTrue(f.insert.attempted.isEmpty); XCTAssertEqual(try f.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("222222".utf8))
+        XCTAssertTrue(f.insert.attempted.isEmpty); XCTAssertTrue(f.keys.storedPINOpens(with: "222222"))
     }
     func testAfterSetupRequiresTheCurrentAppPINBeforeImportingTheRetainedWallet() async throws {
         let f = Fixture(); let current = try await f.current(); let retained = try f.retained()
@@ -1064,7 +1064,7 @@ final class RetainedWalletRestoreLifecycleTests: RootActionFixtureTests {
         try await enter("222222", on: host); restored(try await completed(f), count: 1)
         XCTAssertEqual(Set(try f.rows().map(\.address)), [current.address, retained.address])
         XCTAssertEqual(try f.owner.verifyRetained("222222", addresses: [retained.address]), [retained.address])
-        XCTAssertEqual(try f.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("222222".utf8))
+        XCTAssertTrue(f.keys.storedPINOpens(with: "222222"))
     }
     func testWrongCurrentAppPINDoesNotRebindTheRetainedWallet() async throws {
         let f = Fixture(); let current = try await f.current(); let retained = try f.retained()

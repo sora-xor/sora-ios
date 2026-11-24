@@ -490,7 +490,8 @@ extension WalletStorageStartup {
         databaseMigrator: UserStorageMigrator? = nil,
         fileManager: FileManager = .default,
         sweepsHelperFiles: Bool = true,
-        retryDelay: ((Int) -> Void)? = nil
+        retryDelay: ((Int) -> Void)? = nil,
+        secretSeal: SecureEnclaveValueSeal? = KeychainValueSeal.installed as? SecureEnclaveValueSeal
     ) -> Checks {
         if sweepsHelperFiles {
             WalletInterruptedWriteCleanup.run(
@@ -498,6 +499,12 @@ extension WalletStorageStartup {
                 applicationSupportURL: applicationSupportURL,
                 fileManager: fileManager
             )
+        }
+        // Seal what earlier versions stored in the clear. Never stops the
+        // launch: anything left is read as it is and tried again next time.
+        if let secretSeal, let rawKeystore = keystore as? (KeystoreProtocol & KeystoreStoredValueAccess) {
+            WalletSecretSealMigration.run(keystore: rawKeystore, seal: secretSeal, settings: settings,
+                                          lifecycleCoordinator: lifecycleCoordinator)
         }
 
         let dbMigrator = databaseMigrator ?? UserStorageMigrator(

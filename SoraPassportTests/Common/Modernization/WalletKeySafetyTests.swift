@@ -355,6 +355,12 @@ private final class Installation {
     let directory: URL
     let keychain = AddOnlyRecordingKeychain()
     var settings = InMemorySettingsManager()
+    /// The Secure Enclave seal stand-in, when the test installs one: the app's
+    /// code then reads and writes through it, as on an iPhone with this version.
+    var seal: SecureEnclaveValueSeal?
+    var walletKeystore: KeystoreProtocol {
+        seal.map { SealingKeystore(base: keychain, sealing: $0) } ?? keychain
+    }
     /// One lifecycle coordinator for the in-memory selection, the network
     /// synchronizer and inserts (a lease only works with its own coordinator).
     lazy var coordinator = WalletLifecycleCoordinator(recoveryGate: isolatedGate())
@@ -408,7 +414,7 @@ private final class Installation {
         // A new store per read, as the app's default does: a store instance
         // cannot follow its folder when startup moves that folder aside.
         return UserStorageMigrator(targetVersion: .version2, storeURL: storeURL,
-            modelDirectory: UserStorageParams.modelDirectory, keystore: keychain, settings: settings,
+            modelDirectory: UserStorageParams.modelDirectory, keystore: walletKeystore, settings: settings,
             fileManager: .default, recoveryGate: gate ?? self.gate(), migrationRecoveryMarker: marker,
             checkpoint: checkpoint,
             availableCapacity: availableCapacity, loadWalletNetworkSnapshot: { [self] in try networkStore().load() },
@@ -425,6 +431,7 @@ private final class Installation {
         for key in settings.allKeys() {
             if let value = settings.anyValue(for: key) { copy.settings.set(anyValue: value, for: key) }
         }
+        copy.seal = seal
         return copy
     }
 
@@ -443,11 +450,11 @@ private final class Installation {
         -> WalletStorageStartupOutcome {
         let gate = self.gate()
         let coordinator = WalletLifecycleCoordinator(recoveryGate: gate)
-        let checks = WalletStorageStartup.runChecks(settings: settings, keystore: keychain, storeURL: storeURL,
+        let checks = WalletStorageStartup.runChecks(settings: settings, keystore: walletKeystore, storeURL: storeURL,
             modelDirectory: UserStorageParams.modelDirectory, applicationSupportURL: directory,
             lifecycleCoordinator: coordinator, recoveryGate: gate,
             databaseMigrator: try migrator(gate: gate, checkpoint: checkpoint),
-            sweepsHelperFiles: sweepsHelperFilesFirst, retryDelay: { _ in })
+            sweepsHelperFiles: sweepsHelperFilesFirst, retryDelay: { _ in }, secretSeal: seal)
         // `SplashInteractor.performStorageMigration` routes from here: only a
         // ready wallet that is not waiting for its 1.x upgrade goes on to
         // `bootstrapWalletNetworks`.
@@ -458,9 +465,9 @@ private final class Installation {
             legacySelectedAddress: settings.value(of: AccountItem.self, for: SettingsKey.selectedAccount.rawValue)?.identifier)
         let store = try WalletNetworkStore(baseURL: directory, recoveryGate: gate)
         try SplashInteractor.initializeWalletNetworksIfNeeded(accounts: accounts, selectedAddress: selected?.address,
-            store: store, keystore: keychain, settings: settings, lifecycleCoordinator: coordinator,
+            store: store, keystore: walletKeystore, settings: settings, lifecycleCoordinator: coordinator,
             recoveryGate: gate)
-        SplashInteractor.addScopedCopiesIfNeeded(accounts: accounts, store: store, keystore: keychain,
+        SplashInteractor.addScopedCopiesIfNeeded(accounts: accounts, store: store, keystore: walletKeystore,
             lifecycleCoordinator: coordinator, recoveryGate: gate)
         return checks.outcome
     }
@@ -470,7 +477,7 @@ private final class Installation {
         legacyImporter: AccountImportInteractorInputProtocol? = nil
     ) throws -> RootInteractor {
         let store = try networkStore()
-        return RootInteractor(settings: settings, keystore: keychain, migrators: [],
+        return RootInteractor(settings: settings, keystore: walletKeystore, migrators: [],
             securityLayerInteractor: KeySafetySecurityLayerStub(), networkAvailabilityLayerInteractor: nil,
             legacyUpgradeSelectedAccount: { selected }, legacyUpgradeSnapshotLoader: { try store.load() },
             legacyUpgradeUnresolvedCommitLoader: { [] },
@@ -3210,7 +3217,7 @@ final class WalletKeySafetyTests: XCTestCase {
         interactor.process(pin: "222222")
         wait(for: [saved], timeout: 10)
         XCTAssertTrue(output.errors.isEmpty)
-        XCTAssertEqual(try restarted.keychain.fetchKey(for: KeystoreTag.pincode.rawValue), Data("222222".utf8))
+        XCTAssertTrue(restarted.keychain.storedPINOpens(with: "222222"))
         XCTAssertFalse(WalletPendingPinSetup.isPending(restarted.settings))
         XCTAssertEqual(try restarted.rootDecision(selected: imported), [.localAuthentication])
         XCTAssertEqual(try WalletRetainedPinGate.verify("111111", keystore: restarted.keychain,
@@ -5912,14 +5919,14 @@ extension WalletKeySafetyTests {
             let restarted = WalletOwnerPIN(keystore: keys, settings: settings, recoveryGate: gate)
             try restarted.recoverRotation()
             let expectedPIN = interruption == 1 ? "111111" : "222222"
-            XCTAssertEqual(try base.fetchKey(for: KeystoreTag.pincode.rawValue), Data(expectedPIN.utf8))
+            XCTAssertTrue(base.storedPINOpens(with: expectedPIN))
             XCTAssertEqual(try restarted.verifyRetained(expectedPIN, addresses: Set(accounts.map(\.address))),
                            Set(accounts.map(\.address)))
             XCTAssertFalse(try base.checkKey(for: WalletOwnerPIN.rotationTag))
             XCTAssertEqual(try accounts.map { try base.fetchSecretKeyForAddress($0.address) }, original)
             // The same UI submission can retry after its failed write/readback.
             XCTAssertNoThrow(try service.rotate(to: "222222", authorization: grant, accounts: accounts))
-            XCTAssertEqual(try base.fetchKey(for: KeystoreTag.pincode.rawValue), Data("222222".utf8))
+            XCTAssertTrue(base.storedPINOpens(with: "222222"))
         }
     }
 
@@ -6258,7 +6265,7 @@ final class WalletRecoveryConvergenceTests: XCTestCase {
         try owner.setInitialPIN("246810", accounts: result.restored)
 
         let after = try device.keychain.bytes()
-        XCTAssertEqual(after[KeystoreTag.pincode.rawValue], Data("246810".utf8))
+        XCTAssertTrue(try WalletPINRecord.decode(XCTUnwrap(after[KeystoreTag.pincode.rawValue])).matches("246810"))
         XCTAssertEqual(Set(after.keys), Set(before.keys))
         for tag in [KeystoreTag.secretKeyTagForAddress(account.address), KeystoreTag.entropyTagForAddress(account.address),
                     KeystoreTag.seedTagForAddress(account.address)] {
@@ -7920,5 +7927,203 @@ extension WalletRecoveryInventoryRegressionTests {
         XCTAssertEqual(rows.map(\.address), [own.address])
         XCTAssertFalse(rows.contains { $0.address == retained.address })
         for (tag, bytes) in keys { XCTAssertEqual(try device.keychain.fetchKey(for: tag), bytes, tag) }
+    }
+}
+
+/// An installation updated from a version that stored every key in the clear
+/// to the one that seals them with the Secure Enclave key (a software stand-in
+/// here). The update asks nothing; the wallet opens behind its own PIN; every
+/// secret at rest is an envelope; the PIN is a verifier.
+final class WalletSecretSealUpdateTests: XCTestCase {
+    private let pin = "123456"
+
+    /// The App Store 3.9.x state: phrase wallet, the PIN, its owner binding,
+    /// the 1.x global entropy and Iroha key, and an old repair receipt.
+    private func appStoreInstallation() throws -> (Installation, AccountItem) {
+        let device = try Installation(throughLinkedFolder: true)
+        let account = try HistoricalWriter.phraseImport(phrase12, username: "My wallet", keystore: device.keychain.base)
+        try device.keychain.base.addKey(Data(pin.utf8), with: KeystoreTag.pincode.rawValue)
+        try device.keychain.base.addKey(JSONEncoder().encode(WalletOwnerPIN.Binding(pin: pin)),
+                                        with: account.address + WalletOwnerPIN.bindingSuffix)
+        try device.keychain.base.addKey(Data("{\"version\":1,\"pinDigest\":\"old\"}".utf8),
+                                        with: WalletCredentialRepair.receiptPrefix + UUID().uuidString)
+        try KeySafetyStore.write([account], to: device.storeURL)
+        device.settings.set(value: account, for: SettingsKey.selectedAccount.rawValue)
+        return (device, account)
+    }
+
+    private func assertNothingInTheClear(_ device: Installation, _ plain: [String: Data],
+                                         file: StaticString = #filePath, line: UInt = #line) throws {
+        let stored = try device.keychain.bytes()
+        for (tag, bytes) in stored where WalletSecretSealPolicy.covers(tag) {
+            XCTAssertTrue(KeychainValueSeal.isSealed(bytes), "\(tag) is stored in the clear", file: file, line: line)
+        }
+        let secrets = plain.filter { WalletSecretSealPolicy.covers($0.key) }.map(\.value) + [Data(pin.utf8)]
+        for (tag, bytes) in stored {
+            for secret in secrets where secret.count >= 6 {
+                XCTAssertNil(bytes.range(of: secret), "A secret is readable in \(tag)", file: file, line: line)
+            }
+        }
+    }
+
+    func testAnUpdateSealsEveryKeyInPlaceAndTheWalletOpensBehindItsPIN() throws {
+        let (device, account) = try appStoreInstallation()
+        let plain = try device.keychain.bytes()
+        device.seal = SecureEnclaveValueSeal.forTests()
+
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertFalse(device.settings.walletMigrationRecoveryRequired)
+        try assertNothingInTheClear(device, plain)
+        // The PIN's verifier is written sealed, so it counts as already sealed.
+        XCTAssertEqual(device.settings.anyValue(for: WalletSecretSealMigration.diagnosticKey) as? String,
+                       "key=usable sealed=\(plain.keys.filter(WalletSecretSealPolicy.covers).count - 1) already=1 " +
+                        "failed=0 pin=converted")
+
+        // Same identifiers, same values once opened (the PIN aside).
+        XCTAssertEqual(Set(try device.keychain.base.allKeyIdentifiers()).subtracting([WalletOwnerPIN.appThrottleTag]),
+                       Set(plain.keys))
+        for (tag, bytes) in plain where tag != KeystoreTag.pincode.rawValue {
+            XCTAssertEqual(try device.walletKeystore.fetchKey(for: tag), bytes, tag)
+        }
+
+        // The PIN screen is next and the old PIN opens it; others do not.
+        let rows = try KeySafetyStore.rows(at: device.storeURL)
+        XCTAssertEqual(try device.rootDecision(selected: rows.first(where: \.isSelected)), [.localAuthentication])
+        let owner = WalletOwnerPIN(keystore: device.walletKeystore, settings: device.settings,
+                                   recoveryGate: device.isolatedGate())
+        XCTAssertThrowsError(try owner.authenticateCurrent("654321", accounts: rows))
+        XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
+        XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
+        XCTAssertTrue(try owner.hasBindings(accounts: rows))
+
+        // Signing material resolves and proves the account.
+        var secret = try XCTUnwrap(LegacySoraSecretResolver.resolve(account: account, keystore: device.walletKeystore,
+                                                                     recoveryGate: device.isolatedGate()))
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        XCTAssertEqual(secret, plain[KeystoreTag.secretKeyTagForAddress(account.address)])
+        let publicKey = try SNPublicKey(rawData: account.publicKeyData)
+        let signature = try XCTUnwrap(try SNSigner(keypair: SNKeypair(privateKey: SNPrivateKey(rawData: secret),
+                                                                      publicKey: publicKey))
+            .sign(Data("taira".utf8)) as? SNSignature)
+        XCTAssertTrue(SNSignatureVerifier().verify(signature, forOriginalData: Data("taira".utf8), using: publicKey))
+
+        // The next launch has nothing left to convert and opens the same way.
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertEqual(device.settings.anyValue(for: WalletSecretSealMigration.diagnosticKey) as? String,
+                       "key=usable sealed=0 already=\(plain.keys.filter(WalletSecretSealPolicy.covers).count) " +
+                        "failed=0 pin=unchanged")
+        XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
+    }
+
+    /// The process stops part way (here: the Enclave refuses after a few
+    /// items). Nothing stops the launch, every value still reads, and the next
+    /// launch finishes the rest.
+    func testAnInterruptedConversionLeavesEveryKeyReadableAndFinishesNextLaunch() throws {
+        let (device, account) = try appStoreInstallation()
+        let plain = try device.keychain.bytes()
+        var allowed = 3
+        let keys = SoftwareWrappingKeys { _, _ in
+            guard allowed > 0 else { throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed) }
+            allowed -= 1
+        }
+        let store = InMemoryWrappingKeyStore()
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+
+        XCTAssertEqual(try device.startup(), .ready)
+        let stored = try device.keychain.bytes()
+        let sealedNow = stored.filter { KeychainValueSeal.isSealed($0.value) }.count
+        XCTAssertGreaterThan(sealedNow, 0)
+        XCTAssertLessThan(sealedNow, plain.keys.filter(WalletSecretSealPolicy.covers).count)
+        // Mixed state: plain items read as before, sealed ones would open once the Enclave answers again.
+        for (tag, bytes) in plain where !KeychainValueSeal.isSealed(stored[tag] ?? Data()) {
+            XCTAssertEqual(try device.keychain.fetchKey(for: tag), bytes, tag)
+        }
+
+        allowed = .max
+        let copy = try device.copy()
+        XCTAssertEqual(try copy.startup(), .ready)
+        try assertNothingInTheClear(copy, plain)
+        let rows = try KeySafetyStore.rows(at: copy.storeURL)
+        let owner = WalletOwnerPIN(keystore: copy.walletKeystore, settings: copy.settings, recoveryGate: copy.isolatedGate())
+        XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
+        XCTAssertEqual(try LegacySoraSecretResolver.resolve(account: account, keystore: copy.walletKeystore,
+                                                            recoveryGate: copy.isolatedGate()),
+                       plain[KeystoreTag.secretKeyTagForAddress(account.address)])
+    }
+
+    /// No Secure Enclave key could be made: the update behaves exactly as
+    /// before this version, keys and PIN untouched.
+    func testWithNoWrappingKeyTheUpdateChangesNothing() throws {
+        let (device, account) = try appStoreInstallation()
+        let plain = try device.keychain.bytes()
+        let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        device.seal = SecureEnclaveValueSeal.forTests(keys: keys)
+
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertEqual(try device.keychain.bytes(), plain)
+        XCTAssertFalse(device.keychain.changedExistingItems)
+        let rows = try KeySafetyStore.rows(at: device.storeURL)
+        XCTAssertEqual(try device.rootDecision(selected: rows.first(where: \.isSelected)), [.localAuthentication])
+        let owner = WalletOwnerPIN(keystore: device.walletKeystore, settings: device.settings,
+                                   recoveryGate: device.isolatedGate())
+        XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
+        XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
+    }
+
+    /// The stored key does not open (an erased iPhone restored from its
+    /// backup, or a passing refusal): the launch changes nothing, every record
+    /// stays where it is, and once the key opens again the wallet opens behind
+    /// its PIN as before.
+    func testAKeyThatDoesNotOpenChangesNoRecordAndTheWalletReturnsWhenItOpens() throws {
+        let (device, account) = try appStoreInstallation()
+        let plain = try device.keychain.bytes()
+        let store = InMemoryWrappingKeyStore()
+        device.seal = SecureEnclaveValueSeal.forTests(store: store)
+        XCTAssertEqual(try device.startup(), .ready)
+        let sealed = try device.keychain.bytes()
+
+        var refuses = true
+        let keys = SoftwareWrappingKeys { _, _ in
+            if refuses { throw KeychainSealError.wrappingKeyUnavailable(errSecDecode) }
+        }
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        _ = try? device.startup()
+        XCTAssertEqual(try device.keychain.bytes().filter { WalletSecretSealPolicy.covers($0.key) },
+                       sealed.filter { WalletSecretSealPolicy.covers($0.key) }, "No record moved, removed or rewritten")
+        XCTAssertTrue((device.settings.anyValue(for: WalletSecretSealMigration.diagnosticKey) as? String)?
+            .hasPrefix("key=unproven") == true)
+
+        refuses = false
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        device.settings.walletMigrationRecoveryRequired = false
+        XCTAssertEqual(try device.startup(), .ready)
+        for (tag, bytes) in plain where tag != KeystoreTag.pincode.rawValue {
+            XCTAssertEqual(try device.walletKeystore.fetchKey(for: tag), bytes, tag)
+        }
+        let rows = try KeySafetyStore.rows(at: device.storeURL)
+        let owner = WalletOwnerPIN(keystore: device.walletKeystore, settings: device.settings,
+                                   recoveryGate: device.isolatedGate())
+        XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
+        XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
+    }
+
+    /// A 1.x installation: only the global entropy and the Iroha key. Both
+    /// are sealed; the 1.x upgrade still proves the global entropy against
+    /// the Iroha key and derives the SORA2 account from it.
+    func testAVersion1InstallationIsSealedAndStillUpgrades() throws {
+        let device = try Installation(throughLinkedFolder: true)
+        let entropy = try HistoricalWriter.version1(phrase: phrase(entropy: 0x21, bytes: 20),
+                                                    keystore: device.keychain.base)
+        device.seal = SecureEnclaveValueSeal.forTests()
+        let seal = try XCTUnwrap(device.seal)
+        let outcome = WalletSecretSealMigration.run(
+            keystore: SealingKeystore(base: device.keychain, sealing: seal), seal: seal,
+            settings: device.settings, lifecycleCoordinator: device.coordinator)
+        XCTAssertEqual(outcome.sealed, 2)
+        for tag in [KeystoreTag.legacyEntropy.rawValue, "privateKey"] {
+            XCTAssertTrue(KeychainValueSeal.isSealed(try device.keychain.base.fetchKey(for: tag)), tag)
+        }
+        XCTAssertEqual(try device.walletKeystore.fetchKey(for: KeystoreTag.legacyEntropy.rawValue), entropy)
+        XCTAssertNoThrow(try device.walletKeystore.verifyLegacyIrohaKeyIfPresent(entropy: entropy))
     }
 }

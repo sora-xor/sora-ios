@@ -376,7 +376,7 @@ final class LocalAuthLifecycleBoundaryTests: XCTestCase {
     func testCorrectPinGrantsOneSuccessfulRotationAndConsumesTheGrant() async throws {
         let f = try fixture(); await authenticate(f); XCTAssertEqual(f.output.completions, 1)
         var saved = false; f.subject.updatePin(pin: "654321") { saved = true }; await waitUntil { saved }
-        XCTAssertEqual(try f.store.keychain.fetchKey(for: KeystoreTag.pincode.rawValue), Data("654321".utf8))
+        XCTAssertTrue(f.store.keychain.storedPINOpens(with: "654321"))
         f.subject.updatePin(pin: "111111", completion: { XCTFail("Rotation requires a new PIN entry") })
         XCTAssertEqual(f.output.failures, 1)
     }

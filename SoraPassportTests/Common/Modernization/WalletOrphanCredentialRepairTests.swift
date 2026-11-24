@@ -153,7 +153,7 @@ final class WalletOrphanCredentialRepairTests: XCTestCase {
             let (account, originals) = try f.broken(type)
             _ = try f.run(f.prepared(type), auth: .newPIN("987654", confirmation: "987654"))
             try f.assertRestored(account, pin: "987654", originals: originals)
-            XCTAssertEqual(try f.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("987654".utf8))
+            XCTAssertTrue(f.keys.storedPINOpens(with: "987654"))
             XCTAssertEqual(try f.keys.fetchKey(for: leftoverAccount.address + WalletOwnerPIN.bindingSuffix), leftoverBinding)
             XCTAssertEqual(try f.rows().count, 1)
         }

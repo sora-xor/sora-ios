@@ -244,12 +244,8 @@ final class PreparedAccount {
         if let existingAccounts {
             initialSetup = try existingAccounts.isEmpty || ownerPIN.requiresInitialSetup(accounts: existingAccounts)
         } else { initialSetup = try ownerPIN.requiresInitialSetup(accounts: [account]) }
-        guard suppliedOwnershipProof, !initialSetup,
-              var pin = try keystore.loadIfKeyExists(KeystoreTag.pincode.rawValue) else { return }
-        defer { pin.resetBytes(in: 0..<pin.count) }
-        guard let value = String(data: pin, encoding: .utf8) else { throw WalletOwnerPIN.Failure.invalidPIN }
-        try WalletOwnerPIN(keystore: keystore, settings: settings, recoveryGate: recoveryGate)
-            .prepareRebinding(address: account.address, to: value, consumeSetupIntent: true)
+        guard suppliedOwnershipProof, !initialSetup else { return }
+        try ownerPIN.prepareRebindingToCurrentPIN(address: account.address, consumeSetupIntent: true)
     }
 
     func discard() {

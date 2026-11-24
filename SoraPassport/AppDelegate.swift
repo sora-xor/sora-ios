@@ -46,6 +46,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Before anything reads or writes a wallet key. Unit tests install
+        // their own seals over isolated keystores.
+        if !isUnitTesting { WalletSecretSealPolicy.install() }
         if !isUnitTesting { applyFreshInstallAppearance() }
         migrationEvidenceDecision =
             RetainedMigrationEvidenceHarness.shared.bootstrap()

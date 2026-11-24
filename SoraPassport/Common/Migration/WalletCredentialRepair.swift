@@ -60,21 +60,21 @@ final class WalletCredentialRepair {
     /// new-PIN setup. Never serialized, and never reconstructed from Keychain.
     final class InitialPINCompletion {
         private let account: AccountItem
-        private let pinDigest: Data
+        /// In memory only, for the life of this one import.
+        private let pin: String
         fileprivate init(account: AccountItem, pin: String) {
             self.account = account
-            pinDigest = Data(SHA256.hash(data: Data(pin.utf8)))
+            self.pin = pin
         }
         func validate(account: AccountItem, currentAccounts: [AccountItem],
                       keystore: KeystoreProtocol, settings: SettingsManagerProtocol,
                       recoveryGate: WalletRecoveryCapabilityGate) throws {
             guard currentAccounts.isEmpty, WalletCredentialRepair.sameIdentity(self.account, account),
-                  let pin = try keystore.loadIfKeyExists(KeystoreTag.pincode.rawValue),
-                  Data(SHA256.hash(data: pin)) == pinDigest,
-                  let text = String(data: pin, encoding: .utf8),
+                  let record = try WalletPINRecord.load(keystore),
+                  try record.matches(pin),
                   let bytes = try keystore.loadIfKeyExists(account.address + WalletOwnerPIN.bindingSuffix),
                   let binding = try? JSONDecoder().decode(WalletOwnerPIN.Binding.self, from: bytes),
-                  try binding.matches(text),
+                  try record.owns(binding),
                   try !WalletOwnerPIN(keystore: keystore, settings: settings, recoveryGate: recoveryGate)
                     .requiresInitialSetup(accounts: [account]) else { throw Failure.accountChanged }
         }
@@ -97,12 +97,45 @@ final class WalletCredentialRepair {
         let original: Data?
         let replacement: Data?
     }
+    /// Version 1 (up to 3.9.4) recorded an unsalted SHA-256 of the PIN;
+    /// version 2 a salted scrypt verifier of it, the same derivation as an
+    /// owner binding. Both resume; only version 2 is written.
     private struct Intent: Codable {
         let version: Int
         let id: UUID
         let account: AccountItem
-        let pinDigest: Data
+        var pinDigest: Data? = nil
+        var pinCheck: WalletOwnerPIN.Binding? = nil
         let changes: [Change]
+
+        var isWellFormed: Bool {
+            switch version {
+            case 1: return pinDigest?.count == 32 && pinCheck == nil
+            case 2: return pinDigest == nil && pinCheck.map { $0.version == 1 && $0.salt.count == 16 &&
+                $0.verifier.count == 32 } == true
+            default: return false
+            }
+        }
+
+        /// True when the PIN that made this intent is `pin`, or, with no PIN
+        /// at hand, the installation's current PIN.
+        func madeBy(pin: String?, current: WalletPINRecord?) throws -> Bool {
+            if let pin {
+                if let pinCheck { return try pinCheck.matches(pin) }
+                return pinDigest == Data(SHA256.hash(data: Data(pin.utf8)))
+            }
+            switch current {
+            case nil:
+                return false
+            case let .legacy(stored)?:
+                return try madeBy(pin: stored, current: nil)
+            case let .verifier(verifier)?:
+                // A version 1 digest cannot be checked against a verifier; the
+                // stored PIN is converted only while no repair is pending.
+                guard let pinCheck else { return false }
+                return verifier.owns(pinCheck)
+            }
+        }
     }
 
     private let keystore: KeystoreProtocol
@@ -321,9 +354,18 @@ final class WalletCredentialRepair {
             }
         }
         var target = try targetMaterial(supplied, originals: originals, account: account)
-        target[.binding] = try JSONEncoder().encode(WalletOwnerPIN.Binding(pin: pin))
-        let intent = Intent(version: 1, id: UUID(), account: account,
-            pinDigest: Data(SHA256.hash(data: Data(pin.utf8))),
+        // While the installation's verifier is this PIN's, its own binding is
+        // both the check and the wallet's new binding, so the PIN record
+        // recognises them after a restart without the PIN.
+        let binding: WalletOwnerPIN.Binding
+        if initialPIN == nil, case let .verifier(verifier)? = try WalletPINRecord.load(keystore),
+           try verifier.matches(pin) {
+            binding = verifier.binding
+        } else {
+            binding = try WalletOwnerPIN.Binding(pin: pin)
+        }
+        target[.binding] = try JSONEncoder().encode(binding)
+        let intent = Intent(version: 2, id: UUID(), account: account, pinCheck: binding,
             changes: Role.allCases.map { Change(role: $0, original: originals[$0], replacement: target[$0]) })
         guard try !keystore.checkKey(for: Self.pendingTag) else { throw Failure.invalidJournal }
         try addVerified(try JSONEncoder().encode(intent), tag: Self.pendingTag)
@@ -345,8 +387,8 @@ final class WalletCredentialRepair {
         guard let bytes = try keystore.loadIfKeyExists(Self.pendingTag) else { return }
         try recoveryGate.requireCredentialRepairAccess()
         guard bytes.count <= 8 * 1024 * 1024,
-              let intent = try? JSONDecoder().decode(Intent.self, from: bytes), intent.version == 1,
-              intent.pinDigest.count == 32, intent.changes.count == Role.allCases.count,
+              let intent = try? JSONDecoder().decode(Intent.self, from: bytes), intent.isWellFormed,
+              intent.changes.count == Role.allCases.count,
               Set(intent.changes.map(\.role)) == Set(Role.allCases) else {
             throw Failure.invalidJournal
         }
@@ -365,16 +407,16 @@ final class WalletCredentialRepair {
         // The new PIN is available only in this fresh, explicitly confirmed
         // empty-install invocation. Automatic resume always checks the app PIN.
         guard initialPIN == nil || (authorizedMissing && accounts.isEmpty) else { throw Failure.invalidJournal }
-        var pin = try initialPIN.map { Data($0.utf8) } ?? keystore.fetchKey(for: KeystoreTag.pincode.rawValue)
-        defer { pin.resetBytes(in: 0..<pin.count) }
-        guard Data(SHA256.hash(data: pin)) == intent.pinDigest else {
+        let currentPIN = initialPIN == nil ? try WalletPINRecord.load(keystore) : nil
+        if initialPIN == nil, currentPIN == nil { throw KeystoreError.noKeyFound }
+        guard try intent.madeBy(pin: initialPIN, current: currentPIN) else {
             throw WalletOwnerPIN.Failure.authenticationRequired
         }
         let changes = Dictionary(uniqueKeysWithValues: intent.changes.map { ($0.role, $0) })
         guard let secret = changes[.secret]?.replacement,
               let bindingData = changes[.binding]?.replacement,
               let binding = try? JSONDecoder().decode(WalletOwnerPIN.Binding.self, from: bindingData),
-              let pinString = String(data: pin, encoding: .utf8), try binding.matches(pinString) else {
+              try initialPIN.map({ try binding.matches($0) }) ?? currentPIN?.owns(binding) == true else {
             throw Failure.invalidJournal
         }
         var target = Material(secret: secret, entropy: changes[.entropy]?.replacement,

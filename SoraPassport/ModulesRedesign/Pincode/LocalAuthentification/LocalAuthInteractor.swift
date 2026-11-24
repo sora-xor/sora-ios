@@ -272,7 +272,7 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
                 try self.ownerPIN.prepareAuthentication(currentAccounts: self.accounts)
                 self.secretManager.loadSecret(for: KeystoreTag.pincode.rawValue,
                     completionQueue: DispatchQueue.main) { [weak self] secret in
-                    self?.presenter?.setupPinCodeSymbols(with: secret?.toUTF8String()?.count ?? 0)
+                    self?.presenter?.setupPinCodeSymbols(with: WalletPINRecord.digits(ofStored: secret))
                 }
             } catch {
                 DispatchQueue.main.async { self.presenter?.didUnexpectedFail() }
@@ -292,7 +292,7 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
                     completionQueue: DispatchQueue.main) { [weak self] secret in
                     guard let self, self.state == .checkingBiometry else { return }
                     // Upgrading a four-digit PIN requires its actual entry.
-                    guard secret?.toUTF8String()?.count == 6 else {
+                    guard WalletPINRecord.digits(ofStored: secret) == 6 else {
                         self.state = .waitingPincode
                         return
                     }
