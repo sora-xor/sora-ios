@@ -34,11 +34,12 @@ final class ClassicPhoneLayoutTests: XCTestCase {
 
     /// Recorded on 2a350001 (iOS 26.5 simulator, English); home and PIN with the white-and-red materials.
     /// Phrase and raw seed re-recorded 2026-11-23 without their clipboard Copy buttons.
+    /// Launch re-recorded 2026-11-24 for the launch scene of rings.
     static let recorded: [String: String] = [
         "home-375x667": "38e5d880c5518b2dbf2ddcbd2022007e787ba9154e4869109b17127449099353",
         "home-402x874": "192e42b9ea9ba78a7c831385bd36d5714414406178a0dba9ad41961e1a4d48d9",
-        "launch-375x667": "5ce85bf0039f243875f9b51c7597a3477d7278bc22f02a9383e230c2879a515c",
-        "launch-402x874": "2ba0bfaed8d6755af6022315f30b8f1315e0b2583881b1e2d4b93063f42641fe",
+        "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
+        "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",
         "phrase-hidden-402x874": "a8b6d055a7e21f9ae6c976ed1ecfd1ce980d7811d5af3f3f9f0b7f89033ad7cd",
         "phrase-shown-375x667": "3cf14fc28ab032ea55a101a7f971244ef8e9557fe1b7d5edd3f03771fe816d3b",
@@ -157,7 +158,7 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     #endif
 
     func testLaunchScreenKeepsItsFrames() {
-        // The line-figure flight: one view, laid out at once, whatever the GPU is doing.
+        // The plain scene: one view, laid out at once, whatever the GPU is doing.
         let traced = SacredTenmonView.isEnabled
         SacredTenmonView.isEnabled = false
         defer { SacredTenmonView.isEnabled = traced }

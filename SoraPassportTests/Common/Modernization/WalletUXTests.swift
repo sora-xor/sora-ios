@@ -529,25 +529,27 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchScreenIsTheNightTheFlightRisesOutOf() throws {
+    func testLaunchScreenIsThePageTheMarkComesDownOnto() throws {
         let launch = try XCTUnwrap(Bundle.main.loadNibNamed("LaunchScreen", owner: nil)?.compactMap { $0 as? UIView }.first)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let color = try XCTUnwrap(launch.backgroundColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
             XCTAssertTrue(color.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
-            // The launch page is the dark the flight rises out of (#06060B), the same as the splash
-            // behind it and as Android's launch window.
-            XCTAssertEqual(red, 0x06 / 255, accuracy: 0.01)
-            XCTAssertEqual(green, 0x06 / 255, accuracy: 0.01)
-            XCTAssertEqual(blue, 0x0B / 255, accuracy: 0.01)
+            // The launch page is the light page the rings spread on (#ECE9E3) in either appearance, the
+            // same as the splash behind it and as Android's launch window.
+            XCTAssertEqual(red, 0xEC / 255, accuracy: 0.004)
+            XCTAssertEqual(green, 0xE9 / 255, accuracy: 0.004)
+            XCTAssertEqual(blue, 0xE3 / 255, accuracy: 0.004)
         }
         let splash = SplashViewController()
         splash.loadViewIfNeeded()
-        XCTAssertEqual(splash.view.backgroundColor, SacredInk.night)
+        XCTAssertEqual(splash.view.backgroundColor, Lit.page)
+        XCTAssertEqual(SplashViewController.page, Lit.page)
+        XCTAssertEqual(splash.preferredStatusBarStyle, .darkContent, "dark clock and battery on the light page")
     }
 
     @MainActor
-    func testFastStartupStillFliesToTheGateBeforeLeaving() async throws {
+    func testFastStartupStillSpreadsTheRingsBeforeLeaving() async throws {
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousEffects = FxPolicy.reduceEffects
         let previousScene = SacredTenmonView.isEnabled
@@ -558,11 +560,11 @@ final class WalletUXTests: XCTestCase {
         }
         SoramitsuUI.shared.themeMode = .manual(.dark)
         FxPolicy.reduceEffects = false
-        // The plain flight has the same phases and times as the traced scene and needs no shader.
+        // The plain scene has the same phases and times as the traced one and needs no shader.
         SacredTenmonView.isEnabled = false
         let controller = SplashViewController()
         let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
-        let finished = expectation(description: "The flight finishes after fast startup")
+        let finished = expectation(description: "The scene finishes after fast startup")
         var completions = 0
         let start = CACurrentMediaTime()
         // Startup may be ready even before UIKit displays its root controller.
@@ -572,21 +574,22 @@ final class WalletUXTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(nanoseconds: 200_000_000)
-        let gates = try XCTUnwrap(controller.flight as? SacredGateView)
-        XCTAssertEqual(gates.phase, .intro, "Fast readiness must not skip the flight to the gate")
+        let rings = try XCTUnwrap(controller.flight as? SacredRingsView)
+        XCTAssertEqual(rings.phase, .intro, "Fast readiness must not skip the rings")
         XCTAssertEqual(completions, 0)
-        XCTAssertEqual(controller.view.backgroundColor, SacredInk.night,
-                       "The splash is the dark launch page whatever theme was stored")
+        XCTAssertEqual(controller.view.backgroundColor, Lit.page,
+                       "The splash is the light launch page whatever theme was stored")
+        XCTAssertEqual(rings.backgroundColor, Lit.page)
         await fulfillment(of: [finished], timeout: 6)
         XCTAssertGreaterThan(CACurrentMediaTime() - start,
-                             SacredGateScene.introDuration + SacredGateScene.outroDuration - 0.1)
-        XCTAssertEqual(gates.phase, .arrived)
+                             SacredTenmonScene.introDuration + SacredTenmonScene.outroDuration - 0.1)
+        XCTAssertEqual(rings.phase, .arrived)
         XCTAssertEqual(completions, 1)
         controller.animate(duration: 2) { XCTFail("Duplicate readiness must not navigate twice") }
     }
 
     @MainActor
-    func testSlowStartupWaitsAtTheGateUntilReady() async throws {
+    func testSlowStartupWaitsOnTheRingsUntilReady() async throws {
         let previousEffects = FxPolicy.reduceEffects
         let previousScene = SacredTenmonView.isEnabled
         FxPolicy.reduceEffects = false
@@ -601,14 +604,14 @@ final class WalletUXTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(nanoseconds: 2_000_000_000)
-        let gates = try XCTUnwrap(controller.flight as? SacredGateView)
-        XCTAssertEqual(gates.phase, .holding, "It waits in front of the inner gate")
-        let finished = expectation(description: "Ready startup goes through the gate")
+        let rings = try XCTUnwrap(controller.flight as? SacredRingsView)
+        XCTAssertEqual(rings.phase, .holding, "It waits with the rings spread")
+        let finished = expectation(description: "Ready startup sends the mark on")
         let start = CACurrentMediaTime()
         controller.animate(duration: 2) { finished.fulfill() }
         await fulfillment(of: [finished], timeout: 2)
-        XCTAssertLessThan(CACurrentMediaTime() - start, 1.5, "Slow startup must not replay the flight")
-        XCTAssertEqual(gates.phase, .arrived)
+        XCTAssertLessThan(CACurrentMediaTime() - start, 1.5, "Slow startup must not replay the rings")
+        XCTAssertEqual(rings.phase, .arrived)
     }
 
     @MainActor
@@ -647,8 +650,8 @@ final class WalletUXTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         controller.viewDidAppear(false)
-        // No flight: the planet stands in its ring where the flight would have set it down.
-        let still = try XCTUnwrap(controller.flight as? SacredGateView)
+        // Nothing moves: the mark stands where the scene would have set it down.
+        let still = try XCTUnwrap(controller.flight as? SacredRingsView)
         XCTAssertEqual(still.phase, .arrived)
         XCTAssertNil(still.layer.sublayers?.first { !($0.animationKeys() ?? []).isEmpty })
         var retries = 0

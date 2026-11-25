@@ -392,9 +392,9 @@ final class WalletDisplayTests: XCTestCase {
             splash.beginAppearanceTransition(true, animated: false)
             splash.endAppearanceTransition()
         }
-        let flight = try XCTUnwrap(splash.flight as? SacredGateView)
+        let flight = try XCTUnwrap(splash.flight as? SacredRingsView)
         XCTAssertEqual(flight.frame, window.bounds)
-        // At rest in front of the inner gate, as while the wallet is still getting ready.
+        // At rest with the rings spread, as while the wallet is still getting ready.
         flight.rest()
         XCTAssertEqual(flight.phase, .holding)
         let closed = try XCTUnwrap(flight.placement)

@@ -1,20 +1,22 @@
 import Metal
 import QuartzCore
 import UIKit
+import simd
 
 /// Something that plays the launch flight: to a stop, then on once the wallet is ready.
+/// A launch scene the splash can play: the traced one or the plain one.
 public protocol SacredFlight: AnyObject {
-    /// Flies to where it waits. `completion` runs when it has stopped there.
+    /// Plays up to where it waits. `completion` runs when it has come to rest there.
     func playIntro(completion: @escaping () -> Void)
     /// Goes on from where it waits. `completion` runs on arrival.
     func playOutro(completion: @escaping () -> Void)
     /// Stops where it waits with nothing moving; a pending completion is dropped.
     func rest()
-    /// Shows where it comes to rest, with no flight.
+    /// Shows where it ends, with nothing played.
     func showArrival()
 }
 
-extension SacredGateView: SacredFlight {}
+extension SacredRingsView: SacredFlight {}
 
 /// The launch scene's shader, built once for the process and off the main thread.
 public final class SacredTenmonPipeline {
@@ -102,12 +104,14 @@ public final class SacredTenmonPipeline {
     }
 }
 
-/// Plays the flight through the gate of heaven (`SacredTenmonScene`, drawn by `SacredTenmonShader`).
+/// Plays the launch scene (`SacredTenmonScene`, drawn by `SacredTenmonShader`): the mark comes down onto
+/// the page, rings of mother of pearl spread out from under it, and it flies to where the next screen
+/// shows it. The shell's colours and the shadows answer the phone's tilt.
 ///
-/// Frames are drawn on a thread of their own, so the flight keeps its pace while the main thread starts
+/// Frames are drawn on a thread of their own, so the scene keeps its pace while the main thread starts
 /// the wallet, and each phase ends on the clock whether or not a frame was drawn.
-public final class SacredTenmonView: UIView, SacredFlight {
-    /// Tests turn the scene off to time the splash on the plain flight.
+public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
+    /// Tests turn the scene off to time the splash on the plain scene.
     public static var isEnabled = true
     /// Whether this device and its settings fly the scene: a GPU, and the full motion tier.
     public static var canFly: Bool {
@@ -123,13 +127,13 @@ public final class SacredTenmonView: UIView, SacredFlight {
     }
 
     public private(set) var phase: Phase = .idle
-    /// Where the planet lands. Unset, it lands where a PIN screen shows its emblem.
+    /// Where the mark lands. Unset, it lands where a PIN screen shows its emblem.
     public var landing: SacredEmblemLayout.Placement? { didSet { rebuildScene() } }
     public private(set) var placement: SacredEmblemLayout.Placement?
-    /// The page day breaks into.
-    public var page: UIColor = Lit.page { didSet { rebuildScene() } }
-    /// Whether the planet stays when the rest has given way to the page.
-    public var keepsPlanet = true { didSet { rebuildScene() } }
+    /// The page the rings sink into.
+    public var page: UIColor = Lit.page { didSet { backgroundColor = page; rebuildScene() } }
+    /// Whether the mark stays when the rest has given way to the page.
+    public var keepsMark = true { didSet { rebuildScene() } }
 
     private let renderLayer = CAMetalLayer()
     private let lock = NSLock()
@@ -139,7 +143,8 @@ public final class SacredTenmonView: UIView, SacredFlight {
     private var partStart: CFTimeInterval = 0
     private var partDuration: CFTimeInterval = 1
     private var holdStart: CFTimeInterval = 0
-    private var turnAtOutro: Float = 0
+    private var waitedAtOutro: Float = 0
+    private var tilt = SIMD2<Float>(0, 0)
     private var firstDraw: CFTimeInterval = 0
     private var wantsFrames = false
     private var drawsOnce = false
@@ -163,13 +168,14 @@ public final class SacredTenmonView: UIView, SacredFlight {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        backgroundColor = UIColor(litHex: 0x06060B)
+        backgroundColor = page
         renderLayer.device = SacredTenmonPipeline.shared.device
         renderLayer.pixelFormat = .bgra8Unorm
         renderLayer.framebufferOnly = true
         renderLayer.isOpaque = true
         layer.addSublayer(renderLayer)
         SacredTenmonPipeline.shared.prepare()
+        LitLightRig.shared.add(self)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(pause), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -181,6 +187,27 @@ public final class SacredTenmonView: UIView, SacredFlight {
     deinit {
         lock.lock()
         wantsFrames = false
+        lock.unlock()
+    }
+
+    // MARK: The phone's tilt
+
+    public var isLitOnScreen: Bool { window != nil && !isHidden }
+
+    public func lightDidMove(x: CGFloat, y: CGFloat) {
+        lock.lock()
+        tilt = SIMD2(Float(x), Float(y))
+        lock.unlock()
+        // A scene at rest drew its one frame; it draws another for the new light.
+        if phase == .holding { redrawIfResting() }
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        let rig = LitLightRig.shared
+        lock.lock()
+        tilt = SIMD2(Float(rig.x), Float(rig.y))
         lock.unlock()
     }
 
@@ -220,7 +247,7 @@ public final class SacredTenmonView: UIView, SacredFlight {
             size: SIMD2(Float(pixels.width), Float(pixels.height)), pixelsPerPoint: Float(scale),
             landing: SIMD2(Float(place.centre.x * scale), Float(place.centre.y * scale)),
             landingRadius: Float(place.planetRadius * scale),
-            page: SIMD3(Float(red), Float(green), Float(blue)), keepsPlanet: keepsPlanet)
+            page: SIMD3(Float(red), Float(green), Float(blue)), keepsMark: keepsMark)
         lock.lock()
         scene = next
         lock.unlock()
@@ -255,7 +282,7 @@ public final class SacredTenmonView: UIView, SacredFlight {
         phase = .outro
         let now = CACurrentMediaTime()
         lock.lock()
-        turnAtOutro = part == .hold ? SacredTenmonScene.turn(holding: Float(now - holdStart)) : 0
+        waitedAtOutro = part == .hold && !drawsOnce ? Float(now - holdStart) : 0
         part = .outro
         partStart = now
         partDuration = SacredTenmonScene.outroDuration
@@ -283,7 +310,16 @@ public final class SacredTenmonView: UIView, SacredFlight {
     }
 
     public func showArrival() {
-        rest()
+        clock += 1
+        layoutIfNeeded()
+        phase = .arrived
+        lock.lock()
+        part = .outro
+        partStart = CACurrentMediaTime() - SacredTenmonScene.outroDuration
+        partDuration = SacredTenmonScene.outroDuration
+        waitedAtOutro = 0
+        lock.unlock()
+        drawOnce()
     }
 
     private func after(_ delay: TimeInterval, _ block: @escaping () -> Void) {
@@ -370,17 +406,19 @@ public final class SacredTenmonView: UIView, SacredFlight {
         if firstDraw == 0 { firstDraw = now }
         let part = self.part
         let progress = Float(min(1, max(0, (now - partStart) / max(0.001, partDuration))))
-        let turn: Float
+        // The pulse runs on while the mark flies off, so nothing jumps when the wait ends.
+        let waited: Float
         switch part {
-        case .intro: turn = 0
-        case .hold: turn = drawsOnce ? 0 : SacredTenmonScene.turn(holding: Float(now - holdStart))
-        case .outro: turn = SacredTenmonScene.settledTurn(from: turnAtOutro, progress: progress)
+        case .intro: waited = 0
+        case .hold: waited = drawsOnce ? 0 : Float(now - holdStart)
+        case .outro: waited = waitedAtOutro + Float(now - partStart)
         }
         let once = drawsOnce
         let seconds = Float(now - firstDraw)
+        let held = tilt
         lock.unlock()
 
-        var uniforms = scene.uniforms(part, progress: progress, clock: seconds, turn: turn)
+        var uniforms = scene.uniforms(part, progress: progress, clock: seconds, waited: waited, tilt: held)
         guard let drawable = renderLayer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return true }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture

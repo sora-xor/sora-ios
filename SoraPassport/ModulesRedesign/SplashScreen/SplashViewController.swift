@@ -29,18 +29,21 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private var animationPhase: AnimationPhase = .notStarted
     private var startupCompletion: (() -> Void)?
     
-    /// The launch flight: through the gate of heaven to the planet. It stops in front of the last seal
-    /// until the wallet is ready, then goes through as day breaks into the first screen. A phone that can
-    /// fly the traced scene gets it; one saving power gets the same flight as line figures.
+    /// The launch scene: the mark comes down onto the page and rings of mother of pearl spread out from
+    /// under it. They wait there, a pulse running through them, until the wallet is ready; then the mark
+    /// flies to where the first screen shows it. A phone that can draw the traced scene gets it, with the
+    /// shell's colours answering its tilt; one saving power gets the same scene in plain layers.
     private(set) var flight: (UIView & SacredFlight)?
     private let flightHost = UIView()
-    /// How long the traced scene's shader may take to build before the plain flight goes instead.
+    /// How long the traced scene's shader may take to build before the plain scene goes instead.
     static var sceneWait: TimeInterval = 0.6
+    /// The launch page: the light page whatever theme is stored, the same as the launch screen before it.
+    static let page = SoramitsuThemeType.light.palette.color(.bgPage)
 
-    /// Reduced effects and Reduce Motion show where the flight rests, and nothing moves.
+    /// Reduced effects and Reduce Motion show where the mark lands, and nothing moves.
     private var showsMotion: Bool { !(FxPolicy.reduceEffects || FxPolicy.current.reduceMotion) }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
     // The launch scene fills the screen; nothing of it belongs in a bar down the side.
     @available(iOS 27.1, *)
@@ -56,14 +59,20 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         flight = view
     }
 
-    /// Picks the flight and starts it. The traced scene is used when its shader is built in time.
+    private func plainScene() -> SacredRingsView {
+        let rings = SacredRingsView()
+        rings.page = Self.page
+        return rings
+    }
+
+    /// Picks the scene and starts it. The traced scene is used when its shader is built in time.
     private func startFlight() {
         guard SacredTenmonView.canFly else {
-            flyIntro(SacredGateView())
+            flyIntro(plainScene())
             return
         }
         let scene = SacredTenmonView()
-        scene.page = SoramitsuThemeType.light.palette.color(.bgPage)
+        scene.page = Self.page
         #if F_RELEASE
         let wait = Self.sceneWait
         #else
@@ -72,7 +81,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         #endif
         SacredTenmonPipeline.shared.whenReady(within: wait) { [weak self] ready in
             guard let self, self.animationPhase == .intro, self.flight == nil else { return }
-            let chosen: UIView & SacredFlight = ready ? scene : SacredGateView()
+            let chosen: UIView & SacredFlight = ready ? scene : self.plainScene()
             self.flyIntro(chosen)
         }
     }
@@ -88,8 +97,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         let label = SoramitsuLabel()
         label.sora.text = R.string.localizable.launchScreenLoadingTitle(preferredLanguages: .currentLocale)
         label.sora.font = FontType.textS
-        // Pale, for the dark launch page.
-        label.sora.textColor = .custom(uiColor: SacredInk.nightLine.withAlphaComponent(0.78))
+        // Ink, for the light launch page whatever theme is stored.
+        label.sora.textColor = .custom(uiColor: Lit.ink.withAlphaComponent(0.62))
         label.sora.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
@@ -98,7 +107,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private var loaderView: UIActivityIndicatorView = {
         let loaderView = UIActivityIndicatorView(style: .large)
         loaderView.translatesAutoresizingMaskIntoConstraints = false
-        loaderView.color = SacredInk.nightLine.withAlphaComponent(0.78)
+        loaderView.color = Lit.ink.withAlphaComponent(0.62)
         return loaderView
     }()
     
@@ -111,8 +120,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The launch screen's own dark: the flight rises out of it.
-        view.backgroundColor = SacredInk.night
+        // The launch screen's own page: the mark comes down onto it.
+        view.backgroundColor = Self.page
         setupHierarchy()
         setupLayout()
     }
@@ -124,7 +133,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         if showsMotion {
             startFlight()
         } else {
-            let still = SacredGateView()
+            let still = plainScene()
             install(still)
             still.showArrival()
             introCompleted()
@@ -195,8 +204,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         storageRetryView = nil
         isWaitingForStorage = false
         hideLoader()
-        // Local startup can finish before the view even appears. The flight still runs to the
-        // inner gate, and goes through once startup is ready.
+        // Local startup can finish before the view even appears. The rings still spread first, and
+        // the mark flies off once startup is ready.
         startupCompletion = completion
         finishAnimationIfReady()
     }
@@ -223,8 +232,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         handOver(in: window)
     }
 
-    /// The next screen replaces this one at once. What the flight ended on stays over it for a moment and
-    /// fades, so a PIN screen's own emblem, standing where the planet landed, simply takes its place.
+    /// The next screen replaces this one at once. What the scene ended on stays over it for a moment and
+    /// fades, so a PIN screen's own emblem, standing where the mark landed, simply takes its place.
     private func handOver(in window: UIWindow?) {
         guard let window, window.rootViewController !== self, let landed = flight,
               landed.superview === flightHost else { return }

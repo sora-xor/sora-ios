@@ -4,14 +4,10 @@ import UIKit
 public enum SacredInk {
     public static let line = Lit.ink
     public static let gold = UIColor(litHex: 0xA87A2E)
-    /// The launch page, and the same two lines as they show on it.
-    public static let night = UIColor(litHex: 0x06060B)
-    public static let nightLine = UIColor(litHex: 0xEFE7E1)
-    public static let nightGold = UIColor(litHex: 0xE2B45A)
 }
 
-/// The SORA mark: the red disc with 天 in white, as the logo is. Drawn once per size, for the launch flight
-/// and the PIN screen. The home's ray-traced ball carries the same mark.
+/// The SORA mark: the red disc with 天 in white, as the logo is. Drawn once per size, for the PIN screen and
+/// the launch scene's plain layers. The traced launch scene and the home's ray-traced ball carry the same mark.
 public enum SacredPlanet {
     private static let cache = NSCache<NSString, UIImage>()
 
@@ -83,8 +79,8 @@ public enum SacredEmblemLayout {
     /// a screen too short to hold the emblem and the title both.
     public static func pinPlacement(bounds: CGRect, safeArea: UIEdgeInsets) -> Placement? {
         // Two pages side by side (an unfolded screen in landscape): the emblem, the title and the dots
-        // stand on the left page and the keypad on the right. The launch flight asks here too, so the
-        // planet lands where that PIN screen shows it.
+        // stand on the left page and the keypad on the right. The launch scene asks here too, so the
+        // mark lands where that PIN screen shows it.
         if let pages = LayoutCanvas(size: bounds.size).pages(in: bounds) {
             return pagedPinPlacement(page: pages.left, safeArea: safeArea)
         }
@@ -114,7 +110,7 @@ public enum SacredEmblemLayout {
         place.centre.y + place.ringRadius + margin + titleHalfHeight
     }
 
-    /// Where the flight ends when the next screen has no place of its own: on the upper golden section.
+    /// Where the launch scene ends when the next screen has no place of its own: on the upper golden section.
     public static func fallback(bounds: CGRect, safeArea: UIEdgeInsets) -> Placement {
         let top = bounds.minY + safeArea.top
         let height = bounds.maxY - safeArea.bottom - top
