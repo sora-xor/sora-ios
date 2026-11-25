@@ -22,7 +22,9 @@ struct PortfolioDetailModel: Equatable {
         let network: PortfolioNetwork
         let walletName: String
         let walletSlot: PortfolioSlot?
+        /// The row's number: the token amount.
         let amount: String
+        /// The dollar value under it, empty without a price or on a testnet.
         let value: String
         let tag: PortfolioTag?
         let isSelected: Bool
@@ -122,10 +124,11 @@ enum PortfolioDetailPresenter {
             let numbers = PortfolioPresenter.rowNumbers(value: value, amount: amount)
             let network = PortfolioStrings.networkName(holding.network)
             return .init(id: holding.id, network: holding.network, walletName: wallet,
-                         walletSlot: walletSlots[holding.walletId], amount: numbers.detail, value: numbers.value,
+                         walletSlot: walletSlots[holding.walletId], amount: numbers.value, value: numbers.detail,
                          tag: PortfolioPresenter.tag(for: holding, snapshot: snapshot),
                          isSelected: holding.id == selectedId,
-                         accessibilityLabel: "\(network), \(wallet), \(amount), \(value)")
+                         accessibilityLabel: "\(network), \(wallet), "
+                             + PortfolioPresenter.spokenNumbers(value: value, amount: amount))
         }
 
         let panel = holdings.first { $0.id == selectedId }.map { panel(for: $0, snapshot: snapshot) }

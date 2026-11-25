@@ -133,8 +133,8 @@ final class PortfolioOtherNetworksCell: SoramitsuTableViewCell, SoramitsuTableVi
     }
 }
 
-/// One row: XOR's icon, "XOR · SORA Nexus", the amount (or "Address ready"), and the network's tag
-/// where the row has no value to show.
+/// One row: XOR's icon, "XOR · SORA Nexus", the amount under it in the type of every token amount
+/// (the row's only number), and the network's tag where the row has no value to show.
 final class PortfolioNetworkAssetRowView: UIControl {
     var onTap: (() -> Void)?
     private(set) var networkId: NetworkId?
@@ -142,13 +142,13 @@ final class PortfolioNetworkAssetRowView: UIControl {
     /// Icon or two lines of text, whichever is taller, with 12 above and below.
     static var height: CGFloat {
         let texts = ceil(PortfolioTheme.font(FontType.textM, .body, maximum: 28).lineHeight)
-            + 4 + ceil(PortfolioTheme.font(FontType.textBoldXS, .footnote, maximum: 22).lineHeight)
+            + 4 + ceil(PortfolioTheme.font(FontType.amountM, .body, maximum: 28).lineHeight)
         return 24 + max(40, texts)
     }
 
     private let icon = LitCoinImageView(diameter: 40)
     private let title = UILabel.portfolio(FontType.textM, .body, maximum: 28)
-    private let amount = UILabel.portfolio(FontType.textBoldXS, .footnote, maximum: 22)
+    private let amount = UILabel.portfolio(FontType.amountM, .body, maximum: 28)
     private let tagLabel = UILabel.portfolio(FontType.textBoldXS, .caption1, maximum: 20)
 
     init() {
@@ -157,6 +157,8 @@ final class PortfolioNetworkAssetRowView: UIControl {
         icon.translatesAutoresizingMaskIntoConstraints = false
         tagLabel.setContentHuggingPriority(.required, for: .horizontal)
         tagLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        amount.adjustsFontSizeToFitWidth = true
+        amount.minimumScaleFactor = 0.75
         let texts = UIStackView(arrangedSubviews: [title, amount])
         texts.axis = .vertical
         texts.spacing = 4
@@ -189,7 +191,12 @@ final class PortfolioNetworkAssetRowView: UIControl {
         title.text = row.title
         title.textColor = PortfolioTheme.textPrimary
         amount.text = row.amount
-        amount.textColor = PortfolioTheme.textPrimary
+        // A balance that could not be read is a note, not a number.
+        let isNote = row.amount == WalletUX.balanceUnavailableText
+        amount.font = isNote
+            ? PortfolioTheme.font(FontType.textS, .subheadline, maximum: 26)
+            : PortfolioTheme.font(FontType.amountM, .body, maximum: 28)
+        amount.textColor = isNote ? PortfolioTheme.textSecondary : PortfolioTheme.textPrimary
         amount.isHidden = row.amount.isEmpty
         switch row.tag {
         case .testnet:

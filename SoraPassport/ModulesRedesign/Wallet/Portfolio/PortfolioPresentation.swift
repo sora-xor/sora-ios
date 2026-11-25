@@ -83,7 +83,9 @@ struct PortfolioChildRow: Equatable {
     let title: String
     let subtitle: String
     let walletSlot: PortfolioSlot?
+    /// The large line at the right: a holding's token amount.
     let value: String
+    /// The small line under it: the dollar value, empty when there is none.
     let detail: String
     let tag: PortfolioTag?
     let target: Target
@@ -105,7 +107,11 @@ struct PortfolioRow: Equatable {
     let direction: PortfolioChangeDirection
     let subtitle: String
     let walletDots: [PortfolioSlot]
+    /// The large line at the right: the token amount on a token row, the fiat total on a network or
+    /// wallet row.
     let value: String
+    /// The small line under it: the token row's dollar value (empty when there is none), the holdings
+    /// count or freshness on a total.
     let detail: String
     let tag: PortfolioTag?
     let isExpandable: Bool
@@ -405,16 +411,28 @@ enum PortfolioPresenter {
         return PortfolioFormat.fiat(PortfolioAggregator.value(of: holding))
     }
 
-    /// The value on a picker row, whose amount is already below it: nothing when there is no price.
+    /// The dollar value on a picker row, under its amount: nothing when there is no price or no value.
     static func pickerValue(_ holding: PortfolioHolding) -> String? {
-        let value = holdingValueText(holding)
-        return value == PortfolioStrings.noPrice ? nil : value
+        let value = fiatLine(holdingValueText(holding))
+        return value.isEmpty ? nil : value
     }
 
-    /// A row's number over its smaller one. Without a price the amount is the row's number: the
-    /// list still says what the user holds, with no price note on every line while prices are out.
+    /// The small dollar line under a token amount: empty for "No price" and the testnet "—", so a
+    /// row never puts a note or a dash under what the user holds. "$0.00" stays.
+    static func fiatLine(_ value: String) -> String {
+        value == PortfolioStrings.noPrice || value == "—" ? "" : value
+    }
+
+    /// A holding's two numbers: the token amount is the row's number, its dollar value the smaller
+    /// line under it, or nothing when there is no dollar value.
     static func rowNumbers(value: String, amount: String) -> (value: String, detail: String) {
-        value == PortfolioStrings.noPrice ? (amount, "") : (value, amount)
+        (amount, fiatLine(value))
+    }
+
+    /// What VoiceOver reads for a holding's numbers: the amount, then its dollar value when there is one.
+    static func spokenNumbers(value: String, amount: String) -> String {
+        let fiat = fiatLine(value)
+        return fiat.isEmpty ? amount : amount + ", " + fiat
     }
 
     /// Swap-ready when actionable; otherwise the network's own tag where a row needs one (Testnet,
@@ -436,7 +454,7 @@ enum PortfolioPresenter {
         let value = holdingValueText(holding)
         let numbers = rowNumbers(value: value, amount: amount)
         let tag = tag(for: holding, snapshot: snapshot)
-        var spoken = "\(network), \(walletName), \(amount), \(value)"
+        var spoken = "\(network), \(walletName), " + spokenNumbers(value: value, amount: amount)
         if tag == .swapReady { spoken += ", " + PortfolioStrings.swapReady }
         if tag == .network(.testnet) { spoken += ", " + PortfolioStrings.testnetNoValue }
         return PortfolioChildRow(key: holding.id, icon: .network(holding.network), title: network,
@@ -468,7 +486,7 @@ enum PortfolioPresenter {
         let amount = PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol)
         let numbers = rowNumbers(value: value, amount: amount)
         let change = changeText(token.change24h)
-        var spoken = "\(token.symbol), \(value), \(amount), \(subtitle)"
+        var spoken = "\(token.symbol), " + spokenNumbers(value: value, amount: amount) + ", \(subtitle)"
         if let change { spoken += ", " + change }
         return PortfolioRow(key: group.key, kind: .token,
                             icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
@@ -519,13 +537,15 @@ enum PortfolioPresenter {
                 : PortfolioStrings.walletsCount(walletIds.count)
             let value = valueText(of: holdings)
             let amountText = PortfolioFormat.amount(amount, symbol: token.symbol)
+            let numbers = rowNumbers(value: value, amount: amountText)
             return PortfolioChildRow(key: "\(network.rawValue)|\(token.id)",
                                      icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
                                      title: token.symbol, subtitle: walletText,
                                      walletSlot: walletIds.count == 1 ? walletSlots[holdings[0].walletId] : nil,
-                                     value: value, detail: amountText,
+                                     value: numbers.value, detail: numbers.detail,
                                      tag: nil, target: .token(token.id),
-                                     accessibilityLabel: "\(token.symbol), \(walletText), \(amountText), \(value)")
+                                     accessibilityLabel: "\(token.symbol), \(walletText), "
+                                         + spokenNumbers(value: value, amount: amountText))
         } : []
         let value = network.isTestnet ? "—" : PortfolioFormat.fiat(group.value)
         return PortfolioRow(key: group.key, kind: .network, icon: .network(network), title: name, change: nil,
@@ -550,15 +570,17 @@ enum PortfolioPresenter {
         let children: [PortfolioChildRow] = expanded ? group.holdings.prefix(childLimit).map { holding in
             let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
             let value = holdingValueText(holding)
+            let numbers = rowNumbers(value: value, amount: amount)
             let network = PortfolioStrings.networkName(holding.network)
             return PortfolioChildRow(key: holding.id,
                                      icon: .token(id: holding.token.id, symbol: holding.token.symbol,
                                                   icon: holding.token.icon),
                                      title: holding.token.symbol, subtitle: network, walletSlot: nil,
-                                     value: value, detail: amount,
+                                     value: numbers.value, detail: numbers.detail,
                                      tag: tag(for: holding, snapshot: snapshot),
                                      target: .holding(holding.id),
-                                     accessibilityLabel: "\(holding.token.symbol), \(network), \(amount), \(value)")
+                                     accessibilityLabel: "\(holding.token.symbol), \(network), "
+                                         + spokenNumbers(value: value, amount: amount))
         } : []
         let value = PortfolioFormat.fiat(group.value)
         return PortfolioRow(key: group.key, kind: .wallet, icon: .wallet(id: wallet.id, name: wallet.name),

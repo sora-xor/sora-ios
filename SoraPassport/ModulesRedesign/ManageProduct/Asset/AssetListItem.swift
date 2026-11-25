@@ -46,8 +46,8 @@ final class AssetListItem: NSObject {
         assetInfo.visible && !isHiddenByBlacklist
     }
 
-    /// Marks the row of a blacklisted asset the wallet holds: the amount stays, followed by
-    /// the note that the blacklist hides the token.
+    /// Marks the row of a blacklisted asset the wallet holds: the amount stays, and the note that
+    /// the blacklist hides the token follows the symbol under the name.
     func markHiddenByBlacklist() {
         guard !isHiddenByBlacklist else { return }
         isHiddenByBlacklist = true
@@ -57,6 +57,7 @@ final class AssetListItem: NSObject {
                                     subtitle: [old.subtitle, AssetBlacklist.hiddenNote]
                                         .filter { !$0.isEmpty }
                                         .joined(separator: " · "),
+                                    amountText: old.amountText,
                                     fiatText: old.fiatText,
                                     icon: old.icon,
                                     mode: old.mode,

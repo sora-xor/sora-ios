@@ -53,7 +53,8 @@ extension AssetViewModelFactory {
         
         return AssetViewModel(identifier: asset.identifier,
                               title: asset.name,
-                              subtitle: isRTL ? balanceReversed : balance,
+                              subtitle: asset.symbol,
+                              amountText: isRTL ? balanceReversed : balance,
                               fiatText: fiatText,
                               icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                               mode: mode,
@@ -160,7 +161,8 @@ extension AssetViewModelFactory {
         
         return AssetViewModel(identifier: assetInfo.identifier,
                               title: assetInfo.name,
-                              subtitle: isRTL ? balanceReversed : balance,
+                              subtitle: assetInfo.symbol,
+                              amountText: isRTL ? balanceReversed : balance,
                               fiatText: fiatText,
                               icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                               mode: mode,

@@ -100,9 +100,12 @@ extension PooledCell: SoramitsuTableViewCellProtocol {
             poolView.sora.secondPoolImage = poolModel.targetAssetImage
             poolView.sora.rewardTokenImage = poolModel.rewardAssetImage
             poolView.sora.titleText = poolModel.title
-            poolView.sora.subtitleText = poolModel.subtitle
-            poolView.sora.upAmountText = poolModel.fiatText
-            poolView.amountDownLabel.sora.attributedText = poolModel.deltaArributedText
+            // The pooled amounts are the row's number; their dollar value and the change sit under them.
+            poolView.sora.subtitleText = ""
+            poolView.sora.upAmountText = poolModel.subtitle
+            poolView.amountDownLabel.sora.attributedText = HoldingValueLine.make(
+                fiat: poolModel.fiatText, change: poolModel.deltaArributedText,
+                isRightToLeft: localizationManager.isRightToLeft)
             poolView.sora.addHandler(for: .touchUpInside) {
                 item.openPoolDetailsHandler?(poolModel.identifier)
             }

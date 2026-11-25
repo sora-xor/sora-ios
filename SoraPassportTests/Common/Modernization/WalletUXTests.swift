@@ -4539,8 +4539,8 @@ private final class FitHoldingsController: UIViewController {
         card.contentView.addSubview(rows)
         let holdings: [(PortfolioNetwork, String, String, String, PortfolioTag?)] = [
             (.sora2, "Savings wallet for the family", "799,994.8779 XOR", "$1,279,991.80", .network(.main)),
-            (.taira, "Audit imported phrase", "799,994.88 XOR", "—", .network(.testnet)),
-            (.minamoto, "Main", "0 XOR", "—", .network(.comingSoon))
+            (.taira, "Audit imported phrase", "799,994.88 XOR", "", .network(.testnet)),
+            (.minamoto, "Main", "0 XOR", "", .network(.comingSoon))
         ]
         for (index, holding) in holdings.enumerated() {
             let row = PortfolioDetailHoldingRow()
@@ -4559,5 +4559,76 @@ private final class FitHoldingsController: UIViewController {
             rows.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
             rows.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor)
         ])
+    }
+}
+
+/// The asset page's balance cards: the token amount is the large figure beside the heading, its dollar
+/// value the small line under it.
+@MainActor
+final class AssetDetailBalanceOrderTests: XCTestCase {
+    private func labels(in view: UIView) -> [UILabel] {
+        ((view as? UILabel).map { [$0] } ?? []) + view.subviews.flatMap { labels(in: $0) }
+    }
+
+    private func isShown(_ view: UIView, in root: UIView) -> Bool {
+        var current: UIView? = view
+        while let candidate = current, candidate !== root {
+            if candidate.isHidden { return false }
+            current = candidate.superview
+        }
+        return true
+    }
+
+    private func pointSize(_ label: UILabel) -> CGFloat {
+        let attributed = label.attributedText.flatMap { $0.length > 0 ? $0.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil }
+        let font: UIFont = attributed ?? label.font
+        return font.pointSize
+    }
+
+    func testLiquidBalanceCardShowsTheAmountOverItsDollarValue() throws {
+        let xor = AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil,
+                            displayName: "SORA", visible: true)
+        let service = TransferableItemService(assetInfo: xor, eventCenter: FitSilentEvents(),
+                                              assetsProvider: FitBalances(), referralFactory: FitNoReferrals())
+        service.usdPrice = 2
+        let item = TransferableItem(assetInfo: xor, fiat: "$24", balance: Amount(value: 12), service: service,
+                                    balanceData: BalanceData(identifier: xor.assetId, balance: AmountDecimal(value: 12)))
+        let cell = TransferableCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: item, context: nil)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 320)
+        cell.layoutIfNeeded()
+        let shown = labels(in: cell.contentView).filter { isShown($0, in: cell.contentView) }
+        let heading = try XCTUnwrap(shown.first {
+            $0.text == R.string.localizable.assetDetailsLiquidBalance(preferredLanguages: .currentLocale)
+        })
+        let amount = try XCTUnwrap(shown.first { $0.text?.hasSuffix(" XOR") == true }, "\(shown.map(\.text))")
+        let fiat = try XCTUnwrap(shown.first { $0.text == "$24" }, "\(shown.map(\.text))")
+        let headingFrame = heading.convert(heading.bounds, to: cell.contentView)
+        let amountFrame = amount.convert(amount.bounds, to: cell.contentView)
+        let fiatFrame = fiat.convert(fiat.bounds, to: cell.contentView)
+        XCTAssertEqual(amountFrame.minY, headingFrame.minY, accuracy: 0.5, "The amount beside the heading")
+        XCTAssertGreaterThan(amountFrame.minX, headingFrame.maxX)
+        XCTAssertLessThanOrEqual(amountFrame.maxY, fiatFrame.minY + 0.5, "The dollar value under the amount")
+        XCTAssertEqual(amountFrame.maxX, fiatFrame.maxX, accuracy: 0.5)
+        XCTAssertGreaterThan(pointSize(amount), pointSize(fiat))
+        XCTAssertEqual(pointSize(amount), pointSize(heading), accuracy: 0.01)
+    }
+
+    func testNexusBalanceCardDrawsAnAmountAsTheHeadingsFigureAndANoteSmaller() throws {
+        let cell = NexusBalanceCell(style: .default, reuseIdentifier: nil)
+        let heading = try XCTUnwrap(labels(in: cell.contentView).first {
+            $0.text == R.string.localizable.assetDetailsLiquidBalance(preferredLanguages: .currentLocale)
+        })
+        cell.set(item: NexusBalanceItem(balanceText: "12.5 XOR"), context: nil)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        cell.layoutIfNeeded()
+        XCTAssertEqual(cell.balanceLabel.text, "12.5 XOR")
+        XCTAssertEqual(pointSize(cell.balanceLabel), pointSize(heading), accuracy: 0.01)
+        let headingFrame = heading.convert(heading.bounds, to: cell.contentView)
+        let amountFrame = cell.balanceLabel.convert(cell.balanceLabel.bounds, to: cell.contentView)
+        XCTAssertGreaterThan(amountFrame.minX, headingFrame.maxX, "At the right of the heading")
+
+        cell.set(item: NexusBalanceItem(balanceText: WalletUX.balanceUnavailableText, balanceIsAmount: false), context: nil)
+        XCTAssertLessThan(pointSize(cell.balanceLabel), pointSize(heading), "A note is not drawn as a figure")
     }
 }

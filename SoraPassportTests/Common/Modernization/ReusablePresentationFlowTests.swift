@@ -26,8 +26,9 @@ final class ReusablePresentationFlowTests: XCTestCase {
     let rows = all(PoolView.self, in: cell)
     XCTAssertEqual(rows.count, 2)
     XCTAssertEqual(rows.map { $0.titleLabel.sora.text }, ["Pool 1", "Pool 2"])
-    XCTAssertEqual(rows.map { $0.subtitleLabel.sora.text }, ["Shares 1", "Shares 2"])
-    XCTAssertEqual(rows.map { $0.amountUpLabel.sora.text }, ["$1", "$2"])
+    XCTAssertEqual(rows.map { $0.amountUpLabel.sora.text }, ["Shares 1", "Shares 2"], "The pooled amounts are the row's number")
+    XCTAssertEqual(rows.map { $0.amountDownLabel.attributedText?.string }, ["$1", "$2"], "Their dollar value is under them")
+    XCTAssertTrue(rows.allSatisfy { $0.subtitleLabel.isHidden })
   }
   func testPooledReuseReplacesRowsWithoutAccumulatingOldControls() {
     let cell = PooledCell(style: .default, reuseIdentifier: nil)

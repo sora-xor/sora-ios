@@ -267,12 +267,12 @@ import XCTest
     }
     private func row(_ kind: PortfolioRow.Kind = .token) -> PortfolioRow {
         PortfolioRow(key: "token", kind: kind, icon: .token(id: "token", symbol: "XOR", icon: nil), title: "XOR", change: nil,
-            direction: .flat, subtitle: "SORA", walletDots: [], value: "$10", detail: "2 XOR", tag: nil,
-            isExpandable: true, isExpanded: false, children: [], link: nil, accessibilityLabel: "XOR, 2 tokens, $10")
+            direction: .flat, subtitle: "SORA", walletDots: [], value: "2 XOR", detail: "$10", tag: nil,
+            isExpandable: true, isExpanded: false, children: [], link: nil, accessibilityLabel: "XOR, 2 XOR, $10, SORA")
     }
     private func child() -> PortfolioChildRow {
         PortfolioChildRow(key: "holding", icon: .network(.sora2), title: "SORA", subtitle: "Wallet", walletSlot: .slot(0),
-            value: "$10", detail: "2 XOR", tag: nil, target: .holding("holding"), accessibilityLabel: "2 XOR on SORA")
+            value: "2 XOR", detail: "$10", tag: nil, target: .holding("holding"), accessibilityLabel: "SORA, Wallet, 2 XOR, $10")
     }
     func testTokenAccessibilityActionsKeepTheirDistinctIntent() throws {
         let view = PortfolioRowView(); view.configure(row(), showsSeparator: false)
@@ -302,6 +302,63 @@ import XCTest
         control.isHighlighted = true
         control.sendActions(for: .touchUpInside); control.isHighlighted = false
         XCTAssertEqual(selected, [expected])
+    }
+    private func shownLabel(_ text: String, in view: UIView, file: StaticString = #filePath, line: UInt = #line) throws -> UILabel {
+        try XCTUnwrap(descendants(UILabel.self, view).first { $0.text == text && !$0.isHidden }, text, file: file, line: line)
+    }
+    /// The token amount is the top line and the larger type; the dollar value sits under it, smaller.
+    private func assertAmount(_ amount: String, over fiat: String, in view: UIView,
+                              file: StaticString = #filePath, line: UInt = #line) throws {
+        view.frame = CGRect(x: 0, y: 0, width: 375, height: 96)
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        let top = try shownLabel(amount, in: view, file: file, line: line)
+        let bottom = try shownLabel(fiat, in: view, file: file, line: line)
+        let topFrame = top.convert(top.bounds, to: view), bottomFrame = bottom.convert(bottom.bounds, to: view)
+        XCTAssertLessThanOrEqual(topFrame.maxY, bottomFrame.minY + 0.5, "\(amount) above \(fiat)", file: file, line: line)
+        XCTAssertGreaterThan(top.font.pointSize, bottom.font.pointSize, file: file, line: line)
+        XCTAssertEqual(top.textColor, PortfolioTheme.tokens.textPrimary, file: file, line: line)
+        XCTAssertEqual(bottom.textColor, PortfolioTheme.tokens.textSecondary, file: file, line: line)
+    }
+    func testPortfolioRowDrawsTheTokenAmountOverItsDollarValue() throws {
+        let view = PortfolioRowView(); view.configure(row(), showsSeparator: false)
+        try assertAmount("2 XOR", over: "$10", in: view)
+    }
+    func testPortfolioRowWithoutADollarValueShowsTheAmountAlone() throws {
+        let unpriced = PortfolioRow(key: "meme", kind: .token, icon: .token(id: "meme", symbol: "MEME", icon: nil), title: "MEME",
+            change: nil, direction: .flat, subtitle: "MEME", walletDots: [], value: "77 MEME", detail: "", tag: nil,
+            isExpandable: false, isExpanded: false, children: [], link: nil, accessibilityLabel: "MEME, 77 MEME, MEME")
+        let view = PortfolioRowView(); view.configure(row(), showsSeparator: false); view.configure(unpriced, showsSeparator: false)
+        view.frame = CGRect(x: 0, y: 0, width: 375, height: 96); view.layoutIfNeeded()
+        _ = try shownLabel("77 MEME", in: view)
+        XCTAssertFalse(descendants(UILabel.self, view).contains { !$0.isHidden && ($0.text == "$10" || $0.text == "—") })
+    }
+    func testExpandedHoldingDrawsTheTokenAmountOverItsDollarValue() throws {
+        let view = PortfolioChildRowView(); view.configure(child(), showsSeparator: false)
+        try assertAmount("2 XOR", over: "$10", in: view)
+    }
+    func testWhereItLivesRowDrawsTheTokenAmountOverItsDollarValue() throws {
+        let view = PortfolioDetailHoldingRow()
+        view.configure(PortfolioDetailModel.Holding(id: "h", network: .sora2, walletName: "Main", walletSlot: nil,
+                                                    amount: "2 XOR", value: "$10", tag: nil, isSelected: false,
+                                                    accessibilityLabel: "SORA2, Main, 2 XOR, $10"), showsSeparator: false)
+        try assertAmount("2 XOR", over: "$10", in: view)
+    }
+    func testPickerRowDrawsTheTokenAmountOverItsDollarValue() throws {
+        let view = PortfolioOptionRow()
+        view.configure(icon: .token(id: "token", symbol: "XOR", icon: nil), title: "XOR", subtitle: "SORA2 · Main",
+                       value: "2 XOR", detail: "$10", selected: false)
+        try assertAmount("2 XOR", over: "$10", in: view)
+    }
+    func testOtherNetworkRowDrawsItsAmountInTheTokenAmountType() throws {
+        let account = NetworkAccount(walletId: "A", networkId: .taira, derivationVersion: 1,
+                                     publicKey: Data(repeating: 1, count: 32), address: "testu-a")
+        let view = PortfolioNetworkAssetRowView()
+        view.configure(NetworkAssetRow(account: account, title: "XOR · Taira", amount: "5,000 XOR", tag: .testnet, icon: nil))
+        view.frame = CGRect(x: 0, y: 0, width: 375, height: PortfolioNetworkAssetRowView.height); view.layoutIfNeeded()
+        let title = try shownLabel("XOR · Taira", in: view), amount = try shownLabel("5,000 XOR", in: view)
+        XCTAssertTrue(amount.font.fontDescriptor.symbolicTraits.contains(.traitBold))
+        XCTAssertGreaterThanOrEqual(amount.font.pointSize, title.font.pointSize)
+        XCTAssertEqual(amount.textColor, PortfolioTheme.textPrimary)
     }
     func testExpandedWalletLinkIsIndependentFromHoldingSelection() throws {
         let view = PortfolioWellView(); var links = 0, children = 0

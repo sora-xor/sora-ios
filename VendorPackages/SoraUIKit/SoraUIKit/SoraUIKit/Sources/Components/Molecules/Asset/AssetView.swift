@@ -80,9 +80,10 @@ public final class AssetView: UIView, Molecule {
         return stackView
     }()
     
+    /// The row's number: the token amount, in the type of asset amounts.
     public let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textM
+        label.sora.font = FontType.amountM
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .right
         label.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -97,6 +98,7 @@ public final class AssetView: UIView, Molecule {
         return view
     }()
     
+    /// Under the amount: its dollar value and the price change, smaller.
     public let amountDownLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldXS
@@ -183,7 +185,10 @@ private extension AssetView {
             stackView.centerYAnchor.constraint(equalTo: centerYAnchor),
             stackView.heightAnchor.constraint(equalToConstant: 40),
             
-            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor)
+            // The line under the amount widens the column instead of running into the name.
+            amountDownLabel.leadingAnchor.constraint(greaterThanOrEqualTo: amountDownView.leadingAnchor),
+            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor),
+            amountDownLabel.centerYAnchor.constraint(equalTo: amountDownView.centerYAnchor)
         ])
     }
     

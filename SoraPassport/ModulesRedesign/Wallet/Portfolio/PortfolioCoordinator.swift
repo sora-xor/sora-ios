@@ -298,8 +298,8 @@ final class PortfolioCoordinator {
                          icon: .token(id: holding.token.id, symbol: holding.token.symbol, icon: holding.token.icon),
                          title: holding.token.symbol,
                          subtitle: PortfolioStrings.networkName(holding.network) + " · " + wallet,
-                         value: PortfolioPresenter.pickerValue(holding),
-                         detail: PortfolioFormat.amount(holding.transferable, symbol: holding.token.symbol))
+                         value: PortfolioFormat.amount(holding.transferable, symbol: holding.token.symbol),
+                         detail: PortfolioPresenter.pickerValue(holding))
         }
         sheet.onPick = { [weak sheet] id in
             sheet?.dismiss(animated: true) { open(id) }

@@ -284,7 +284,59 @@ final class ProductListBehaviorTests: XCTestCase {
         let cell = PoolListCell(style: .default, reuseIdentifier: nil)
         cell.set(item: poolRow("one", "XOR-VAL"), context: nil); cell.set(item: poolRow("two", "XOR-PSWAP"), context: nil)
         let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
-        XCTAssertEqual(view.titleLabel.text, "XOR-PSWAP"); XCTAssertEqual(view.amountUpLabel.text, "$3")
+        XCTAssertEqual(view.titleLabel.text, "XOR-PSWAP"); XCTAssertEqual(view.amountUpLabel.text, "1 XOR - 2 VAL")
+        XCTAssertEqual(view.amountDownLabel.attributedText?.string, "$3")
+        XCTAssertTrue(view.subtitleLabel.isHidden, "the amounts are not repeated under the pair")
+    }
+    /// The pooled amounts are the row's number: on top, in the larger type; the dollar value is under them, smaller.
+    func testPoolRowDrawsThePooledAmountsOverTheirDollarValue() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: poolRow("one", "XOR-VAL"), context: nil)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 64); cell.layoutIfNeeded()
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        try assertLabel(view.amountUpLabel, isOver: view.amountDownLabel, in: view)
+    }
+    func testAssetRowDrawsTheTokenAmountOverItsDollarValueAndChange() throws {
+        let asset = manager.assets[1]
+        let row = AssetListItem(assetInfo: asset,
+            assetViewModel: AssetViewModel(identifier: asset.identifier, title: asset.name, subtitle: asset.symbol,
+                                           amountText: "12 VAL", fiatText: "$2", isFavorite: asset.visible,
+                                           deltaPriceText: Decimal(string: "1.5")?.priceDeltaAttributedText()), balance: 12)
+        let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: row, context: nil)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 64); cell.layoutIfNeeded()
+        let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
+        XCTAssertEqual(view.titleLabel.text, "Validator")
+        XCTAssertEqual(view.subtitleLabel.text, "VAL")
+        XCTAssertEqual(view.amountUpLabel.text, "12 VAL")
+        XCTAssertEqual(view.amountDownLabel.attributedText?.string, "$2 +1.5%")
+        try assertLabel(view.amountUpLabel, isOver: view.amountDownLabel, in: view)
+    }
+    func testAssetRowNumbersPutTheAmountFirstAndKeepAPriceRowAsItWas() {
+        func model(amount: String, fiat: String, delta: Decimal?) -> AssetViewModel {
+            AssetViewModel(identifier: "id", title: "Validator", subtitle: "VAL", amountText: amount, fiatText: fiat,
+                           deltaPriceText: delta?.priceDeltaAttributedText())
+        }
+        let priced = AssetListCell.numbers(of: model(amount: "12 VAL", fiat: "$2", delta: nil), isRightToLeft: false)
+        XCTAssertEqual(priced.top, "12 VAL"); XCTAssertEqual(priced.bottom?.attributedString.string, "$2")
+        let unpriced = AssetListCell.numbers(of: model(amount: "12 VAL", fiat: "", delta: nil), isRightToLeft: false)
+        XCTAssertEqual(unpriced.top, "12 VAL"); XCTAssertNil(unpriced.bottom, "the amount stands alone")
+        let zero = AssetListCell.numbers(of: model(amount: "12 VAL", fiat: "$0", delta: nil), isRightToLeft: false)
+        XCTAssertEqual(zero.bottom?.attributedString.string, "$0", "a priced holding worth nothing still says so")
+        let price = AssetListCell.numbers(of: model(amount: "", fiat: "$0.02", delta: -2), isRightToLeft: false)
+        XCTAssertEqual(price.top, "$0.02"); XCTAssertEqual(price.bottom?.attributedString.string, "-2%")
+    }
+    /// `top` is above `bottom` and drawn larger.
+    private func assertLabel(_ top: SoramitsuLabel, isOver bottom: SoramitsuLabel, in view: UIView,
+                             file: StaticString = #filePath, line: UInt = #line) throws {
+        let topFrame = top.convert(top.bounds, to: view), bottomFrame = bottom.convert(bottom.bounds, to: view)
+        XCTAssertLessThanOrEqual(topFrame.midY, bottomFrame.minY + 0.5, file: file, line: line)
+        func size(_ label: UILabel) -> CGFloat {
+            let attributed = label.attributedText.flatMap { $0.length > 0 ? $0.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil }
+            let font: UIFont = attributed ?? label.font
+            return font.pointSize
+        }
+        XCTAssertGreaterThan(size(top), size(bottom), file: file, line: line)
     }
     private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants(type, in: $0) }
@@ -618,7 +670,8 @@ final class AssetFactoryFiatBoundaryTests: XCTestCase {
             fiatData: price("2"), mode: .edit, priceDelta: Decimal(string: "1.25")))
         XCTAssertEqual(row.identifier, assets.assets[0].identifier)
         XCTAssertEqual(row.title, "XOR")
-        XCTAssertEqual(row.subtitle, "1.25 XOR")
+        XCTAssertEqual(row.subtitle, "XOR", "the symbol under the name")
+        XCTAssertEqual(row.amountText, "1.25 XOR", "the amount is the row's number")
         XCTAssertEqual(row.fiatText, "$2.5")
         XCTAssertEqual(row.mode, .edit)
         XCTAssertTrue(row.isFavorite)
@@ -646,7 +699,7 @@ final class AssetFactoryFiatBoundaryTests: XCTestCase {
     func testBalanceDisplayRoundsDownWithoutChangingItsFiatValue() throws {
         let row = try XCTUnwrap(factory.createAssetViewModel(with: balance("1.2349"),
             fiatData: price("100"), mode: .view))
-        XCTAssertEqual(row.subtitle, "1.234 XOR")
+        XCTAssertEqual(row.amountText, "1.234 XOR")
         XCTAssertEqual(row.fiatText, "$123.49")
     }
 

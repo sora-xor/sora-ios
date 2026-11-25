@@ -87,14 +87,26 @@ extension AssetListCell: SoramitsuTableViewCellProtocol {
         assetView.sora.subtitleText = item.assetViewModel.subtitle
         assetView.sora.mode = item.assetViewModel.mode
         assetView.sora.isFavorite = item.showsAsFavorite
-        assetView.sora.upAmountText = item.assetViewModel.fiatText
         assetView.dragDropImageView.isHidden = true
-        assetView.amountDownLabel.sora.attributedText = item.assetViewModel.deltaPriceText
+        let isRightToLeft = localizationManager.isRightToLeft
+        let numbers = Self.numbers(of: item.assetViewModel, isRightToLeft: isRightToLeft)
+        assetView.sora.upAmountText = numbers.top
+        assetView.amountDownLabel.sora.attributedText = numbers.bottom
         
         assetView.favoriteButton.sora.isEnabled = item.canFavorite
-        assetView.isRightToLeft = localizationManager.isRightToLeft
+        assetView.isRightToLeft = isRightToLeft
         
         assetItem = item
+    }
+
+    /// The token amount on top; its dollar value and the price change on the smaller line under it.
+    /// A row with no amount (a price row) keeps the price on top and the change under it.
+    static func numbers(of model: AssetViewModel, isRightToLeft: Bool) -> (top: String, bottom: SoramitsuAttributedText?) {
+        guard !model.amountText.isEmpty else {
+            return (model.fiatText, model.deltaPriceText)
+        }
+        return (model.amountText, HoldingValueLine.make(fiat: model.fiatText, change: model.deltaPriceText,
+                                                        isRightToLeft: isRightToLeft))
     }
 }
 

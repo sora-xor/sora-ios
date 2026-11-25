@@ -405,7 +405,7 @@ extension PortfolioDetailViewController: SoramitsuObserver {
     }
 }
 
-/// A holding row in Where it lives.
+/// A holding row in Where it lives: the network and wallet, the token amount over its dollar value.
 final class PortfolioDetailHoldingRow: UIControl {
     var onTap: (() -> Void)?
     private let separator = UIView()
@@ -414,8 +414,8 @@ final class PortfolioDetailHoldingRow: UIControl {
     private let dot = UIView()
     private let subtitle = UILabel.portfolio(FontType.textS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
     private let tagView = PortfolioTagView()
-    private let value = UILabel.portfolio(FontType.amountM, .body, maximum: 30)
-    private let amount = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
+    private let amount = UILabel.portfolio(FontType.amountM, .body, maximum: 30)
+    private let value = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -423,33 +423,36 @@ final class PortfolioDetailHoldingRow: UIControl {
         addSubview(separator)
         dot.layer.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
-        let titleLine = UIStackView(arrangedSubviews: [title, tagView])
-        titleLine.spacing = 6
-        titleLine.alignment = .center
-        // The tag and the fiat value never truncate; the amount scales down, then the names give way.
+        // The network's name and the tag never truncate. The name has the first line to itself, so the
+        // token amount beside it keeps its full size ("SORA2", then "1,800,000 XOR"); the tag stands
+        // under the name with the wallet. The amount still scales to three quarters before it is ever
+        // cut, and the dollar line under it the same way.
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        value.setContentCompressionResistancePriority(.required, for: .horizontal)
-        title.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        tagView.setContentHuggingPriority(.required, for: .horizontal)
+        amount.setContentCompressionResistancePriority(.defaultHigh + 2, for: .horizontal)
+        amount.adjustsFontSizeToFitWidth = true
+        amount.minimumScaleFactor = 0.75
         subtitle.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         // The wallet's name takes a second line rather than being cut ("Audit imported phra…" beside a
         // Taira amount at 402 points): it is what tells two holdings on one network apart.
         subtitle.numberOfLines = 2
-        amount.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        let subtitleLine = UIStackView(arrangedSubviews: [dot, subtitle])
+        value.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let subtitleLine = UIStackView(arrangedSubviews: [dot, subtitle, tagView])
         subtitleLine.spacing = 6
         subtitleLine.alignment = .center
-        let left = UIStackView(arrangedSubviews: [titleLine, subtitleLine])
+        let left = UIStackView(arrangedSubviews: [title, subtitleLine])
         left.axis = .vertical
         left.spacing = 3
         left.alignment = .leading
-        let right = UIStackView(arrangedSubviews: [value, amount])
+        let right = UIStackView(arrangedSubviews: [amount, value])
         right.axis = .vertical
         right.spacing = 3
         right.alignment = .trailing
-        value.textAlignment = .right
         amount.textAlignment = .right
-        amount.adjustsFontSizeToFitWidth = true
-        amount.minimumScaleFactor = 0.75
+        value.textAlignment = .right
+        value.adjustsFontSizeToFitWidth = true
+        value.minimumScaleFactor = 0.75
         let main = UIStackView(arrangedSubviews: [badge, left, UIView(), right])
         main.spacing = 12
         main.alignment = .center
@@ -495,10 +498,11 @@ final class PortfolioDetailHoldingRow: UIControl {
         } else {
             tagView.isHidden = true
         }
-        value.text = holding.value
-        value.textColor = tokens.textPrimary
         amount.text = holding.amount
-        amount.textColor = tokens.textSecondary
+        amount.textColor = tokens.textPrimary
+        value.text = holding.value
+        value.isHidden = holding.value.isEmpty
+        value.textColor = tokens.textSecondary
         accessibilityLabel = holding.accessibilityLabel
         accessibilityTraits = holding.isSelected ? [.button, .selected] : .button
     }

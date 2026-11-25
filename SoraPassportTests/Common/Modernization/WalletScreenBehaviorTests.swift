@@ -386,14 +386,15 @@ extension WalletScreenBehaviorTests {
         mount(view)
         let asset = AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18,
                               icon: nil, displayName: "SORA", visible: true)
-        var presentation = AssetViewModel(identifier: asset.assetId, title: "SORA", subtitle: "12 XOR",
-                                          fiatText: "$2", icon: nil, mode: .view)
+        var presentation = AssetViewModel(identifier: asset.assetId, title: "SORA", subtitle: "XOR",
+                                          amountText: "12 XOR", fiatText: "$2", icon: nil, mode: .view)
         presentation.priceLoadFinished = true
         model.setupItems?([AssetListItem(assetInfo: asset, assetViewModel: presentation, balance: 12)])
         await settle()
         let table = try XCTUnwrap(all(UITableView.self, in: view.view).first)
         XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
         XCTAssertTrue(all(UILabel.self, in: view.view).contains { $0.text == "SORA" })
+        XCTAssertTrue(all(UILabel.self, in: view.view).contains { $0.text == "12 XOR" }, "the amount is the row's number")
         let search = try XCTUnwrap(view.navigationItem.searchController)
         view.willPresentSearchController(search)
         search.searchBar.text = "missing token"

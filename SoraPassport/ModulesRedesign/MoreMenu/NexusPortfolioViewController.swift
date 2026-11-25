@@ -1249,8 +1249,11 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         if let sendAvailabilityMessage, sendEntry.isAvailable || !configuration.isLive {
             notes.append(sendAvailabilityMessage)
         }
+        let isAmount: Bool
+        if case .loaded = balance { isAmount = true } else { isAmount = false }
         let item = NexusBalanceItem(
             balanceText: balanceText,
+            balanceIsAmount: isAmount,
             showsSend: sendEntry.isAvailable && sendEntry.isEnabled && hasBalanceToSend,
             receiveTitle: configuration.isLive
                 ? R.string.localizable.commonReceive(preferredLanguages: .currentLocale)

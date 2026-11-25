@@ -23,8 +23,11 @@ import SoraUIKit
 struct PoolViewModel {
 
     let identifier: String
+    /// The pair: "XOR-VAL".
     let title: String
+    /// The pooled token amounts, the row's number: "2 XOR - 5 VAL".
     let subtitle: String
+    /// Their dollar value, the small line under them.
     let fiatText: String
     let baseAssetImage: UIImage?
     let targetAssetImage: UIImage?

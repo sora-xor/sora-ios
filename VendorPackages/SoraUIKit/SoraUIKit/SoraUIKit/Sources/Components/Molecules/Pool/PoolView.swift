@@ -127,13 +127,17 @@ public final class PoolView: UIControl, Molecule {
         return stackView
     }()
     
+    /// The row's number: the pooled token amounts, in the type of asset amounts. Beside a long pair
+    /// name on a narrow phone it scales down before the name is cut.
     public let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textM
+        label.sora.font = FontType.amountM
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .right
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
@@ -145,6 +149,7 @@ public final class PoolView: UIControl, Molecule {
         return view
     }()
     
+    /// Under the amounts: their dollar value and the change, smaller.
     public let amountDownLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldXS
@@ -214,7 +219,10 @@ private extension PoolView {
             rewardViewContainter.centerXAnchor.constraint(equalTo: rewardImageView.centerXAnchor),
             rewardViewContainter.centerYAnchor.constraint(equalTo: rewardImageView.centerYAnchor),
             
-            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor)
+            // The line under the amounts widens the column instead of running into the name.
+            amountDownLabel.leadingAnchor.constraint(greaterThanOrEqualTo: amountDownView.leadingAnchor),
+            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor),
+            amountDownLabel.centerYAnchor.constraint(equalTo: amountDownView.centerYAnchor)
         ])
     }
     

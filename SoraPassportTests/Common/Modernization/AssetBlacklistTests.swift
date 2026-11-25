@@ -60,7 +60,7 @@ final class AssetBlacklistTests: XCTestCase {
         let item = AssetListItem(
             assetInfo: asset,
             assetViewModel: AssetViewModel(identifier: asset.identifier, title: asset.name,
-                                           subtitle: "\(balance) \(asset.symbol)", fiatText: "$1",
+                                           subtitle: asset.symbol, amountText: "\(balance) \(asset.symbol)", fiatText: "$1",
                                            isFavorite: asset.visible),
             balance: balance
         )
@@ -349,15 +349,17 @@ final class AssetBlacklistTests: XCTestCase {
         XCTAssertFalse(held.showsAsFavorite)
         XCTAssertFalse(held.assetViewModel.isFavorite)
         XCTAssertTrue(held.assetInfo.visible, "the saved choice is not changed")
-        XCTAssertEqual(held.assetViewModel.subtitle, "5 TKN · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(held.assetViewModel.subtitle, "TKN · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(held.assetViewModel.amountText, "5 TKN", "the amount and its value stay")
         XCTAssertEqual(held.assetViewModel.fiatText, "$1", "the amount and its value stay")
         XCTAssertTrue(unread.isHiddenByBlacklist)
         XCTAssertFalse(plain.isHiddenByBlacklist)
-        XCTAssertEqual(plain.assetViewModel.subtitle, "0 PLN")
+        XCTAssertEqual(plain.assetViewModel.subtitle, "PLN")
+        XCTAssertEqual(plain.assetViewModel.amountText, "0 PLN")
 
         // Applying it again (rows are rebuilt on every balance update) marks only once.
         _ = ManageAssetListViewModel.applyingBlacklist([held], blacklist: blacklist)
-        XCTAssertEqual(held.assetViewModel.subtitle, "5 TKN · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(held.assetViewModel.subtitle, "TKN · " + AssetBlacklist.hiddenNote)
     }
 
     /// What the wallet owns is free plus reserved. A blacklisted token whose whole balance is
@@ -396,7 +398,8 @@ final class AssetBlacklistTests: XCTestCase {
         cell.set(item: item, context: nil)
         let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
         XCTAssertFalse(view.favoriteButton.isEnabled)
-        XCTAssertEqual(view.subtitleLabel.text, "5 TKN · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(view.subtitleLabel.text, "TKN · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(view.amountUpLabel.text, "5 TKN")
     }
 
     private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {

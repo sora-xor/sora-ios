@@ -116,6 +116,9 @@ struct NexusFaucetState: Equatable {
 
 final class NexusBalanceItem: NSObject {
     var balanceText: String
+    /// The text is an amount ("12.5 XOR"), drawn as the card's number; otherwise it is a note
+    /// ("Loading…", "Balance unavailable", "Coming soon").
+    var balanceIsAmount: Bool
     var showsSend: Bool
     var receiveTitle: String
     var faucet: NexusFaucetState?
@@ -123,11 +126,13 @@ final class NexusBalanceItem: NSObject {
     var actionHandler: ((NexusBalanceAction) -> Void)?
 
     init(balanceText: String,
+         balanceIsAmount: Bool = true,
          showsSend: Bool = false,
          receiveTitle: String = R.string.localizable.commonReceive(preferredLanguages: .currentLocale),
          faucet: NexusFaucetState? = nil,
          notes: [String] = []) {
         self.balanceText = balanceText
+        self.balanceIsAmount = balanceIsAmount
         self.showsSend = showsSend
         self.receiveTitle = receiveTitle
         self.faucet = faucet
@@ -141,8 +146,8 @@ extension NexusBalanceItem: SoramitsuTableViewItemProtocol {
     var clipsToBounds: Bool { false }
 }
 
-/// SORA2's balance card, view for view: the "Liquid balance" title, the
-/// amount, a divider and the round actions. Swap is left out because
+/// SORA2's balance card, view for view: the "Liquid balance" title with the
+/// amount at its right in the same type, a divider and the round actions. Swap is left out because
 /// Polkaswap does not run on these networks; Taira adds its faucet.
 final class NexusBalanceCell: SoramitsuTableViewCell {
     private var item: NexusBalanceItem?
@@ -176,14 +181,26 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
         return label
     }()
 
+    /// The card's number at the right of the title; a note in smaller type while there is no amount.
     let balanceLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldXS
-        label.sora.textColor = .fgSecondary
-        label.sora.numberOfLines = 0
+        label.sora.font = FontType.headline2
+        label.sora.textColor = .fgPrimary
+        label.sora.alignment = .right
         label.sora.text = " "
+        label.minimumScaleFactor = 0.6
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         label.accessibilityIdentifier = "nexus.balance"
         return label
+    }()
+
+    private let titleLine: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .firstBaseline
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
     }()
 
     private let separatorView: SoramitsuView = {
@@ -249,7 +266,10 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
         contentView.addSubview(containerView)
         actionsStackView.addArrangedSubviews(sendButton, receiveButton, faucetButton)
         faucetButton.button.addSubview(faucetSpinner)
-        transferableContainerView.addSubviews(transferableLabel, balanceLabel)
+        transferableLabel.setContentHuggingPriority(.required, for: .horizontal)
+        titleLine.addArrangedSubview(transferableLabel)
+        titleLine.addArrangedSubview(balanceLabel)
+        transferableContainerView.addSubview(titleLine)
         containerView.addArrangedSubviews(transferableContainerView, separatorView, actionsStackView,
                                           faucetStatusLabel, notesLabel)
         containerView.setCustomSpacing(16, after: transferableContainerView)
@@ -270,14 +290,10 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
             separatorView.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
             separatorView.heightAnchor.constraint(equalToConstant: 1),
 
-            transferableLabel.leadingAnchor.constraint(equalTo: transferableContainerView.leadingAnchor),
-            transferableLabel.trailingAnchor.constraint(lessThanOrEqualTo: transferableContainerView.trailingAnchor),
-            transferableLabel.topAnchor.constraint(equalTo: transferableContainerView.topAnchor),
-
-            balanceLabel.leadingAnchor.constraint(equalTo: transferableContainerView.leadingAnchor),
-            balanceLabel.trailingAnchor.constraint(equalTo: transferableContainerView.trailingAnchor),
-            balanceLabel.topAnchor.constraint(equalTo: transferableLabel.bottomAnchor, constant: 4),
-            balanceLabel.bottomAnchor.constraint(equalTo: transferableContainerView.bottomAnchor),
+            titleLine.leadingAnchor.constraint(equalTo: transferableContainerView.leadingAnchor),
+            titleLine.trailingAnchor.constraint(equalTo: transferableContainerView.trailingAnchor),
+            titleLine.topAnchor.constraint(equalTo: transferableContainerView.topAnchor),
+            titleLine.bottomAnchor.constraint(equalTo: transferableContainerView.bottomAnchor),
 
             actionsStackView.heightAnchor.constraint(equalToConstant: 76),
 
@@ -329,8 +345,14 @@ extension NexusBalanceCell: SoramitsuTableViewCellProtocol {
             return
         }
         self.item = item
+        // An amount is the title's size and colour on one line, smaller before it is cut; a note is
+        // smaller and secondary and may take a second line.
+        balanceLabel.sora.font = item.balanceIsAmount ? FontType.headline2 : FontType.textS
+        balanceLabel.sora.textColor = item.balanceIsAmount ? .fgPrimary : .fgSecondary
+        balanceLabel.sora.numberOfLines = item.balanceIsAmount ? 1 : 0
+        balanceLabel.adjustsFontSizeToFitWidth = item.balanceIsAmount
         balanceLabel.sora.text = item.balanceText
-        balanceLabel.sora.alignment = localizationManager.isRightToLeft ? .right : .left
+        balanceLabel.sora.alignment = localizationManager.isRightToLeft ? .left : .right
         transferableLabel.sora.alignment = localizationManager.isRightToLeft ? .right : .left
         sendButton.sora.isHidden = !item.showsSend
         receiveButton.titleLabel.sora.text = item.receiveTitle

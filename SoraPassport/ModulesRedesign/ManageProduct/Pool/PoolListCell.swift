@@ -83,12 +83,15 @@ extension PoolListCell: SoramitsuTableViewCellProtocol {
         poolView.sora.secondPoolImage = item.poolViewModel.targetAssetImage
         poolView.sora.rewardTokenImage = item.poolViewModel.rewardAssetImage
         poolView.sora.titleText = item.poolViewModel.title
-        poolView.sora.subtitleText = item.poolViewModel.subtitle
+        // The pooled amounts are the row's number; their dollar value and the change sit under them.
+        poolView.sora.subtitleText = ""
         poolView.sora.mode = item.poolViewModel.mode
-        poolView.sora.upAmountText = item.poolViewModel.fiatText
+        poolView.sora.upAmountText = item.poolViewModel.subtitle
         poolView.sora.isFavorite = item.poolInfo.isFavorite
         poolView.isRightToLeft = localizationManager.isRightToLeft
-        poolView.amountDownLabel.sora.attributedText = item.poolViewModel.deltaArributedText
+        poolView.amountDownLabel.sora.attributedText = HoldingValueLine.make(
+            fiat: item.poolViewModel.fiatText, change: item.poolViewModel.deltaArributedText,
+            isRightToLeft: localizationManager.isRightToLeft)
         assetItem = item
     }
 }

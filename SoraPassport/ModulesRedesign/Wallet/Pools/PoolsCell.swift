@@ -227,21 +227,22 @@ final class PoolsCell: SoramitsuTableViewCell {
         }
         poolView?.titleLabel.sora.loadingPlaceholder.type = .none
 
+        // The pooled amounts are the row's number.
         if !poolModel.subtitle.isEmpty {
-            poolView?.subtitleLabel.sora.text = poolModel.subtitle
-        }
-        poolView?.subtitleLabel.sora.loadingPlaceholder.type = .none
-
-        // While the price read runs a pool keeps what it shows (nothing at
-        // first); once it has finished, a pool without a price shows no value.
-        let waiting = !poolModel.priceLoadFinished
-        if !poolModel.fiatText.isEmpty || !waiting {
-            if let label = poolView?.amountUpLabel, (label.text ?? "") != poolModel.fiatText {
-                WalletHomeLoading.fade(label)
-            }
-            poolView?.amountUpLabel.sora.text = poolModel.fiatText
+            poolView?.amountUpLabel.sora.text = poolModel.subtitle
         }
         poolView?.amountUpLabel.sora.loadingPlaceholder.type = .none
+
+        // Their dollar value under them. While the price read runs a pool keeps what it shows
+        // (nothing at first); once it has finished, a pool without a price shows no value.
+        let waiting = !poolModel.priceLoadFinished
+        if !poolModel.fiatText.isEmpty || !waiting {
+            if let label = poolView?.fiatLabel, (label.text ?? "") != poolModel.fiatText {
+                WalletHomeLoading.fade(label)
+            }
+            poolView?.fiatLabel.sora.text = poolModel.fiatText
+        }
+        poolView?.fiatLabel.sora.loadingPlaceholder.type = .none
 
         let rewardPictures: [Picture] = poolModel.farmedRewardAssetsImages.map { .logo(image: $0) }
         poolView?.setupFarmedAssetImages(pictures: rewardPictures)

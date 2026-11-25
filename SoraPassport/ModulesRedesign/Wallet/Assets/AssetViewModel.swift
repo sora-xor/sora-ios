@@ -23,8 +23,13 @@ import SoraUIKit
 struct AssetViewModel {
 
     let identifier: String
+    /// The token's name.
     let title: String
+    /// Under the name: the symbol, and any note about the row ("· Hidden by the Polkaswap blacklist").
     let subtitle: String
+    /// The row's number: the token amount ("12 XOR"). Empty on a row with no amount to show.
+    let amountText: String
+    /// The dollar value of the amount, the small line under it.
     var fiatText: String
     let icon: UIImage?
     var mode: WalletViewMode
@@ -41,6 +46,7 @@ struct AssetViewModel {
     init(identifier: String,
          title: String,
          subtitle: String,
+         amountText: String = "",
          fiatText: String,
          icon: UIImage? = nil,
          mode: WalletViewMode = .view,
@@ -49,10 +55,35 @@ struct AssetViewModel {
         self.identifier = identifier
         self.title = title
         self.subtitle = subtitle
+        self.amountText = amountText
         self.fiatText = fiatText
         self.icon = icon
         self.mode = mode
         self.isFavorite = isFavorite
         self.deltaPriceText = deltaPriceText
+    }
+}
+
+/// The small line under a holding's token amount on the SORA2 asset and pool rows: its dollar value in
+/// the secondary colour, then the price change in its own colour. Nil when there is neither.
+enum HoldingValueLine {
+    static func make(fiat: String, change: SoramitsuAttributedText?, isRightToLeft: Bool) -> SoramitsuAttributedText? {
+        var parts: [NSAttributedString] = []
+        if !fiat.isEmpty {
+            parts.append(SoramitsuTextItem(text: fiat,
+                                           fontData: FontType.textBoldXS,
+                                           textColor: .fgSecondary,
+                                           alignment: isRightToLeft ? .left : .right).attributedString)
+        }
+        if let change = change?.attributedString, change.length > 0 {
+            parts.append(change)
+        }
+        guard let first = parts.first else { return nil }
+        let line = NSMutableAttributedString(attributedString: first)
+        for part in parts.dropFirst() {
+            line.append(NSAttributedString(string: " ", attributes: part.attributes(at: 0, effectiveRange: nil)))
+            line.append(part)
+        }
+        return line
     }
 }

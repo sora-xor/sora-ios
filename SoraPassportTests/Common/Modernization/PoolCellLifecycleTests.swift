@@ -91,8 +91,28 @@ final class PoolCellLifecycleTests: XCTestCase {
         var unavailable = row(fiat: ""); unavailable.priceLoadFinished = true
         service.poolViewModels = [unavailable]; await settle()
         let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
-        XCTAssertEqual(pool.amountUpLabel.text, "")
-        XCTAssertEqual(pool.amountUpLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(pool.fiatLabel.text, "")
+        XCTAssertEqual(pool.fiatLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR - 2 VAL", "The pooled amounts stay")
+    }
+    func testHomePoolRowDrawsThePooledAmountsOverTheirDollarValue() async throws {
+        let service = service(rows: [row()]); let item = PoolsItem(title: "Pools", isExpand: true, service: service)
+        let cell = PoolsCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: item, context: nil); await settle()
+        let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 600); cell.layoutIfNeeded()
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR - 2 VAL")
+        XCTAssertEqual(pool.fiatLabel.text, "$10")
+        let amount = pool.amountUpLabel.convert(pool.amountUpLabel.bounds, to: pool)
+        let fiat = pool.fiatLabel.convert(pool.fiatLabel.bounds, to: pool)
+        XCTAssertLessThanOrEqual(amount.maxY, fiat.minY + 0.5, "The amounts above their value")
+        XCTAssertEqual(amount.maxX, fiat.maxX, accuracy: 0.5)
+        func size(_ label: UILabel) -> CGFloat {
+            let attributed = label.attributedText.flatMap { $0.length > 0 ? $0.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil }
+            let font: UIFont = attributed ?? label.font
+            return font.pointSize
+        }
+        XCTAssertGreaterThan(size(pool.amountUpLabel), size(pool.fiatLabel))
     }
     private func detail(_ name: String, progress: Bool = false) -> DetailViewModel {
         DetailViewModel(title: name, assetAmountText: SoramitsuTextItem(text: "10 XOR", fontData: FontType.textS),

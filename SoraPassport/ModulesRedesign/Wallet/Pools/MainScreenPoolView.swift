@@ -19,6 +19,8 @@ import Foundation
 import SoraUIKit
 import SoraFoundation
 
+/// A pool on the home's Pools card: the pair and its farm rewards at the left, the pooled token
+/// amounts over their dollar value at the right.
 public final class MainScreenPoolView: SoramitsuControl {
     
     // MARK: - UI
@@ -60,11 +62,13 @@ public final class MainScreenPoolView: SoramitsuControl {
         return label
     }()
     
-    let subtitleLabel: SoramitsuLabel = {
+    /// The dollar value of the pooled amounts, small under them.
+    public let fiatLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.sora.alignment = .right
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         label.sora.isUserInteractionEnabled = false
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
@@ -92,13 +96,17 @@ public final class MainScreenPoolView: SoramitsuControl {
         return view
     }()
     
+    /// The row's number: the pooled token amounts ("2 XOR - 5 VAL"). Beside the pair on a narrow
+    /// phone it scales down instead of being cut.
     public let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textM
+        label.sora.font = FontType.amountM
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .right
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
         label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
@@ -154,8 +162,8 @@ private extension MainScreenPoolView {
         
         addSubview(currenciesView)
         addSubview(titleLabel)
-        addSubview(subtitleLabel)
         addSubview(amountUpLabel)
+        addSubview(fiatLabel)
         addSubview(farmedRewardAssetStackView)
 
         NSLayoutConstraint.activate([
@@ -198,17 +206,16 @@ private extension MainScreenPoolView {
             amountUpLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
             amountUpLabel.heightAnchor.constraint(equalToConstant: 20),
             
-            subtitleLabel.leadingAnchor.constraint(equalTo: currenciesView.trailingAnchor, constant: 8),
-            subtitleLabel.trailingAnchor.constraint(equalTo: farmedRewardAssetStackView.leadingAnchor, constant: -8),
-            subtitleLabel.bottomAnchor.constraint(equalTo: currenciesView.bottomAnchor),
-            subtitleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
-            subtitleLabel.heightAnchor.constraint(equalToConstant: 14),
-            
-            farmedRewardAssetStackView.topAnchor.constraint(greaterThanOrEqualTo: amountUpLabel.bottomAnchor, constant: 1),
-            farmedRewardAssetStackView.leadingAnchor.constraint(equalTo: subtitleLabel.trailingAnchor, constant: 8),
-            farmedRewardAssetStackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // Under the pair: its farm rewards. Under the amounts: their dollar value.
+            farmedRewardAssetStackView.leadingAnchor.constraint(equalTo: currenciesView.trailingAnchor, constant: 8),
             farmedRewardAssetStackView.bottomAnchor.constraint(equalTo: currenciesView.bottomAnchor),
             farmedRewardAssetStackView.heightAnchor.constraint(equalToConstant: 14),
+            
+            fiatLabel.topAnchor.constraint(greaterThanOrEqualTo: amountUpLabel.bottomAnchor, constant: 1),
+            fiatLabel.leadingAnchor.constraint(greaterThanOrEqualTo: farmedRewardAssetStackView.trailingAnchor, constant: 8),
+            fiatLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            fiatLabel.bottomAnchor.constraint(equalTo: currenciesView.bottomAnchor),
+            fiatLabel.heightAnchor.constraint(equalToConstant: 14),
         ])
     }
     
@@ -216,7 +223,7 @@ private extension MainScreenPoolView {
         let alignment: NSTextAlignment = localizationManager.isRightToLeft ? .right : .left
         let reversedAlignment: NSTextAlignment = localizationManager.isRightToLeft ? .left : .right
         titleLabel.sora.alignment = alignment
-        subtitleLabel.sora.alignment = alignment
         amountUpLabel.sora.alignment = reversedAlignment
+        fiatLabel.sora.alignment = reversedAlignment
     }
 }

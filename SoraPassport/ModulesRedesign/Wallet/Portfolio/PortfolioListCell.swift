@@ -365,7 +365,8 @@ extension PortfolioListCell: SoramitsuObserver {
     }
 }
 
-/// One lens row: icon, title with change, subtitle with wallet dots, value over detail, chevron.
+/// One lens row: icon, title with change, subtitle with wallet dots, the large number over the small
+/// one (token amount over dollar value on a token row), chevron.
 final class PortfolioRowView: UIControl {
     var onTap: (() -> Void)?
     var onCustomAction: ((PortfolioQuickAction?) -> Void)?
@@ -413,14 +414,18 @@ final class PortfolioRowView: UIControl {
         value.textAlignment = .right
         detail.textAlignment = .right
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
-        value.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // On narrow phones the right-hand detail scales down before the subtitle ("8 tokens · 95%") does.
+        // The token amount keeps its width ahead of the subtitle; beside a long title on a narrow phone
+        // it scales down to three quarters instead of being cut ("2,750,000 XOR").
+        value.setContentCompressionResistancePriority(.defaultHigh + 2, for: .horizontal)
+        value.adjustsFontSizeToFitWidth = true
+        value.minimumScaleFactor = 0.75
         subtitle.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
         subtitle.adjustsFontSizeToFitWidth = true
         subtitle.minimumScaleFactor = 0.85
-        // A long token name beside a long value takes a second line on a narrow phone instead of being
+        // A long token name beside a long amount takes a second line on a narrow phone instead of being
         // cut ("SORA Validator To…" on an iPhone SE and on 393-point phones).
         subtitle.numberOfLines = 2
+        // The dollar line is shorter than the amount above it and scales after it.
         detail.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         detail.adjustsFontSizeToFitWidth = true
         detail.minimumScaleFactor = 0.75
@@ -476,7 +481,9 @@ final class PortfolioRowView: UIControl {
         dots.configure(row.walletDots)
         value.text = row.value
         value.textColor = tokens.textPrimary
+        // Without a dollar value the amount stands alone, centred on the row.
         detail.text = row.detail
+        detail.isHidden = row.detail.isEmpty
         detail.textColor = tokens.textSecondary
         chevron.isHidden = !row.isExpandable
         chevron.image = PortfolioGlyphs.symbol("chevron.down", pointSize: 13, color: tokens.textSecondary)
@@ -630,7 +637,7 @@ final class PortfolioPressedWell: UIView {
     }
 }
 
-/// A holding (network, wallet) or a token inside an expanded row.
+/// A holding (network, wallet) or a token inside an expanded row: its token amount over its dollar value.
 final class PortfolioChildRowView: UIControl {
     var onTap: (() -> Void)?
 
@@ -670,8 +677,12 @@ final class PortfolioChildRowView: UIControl {
         detail.textAlignment = .right
         detail.adjustsFontSizeToFitWidth = true
         detail.minimumScaleFactor = 0.75
-        // The symbol or network, its tag and the fiat value stay whole; the amount scales down first.
-        [title, value].forEach { $0.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        // The symbol or network and its tag stay whole; the token amount keeps its width ahead of the
+        // subtitle and scales to three quarters before it is ever cut; the dollar line scales after it.
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
+        value.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        value.adjustsFontSizeToFitWidth = true
+        value.minimumScaleFactor = 0.75
         detail.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         subtitle.setContentCompressionResistancePriority(.defaultHigh - 2, for: .horizontal)
         main.axis = .horizontal
@@ -722,6 +733,7 @@ final class PortfolioChildRowView: UIControl {
         value.text = child.value
         value.textColor = tokens.textPrimary
         detail.text = child.detail
+        detail.isHidden = child.detail.isEmpty
         detail.textColor = tokens.textSecondary
         accessibilityLabel = child.accessibilityLabel
         accessibilityHint = PortfolioStrings.whereItLives
