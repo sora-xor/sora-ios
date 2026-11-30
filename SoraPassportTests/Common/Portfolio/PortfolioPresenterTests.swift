@@ -78,8 +78,8 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(hero.chipText, "LIVE · 31s")
         XCTAssertEqual(hero.chipTone, .live)
         XCTAssertTrue(hero.canChangeScope)
-        XCTAssertTrue(hero.sky.showsFan)
-        XCTAssertEqual(hero.sky.segments.map(\.rays).reduce(0, +), 100)
+        XCTAssertEqual(hero.sky.rings.groups.map(\.title), ["ETH", "XOR"])
+        XCTAssertEqual(hero.sky.rings.groups.map(\.sweep).reduce(0, +), 1, accuracy: 1e-9)
         XCTAssertTrue(hero.accessibilityTotal.contains("$1,600.00"))
     }
 
@@ -92,6 +92,86 @@ final class PortfolioPresenterTests: XCTestCase {
         let networks = render(lens: .networks).hero.legend
         XCTAssertEqual(networks.map(\.title), ["SORA2"])
         XCTAssertFalse(networks.contains { $0.opensToken })
+    }
+
+    /// Wallet A: on SORA2 400 XOR and 100 VAL in dollars, on SORA Nexus 300 XOR.
+    private func twoNetworks() -> PortfolioSnapshot {
+        PortfolioSnapshot(wallets: [PortfolioFixtures.wallet("A", "Alpha", order: 0, selected: true, networks: [.sora2, .minamoto])],
+                          holdings: [PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.xor, "100000"),
+                                     PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.val, "5000"),
+                                     PortfolioFixtures.holding("A", .minamoto, PortfolioFixtures.xor, "75000")],
+                          networks: [.sora2, .minamoto], swapsAvailable: true, swapDisclaimerAccepted: true,
+                          liveNetworks: [.sora2, .minamoto])
+    }
+
+    func testTheOuterRingLaysEachTokenAlongTheNetworkItIsOn() throws {
+        let rings = render(twoNetworks(), scope: .wallet("A")).hero.sky.rings
+        XCTAssertEqual(rings.networks.map(\.network), [.sora2, .minamoto])
+        XCTAssertEqual(rings.networks.map(\.title), ["SORA2", "SORA Nexus"])
+        XCTAssertEqual(rings.groups.map(\.title), ["XOR", "VAL", "XOR"])
+        XCTAssertEqual(rings.groups.map(\.network), [.sora2, .sora2, .minamoto])
+        XCTAssertEqual(rings.groups.map(\.sweep), [0.5, 0.125, 0.375])
+        XCTAssertEqual(rings.groups.map(\.start), [0, 0.5, 0.625])
+        // A network spans exactly what lies on it, and the two rings close together.
+        XCTAssertEqual(rings.networks.map(\.start), [0, 0.625])
+        XCTAssertEqual(rings.networks.map(\.sweep), [0.625, 0.375])
+        // The same token has the same colour wherever it is; a network's shade is never a token's.
+        XCTAssertEqual(rings.groups[0].slot, rings.groups[2].slot)
+        XCTAssertEqual(rings.networks.map(\.slot), [.network(0), .network(1)])
+        XCTAssertNotNil(rings.groups[0].icon)
+        XCTAssertNil(rings.networks[0].icon)
+    }
+
+    func testNetworkChipsFollowTheTokenChipsOnceThereIsMoreThanOneNetwork() {
+        XCTAssertEqual(render().hero.legend.map(\.title), ["ETH", "XOR"], "everything is on SORA2: the ring says so")
+        let legend = render(twoNetworks(), scope: .wallet("A")).hero.legend
+        XCTAssertEqual(legend.map(\.title), ["XOR", "VAL", "SORA2", "SORA Nexus"])
+        XCTAssertEqual(legend.map(\.percent), ["88%", "12%", "63%", "37%"])
+        XCTAssertEqual(legend.last?.accessibilityLabel, "SORA Nexus, 37%, $300.00")
+        XCTAssertEqual(legend.map(\.opensToken), [true, true, false, false])
+    }
+
+    func testAHighlightedNetworkKeepsWhatLiesOnItAndATokenKeepsItsNetworks() {
+        let nexus = PortfolioNetwork.minamoto.rawValue
+        let sky = render(twoNetworks(), scope: .wallet("A"), highlighted: nexus).hero.sky
+        XCTAssertEqual(sky.highlightedKey, nexus)
+        func lit(_ key: String?) -> ([Bool], [Bool]) {
+            (sky.rings.groups.map { sky.rings.isLit($0, highlighting: key) },
+             sky.rings.networks.map { sky.rings.isLit($0, highlighting: key) })
+        }
+        XCTAssertTrue(lit(nil) == ([true, true, true], [true, true]))
+        XCTAssertTrue(lit(nexus) == ([false, false, true], [false, true]))
+        XCTAssertTrue(lit(PortfolioFixtures.val.id) == ([false, true, false], [true, false]))
+        XCTAssertTrue(lit(PortfolioFixtures.xor.id) == ([true, false, true], [true, true]))
+        XCTAssertNil(render(twoNetworks(), scope: .wallet("A"), highlighted: PortfolioNetwork.taira.rawValue).hero.sky.highlightedKey)
+    }
+
+    private func stretch(_ network: PortfolioNetwork, _ values: [String]) -> PortfolioRings.Stretch {
+        PortfolioRings.Stretch(network: network, slot: .network(0), title: network.rawValue, entries: values.enumerated().map {
+            PortfolioRings.Entry(key: "\(network.rawValue)-\($0.offset)", slot: .slot(0), icon: nil, title: "",
+                                 value: Decimal(string: $0.element)!)
+        })
+    }
+
+    func testPiecesTooNarrowToSeeAreLeftOutAndTheRestClosesTheRing() {
+        let rings = PortfolioRings(stretches: [stretch(.sora2, ["900", "97", "0.5", "0"]), stretch(.minamoto, ["2.5"])])
+        XCTAssertEqual(rings.groups.map(\.key), ["sora2-0", "sora2-1"])
+        XCTAssertEqual(rings.networks.map(\.network), [.sora2])
+        XCTAssertEqual(rings.groups.last?.end ?? 0, 1, accuracy: 1e-9)
+        XCTAssertEqual(rings.networks.last?.end ?? 0, 1, accuracy: 1e-9)
+        XCTAssertTrue(PortfolioRings(stretches: [stretch(.sora2, ["0"])]).isEmpty)
+        XCTAssertTrue(PortfolioRings(stretches: []).isEmpty)
+        XCTAssertEqual(PortfolioRings(stretches: [stretch(.sora2, ["0.00000001"])]).groups.map(\.sweep), [1])
+    }
+
+    func testPastTheLimitTheSmallestPiecesGoWhicheverNetworkTheyAreOn() {
+        let many = (1...9).map { String($0 * 10) }
+        let rings = PortfolioRings(stretches: [stretch(.sora2, many), stretch(.minamoto, many)])
+        XCTAssertEqual(rings.groups.count, PortfolioRings.groupLimit)
+        XCTAssertEqual(rings.groups.map(\.sweep).reduce(0, +), 1, accuracy: 1e-9)
+        XCTAssertEqual(rings.groups.map(\.key), (3...8).map { "sora2-\($0)" } + (3...8).map { "minamoto-\($0)" })
+        XCTAssertEqual(rings.networks.map(\.sweep), [0.5, 0.5])
+        for (piece, next) in zip(rings.groups, rings.groups.dropFirst()) { XCTAssertEqual(piece.end, next.start, accuracy: 1e-9) }
     }
 
     /// Token rows read like any asset list: the symbol over the token's name. A token whose name
@@ -165,7 +245,7 @@ final class PortfolioPresenterTests: XCTestCase {
                                       swapDisclaimerAccepted: false, liveNetworks: [.sora2])
         let result = render(empty, scope: .wallet("A"))
         XCTAssertTrue(result.hero.isEmpty)
-        XCTAssertFalse(result.hero.sky.showsFan)
+        XCTAssertTrue(result.hero.sky.rings.isEmpty)
         XCTAssertTrue(result.hero.legend.isEmpty)
         XCTAssertTrue(result.hero.canChangeScope, "The Wallets sheet is the way to Manage wallets")
         XCTAssertEqual(result.list.emptyText, "No balance yet")
@@ -187,7 +267,7 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertTrue(result.hero.isDimmed)
         XCTAssertFalse(result.hero.isEmpty)
         XCTAssertNil(result.hero.changeAmount)
-        XCTAssertFalse(result.hero.sky.showsFan)
+        XCTAssertTrue(result.hero.sky.rings.isEmpty)
         XCTAssertEqual(result.list.rows.first?.value, "100 XOR")
         XCTAssertEqual(result.list.rows.first?.detail, "", "No price note under the amount")
         XCTAssertEqual(PortfolioPresenter.totalText(snapshot, scope: .wallet("A")), "—")
@@ -303,7 +383,7 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertTrue(hero.isDimmed)
         XCTAssertFalse(hero.isEmpty)
         XCTAssertNil(hero.changeAmount)
-        XCTAssertFalse(hero.sky.showsFan)
+        XCTAssertTrue(hero.sky.rings.isEmpty)
         XCTAssertEqual(PortfolioPresenter.totalText(snapshot, scope: .wallet("A")), "—")
     }
 
@@ -418,7 +498,7 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertFalse(result.hero.isEmpty, "No \"Your wallet is ready\" before the first read")
         XCTAssertEqual(result.hero.chipText, "", "No OFFLINE chip for a wallet not read yet")
         XCTAssertEqual(result.hero.totalWhole, "—")
-        XCTAssertFalse(result.hero.sky.showsFan)
+        XCTAssertTrue(result.hero.sky.rings.isEmpty)
         XCTAssertEqual(result.list.emptyText, "Reading balances…")
         // Holdings already known (an earlier read) are shown as they are.
         var known = PortfolioFixtures.snapshot()
@@ -570,6 +650,20 @@ final class PortfolioViewModelTests: XCTestCase {
         viewModel.tapGroup(eth)
         XCTAssertEqual(routes, [.tokenDetail(tokenId: eth, holdingId: nil)])
         XCTAssertNil(viewModel.render?.hero.sky.highlightedKey)
+        viewModel.viewDidDisappear()
+    }
+
+    func testANetworkIsHighlightedAndReleasedAndNeverOpensAToken() {
+        let (viewModel, _) = makeViewModel()
+        var routes: [PortfolioRoute] = []
+        viewModel.onRoute = { routes.append($0) }
+        viewModel.viewWillAppear()
+        let sora2 = PortfolioNetwork.sora2.rawValue
+        viewModel.tapGroup(sora2)
+        XCTAssertEqual(viewModel.render?.hero.sky.highlightedKey, sora2)
+        viewModel.tapGroup(sora2)
+        XCTAssertNil(viewModel.render?.hero.sky.highlightedKey)
+        XCTAssertTrue(routes.isEmpty)
         viewModel.viewDidDisappear()
     }
 

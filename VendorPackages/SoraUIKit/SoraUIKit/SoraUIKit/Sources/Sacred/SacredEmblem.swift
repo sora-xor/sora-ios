@@ -7,7 +7,7 @@ public enum SacredInk {
 }
 
 /// The SORA mark: the red disc with 天 in white, as the logo is. Drawn once per size, for the PIN screen and
-/// the launch scene's plain layers. The traced launch scene and the home's ray-traced ball carry the same mark.
+/// the launch scene's plain layers. The traced launch scene and the home's hero carry the same mark.
 public enum SacredPlanet {
     private static let cache = NSCache<NSString, UIImage>()
 

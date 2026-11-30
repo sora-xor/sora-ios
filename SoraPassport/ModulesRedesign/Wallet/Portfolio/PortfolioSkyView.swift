@@ -4,118 +4,88 @@
 import SoraUIKit
 import UIKit
 
-/// The ring plane on screen at one deflection. Angles are degrees of the ring's own circle: 0 at the
-/// right, 90 in front (towards the viewer, below the planet's centre), growing clockwise.
-struct PortfolioRingPose {
+/// The stack of discs on screen at one deflection. A place on a ring is a turn: 0 at the top, clockwise, 1 all round.
+struct PortfolioRingPose: Equatable {
+    enum Ring: CaseIterable {
+        case groups
+        case networks
+
+        var middle: CGFloat { self == .groups ? PearlChartGeometry.groupMiddle : PearlChartGeometry.networkMiddle }
+        /// How far its disc lies under the top of the stack.
+        var depth: CGFloat { self == .groups ? PearlChartGeometry.groupDepth : PearlChartGeometry.networkDepth }
+    }
+
+    /// The mark's centre, which the stack leans about.
     let center: CGPoint
-    let radius: CGFloat
-    let aspect: CGFloat
-    let rollDeg: CGFloat
+    let tilt: CGPoint
 
-    static func at(center: CGPoint, x: CGFloat, y: CGFloat) -> PortfolioRingPose {
-        PortfolioRingPose(center: center,
-                          radius: PortfolioTheme.Sky.ringRadius,
-                          aspect: PortfolioTheme.Sky.aspect + PortfolioTheme.Sky.aspectTilt * y,
-                          rollDeg: PortfolioTheme.Sky.rollDeg + PortfolioTheme.Sky.rollTiltDeg * x)
+    /// The centre of a ring's disc: the lower it lies, the further the lean carries it.
+    func center(of ring: Ring) -> CGPoint {
+        CGPoint(x: center.x - tilt.x * PearlChartGeometry.lean * ring.depth,
+                y: center.y - tilt.y * PearlChartGeometry.lean * ring.depth)
     }
 
-    private var roll: CGFloat { rollDeg * .pi / 180 }
-
-    /// The point of the plane's circle of radius `circleRadius` (the band's centre line by default) at `deg`.
-    func point(_ deg: CGFloat, radius circleRadius: CGFloat? = nil) -> CGPoint {
-        let planeRadius = circleRadius ?? radius
-        let angle = deg * .pi / 180
-        let x = planeRadius * cos(angle)
-        let y = planeRadius * aspect * sin(angle)
-        return CGPoint(x: center.x + x * cos(roll) - y * sin(roll), y: center.y + x * sin(roll) + y * cos(roll))
+    /// The point of a ring at `turn`, on its pieces' middle line unless another radius is given.
+    func point(_ turn: Double, on ring: Ring, radius: CGFloat? = nil) -> CGPoint {
+        let middle = center(of: ring)
+        let angle = CGFloat(turn) * 2 * .pi
+        let reach = radius ?? ring.middle
+        return CGPoint(x: middle.x + reach * sin(angle), y: middle.y - reach * cos(angle))
     }
 
-    /// A screen point in the ring's own plane (roll undone, height restored).
-    func toPlane(_ screenPoint: CGPoint) -> CGPoint {
-        let dx = screenPoint.x - center.x
-        let dy = screenPoint.y - center.y
-        return CGPoint(x: dx * cos(roll) + dy * sin(roll), y: (dy * cos(roll) - dx * sin(roll)) / aspect)
-    }
-
-    /// The transform of a layer centred on the planet that draws in the plane: flattened, then rolled.
-    var transform: CATransform3D {
-        CATransform3DConcat(CATransform3DMakeScale(1, aspect, 1), CATransform3DMakeRotation(roll, 0, 0, 1))
-    }
-}
-
-/// The fan laid round the ring: 3.6 degrees per ray in the fan's order. The largest segment is centred
-/// behind the planet, so the stretch of ring the planet hides always falls inside a segment that still
-/// shows on both sides of it; a small segment can never disappear behind the planet, and the small
-/// segments come round to the front.
-enum PortfolioRing {
-    static func start(_ segments: [PortfolioFanSegment]) -> CGFloat {
-        guard let largest = segments.indices.max(by: { segments[$0].rays < segments[$1].rays }) else { return 90 }
-        let before = segments[..<largest].reduce(0) { $0 + $1.rays }
-        return 270 - (CGFloat(before) + CGFloat(segments[largest].rays) / 2) * PortfolioTheme.Sky.degreesPerRay
-    }
-
-    static func arcs(_ segments: [PortfolioFanSegment]) -> [(segment: PortfolioFanSegment, start: CGFloat, sweep: CGFloat)] {
-        var arcs: [(segment: PortfolioFanSegment, start: CGFloat, sweep: CGFloat)] = []
-        var start = Self.start(segments)
-        for segment in segments {
-            let sweep = CGFloat(segment.rays) * PortfolioTheme.Sky.degreesPerRay
-            if segment.rays > 0 { arcs.append((segment: segment, start: start, sweep: sweep)) }
-            start += sweep
+    /// The ring under a point and the place on it. The inner ring reaches from the collar to the edge of its disc, the
+    /// outer one from there to `slop` beyond its pieces; the mark and its collar take nothing.
+    func place(of point: CGPoint, slop: CGFloat) -> (ring: Ring, turn: Double)? {
+        func offset(_ ring: Ring) -> (distance: CGFloat, turn: Double) {
+            let middle = center(of: ring)
+            let x = point.x - middle.x
+            let y = point.y - middle.y
+            let turn = Double(atan2(x, -y) / (2 * .pi))
+            return (hypot(x, y), turn < 0 ? turn + 1 : turn)
         }
-        return arcs
+        let inner = offset(.networks)
+        if inner.distance <= PearlChartGeometry.networkDisc {
+            return inner.distance > PearlChartGeometry.collarRadius ? (.networks, inner.turn) : nil
+        }
+        let outer = offset(.groups)
+        let edge = PearlChartGeometry.groupMiddle + PearlChartGeometry.groupHalf + slop
+        return outer.distance <= edge ? (.groups, outer.turn) : nil
     }
 }
 
-/// The hero sky: the SORA planet with the allocation ring round it, ray traced in `LitHeroView` over the
-/// white page they light. The ring is the chart: 3.6 degrees of band per ray (one ray per percent of
-/// the counted value), coloured by the entity's slot, its back half passing behind the planet. A light
-/// runs round it while the sky is on screen, faster while balances are being read. Where Metal cannot be
-/// set up, plain layers draw the same scene. Decorative for accessibility; the legend chips are the real
-/// buttons.
+/// The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in `PearlChartView`. Two of its discs are
+/// the chart: pieces of dyed shell let into the outer one for what is held, into the inner one for the networks it is
+/// held on, each laid along its network. A sheen goes round them while the home is on screen, and a pulse runs out
+/// through them while balances are read. Where Metal cannot be set up, plain layers draw the same scene. Decorative for
+/// accessibility; the legend chips are the real buttons.
 final class PortfolioSkyView: UIView {
-    struct Model: Equatable {
-        var segments: [PortfolioFanSegment]
-        var highlightedKey: String?
-        var showsFan: Bool
-    }
+    /// Stands for the stack as it moves with the parallax: only its transform is read.
+    let stackAnchor = PortfolioLayerView()
 
-    /// Parallax layers, deepest first. Only their transforms move.
-    let starsView = PortfolioLayerView()
-    let glowView = PortfolioLayerView()
-    /// The planet and its ring, which move as one.
-    let orbitView = PortfolioLayerView()
-
-    /// Called with a segment key when the ring is tapped.
-    var onSegmentTap: ((String) -> Void)?
+    /// Called with a piece's key when a ring is tapped.
+    var onPieceTap: ((String) -> Void)?
 
     /// Height of the safe area above the sky's content (the sky runs under the status bar).
     var topInset: CGFloat = 0 {
         didSet { if topInset != oldValue { setNeedsLayout() } }
     }
 
-    private let gradient = CAGradientLayer()
-    private let starLayers: [CAShapeLayer] = (0..<3).map { _ in CAShapeLayer() }
-    private let flareLayers: [CAShapeLayer] = (0..<5).map { _ in CAShapeLayer() }
-    private let hazeViolet = CAGradientLayer()
-    private let hazeCyan = CAGradientLayer()
-    private let halo = CAGradientLayer()
-    /// Fades the nebula out before the sky's bottom edge, which the hero card overlaps: the sky clips,
-    /// and a cut halo would show through the card's glass as a line.
-    private let nebulaFade = CAGradientLayer()
-    private let ringBack = PortfolioRingHalf(front: false)
-    private let planet = PortfolioPlanet()
-    private let ringFront = PortfolioRingHalf(front: true)
-    private let litHero = LitHeroView()
-    private var usesLitHero: Bool { litHero.isAvailable }
+    /// Everything that is drawn; the page's scroll moves it as one.
+    private let stage = PortfolioLayerView()
+    private let chart = PearlChartView()
+    let plain = PortfolioPlainRings()
+    let labels = PortfolioRingLabels()
+    private var usesChart: Bool { chart.isAvailable }
     private var isReading = false
     private var scrollOffset: CGFloat = 0
-    private var model = Model(segments: [], highlightedKey: nil, showsFan: false)
-    private var tilt: (x: CGFloat, y: CGFloat) = (0, 0)
+    private var model = PortfolioSkyModel()
+    private var tilt: CGPoint = .zero
     private var laidOutSize: CGSize = .zero
     private var laidOutInset: CGFloat = -1
     private var wantsLoops = false
-    private var drawnKeys: [String]?
-    private var pendingIntro = false
+    private var laidKeys: [String] = []
+    private var pendingRise = true
+    private var pendingLaying = false
     private var observers: [NSObjectProtocol] = []
 
     override init(frame: CGRect) {
@@ -123,46 +93,23 @@ final class PortfolioSkyView: UIView {
         isAccessibilityElement = false
         accessibilityElementsHidden = true
         clipsToBounds = true
-        layer.addSublayer(gradient)
-        gradient.locations = PortfolioTheme.skyLocations
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-
-        [starsView, glowView, orbitView].forEach {
+        [stackAnchor, stage].forEach {
             $0.isUserInteractionEnabled = false
             addSubview($0)
         }
-        (starLayers + flareLayers).forEach { starsView.layer.addSublayer($0) }
-        [hazeViolet, hazeCyan, halo].forEach {
-            $0.type = .radial
-            $0.startPoint = CGPoint(x: 0.5, y: 0.5)
-            $0.endPoint = CGPoint(x: 1, y: 1)
-            glowView.layer.addSublayer($0)
-        }
-        nebulaFade.colors = [UIColor.black, UIColor.black, UIColor.clear].map(\.cgColor)
-        nebulaFade.locations = [0, 0.78, 1]
-        nebulaFade.startPoint = CGPoint(x: 0.5, y: 0)
-        nebulaFade.endPoint = CGPoint(x: 0.5, y: 1)
-        glowView.layer.mask = nebulaFade
-        [ringBack.layer, planet.layer, ringFront.layer].forEach { orbitView.layer.addSublayer($0) }
-        if usesLitHero {
-            addSubview(litHero)
-            gradient.isHidden = true
-            starsView.isHidden = true
-            glowView.isHidden = true
-            orbitView.layer.isHidden = true
-            litHero.planetRadius = PortfolioTheme.Sky.planetRadius
-            litHero.ringRadius = PortfolioTheme.Sky.ringRadius
-            litHero.ringWidth = PortfolioTheme.Sky.ringWidth
-            litHero.outerOrbit = PortfolioTheme.Sky.orbitOuter
-            litHero.onUnavailable = { [weak self] in self?.fallBackToPlainSky() }
-        }
+        stackAnchor.isHidden = true
+        stage.layer.addSublayer(plain.layer)
+        stage.addSubview(chart)
+        stage.addSubview(labels)
+        chart.lapDuration = PortfolioTheme.Sky.sheenLap
+        chart.bottomFade = PortfolioTheme.Sky.bottomFade
+        chart.onUnavailable = { [weak self] in self?.fallBackToPlainRings() }
+        chart.isHidden = !usesChart
+        plain.layer.isHidden = usesChart
 
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        addGestureRecognizer(tap)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
         let center = NotificationCenter.default
         observers = [
-            // Core Animation can drop running animations while the app is in the background.
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) {
                 [weak self] _ in self?.updateLoops()
             },
@@ -184,130 +131,97 @@ final class PortfolioSkyView: UIView {
 
     // MARK: Geometry
 
-    /// The planet's centre in the sky's coordinates (before the parallax moves it).
-    var planetCenter: CGPoint {
-        CGPoint(x: bounds.midX, y: topInset + PortfolioTheme.Sky.planetCenterY)
+    /// The mark's centre in the sky's coordinates, before the parallax moves it.
+    var markCenter: CGPoint {
+        CGPoint(x: bounds.midX, y: topInset + PortfolioTheme.Sky.centerY)
     }
 
-    /// The ring plane as drawn now: it turns with the tilt.
-    var pose: PortfolioRingPose { .at(center: planetCenter, x: tilt.x, y: tilt.y) }
-
-    /// The middle of ray `index` on the ring, in degrees.
-    func rayAngle(_ index: Int) -> CGFloat {
-        PortfolioRing.start(model.segments) + (CGFloat(index) + 0.5) * PortfolioTheme.Sky.degreesPerRay
+    /// The stack as drawn now: it moves and leans with the tilt.
+    var pose: PortfolioRingPose {
+        let shift = stackAnchor.transform
+        return PortfolioRingPose(center: CGPoint(x: markCenter.x + shift.tx, y: markCenter.y + shift.ty), tilt: tilt)
     }
-
-    /// The segment layers of the ring's front half, in the fan's order.
-    var segmentLayers: [CAShapeLayer] { ringFront.segments }
 
     // MARK: Updates
 
-    func apply(_ newModel: Model, animated: Bool) {
-        let segmentsChanged = newModel.segments != model.segments || newModel.showsFan != model.showsFan
+    func apply(_ newModel: PortfolioSkyModel, animated: Bool) {
+        let ringsChanged = newModel.rings != model.rings
+        let highlightChanged = newModel.highlightedKey != model.highlightedKey
+        guard ringsChanged || highlightChanged else { return }
         model = newModel
-        if segmentsChanged {
-            rebuildRing()
-        } else {
-            applyHighlight(animated: animated)
-        }
+        applyPieces(animated: animated && !ringsChanged)
+        guard ringsChanged else { return }
+        labels.set(model.rings)
+        labels.highlight(model.highlightedKey, animated: false)
+        labels.place(pose)
+        // The chart lays itself once per set of pieces (first data, another wallet), not for every new price.
+        let keys = model.rings.groups.map { $0.network.rawValue + "|" + $0.key }
+        guard keys != laidKeys else { return }
+        laidKeys = keys
+        pendingLaying = !keys.isEmpty
+        runIntroIfReady()
     }
 
     func applyTheme() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let dark = PortfolioTheme.isDark
-        let glows = false
-        gradient.colors = PortfolioTheme.skyColors()
-        starsView.isHidden = !dark || usesLitHero
-        starLayers.enumerated().forEach { index, layer in
-            layer.fillColor = PortfolioTheme.starColor.withAlphaComponent([0.24, 0.38, 0.56][index]).cgColor
-        }
-        flareLayers.forEach {
-            $0.strokeColor = PortfolioTheme.starColor.withAlphaComponent(0.45).cgColor
-            $0.fillColor = PortfolioTheme.starColor.withAlphaComponent(0.7).cgColor
-            $0.lineWidth = 0.8
-        }
-        hazeViolet.colors = [PortfolioTheme.hazeViolet.cgColor, PortfolioTheme.hazeViolet.withAlphaComponent(0).cgColor]
-        hazeCyan.colors = [PortfolioTheme.hazeCyan.cgColor, PortfolioTheme.hazeCyan.withAlphaComponent(0).cgColor]
-        let glow = PortfolioTheme.glowColor
-        halo.colors = [glow.cgColor,
-                       PortfolioTheme.soraDeep.withAlphaComponent(glow.cgColor.alpha * 0.44).cgColor,
-                       UIColor.clear.cgColor]
-        halo.locations = [0, 0.38, 1]
-        ringBack.applyTheme(dark: dark, glows: glows)
-        ringFront.applyTheme(dark: dark, glows: glows)
-        planet.applyTheme(dark: dark, glows: glows)
-        CATransaction.commit()
+        chart.isDarkPage = PortfolioTheme.isDark
+        plain.applyTheme(dark: PortfolioTheme.isDark)
+        labels.setNeedsDisplay()
     }
 
-    /// Turns the ring plane, and slides the planet's highlight and the ring's glint, with the deflection.
+    /// Leans the stack and slides its light with the deflection.
     func setTilt(x: CGFloat, y: CGFloat) {
-        tilt = (x, y)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        tilt = CGPoint(x: x, y: y)
+        placeStack()
+    }
+
+    private func placeStack() {
         let pose = self.pose
-        ringBack.setPose(pose, glintDeg: 90 - 50 * x)
-        ringFront.setPose(pose, glintDeg: 90 - 50 * x)
-        planet.setTilt(x: x, y: y)
-        CATransaction.commit()
-        updateLitPose()
+        chart.markCenter = pose.center
+        chart.tilt = tilt
+        if !usesChart { plain.place(pose) }
+        labels.place(pose)
+        updateScroll()
     }
 
     /// The shader would not build on this device: the plain drawing takes over.
-    private func fallBackToPlainSky() {
-        litHero.removeFromSuperview()
-        gradient.isHidden = false
-        glowView.isHidden = false
-        orbitView.layer.isHidden = false
-        applyTheme()
+    private func fallBackToPlainRings() {
+        chart.isHidden = true
+        plain.layer.isHidden = false
+        applyPieces(animated: false)
+        placeStack()
         updateLoops()
-        setNeedsLayout()
     }
 
-    /// How far the planet and ring sit below their rest because the page has scrolled.
-    private var scrollLag: CGFloat { usesLitHero ? max(scrollOffset, 0) * 0.24 : 0 }
+    /// How far the stack sits below its rest because the page has scrolled.
+    private var scrollLag: CGFloat { max(scrollOffset, 0) * 0.24 }
 
-    /// The planet and ring move as one with the parallax; the shader reads them from the same transform
-    /// the ring's hit test uses.
-    private func updateLitPose() {
-        guard usesLitHero else { return }
-        let pose = self.pose
-        let shift = orbitView.transform
-        litHero.planetCenter = CGPoint(x: pose.center.x + shift.tx, y: pose.center.y + shift.ty)
-        litHero.aspect = pose.aspect
-        litHero.rollRadians = pose.rollDeg * .pi / 180
-        litHero.tilt = CGPoint(x: tilt.x, y: tilt.y)
-        updateLitScroll()
-    }
-
-    /// Scrolling moves the finished picture and draws no new frame: the planet lags, or swells about its centre.
-    private func updateLitScroll() {
-        guard usesLitHero else { return }
+    /// Scrolling moves the finished picture and draws no new frame: the stack lags, or swells about its centre.
+    private func updateScroll() {
         let swell = 1 + min(max(-scrollOffset, 0), 140) / 140 * 0.14
-        let x = litHero.planetCenter.x - bounds.midX
-        let y = litHero.planetCenter.y - bounds.midY
-        litHero.transform = CGAffineTransform(translationX: x, y: y + scrollLag)
+        let x = pose.center.x - bounds.midX
+        let y = pose.center.y - bounds.midY
+        stage.transform = CGAffineTransform(translationX: x, y: y + scrollLag)
             .scaledBy(x: swell, y: swell)
             .translatedBy(x: -x, y: -y)
     }
 
-    /// Balances are being read: the light runs faster round the ring, and the scene flares once when it ends.
+    /// Balances are being read: a pulse runs out through the discs, and the scene flares once when it ends.
     func setReading(_ reading: Bool) {
-        if isReading, !reading { litHero.flare() }
+        if isReading, !reading { chart.flare() }
         isReading = reading
-        litHero.lapDuration = reading ? 2.6 : PortfolioTheme.Sky.cometLap
+        updateLoops()
     }
 
-    /// The page moved under the sky: the planet lags behind it, so the card slides over it; pulled down past
-    /// the top, the planet swells towards the viewer.
+    /// The page moved under the sky: the stack lags behind it, so the card slides over it; pulled down past
+    /// the top, the stack swells towards the viewer.
     func setScroll(offset: CGFloat) {
         guard scrollOffset != offset else { return }
         scrollOffset = offset
-        updateLitScroll()
+        updateScroll()
     }
 
-    /// Runs the light round the ring, the stars' twinkle and the halo's breathing while the sky is on
-    /// screen (and the effect tier and Reduce Motion allow looping motion).
+    /// Runs the sheen round the rings while the sky is on screen (and the effect tier and Reduce Motion allow
+    /// looping motion).
     func setLooping(_ on: Bool) {
         wantsLoops = on
         updateLoops()
@@ -326,460 +240,443 @@ final class PortfolioSkyView: UIView {
         laidOutInset = topInset
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        gradient.frame = bounds
-        // Set this way because the view carries a transform.
-        litHero.bounds = bounds
-        litHero.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        litHero.bottomFade = bounds.height * 0.24
-        [starsView, glowView, orbitView].forEach { view in
+        // Set this way because the views carry transforms.
+        for view in [stackAnchor, stage] as [UIView] {
             view.bounds = CGRect(origin: .zero, size: bounds.size)
             view.center = CGPoint(x: bounds.midX, y: bounds.midY)
         }
-        layoutStars()
-        // Wider than the sky, so the parallax never slides an unmasked edge into view.
-        nebulaFade.frame = CGRect(x: -24, y: 0, width: bounds.width + 48, height: bounds.height)
-        let center = planetCenter
-        place(hazeViolet, at: CGPoint(x: bounds.width * 0.1, y: bounds.height * 0.32), radius: bounds.width * 0.62)
-        place(hazeCyan, at: CGPoint(x: bounds.width * 0.92, y: bounds.height * 0.12), radius: bounds.width * 0.5)
-        place(halo, at: center, radius: 175)
-        [ringBack.layer, planet.layer, ringFront.layer].forEach { $0.position = center }
+        chart.frame = stage.bounds
+        labels.frame = stage.bounds
+        plain.layer.frame = stage.bounds
+        placeStack()
         CATransaction.commit()
-        setTilt(x: tilt.x, y: tilt.y)
     }
 
-    private func place(_ layer: CALayer, at center: CGPoint, radius: CGFloat) {
-        layer.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
-        layer.position = center
+    private func applyPieces(animated: Bool) {
+        func pieces(_ ring: [PortfolioRingPiece]) -> [PearlChartView.Piece] {
+            ring.map { piece in
+                PearlChartView.Piece(start: CGFloat(piece.start) * 2 * .pi, sweep: CGFloat(piece.sweep) * 2 * .pi,
+                                     color: PortfolioTheme.color(for: piece.slot),
+                                     strength: model.rings.isLit(piece, highlighting: model.highlightedKey) ? 1 : 0,
+                                     lift: piece.key == model.highlightedKey ? 1 : 0)
+            }
+        }
+        let groups = pieces(model.rings.groups)
+        let networks = pieces(model.rings.networks)
+        chart.setPieces(groups: groups, networks: networks)
+        if !usesChart { plain.set(groups: groups, networks: networks, animated: animated) }
+        labels.highlight(model.highlightedKey, animated: animated)
     }
 
-    private func layoutStars() {
-        // Deterministic speckle, the same on every device and every launch.
-        var seed: UInt32 = 11
-        func next() -> CGFloat {
-            seed = (seed &* 9301 &+ 49297) % 233_280
-            return CGFloat(seed) / 233_280
-        }
-        let paths = starLayers.map { _ in UIBezierPath() }
-        for index in 0..<30 {
-            let x = next() * bounds.width
-            let y = topInset * 0.4 + next() * (bounds.height - topInset * 0.4) * 0.78
-            let radius: CGFloat = index % 6 == 0 ? 1.3 : 0.8
-            let bucket = Int(next() * 3) % 3
-            paths[bucket].append(UIBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius,
-                                                            width: radius * 2, height: radius * 2)))
-        }
-        zip(starLayers, paths).forEach { layer, path in
-            layer.frame = bounds
-            layer.path = path.cgPath
-        }
-        // A few brighter stars with a cross flare; they twinkle while the sky loops.
-        for (index, flare) in flareLayers.enumerated() {
-            let star = CGPoint(x: next() * bounds.width,
-                               y: topInset * 0.4 + (0.08 + next() * 0.5) * (bounds.height - topInset * 0.4))
-            let arm: CGFloat = index % 2 == 0 ? 5 : 7
-            let path = UIBezierPath()
-            path.move(to: CGPoint(x: star.x - arm, y: star.y))
-            path.addLine(to: CGPoint(x: star.x + arm, y: star.y))
-            path.move(to: CGPoint(x: star.x, y: star.y - arm))
-            path.addLine(to: CGPoint(x: star.x, y: star.y + arm))
-            path.append(UIBezierPath(ovalIn: CGRect(x: star.x - 1.4, y: star.y - 1.4, width: 2.8, height: 2.8)))
-            flare.frame = bounds
-            flare.path = path.cgPath
-        }
-    }
-
-    private func rebuildRing() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let arcs = model.showsFan ? PortfolioRing.arcs(model.segments) : []
-        let gap = arcs.count > 1 ? PortfolioTheme.Sky.gapDeg : 0
-        let drawn = arcs.map { PortfolioRingHalf.Arc(key: $0.segment.key, color: PortfolioTheme.color(for: $0.segment.slot),
-                                                     start: $0.start, sweep: $0.sweep) }
-        ringBack.setSegments(drawn, gap: gap)
-        ringFront.setSegments(drawn, gap: gap)
-        CATransaction.commit()
-        applyLitSegments()
-        applyHighlight(animated: false)
-        let keys = arcs.map(\.segment.key)
-        if keys != drawnKeys {
-            drawnKeys = keys
-            pendingIntro = !keys.isEmpty
-            runIntroIfReady()
-        }
-    }
-
-    private func applyLitSegments() {
-        guard usesLitHero else { return }
-        let arcs = model.showsFan ? PortfolioRing.arcs(model.segments) : []
-        let gap = arcs.count > 1 ? PortfolioTheme.Sky.gapDeg : 0
-        let radians: CGFloat = .pi / 180
-        let segments = arcs.map { arc -> LitHeroView.Segment in
-            let selected = model.highlightedKey == arc.segment.key
-            let dimmed = model.highlightedKey != nil && !selected
-            return LitHeroView.Segment(start: (arc.start + gap / 2) * radians,
-                                       sweep: max(arc.sweep - gap, 0.6) * radians,
-                                       color: PortfolioTheme.color(for: arc.segment.slot),
-                                       strength: dimmed ? CGFloat(PortfolioTheme.Sky.dimmedAlpha) : 1,
-                                       widthScale: selected ? PortfolioTheme.Sky.selectedWidth : 1,
-                                       lift: selected ? 1 : 0)
-        }
-        litHero.setSegments(segments, ringStart: PortfolioRing.start(model.segments) * radians)
-    }
-
-    /// The ring draws itself in once per set of segments (first data, a new lens), when on screen.
+    /// The discs spread from under the mark the first time the sky is seen, and the chart is laid on them.
     private func runIntroIfReady() {
-        guard pendingIntro, window != nil else { return }
-        pendingIntro = false
+        guard window != nil else { return }
+        let rises = pendingRise
+        if pendingRise {
+            pendingRise = false
+            if usesChart { chart.runRise(duration: PortfolioTheme.Sky.rise) }
+        }
+        guard pendingLaying else { return }
+        pendingLaying = false
         guard !UIAccessibility.isReduceMotionEnabled else { return }
-        if usesLitHero {
-            litHero.runReveal(duration: PortfolioTheme.Sky.intro)
-            return
-        }
-        // One ease-out over the whole ring: each segment draws over its own stretch of the curve.
-        func time(_ fraction: CGFloat) -> CFTimeInterval {
-            PortfolioTheme.Sky.intro * CFTimeInterval(1 - pow(1 - min(max(fraction, 0), 1), 1.0 / 3))
-        }
-        var done: CGFloat = 0
-        let timings = model.segments.filter { $0.rays > 0 }.map { segment -> (CFTimeInterval, CFTimeInterval) in
-            let share = CGFloat(segment.rays) / CGFloat(PortfolioAllocation.rayCount)
-            defer { done += share }
-            let begin = time(done)
-            return (begin, max(time(done + share) - begin, 0.01))
-        }
-        let now = CACurrentMediaTime()
-        ringBack.drawIn(timings, at: now)
-        ringFront.drawIn(timings, at: now)
+        if usesChart { chart.runLaying(duration: PortfolioTheme.Sky.laying) }
+        let wait = usesChart && rises ? PortfolioTheme.Sky.rise * 0.55 : 0
+        labels.popIn(after: wait, over: PortfolioTheme.Sky.laying)
     }
 
-    private func applyHighlight(animated: Bool) {
-        applyLitSegments()
-        let duration = animated && !UIAccessibility.isReduceMotionEnabled ? NeonMotion.base : 0
-        let glows = false
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(NeonMotion.standard)
-        if duration == 0 { CATransaction.setDisableActions(true) }
-        ringBack.applyHighlight(model.highlightedKey, duration: duration, glows: glows)
-        ringFront.applyHighlight(model.highlightedKey, duration: duration, glows: glows)
-        CATransaction.commit()
+    /// The whole entrance again: the mark has just been set down here by the PIN screen.
+    func replayIntro() {
+        pendingRise = true
+        pendingLaying = !model.rings.isEmpty
+        runIntroIfReady()
     }
 
-    /// The comet, twinkles and halo breath of the old sky repeat forever, and the classic design
-    /// runs no looping pulse at any tier: only the lit hero's comet runs, following
-    /// `FxPolicy.litMotion`. The ring comets, star twinkles and halo breath stay stopped.
     private func updateLoops() {
-        litHero.isCometRunning = usesLitHero && wantsLoops && window != nil && FxPolicy.current.litMotion
-        ringBack.stopComet()
-        ringFront.stopComet()
-        flareLayers.forEach { $0.removeAnimation(forKey: "twinkle") }
-        halo.removeAnimation(forKey: "breath")
+        let runs = usesChart && wantsLoops && window != nil && FxPolicy.current.litMotion
+        chart.isSheenRunning = runs
+        chart.isPulsing = runs && isReading
     }
 
     // MARK: Touch
 
-    /// The segment under a point: on the ring's band or within the tap slop of it on screen, and not on
-    /// the part of the ring behind the planet. The planet itself takes no taps.
-    func segmentKey(at point: CGPoint) -> String? {
-        guard model.showsFan, !model.segments.isEmpty else { return nil }
-        // The parallax moves the planet and its ring together, and the page's scroll leaves them behind.
-        var touch = orbitView.convert(point, from: self)
-        touch.y -= scrollLag
-        let pose = self.pose
-        let inPlane = pose.toPlane(touch)
-        let distance = (inPlane.x * inPlane.x + inPlane.y * inPlane.y).squareRoot()
-        guard distance > 0 else { return nil }
-        var deg = atan2(inPlane.y, inPlane.x) * 180 / .pi
-        if deg < 0 { deg += 360 }
-        let angle = deg * .pi / 180
-        // Screen length of one plane unit along the radius at this angle: the plane is flattened.
-        let radial = (cos(angle) * cos(angle) + pose.aspect * pose.aspect * sin(angle) * sin(angle)).squareRoot()
-        guard abs(distance - pose.radius) <= PortfolioTheme.Sky.ringWidth / 2 + PortfolioTheme.Sky.tapSlop / radial else {
-            return nil
-        }
-        if sin(angle) < 0, hypot(touch.x - pose.center.x, touch.y - pose.center.y) < PortfolioTheme.Sky.planetRadius {
-            return nil
-        }
-        var offset = (deg - PortfolioRing.start(model.segments)).truncatingRemainder(dividingBy: 360)
-        if offset < 0 { offset += 360 }
-        let index = min(Int(offset / PortfolioTheme.Sky.degreesPerRay), PortfolioAllocation.rayCount - 1)
-        var start = 0
-        for segment in model.segments {
-            if index >= start && index < start + segment.rays { return segment.key }
-            start += segment.rays
-        }
-        return nil
+    /// The piece under a point, or nothing: the mark, the white of the discs and the sky take no taps.
+    func pieceKey(at point: CGPoint) -> String? {
+        guard !model.rings.isEmpty else { return nil }
+        // The page's scroll leaves the stack behind.
+        let touch = CGPoint(x: point.x, y: point.y - scrollLag)
+        guard let place = pose.place(of: touch, slop: PortfolioTheme.Sky.tapSlop) else { return nil }
+        let pieces = place.ring == .groups ? model.rings.groups : model.rings.networks
+        return (pieces.first { place.turn >= $0.start && place.turn < $0.end } ?? pieces.last)?.key
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        guard let key = segmentKey(at: recognizer.location(in: self)) else { return }
-        onSegmentTap?(key)
+        guard let key = pieceKey(at: recognizer.location(in: self)) else { return }
+        onPieceTap?(key)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // Only the ring takes touches; everything else falls through to the controls above.
-        segmentKey(at: point) != nil
+        // Only the rings take touches; everything else falls through to the controls above.
+        pieceKey(at: point) != nil
     }
 }
 
-/// One half of the ring plane, behind or in front of the planet: a layer centred on the planet that is
-/// flattened and rolled with the plane and masked to its half. The back half fades towards its far
-/// edge, which is in the planet's shadow.
-private final class PortfolioRingHalf {
-    /// One coloured segment of the band, in degrees of the ring's own circle.
-    struct Arc {
-        let key: String
-        let color: UIColor
-        let start: CGFloat
-        let sweep: CGFloat
+/// What the rings wear: a coin of the token on each piece of the outer ring that has room for it, and each network's
+/// name let into its piece of the inner one.
+final class PortfolioRingLabels: UIView {
+    struct Coin {
+        var piece: PortfolioRingPiece
+        let view: PortfolioRingCoin
     }
 
-    static let side = 2 * (PortfolioTheme.Sky.orbitOuter + 16)
+    private var rings = PortfolioRings.empty
+    private var highlighted: String?
+    private(set) var coins: [Coin] = []
+    private let names = PortfolioRingNames()
 
-    let layer = CALayer()
-    private(set) var segments: [CAShapeLayer] = []
-    private let front: Bool
-    private let mask = CAGradientLayer()
-    private let outer = CAShapeLayer()
-    private let inner = CAShapeLayer()
-    private let track = CAShapeLayer()
-    private let pulses = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
-    private let glints = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
-    private let carrier = CALayer()
-    private let beadGlow = CAGradientLayer()
-    private let beadCore = CALayer()
-    private var mid: CGPoint { CGPoint(x: Self.side / 2, y: Self.side / 2) }
-
-    init(front: Bool) {
-        self.front = front
-        layer.bounds = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
-        mask.frame = layer.bounds
-        mask.startPoint = CGPoint(x: 0.5, y: 0)
-        mask.endPoint = CGPoint(x: 0.5, y: 1)
-        if front {
-            mask.colors = [UIColor.clear, UIColor.clear, UIColor.black, UIColor.black].map(\.cgColor)
-            mask.locations = [0, 0.5, 0.5, 1]
-        } else {
-            let far = (Self.side / 2 - PortfolioTheme.Sky.ringRadius) / Self.side
-            let dim = UIColor.black.withAlphaComponent(0.6).cgColor
-            mask.colors = [dim, dim, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-            mask.locations = [0, NSNumber(value: Double(far)), 0.5, 0.5, 1]
-        }
-        layer.mask = mask
-
-        let trackRadius = PortfolioTheme.Sky.ringRadius
-        let band = PortfolioTheme.Sky.ringWidth
-        for (shape, radius, width) in [(outer, PortfolioTheme.Sky.orbitOuter, 1.4),
-                                       (inner, PortfolioTheme.Sky.orbitInner, 1.2),
-                                       (track, trackRadius, band)] as [(CAShapeLayer, CGFloat, CGFloat)] {
-            shape.frame = layer.bounds
-            shape.fillColor = nil
-            shape.lineWidth = width
-            shape.path = UIBezierPath(arcCenter: mid, radius: radius, startAngle: 0, endAngle: 2 * .pi,
-                                      clockwise: true).cgPath
-            layer.addSublayer(shape)
-        }
-        outer.lineDashPattern = [4, 9]
-        for (pulse, alpha) in zip(pulses, [0.10, 0.14, 0.22] as [CGFloat]) {
-            pulse.frame = layer.bounds
-            pulse.fillColor = nil
-            pulse.lineWidth = band
-            pulse.strokeColor = UIColor.white.withAlphaComponent(alpha).cgColor
-            pulse.isHidden = true
-            layer.addSublayer(pulse)
-        }
-        // The glint sits in front, centred at 90 degrees; turning the layer slides it round the ring.
-        for (glint, (span, alpha)) in zip(glints, [(28, 0.06), (15, 0.09), (6, 0.13)] as [(CGFloat, CGFloat)]) {
-            glint.frame = layer.bounds
-            glint.fillColor = nil
-            glint.lineWidth = band
-            glint.strokeColor = UIColor.white.withAlphaComponent(alpha).cgColor
-            glint.path = UIBezierPath(arcCenter: mid, radius: trackRadius, startAngle: (90 - span / 2) * .pi / 180,
-                                      endAngle: (90 + span / 2) * .pi / 180, clockwise: true).cgPath
-            glint.isHidden = !front
-            layer.addSublayer(glint)
-        }
-        // The comet's head: a round bead that the carrier moves round the band.
-        beadGlow.type = .radial
-        beadGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
-        beadGlow.endPoint = CGPoint(x: 1, y: 1)
-        beadGlow.colors = [UIColor.white.withAlphaComponent(0.9), PortfolioTheme.soraGlow.withAlphaComponent(0.45),
-                           UIColor.clear].map(\.cgColor)
-        beadGlow.locations = [0, 0.35, 1]
-        beadGlow.bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
-        beadCore.bounds = CGRect(x: 0, y: 0, width: 4.4, height: 4.4)
-        beadCore.cornerRadius = 2.2
-        beadCore.backgroundColor = UIColor.white.cgColor
-        [beadGlow, beadCore].forEach {
-            $0.position = .zero
-            carrier.addSublayer($0)
-        }
-        carrier.isHidden = true
-        layer.addSublayer(carrier)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = .clear
+        addSubview(names)
     }
 
-    func applyTheme(dark: Bool, glows: Bool) {
-        let line = PortfolioTheme.ringLine
-        outer.strokeColor = line.withAlphaComponent(dark ? 0.16 : 0.12).cgColor
-        inner.strokeColor = line.withAlphaComponent(dark ? 0.09 : 0.07).cgColor
-        track.strokeColor = line.withAlphaComponent(dark ? 0.07 : 0.06).cgColor
-        glints.forEach { $0.isHidden = !front || !glows || segments.isEmpty }
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
-    func setPose(_ pose: PortfolioRingPose, glintDeg: CGFloat) {
-        layer.transform = pose.transform
-        // The bead stays round: undo the plane's flattening.
-        carrier.sublayerTransform = CATransform3DMakeScale(1, 1 / pose.aspect, 1)
-        let turn = CATransform3DMakeRotation((glintDeg - 90) * .pi / 180, 0, 0, 1)
-        glints.forEach { $0.transform = turn }
-    }
+    /// The names this ring has room for, in its pieces' order.
+    var shownNames: [String] { rings.networks.compactMap(PortfolioRingNames.fittingName) }
 
-    func setSegments(_ arcs: [Arc], gap: CGFloat) {
-        segments.forEach { $0.removeFromSuperlayer() }
-        segments = arcs.map { arc in
-            let shape = CAShapeLayer()
-            shape.frame = layer.bounds
-            shape.fillColor = nil
-            shape.lineCap = .butt
-            shape.lineWidth = PortfolioTheme.Sky.ringWidth
-            shape.strokeColor = arc.color.cgColor
-            shape.shadowColor = arc.color.cgColor
-            shape.shadowOffset = .zero
-            shape.shadowRadius = 6
-            let start = (arc.start + gap / 2) * .pi / 180
-            let end = (arc.start + max(arc.sweep - gap / 2, gap / 2 + 0.6)) * .pi / 180
-            shape.path = UIBezierPath(arcCenter: mid, radius: PortfolioTheme.Sky.ringRadius, startAngle: start,
-                                      endAngle: end, clockwise: true).cgPath
-            shape.name = arc.key
-            layer.insertSublayer(shape, below: pulses[0])
-            return shape
+    func set(_ newRings: PortfolioRings) {
+        rings = newRings
+        let roomy = rings.groups.filter { piece in
+            piece.icon != nil && CGFloat(piece.sweep) * 2 * .pi * PearlChartGeometry.groupMiddle >= PortfolioTheme.Sky.coinRoom
         }
-        glints.forEach { $0.isHidden = !front || !false || segments.isEmpty }
-    }
-
-    func applyHighlight(_ key: String?, duration: CFTimeInterval, glows: Bool) {
-        for shape in segments {
-            let selected = key == shape.name
-            let width = PortfolioTheme.Sky.ringWidth * (selected ? PortfolioTheme.Sky.selectedWidth : 1)
-            if duration > 0 {
-                let animation = CABasicAnimation(keyPath: "lineWidth")
-                animation.fromValue = shape.presentation()?.lineWidth ?? shape.lineWidth
-                animation.toValue = width
-                animation.duration = duration
-                animation.timingFunction = NeonMotion.standard
-                shape.add(animation, forKey: "highlight")
+        while coins.count > roomy.count { coins.removeLast().view.removeFromSuperview() }
+        for (index, piece) in roomy.enumerated() {
+            if index < coins.count {
+                coins[index].piece = piece
+            } else {
+                let view = PortfolioRingCoin()
+                addSubview(view)
+                coins.append(Coin(piece: piece, view: view))
             }
-            shape.lineWidth = width
-            shape.opacity = key != nil && !selected ? PortfolioTheme.Sky.dimmedAlpha : 1
-            shape.shadowOpacity = selected && glows ? 0.7 : 0
+            coins[index].view.layer.removeAllAnimations()
+            coins[index].view.configure(piece)
+        }
+        names.rings = rings
+    }
+
+    func highlight(_ key: String?, animated: Bool) {
+        highlighted = key
+        names.highlighted = key
+        let changes = { [self] in
+            for coin in coins {
+                coin.view.alpha = rings.isLit(coin.piece, highlighting: key) ? 1 : PortfolioTheme.Sky.dimmedCoin
+            }
+        }
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: NeonMotion.base, delay: 0, options: .beginFromCurrentState, animations: changes)
+        } else {
+            changes()
         }
     }
 
-    /// Draws the segments in, each over its own stretch of time (seconds from `now`).
-    func drawIn(_ timings: [(CFTimeInterval, CFTimeInterval)], at now: CFTimeInterval) {
-        for (shape, timing) in zip(segments, timings) {
-            let draw = CABasicAnimation(keyPath: "strokeEnd")
-            draw.fromValue = 0
-            draw.toValue = 1
-            draw.beginTime = now + timing.0
-            draw.duration = timing.1
-            draw.fillMode = .backwards
-            shape.add(draw, forKey: "intro")
-        }
+    func place(_ pose: PortfolioRingPose) {
+        for coin in coins { coin.view.center = pose.point(coin.piece.middle, on: .groups) }
+        names.center = pose.center(of: .networks)
     }
 
-    func stopComet() {
-        carrier.removeAnimation(forKey: "comet")
-        carrier.isHidden = true
-        pulses.forEach {
-            $0.removeAnimation(forKey: "comet")
-            $0.isHidden = true
+    /// The coins are set down as the laying reaches them, and the names come up with the inner ring.
+    func popIn(after wait: CFTimeInterval, over duration: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        func show(_ layer: CALayer, at turn: Double, from scale: CGFloat) {
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = scale
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            let pop = CAAnimationGroup()
+            pop.animations = [grow, fade]
+            pop.beginTime = now + wait + duration * Self.time(reaching: turn)
+            pop.duration = 0.26
+            pop.fillMode = .backwards
+            pop.timingFunction = NeonMotion.standard
+            layer.add(pop, forKey: "laid")
         }
+        for coin in coins { show(coin.view.layer, at: coin.piece.middle, from: 0.4) }
+        show(names.layer, at: 0.8, from: 1)
+    }
+
+    /// When the laying, which eases in and out, gets to a turn of the ring: both from 0 to 1.
+    static func time(reaching turn: Double) -> Double {
+        0.5 - sin(asin(1 - 2 * min(max(turn, 0), 1)) / 3)
+    }
+
+    override func setNeedsDisplay() {
+        super.setNeedsDisplay()
+        names.setNeedsDisplay()
     }
 }
 
-/// The SORA planet: the brand's red disc with the 天 mark, shaded as a sphere lit from the top left,
-/// a specular highlight that slides against the tilt, and a cool rim on the shadow side.
-private final class PortfolioPlanet {
-    let layer = CALayer()
-    private let atmosphere = CAGradientLayer()
-    private let body = CAGradientLayer()
-    private let mark = CAShapeLayer()
-    private let shade = CAGradientLayer()
-    private let gloss = CALayer()
-    private let highlight = CAGradientLayer()
-    private let rim = CAGradientLayer()
-    private let rimMask = CAShapeLayer()
-    private let radius = PortfolioTheme.Sky.planetRadius
+/// A token's coin on its piece of the ring: its icon in a white rim, standing a hair above the shell.
+final class PortfolioRingCoin: UIView {
+    private let face = UIImageView()
+    private let letters = UILabel()
+    private static let rim: CGFloat = 1.4
 
     init() {
-        let planetRadius = radius
-        let disc = CGRect(x: 0, y: 0, width: 2 * planetRadius, height: 2 * planetRadius)
-        layer.bounds = disc
+        let side = PortfolioTheme.Sky.coin
+        super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        isAccessibilityElement = false
+        backgroundColor = .white
+        layer.cornerRadius = side / 2
+        layer.shadowColor = UIColor(portfolioHex: 0x3A2F2B).cgColor
+        layer.shadowOpacity = 0.34
+        layer.shadowRadius = 1.8
+        layer.shadowOffset = CGSize(width: 0.5, height: 1.2)
+        layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
+        face.frame = bounds.insetBy(dx: Self.rim, dy: Self.rim)
+        face.contentMode = .scaleAspectFit
+        face.layer.cornerRadius = face.bounds.width / 2
+        face.clipsToBounds = true
+        letters.frame = face.bounds.insetBy(dx: 1, dy: 1)
+        letters.textAlignment = .center
+        letters.textColor = .white
+        letters.adjustsFontSizeToFitWidth = true
+        letters.minimumScaleFactor = 0.4
+        addSubview(face)
+        face.addSubview(letters)
+    }
 
-        atmosphere.type = .radial
-        atmosphere.bounds = CGRect(x: 0, y: 0, width: 2.6 * planetRadius, height: 2.6 * planetRadius)
-        atmosphere.position = CGPoint(x: planetRadius, y: planetRadius)
-        atmosphere.startPoint = CGPoint(x: 0.5, y: 0.5)
-        atmosphere.endPoint = CGPoint(x: 1, y: 1)
-        atmosphere.locations = [0, 0.72, 0.79, 1]
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
-        // Lit from the top left: the gradient's centre is 0.34 r left of and 0.38 r above the centre.
-        for sphere in [body, shade] {
-            sphere.type = .radial
-            sphere.frame = disc
-            sphere.cornerRadius = planetRadius
-            sphere.masksToBounds = true
-            sphere.startPoint = CGPoint(x: 0.33, y: 0.31)
-            sphere.endPoint = CGPoint(x: 0.33 + 0.81, y: 0.31 + 0.81)
+    func configure(_ piece: PortfolioRingPiece) {
+        let size = face.bounds.width
+        let image: UIImage?
+        switch piece.icon {
+        case let .token(_, _, source): image = PortfolioIconCache.image(for: source, size: size)
+        case let .network(network): image = PortfolioBadges.network(network, size: size)
+        case let .wallet(id, name): image = PortfolioBadges.wallet(id: id, name: name, size: size)
+        case .allWallets: image = PortfolioBadges.allWallets(size: size)
+        case nil: image = nil
         }
-        body.colors = [PortfolioTheme.soraLight, PortfolioTheme.soraRed, PortfolioTheme.soraDeep,
-                       PortfolioTheme.soraEdge].map(\.cgColor)
-        body.locations = [0, 0.42, 0.84, 1]
-        // The mark is printed on the sphere, so the shade turns it away with the body.
-        shade.colors = [UIColor.clear, UIColor.clear, UIColor.black.withAlphaComponent(0.34)].map(\.cgColor)
-        shade.locations = [0, 0.55, 1]
+        face.image = image
+        face.backgroundColor = image == nil ? PortfolioTheme.color(for: piece.slot) : .clear
+        letters.isHidden = image != nil
+        letters.text = String(piece.title.prefix(3))
+        letters.font = FontType.textBoldXS.font.withSize(7)
+    }
+}
 
-        mark.frame = disc
-        mark.fillColor = UIColor.white.cgColor
-        mark.path = PortfolioGlyphs.soraMarkPath(in: disc).cgPath
+/// The networks' names, set along the inner ring. Drawn when they change; the tilt only moves the picture.
+private final class PortfolioRingNames: UIView {
+    var rings = PortfolioRings.empty { didSet { if rings != oldValue { setNeedsDisplay() } } }
+    var highlighted: String? { didSet { if highlighted != oldValue { setNeedsDisplay() } } }
 
-        gloss.frame = disc
-        gloss.cornerRadius = planetRadius
-        gloss.masksToBounds = true
-        highlight.type = .radial
-        highlight.bounds = CGRect(x: 0, y: 0, width: planetRadius, height: planetRadius * 0.58)
-        highlight.startPoint = CGPoint(x: 0.5, y: 0.5)
-        highlight.endPoint = CGPoint(x: 1, y: 1)
-        highlight.colors = [UIColor.white.withAlphaComponent(0.55), UIColor.clear].map(\.cgColor)
-        highlight.transform = CATransform3DMakeRotation(-32 * .pi / 180, 0, 0, 1)
-        gloss.addSublayer(highlight)
+    private static let side = 2 * PearlChartGeometry.networkDisc
+    private static let tracking: CGFloat = 0.7
+    static var font: UIFont { FontType.textBoldXS.font.withSize(9.5) }
 
-        rim.frame = disc
-        rim.startPoint = .zero
-        rim.endPoint = CGPoint(x: 1, y: 1)
-        rim.locations = [0, 0.4, 1]
-        rimMask.frame = disc
-        rimMask.fillColor = nil
-        rimMask.strokeColor = UIColor.black.cgColor
-        rimMask.lineWidth = 1.5
-        rimMask.path = UIBezierPath(ovalIn: disc.insetBy(dx: 0.75, dy: 0.75)).cgPath
-        rim.mask = rimMask
-
-        // The gloss sits under the mark, so the 天 stays crisp.
-        [atmosphere, body, gloss, mark, shade, rim].forEach { layer.addSublayer($0) }
-        setTilt(x: 0, y: 0)
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
     }
 
-    func applyTheme(dark: Bool, glows: Bool) {
-        atmosphere.isHidden = !glows
-        atmosphere.colors = [UIColor.clear, UIColor.clear,
-                             PortfolioTheme.soraRed.withAlphaComponent(dark ? 0.6 : 0.32), UIColor.clear].map(\.cgColor)
-        rim.colors = [UIColor.clear, UIColor.clear, PortfolioTheme.rimColor].map(\.cgColor)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
-    /// The highlight slides against the tilt, a little more than the planet moves.
-    func setTilt(x: CGFloat, y: CGFloat) {
-        highlight.position = CGPoint(x: radius * (1 - 0.4 - 0.14 * x), y: radius * (1 - 0.5 - 0.1 * y))
+    private static func width(_ text: String) -> CGFloat {
+        text.reduce(0) { $0 + (String($1) as NSString).size(withAttributes: [.font: font]).width + tracking }
+    }
+
+    /// The network's name if its piece has room for it, its last word if only that fits ("SORA Nexus", "Nexus").
+    static func fittingName(_ piece: PortfolioRingPiece) -> String? {
+        let room = CGFloat(piece.sweep) * 2 * .pi * PearlChartGeometry.networkMiddle - 10
+        let short = piece.title.split(separator: " ").last.map(String.init)
+        return [piece.title, short].compactMap { $0 }.first { width($0) <= room }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        for piece in rings.networks {
+            guard let name = Self.fittingName(piece) else { continue }
+            draw(name, at: CGFloat(piece.middle) * 2 * .pi,
+                 lit: rings.isLit(piece, highlighting: highlighted), in: context)
+        }
+    }
+
+    private func draw(_ name: String, at middle: CGFloat, lit: Bool, in context: CGContext) {
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor.black.withAlphaComponent(0.55)
+        shadow.shadowBlurRadius = 1.6
+        shadow.shadowOffset = CGSize(width: 0, height: 0.6)
+        var attributes: [NSAttributedString.Key: Any] = [.font: Self.font,
+                                                         .foregroundColor: lit ? UIColor.white : PortfolioTheme.textTertiary]
+        if lit { attributes[.shadow] = shadow }
+        // Under the mark the letters turn over, so the name still reads from left to right.
+        let turnsOver = cos(middle) < -0.2
+        let radius = PearlChartGeometry.networkMiddle
+        var along = -Self.width(name) / 2
+        for character in name {
+            let letter = String(character) as NSString
+            let size = letter.size(withAttributes: attributes)
+            let advance = size.width + Self.tracking
+            let angle = middle + (turnsOver ? -1 : 1) * (along + advance / 2) / radius
+            along += advance
+            context.saveGState()
+            context.translateBy(x: bounds.midX + radius * sin(angle), y: bounds.midY - radius * cos(angle))
+            context.rotate(by: turnsOver ? angle + .pi : angle)
+            letter.draw(at: CGPoint(x: -size.width / 2, y: -Self.font.ascender + Self.font.capHeight / 2),
+                        withAttributes: attributes)
+            context.restoreGState()
+        }
+    }
+}
+
+/// The same scene in plain layers, for a device without the shader: white discs, pieces in their colours under a fixed
+/// silk, and the mark.
+final class PortfolioPlainRings {
+    /// One ring's pieces and the silk over them.
+    private final class Band {
+        let layer = CALayer()
+        let silk = CAGradientLayer()
+        private(set) var pieces: [CAShapeLayer] = []
+        private let middle: CGFloat
+        private let half: CGFloat
+
+        init(middle: CGFloat, half: CGFloat) {
+            self.middle = middle
+            self.half = half
+            let side = 2 * (middle + half + 2)
+            layer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            // A few soft streaks of light that cross the band, the same on every piece.
+            silk.frame = layer.bounds
+            silk.type = .conic
+            silk.startPoint = CGPoint(x: 0.5, y: 0.5)
+            silk.endPoint = CGPoint(x: 0.5, y: 0)
+            let streaks: [CGFloat] = [0.02, 0.26, 0.06, 0.34, 0.10, 0.04, 0.28, 0.02, 0.18, 0.36, 0.08, 0.22, 0.02]
+            silk.colors = streaks.map { UIColor.white.withAlphaComponent($0).cgColor }
+            let mask = CAShapeLayer()
+            mask.frame = layer.bounds
+            mask.fillColor = nil
+            mask.strokeColor = UIColor.black.cgColor
+            mask.lineWidth = half * 2
+            mask.path = arc(from: 0, sweep: 2 * .pi)
+            silk.mask = mask
+            silk.isHidden = true
+            layer.addSublayer(silk)
+        }
+
+        private func arc(from: CGFloat, sweep: CGFloat) -> CGPath {
+            UIBezierPath(arcCenter: CGPoint(x: layer.bounds.midX, y: layer.bounds.midY), radius: middle,
+                         startAngle: from - .pi / 2, endAngle: from + sweep - .pi / 2, clockwise: true).cgPath
+        }
+
+        func set(_ newPieces: [PearlChartView.Piece]) {
+            while pieces.count > newPieces.count { pieces.removeLast().removeFromSuperlayer() }
+            while pieces.count < newPieces.count {
+                let shape = CAShapeLayer()
+                shape.frame = layer.bounds
+                shape.fillColor = nil
+                shape.lineCap = .butt
+                layer.insertSublayer(shape, below: silk)
+                pieces.append(shape)
+            }
+            silk.isHidden = newPieces.isEmpty
+            for (shape, piece) in zip(pieces, newPieces) {
+                let gap = piece.sweep > 2 * .pi - 0.001 ? 0 : PearlChartGeometry.gap / middle
+                shape.path = arc(from: piece.start + gap / 2, sweep: max(piece.sweep - gap, 0.01))
+                shape.strokeColor = piece.color.cgColor
+                shape.opacity = piece.strength > 0.5 ? 1 : 0.16
+                shape.lineWidth = half * 2 + (piece.lift > 0.5 ? 2.6 : 0)
+            }
+        }
+    }
+
+    let layer = CALayer()
+    private let discs: [CALayer] = (0..<6).map { _ in CALayer() }
+    private let groups = Band(middle: PearlChartGeometry.groupMiddle, half: PearlChartGeometry.groupHalf)
+    private let networks = Band(middle: PearlChartGeometry.networkMiddle, half: PearlChartGeometry.networkHalf)
+    private let mark = CALayer()
+    var groupLayers: [CAShapeLayer] { groups.pieces }
+    var networkLayers: [CAShapeLayer] { networks.pieces }
+
+    /// The discs, the widest first; each lies on the one before it.
+    private static let radii: [CGFloat] = [
+        PearlChartGeometry.groupDisc * 1.86, PearlChartGeometry.groupDisc * 1.42, PearlChartGeometry.baseRadius,
+        PearlChartGeometry.groupDisc, PearlChartGeometry.networkDisc, PearlChartGeometry.collarRadius
+    ]
+
+    init() {
+        for (index, disc) in discs.enumerated() {
+            let radius = Self.radii[index]
+            disc.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            disc.cornerRadius = radius
+            disc.borderWidth = 0.5
+            disc.shadowColor = UIColor(portfolioHex: 0x3A2F2B).cgColor
+            disc.shadowOpacity = 0.16
+            disc.shadowRadius = 3.5
+            disc.shadowOffset = CGSize(width: 1.6, height: 2.6)
+            disc.shadowPath = UIBezierPath(ovalIn: disc.bounds).cgPath
+            layer.addSublayer(disc)
+            if index == 3 { layer.addSublayer(groups.layer) }
+            if index == 4 { layer.addSublayer(networks.layer) }
+        }
+        let side = 2 * PearlChartGeometry.markRadius
+        mark.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        mark.contents = SacredPlanet.image(diameter: side, scale: UIScreen.main.scale).cgImage
+        mark.shadowColor = UIColor(portfolioHex: 0x6E1A16).cgColor
+        mark.shadowOpacity = 0.34
+        mark.shadowRadius = 4
+        mark.shadowOffset = CGSize(width: 2, height: 3.4)
+        mark.shadowPath = UIBezierPath(ovalIn: mark.bounds).cgPath
+        layer.addSublayer(mark)
+        applyTheme(dark: false)
+    }
+
+    func applyTheme(dark: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, disc) in discs.enumerated() {
+            let shell = dark ? UIColor(portfolioHex: 0x343438) : UIColor(portfolioHex: 0xF3F1EE)
+            disc.backgroundColor = shell.withAlphaComponent(index == 0 ? 0.34 : (index == 1 ? 0.62 : 1)).cgColor
+            disc.borderColor = UIColor.white.withAlphaComponent(dark ? 0.12 : 0.85).cgColor
+        }
+        CATransaction.commit()
+    }
+
+    func set(groups newGroups: [PearlChartView.Piece], networks newNetworks: [PearlChartView.Piece], animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(NeonMotion.base)
+        CATransaction.setAnimationTimingFunction(NeonMotion.standard)
+        CATransaction.setDisableActions(!animated || UIAccessibility.isReduceMotionEnabled)
+        groups.set(newGroups)
+        networks.set(newNetworks)
+        CATransaction.commit()
+    }
+
+    func place(_ pose: PortfolioRingPose) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, disc) in discs.enumerated() {
+            let depth = CGFloat(discs.count - 1 - index) * PearlChartGeometry.networkDepth * PearlChartGeometry.lean
+            disc.position = CGPoint(x: pose.center.x - pose.tilt.x * depth, y: pose.center.y - pose.tilt.y * depth)
+        }
+        groups.layer.position = pose.center(of: .groups)
+        networks.layer.position = pose.center(of: .networks)
+        // The silk turns a little with the tilt, as the shell's does.
+        let turn = CATransform3DMakeRotation((pose.tilt.x - 0.6 * pose.tilt.y) * 0.9, 0, 0, 1)
+        groups.silk.transform = turn
+        networks.silk.transform = turn
+        mark.position = pose.center
+        CATransaction.commit()
     }
 }
 
@@ -799,10 +696,10 @@ final class PortfolioLayerView: UIView {
 // MARK: - Arrival from the PIN screen
 
 extension PortfolioSkyView {
-    /// Where the planet is drawn, in this view.
-    var planetFrame: CGRect {
-        let radius = PortfolioTheme.Sky.planetRadius
-        return CGRect(x: planetCenter.x - radius, y: planetCenter.y - radius, width: radius * 2, height: radius * 2)
+    /// Where the mark is drawn, in this view.
+    var markFrame: CGRect {
+        let radius = PearlChartGeometry.markRadius
+        return CGRect(x: markCenter.x - radius, y: markCenter.y - radius, width: radius * 2, height: radius * 2)
     }
 
     fileprivate static func first(in view: UIView) -> PortfolioSkyView? {
@@ -814,8 +711,8 @@ extension PortfolioSkyView {
     }
 }
 
-/// Hands the planet that flies in from the PIN screen to the home's own. The home's sky stays unseen
-/// until the flying one lands on it, so there are never two planets.
+/// Hands the mark that flies in from the PIN screen to the home's own. The home's sky stays unseen
+/// until the flying one lands on it, so there are never two marks; then the discs spread from under it.
 @MainActor
 final class PortfolioArrival {
     private weak var sky: PortfolioSkyView?
@@ -829,7 +726,7 @@ final class PortfolioArrival {
         if let sky = PortfolioSkyView.first(in: home.view), sky.window === window, sky.bounds.width > 0 {
             self.sky = sky
             sky.alpha = 0
-            return .planet(sky.convert(sky.planetFrame, to: window))
+            return .planet(sky.convert(sky.markFrame, to: window))
         }
         // The home is up. One that shows no sky has nowhere to land; its first layout gets a moment.
         let now = CACurrentMediaTime()
@@ -842,6 +739,7 @@ final class PortfolioArrival {
 
     func landed() {
         guard let sky else { return }
+        sky.replayIntro()
         UIView.animate(withDuration: SacredGeometry.beat(1)) { sky.alpha = 1 }
     }
 }

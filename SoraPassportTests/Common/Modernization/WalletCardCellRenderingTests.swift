@@ -141,111 +141,176 @@ import XCTest
 }
 
 @MainActor final class PortfolioSurfaceInteractionTests: XCTestCase {
-    private let segments = [
-        PortfolioFanSegment(key: "first", slot: .slot(0), rays: 40, value: 40, share: Decimal(string: "0.4")!, members: []),
-        PortfolioFanSegment(key: "second", slot: .slot(1), rays: 60, value: 60, share: Decimal(string: "0.6")!, members: [])
-    ]
-    private func sky(shows: Bool = true) -> PortfolioSkyView {
+    private func stretch(_ network: PortfolioNetwork, _ shade: Int, _ entries: [(String, Int)]) -> PortfolioRings.Stretch {
+        PortfolioRings.Stretch(network: network, slot: .network(shade), title: shade == 0 ? "SORA2" : "SORA Nexus",
+                               entries: entries.enumerated().map { index, entry in
+            PortfolioRings.Entry(key: entry.0, slot: .slot(index), icon: .token(id: entry.0, symbol: entry.0, icon: nil),
+                                 title: entry.0, value: Decimal(entry.1))
+        })
+    }
+    /// SORA2 40 + 35, SORA Nexus 22 + 3: the first token is on both.
+    private var rings: PortfolioRings {
+        PortfolioRings(stretches: [stretch(.sora2, 0, [("first", 40), ("second", 35)]),
+                                   stretch(.minamoto, 1, [("first", 22), ("third", 3)])])
+    }
+    private func sky(_ rings: PortfolioRings? = nil) -> PortfolioSkyView {
         let view = PortfolioSkyView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
-        view.apply(.init(segments: segments, highlightedKey: nil, showsFan: shows), animated: false)
+        view.apply(.init(rings: rings ?? self.rings), animated: false)
         view.layoutIfNeeded(); return view
     }
-    /// The middle of a ray on the ring's band, on screen, as the ring is drawn now.
-    private func point(_ ray: Int, in sky: PortfolioSkyView) -> CGPoint { sky.pose.point(sky.rayAngle(ray)) }
+    private func point(_ turn: Double, _ ring: PortfolioRingPose.Ring = .groups, in sky: PortfolioSkyView) -> CGPoint {
+        sky.pose.point(turn, on: ring)
+    }
     private func descendants<T: UIView>(_ type: T.Type, _ view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants(type, $0) }
     }
-    private func hiddenByPlanet(_ ray: Int, in sky: PortfolioSkyView) -> Bool {
-        let p = point(ray, in: sky)
-        return sin(sky.rayAngle(ray) * .pi / 180) < 0 &&
-            hypot(p.x - sky.planetCenter.x, p.y - sky.planetCenter.y) < PortfolioTheme.Sky.planetRadius
-    }
-    func testRingHitTestingPreservesExactAllocationBoundaryUnlessThePlanetHidesIt() {
+    func testTheRingsTakeTapsExactlyWhereTheirPiecesLie() {
         let view = sky()
-        for ray in 0..<100 {
-            let expected = hiddenByPlanet(ray, in: view) ? nil : (ray < 40 ? "first" : "second")
-            XCTAssertEqual(view.segmentKey(at: point(ray, in: view)), expected, "ray \(ray)")
+        for percent in 0..<100 {
+            let turn = (Double(percent) + 0.5) / 100
+            let token = percent < 40 ? "first" : (percent < 75 ? "second" : (percent < 97 ? "first" : "third"))
+            XCTAssertEqual(view.pieceKey(at: point(turn, in: view)), token, "\(percent)")
+            XCTAssertEqual(view.pieceKey(at: point(turn, .networks, in: view)), percent < 75 ? "sora2" : "minamoto", "\(percent)")
         }
     }
-    func testHiddenFanAllowsTouchesToReachControlsBeneathIt() {
-        let view = sky(shows: false); let p = point(50, in: view)
-        XCTAssertNil(view.segmentKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
-    }
-    func testPlanetAndSkyAroundTheRingDoNotInterceptTouches() {
-        let view = sky(); let pose = view.pose
-        for p in [view.planetCenter, pose.point(0, radius: pose.radius * 1.5), pose.point(0, radius: pose.radius * 0.6),
-                  CGPoint(x: view.planetCenter.x, y: view.planetCenter.y + 75)] {
-            XCTAssertNil(view.segmentKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
+    func testAnEmptyChartAllowsTouchesToReachControlsBeneathIt() {
+        let view = sky(.empty)
+        for ring in PortfolioRingPose.Ring.allCases {
+            let p = point(0.5, ring, in: view)
+            XCTAssertNil(view.pieceKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
         }
     }
-    func testTheRingBehindThePlanetTakesNoTouches() {
-        let view = sky()
-        XCTAssertNil(view.segmentKey(at: view.pose.point(270)))
-        XCTAssertEqual(view.segmentKey(at: view.pose.point(90)), "first")
-    }
-    func testTheRingTakesTouchesWhereItIsDrawnOnceThePageHasScrolled() {
-        let view = sky()
-        let rest = view.pose.point(90)
-        view.setScroll(offset: 100)
-        XCTAssertEqual(view.segmentKey(at: CGPoint(x: rest.x, y: rest.y + 24)), "first", "the ring lags the page by 24 %")
-        XCTAssertNil(view.segmentKey(at: rest), "nothing is drawn there any more")
-    }
-    func testASmallSegmentComesRoundToTheFrontInsteadOfHidingBehindThePlanet() {
-        let lopsided = [
-            PortfolioFanSegment(key: "main", slot: .slot(0), rays: 94, value: 94, share: Decimal(string: "0.94")!, members: []),
-            PortfolioFanSegment(key: "small", slot: .slot(1), rays: 6, value: 6, share: Decimal(string: "0.06")!, members: [])
-        ]
-        let view = PortfolioSkyView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
-        view.apply(.init(segments: lopsided, highlightedKey: nil, showsFan: true), animated: false)
-        view.layoutIfNeeded()
-        for (x, y) in [(0, 1), (0, -1), (1, 0)] as [(CGFloat, CGFloat)] {
-            view.setTilt(x: x, y: y)
-            XCTAssertEqual(view.segmentKey(at: view.pose.point(90)), "small")
-            for ray in 94..<100 { XCTAssertEqual(view.segmentKey(at: point(ray, in: view)), "small", "ray \(ray)") }
+    func testTheMarkAndTheSkyAroundTheRingsDoNotInterceptTouches() {
+        let view = sky(); let edge = PearlChartGeometry.groupMiddle + PearlChartGeometry.groupHalf + PortfolioTheme.Sky.tapSlop
+        for p in [view.markCenter, view.pose.point(0.1, on: .networks, radius: PearlChartGeometry.collarRadius - 1),
+                  view.pose.point(0.3, on: .groups, radius: edge + 1), view.pose.point(0.6, on: .groups, radius: edge + 40)] {
+            XCTAssertNil(view.pieceKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
         }
-        XCTAssertEqual(PortfolioRing.start(lopsided) + 47 * PortfolioTheme.Sky.degreesPerRay, 270, accuracy: 1e-6)
+        XCTAssertNotNil(view.pieceKey(at: view.pose.point(0.3, on: .groups, radius: edge - 1)))
     }
-    func testOnlyRingSegmentsAcceptTouches() {
+    func testEveryPointBetweenTheTwoRingsBelongsToOneOfThem() {
         let view = sky()
-        XCTAssertTrue(view.point(inside: point(20, in: view), with: nil))
-        XCTAssertTrue(view.point(inside: point(90, in: view), with: nil))
+        for radius in stride(from: PearlChartGeometry.collarRadius + 0.5, to: PearlChartGeometry.groupDisc, by: 0.5) {
+            XCTAssertNotNil(view.pieceKey(at: view.pose.point(0.2, on: .networks, radius: radius)), "\(radius)")
+        }
+    }
+    func testTheRingsTakeTouchesWhereTheyAreDrawnOnceThePageHasScrolled() {
+        let view = sky()
+        let rest = view.pose.point(0.5, on: .groups, radius: PearlChartGeometry.groupMiddle + PearlChartGeometry.groupHalf)
+        view.setScroll(offset: 200)
+        XCTAssertEqual(view.pieceKey(at: CGPoint(x: rest.x, y: rest.y + 48)), "second", "the stack lags the page by 24 %")
+        XCTAssertEqual(view.pieceKey(at: rest), "sora2", "the inner ring has come down to where the outer one was")
+    }
+    func testOnlyTheRingsAcceptTouchesAndVoiceOverUsesTheChips() {
+        let view = sky()
+        XCTAssertTrue(view.point(inside: point(0.2, in: view), with: nil))
+        XCTAssertTrue(view.point(inside: point(0.9, .networks, in: view), with: nil))
         XCTAssertTrue(view.accessibilityElementsHidden); XCTAssertFalse(view.isAccessibilityElement)
     }
-    func testRingTapDeliversTheSegmentUnderTheGesture() {
-        let view = sky(); var selected = [String](); view.onSegmentTap = { selected.append($0) }
-        view.perform(NSSelectorFromString("handleTap:"), with: PortfolioTestTap(point(80, in: view)))
-        view.perform(NSSelectorFromString("handleTap:"), with: PortfolioTestTap(view.planetCenter))
-        XCTAssertEqual(selected, ["second"])
+    func testATapDeliversThePieceUnderTheGesture() {
+        let view = sky(); var selected = [String](); view.onPieceTap = { selected.append($0) }
+        view.perform(NSSelectorFromString("handleTap:"), with: PortfolioTestTap(point(0.6, in: view)))
+        view.perform(NSSelectorFromString("handleTap:"), with: PortfolioTestTap(view.markCenter))
+        view.perform(NSSelectorFromString("handleTap:"), with: PortfolioTestTap(point(0.8, .networks, in: view)))
+        XCTAssertEqual(selected, ["second", "minamoto"])
     }
-    func testSafeAreaChangesMoveTheRingAndItsHitRegionsTogether() {
-        let view = sky(); let before = view.planetCenter
+    func testSafeAreaChangesMoveTheRingsAndTheirHitRegionsTogether() {
+        let view = sky(); let before = view.markCenter
         view.topInset = 55; view.layoutIfNeeded()
-        XCTAssertEqual(view.planetCenter.y, before.y + 55)
-        XCTAssertEqual(view.segmentKey(at: point(39, in: view)), "first")
-        XCTAssertEqual(view.segmentKey(at: point(40, in: view)), "second")
+        XCTAssertEqual(view.markCenter.y, before.y + 55)
+        XCTAssertEqual(view.pieceKey(at: point(0.395, in: view)), "first")
+        XCTAssertEqual(view.pieceKey(at: point(0.405, in: view)), "second")
     }
-    func testTiltTurnsTheRingAndItsHitRegionsTogether() {
-        let view = sky(); view.setTilt(x: 1, y: -1)
-        XCTAssertEqual(view.pose.rollDeg, PortfolioTheme.Sky.rollDeg + PortfolioTheme.Sky.rollTiltDeg, accuracy: 1e-6)
-        XCTAssertEqual(view.pose.aspect, PortfolioTheme.Sky.aspect - PortfolioTheme.Sky.aspectTilt, accuracy: 1e-6)
-        XCTAssertEqual(view.segmentKey(at: point(39, in: view)), "first")
-        XCTAssertEqual(view.segmentKey(at: point(40, in: view)), "second")
+    func testTiltLeansTheStackAndItsHitRegionsTogether() {
+        let view = sky(); let rest = view.pose
+        view.setTilt(x: 1, y: -1)
+        let leaning = view.pose
+        XCTAssertEqual(leaning.center, rest.center, "the mark stays where it is; the discs under it slide")
+        XCTAssertLessThan(leaning.center(of: .groups).x, leaning.center(of: .networks).x)
+        XCTAssertLessThan(leaning.center(of: .networks).x, leaning.center.x)
+        XCTAssertGreaterThan(leaning.center(of: .groups).y, leaning.center.y)
+        XCTAssertEqual(view.pieceKey(at: point(0.395, in: view)), "first")
+        XCTAssertEqual(view.pieceKey(at: point(0.405, in: view)), "second")
     }
-    func testHighlightWidensOnlyItsSegmentAndDimsTheOther() throws {
-        let view = sky(); let layers = view.segmentLayers
-        XCTAssertEqual(layers.map(\.name), ["first", "second"])
-        view.apply(.init(segments: segments, highlightedKey: "first", showsFan: true), animated: false)
-        XCTAssertEqual(layers[0].opacity, 1); XCTAssertEqual(layers[1].opacity, PortfolioTheme.Sky.dimmedAlpha)
-        XCTAssertGreaterThan(layers[0].lineWidth, layers[1].lineWidth)
+    func testTheParallaxMovesTheStackAndItsHitRegionsTogether() {
+        let view = sky(); let before = point(0.395, in: view)
+        view.stackAnchor.transform = CGAffineTransform(translationX: 4, y: -2); view.setTilt(x: 0, y: 0)
+        XCTAssertEqual(view.pose.center, CGPoint(x: view.markCenter.x + 4, y: view.markCenter.y - 2))
+        XCTAssertEqual(point(0.395, in: view), CGPoint(x: before.x + 4, y: before.y - 2))
+        XCTAssertEqual(view.pieceKey(at: point(0.395, in: view)), "first")
     }
-    func testAnimatedHighlightAnimatesTheBandWidthWhenMotionIsAllowed() throws {
+    func testCoinsLieOnThePiecesThatHaveRoomForThem() {
         let view = sky()
-        view.apply(.init(segments: segments, highlightedKey: "second", showsFan: true), animated: true)
-        let layer = try XCTUnwrap(view.segmentLayers.last)
-        if UIAccessibility.isReduceMotionEnabled { XCTAssertNil(layer.animation(forKey: "highlight")) }
-        else { XCTAssertNotNil(layer.animation(forKey: "highlight") as? CABasicAnimation) }
-        view.apply(.init(segments: segments, highlightedKey: nil, showsFan: true), animated: false)
-        XCTAssertEqual(layer.opacity, 1)
+        XCTAssertEqual(view.labels.coins.map(\.piece.title), ["first", "second", "first"], "3 % of the ring has no room for a coin")
+        for coin in view.labels.coins {
+            XCTAssertEqual(coin.view.center.x, view.pose.point(coin.piece.middle, on: .groups).x, accuracy: 0.01)
+            XCTAssertEqual(coin.view.center.y, view.pose.point(coin.piece.middle, on: .groups).y, accuracy: 0.01)
+        }
+        view.setTilt(x: 1, y: 0.5)
+        XCTAssertEqual(view.labels.coins[0].view.center.x, view.pose.point(0.2, on: .groups).x, accuracy: 0.01)
+        view.apply(.init(rings: .empty), animated: false)
+        XCTAssertTrue(view.labels.coins.isEmpty)
+    }
+    func testACoinIsSetDownWhenTheLayingReachesItsPiece() {
+        for turn in stride(from: 0.0, through: 1, by: 0.05) {
+            let time = PortfolioRingLabels.time(reaching: turn)
+            XCTAssertEqual(time * time * (3 - 2 * time), turn, accuracy: 1e-6, "the laying eases in and out (PearlChartView.laid)")
+        }
+    }
+    func testANetworkWearsItsNameInFullOrItsLastWordOrNothing() {
+        let fifth = PortfolioRings(stretches: [stretch(.sora2, 0, [("first", 82)]), stretch(.minamoto, 1, [("first", 18)])])
+        XCTAssertEqual(sky(fifth).labels.shownNames, ["SORA2", "Nexus"], "that much of the inner ring has no room for SORA Nexus")
+        XCTAssertEqual(sky(PortfolioRings(stretches: [stretch(.minamoto, 1, [("first", 1)])])).labels.shownNames, ["SORA Nexus"])
+        let sliver = PortfolioRings(stretches: [stretch(.sora2, 0, [("first", 96)]), stretch(.minamoto, 1, [("first", 4)])])
+        XCTAssertEqual(sky(sliver).labels.shownNames, ["SORA2"])
+    }
+    func testAHighlightDimsTheCoinsOfTheOtherPieces() {
+        let view = sky()
+        func dimmed() -> [Bool] { view.labels.coins.map { $0.view.alpha < 0.5 } }
+        view.apply(.init(rings: rings, highlightedKey: "second"), animated: false)
+        XCTAssertEqual(dimmed(), [true, false, true])
+        view.apply(.init(rings: rings, highlightedKey: "minamoto"), animated: false)
+        XCTAssertEqual(dimmed(), [true, true, false])
+        view.apply(.init(rings: rings), animated: true)
+        XCTAssertEqual(view.labels.coins.map(\.view.alpha), [1, 1, 1])
+    }
+    func testNewPricesMoveThePiecesWithoutKeepingOldCoins() {
+        let view = sky()
+        let moved = PortfolioRings(stretches: [stretch(.sora2, 0, [("second", 60), ("first", 40)])])
+        view.apply(.init(rings: moved), animated: true)
+        XCTAssertEqual(view.labels.coins.map(\.piece.title), ["second", "first"])
+        XCTAssertEqual(view.pieceKey(at: point(0.3, in: view)), "second")
+        XCTAssertEqual(view.pieceKey(at: point(0.7, .networks, in: view)), "sora2")
+    }
+    private func piece(_ start: CGFloat, _ sweep: CGFloat, _ color: UIColor, strength: CGFloat = 1, lift: CGFloat = 0) -> PearlChartView.Piece {
+        .init(start: start, sweep: sweep, color: color, strength: strength, lift: lift)
+    }
+    func testThePlainRingsLayOneArcPerPieceAndRaiseOnlyTheChosenOne() {
+        let plain = PortfolioPlainRings()
+        plain.set(groups: [piece(0, 2, .red), piece(2, 4.28, .blue)], networks: [piece(0, 2 * .pi, .gray)], animated: false)
+        XCTAssertEqual(plain.groupLayers.map(\.strokeColor), [UIColor.red.cgColor, UIColor.blue.cgColor])
+        XCTAssertEqual(plain.networkLayers.count, 1)
+        let kept = plain.groupLayers[0]
+        plain.set(groups: [piece(0, 2, .red, lift: 1), piece(2, 4.28, .blue, strength: 0)],
+                  networks: [piece(0, 2 * .pi, .gray)], animated: true)
+        XCTAssertTrue(plain.groupLayers[0] === kept)
+        XCTAssertGreaterThan(plain.groupLayers[0].lineWidth, plain.groupLayers[1].lineWidth)
+        XCTAssertEqual(plain.groupLayers[0].opacity, 1); XCTAssertLessThan(plain.groupLayers[1].opacity, 0.3)
+        plain.set(groups: [], networks: [], animated: false)
+        XCTAssertTrue(plain.groupLayers.isEmpty); XCTAssertNil(kept.superlayer)
+    }
+    func testThePlainRingsLeanWithTheTilt() throws {
+        let plain = PortfolioPlainRings()
+        plain.layer.frame = CGRect(x: 0, y: 0, width: 390, height: 258)
+        plain.place(PortfolioRingPose(center: CGPoint(x: 195, y: 144), tilt: CGPoint(x: 1, y: 0)))
+        let positions = try XCTUnwrap(plain.layer.sublayers).map(\.position.x)
+        XCTAssertEqual(positions.first ?? 0, 195 - 5 * PearlChartGeometry.networkDepth * PearlChartGeometry.lean, accuracy: 0.001)
+        XCTAssertEqual(positions.last, 195)
+        plain.applyTheme(dark: true)
+    }
+    func testTheChartDrawsEveryPieceTheRingsCanHold() {
+        XCTAssertEqual(PortfolioRings.groupLimit, PearlChartView.groupLimit)
+        XCTAssertEqual(PortfolioRings.networkLimit, PearlChartView.networkLimit)
     }
     func testLensSelectionDeliversCurrentLensAndRetappingDoesNothing() throws {
         let cell = PortfolioLensCell(style: .default, reuseIdentifier: nil); let item = PortfolioLensItem()

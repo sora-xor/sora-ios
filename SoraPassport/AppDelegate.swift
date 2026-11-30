@@ -67,7 +67,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 if SacredTenmonView.canFly, !FxPolicy.reduceEffects {
                     SacredTenmonPipeline.shared.prepare()
                 }
-                LitHeroView.preload()
+                PearlChartView.preload()
             }
         }
 

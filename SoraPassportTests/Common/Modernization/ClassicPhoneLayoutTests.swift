@@ -38,9 +38,11 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// and the launch scene of rings.
     /// Home re-recorded 2026-11-27 with its wallets read two and a half hours before the test ("Live · 2h"):
     /// only the freshness chip differs from the frames a390c348 and the combined build drew that day.
+    /// Home re-recorded 2026-11-30 with the ring chart in place of the ball and its hoop: the sky is 44 points
+    /// taller and everything under it that much lower.
     static let recorded: [String: String] = [
-        "home-375x667": "18f1c100619ce5f9294b186f0a950cad816e2716af5e96091212dff2a0562192",
-        "home-402x874": "cba4c0b29ccd53e05842f466a5d85db7b57e17134a74110ffc8c0f71e1737f70",
+        "home-375x667": "9bc7128d48cf876d83cdbaccd2962672124cd9a98e142b743c0b05f59446ae8d",
+        "home-402x874": "2d0990e980f085e30f121437849b757bfc4912083a2c199ee7372c10ceff927d",
         "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
         "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",

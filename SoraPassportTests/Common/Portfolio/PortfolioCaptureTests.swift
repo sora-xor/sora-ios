@@ -69,7 +69,14 @@ final class PortfolioCaptureTests: XCTestCase {
 
             // Hero and list, Tokens lens.
             var host = try await makeHost(variant: .full, defaults: defaults, dark: dark)
-            try await capture(name("portfolio-tokens"))
+            try await capture(name("portfolio-tokens"), delay: 1.6)
+            // A token and a network chosen on the ring chart.
+            host.home.viewModel.tapGroup(PortfolioSampleData.val.id)
+            try await capture(name("rings-token-chosen"))
+            host.home.viewModel.tapGroup(PortfolioNetwork.minamoto.rawValue)
+            try await capture(name("rings-network-chosen"))
+            host.home.viewModel.tapGroup(PortfolioNetwork.minamoto.rawValue)
+            try await settle()
             // An expanded token row (XOR lives on three networks in three wallets).
             host.home.viewModel.toggleRow(PortfolioSampleData.xor.id)
             try await settle()

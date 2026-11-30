@@ -75,13 +75,12 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         self?.item?.onQuickAction?(.receive)
     }
     private var hasEntered = false
+    private var selectedChip: String?
     private var wasLoading = false
     private var skyHeight: NSLayoutConstraint?
     private var scopeTop: NSLayoutConstraint?
     private lazy var parallax = PortfolioParallaxController(layers: [
-        .init(view: sky.starsView, depth: PortfolioTheme.Depth.stars),
-        .init(view: sky.glowView, depth: PortfolioTheme.Depth.glow, yFactor: 0),
-        .init(view: sky.orbitView, depth: PortfolioTheme.Depth.planet)
+        .init(view: sky.stackAnchor, depth: PortfolioTheme.Depth.stack)
     ])
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -110,11 +109,9 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         card.shape = .rounded(26)
         card.fill = .strong
         card.elevation = 18
-        // The ball and its ring pass behind this sheet's top edge and show through the glass; the ball's red
-        // falls on it.
+        // The shell discs pass behind this sheet's top edge and show through the glass.
         card.blursBackdrop = true
         card.plate.setShowsSheen(true)
-        card.plate.setBounce(color: PortfolioTheme.soraGlow, centerX: 0.5, strength: 0.9)
 
         stack.axis = .vertical
         stack.spacing = 0
@@ -172,7 +169,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         emptyDetail.text = PortfolioStrings.walletReadyDetail
 
         scopeButton.addTarget(self, action: #selector(scopeTapped), for: .touchUpInside)
-        sky.onSegmentTap = { [weak self] key in self?.item?.onGroup?(key) }
+        sky.onPieceTap = { [weak self] key in self?.item?.onGroup?(key) }
 
         let skyHeight = sky.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.height)
         let scopeTop = scopeButton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
@@ -331,10 +328,9 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             captionButton.accessibilityHint = PortfolioStrings.howWeCount
         }
 
-        configureLegend(model.legend)
+        configureLegend(model.legend, animated: animated)
         sky.applyTheme()
-        sky.apply(PortfolioSkyView.Model(segments: model.sky.segments, highlightedKey: model.sky.highlightedKey,
-                                         showsFan: model.sky.showsFan), animated: animated)
+        sky.apply(model.sky, animated: animated)
         // When a read finishes, fresh light crosses the plate and a ring goes out from the chip's light.
         if wasLoading, !model.isLoading, animated {
             card.plate.sweepSheen()
@@ -383,7 +379,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         actionViews.enumerated().forEach { index, view in view.popIn(after: 0.18 + 0.065 * Double(index)) }
     }
 
-    private func configureLegend(_ chips: [PortfolioLegendChip]) {
+    private func configureLegend(_ chips: [PortfolioLegendChip], animated: Bool) {
         while legendStack.arrangedSubviews.count < chips.count {
             let view = PortfolioLegendChipView()
             view.addTarget(self, action: #selector(legendTapped(_:)), for: .touchUpInside)
@@ -398,6 +394,14 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
                 chipView.isHidden = true
             }
         }
+        // A piece tapped on the rings brings its chip into sight, with its name and share.
+        let selected = chips.first { $0.isSelected }?.key
+        defer { selectedChip = selected }
+        guard let selected, selected != selectedChip,
+              let index = chips.firstIndex(where: { $0.key == selected }) else { return }
+        legendScroll.layoutIfNeeded()
+        let frame = legendStack.arrangedSubviews[index].frame.insetBy(dx: -18, dy: 0)
+        legendScroll.scrollRectToVisible(frame, animated: animated && !UIAccessibility.isReduceMotionEnabled)
     }
 
     private func layoutForContentSize() {

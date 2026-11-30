@@ -258,53 +258,86 @@ final class LitMaterialsTests: XCTestCase {
 
     // MARK: The hero
 
-    func testHeroShaderBuildsAndDrawsItsStates() throws {
-        let built = expectation(description: "the shader built off the main thread")
-        LitHeroView.preload { built.fulfill() }
-        wait(for: [built], timeout: 60)
-        let hero = LitHeroView(frame: CGRect(x: 0, y: 0, width: 390, height: 280))
-        try XCTSkipUnless(hero.isAvailable, "no Metal device on this host")
+    private func hostedChart() throws -> (PearlChartView, UIWindow) {
+        let chart = PearlChartView(frame: CGRect(x: 0, y: 0, width: 390, height: 258))
+        try XCTSkipUnless(chart.isAvailable, "no Metal device on this host")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.isHidden = false
-        defer { window.isHidden = true }
-        window.addSubview(hero)
-        hero.planetCenter = CGPoint(x: 195, y: 170)
-        hero.setSegments([LitHeroView.Segment(start: 0, sweep: 3, color: .red),
-                          LitHeroView.Segment(start: 3.1, sweep: 3, color: .blue, strength: 0.26, widthScale: 1.35, lift: 1)],
-                         ringStart: 0)
-        hero.isCometRunning = true
-        hero.runReveal(duration: 0.1)
-        hero.flare()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        hero.isCometRunning = false
-        hero.setSegments([], ringStart: 0)
-        hero.setNeedsFrame()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        XCTAssertEqual(hero.reveal, 1)
+        window.addSubview(chart)
+        chart.markCenter = CGPoint(x: 195, y: 144)
+        return (chart, window)
     }
 
-    func testAHeroMadeBeforeTheShaderIsBuiltDrawsItsRingOnceItIs() throws {
-        // No wait for the shader here: whichever comes first, the ring still draws in to the end.
-        let hero = LitHeroView(frame: CGRect(x: 0, y: 0, width: 390, height: 280))
-        try XCTSkipUnless(hero.isAvailable, "no Metal device on this host")
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.isHidden = false
+    private func piece(_ start: CGFloat, _ sweep: CGFloat, _ color: UIColor, strength: CGFloat = 1, lift: CGFloat = 0) -> PearlChartView.Piece {
+        PearlChartView.Piece(start: start, sweep: sweep, color: color, strength: strength, lift: lift)
+    }
+
+    func testChartShaderBuildsAndDrawsItsStates() throws {
+        let built = expectation(description: "the shader built off the main thread")
+        PearlChartView.preload { built.fulfill() }
+        wait(for: [built], timeout: 60)
+        let (chart, window) = try hostedChart()
         defer { window.isHidden = true }
-        window.addSubview(hero)
-        hero.setSegments([LitHeroView.Segment(start: 0, sweep: 6, color: .red)], ringStart: 0)
-        hero.runReveal(duration: 0.1)
-        let finished = expectation(for: NSPredicate { _, _ in hero.reveal == 1 }, evaluatedWith: nil)
+        chart.setPieces(groups: [piece(0, 3, .red), piece(3, 3.28, .blue, strength: 0, lift: 1)],
+                        networks: [piece(0, 2 * .pi, .gray)])
+        chart.isSheenRunning = true
+        chart.isPulsing = true
+        chart.runRise(duration: 0.1)
+        chart.runLaying(duration: 0.1)
+        chart.flare()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(chart.isAvailable)
+        chart.isSheenRunning = false
+        chart.isPulsing = false
+        chart.tilt = CGPoint(x: 0.6, y: -0.4)
+        chart.isDarkPage = true
+        chart.setPieces(groups: [], networks: [])
+        chart.setNeedsFrame()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let finished = expectation(for: NSPredicate { _, _ in chart.rise == 1 && chart.laid == 1 }, evaluatedWith: nil)
         wait(for: [finished], timeout: 60)
     }
 
-    func testRingGeometryMatchesTheHitTestPlane() {
-        // The ray-traced band and the tap test must agree: a point on the band's centre line on screen
-        // is on the band in the plane the shader intersects.
-        let pose = PortfolioRingPose.at(center: CGPoint(x: 195, y: 170), x: 0.3, y: -0.2)
-        for degrees in stride(from: CGFloat(0), to: 360, by: 30) {
-            let onScreen = pose.point(degrees)
-            let inPlane = pose.toPlane(onScreen)
-            XCTAssertEqual((inPlane.x * inPlane.x + inPlane.y * inPlane.y).squareRoot(), pose.radius, accuracy: 0.001)
+    func testAChartMadeBeforeTheShaderIsBuiltLaysItselfOnceItIs() throws {
+        // No wait for the shader here: whichever comes first, the chart is still laid to the end.
+        let (chart, window) = try hostedChart()
+        defer { window.isHidden = true }
+        chart.setPieces(groups: [piece(0, 2 * .pi, .red)], networks: [piece(0, 2 * .pi, .gray)])
+        chart.runRise(duration: 0.1)
+        chart.runLaying(duration: 0.1)
+        let finished = expectation(for: NSPredicate { _, _ in chart.rise == 1 && chart.laid == 1 }, evaluatedWith: nil)
+        wait(for: [finished], timeout: 60)
+    }
+
+    func testAFullRingOfPiecesIsCutToWhatTheShaderHolds() throws {
+        let (chart, window) = try hostedChart()
+        defer { window.isHidden = true }
+        let sweep = 2 * CGFloat.pi / 20
+        chart.setPieces(groups: (0..<20).map { piece(CGFloat($0) * sweep, sweep, .red) },
+                        networks: (0..<9).map { piece(CGFloat($0) * sweep, sweep, .gray) })
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(chart.isAvailable)
+    }
+
+    func testTheTwoRingsAndTheMarkNeverOverlap() {
+        typealias Geometry = PearlChartGeometry
+        XCTAssertLessThan(Geometry.markRadius, Geometry.collarRadius)
+        XCTAssertLessThan(Geometry.collarRadius, Geometry.networkMiddle - Geometry.networkHalf)
+        XCTAssertLessThan(Geometry.networkMiddle + Geometry.networkHalf, Geometry.networkDisc)
+        XCTAssertLessThan(Geometry.networkDisc, Geometry.groupMiddle - Geometry.groupHalf)
+        XCTAssertLessThan(Geometry.groupMiddle + Geometry.groupHalf, Geometry.groupDisc)
+        XCTAssertLessThan(Geometry.groupDisc, Geometry.baseRadius)
+    }
+
+    func testRingPlacesSurviveTheLean() {
+        // The drawing and the tap test must agree: a point put on a ring at a turn is found at that turn.
+        let pose = PortfolioRingPose(center: CGPoint(x: 195, y: 144), tilt: CGPoint(x: 0.7, y: -0.9))
+        for ring in PortfolioRingPose.Ring.allCases {
+            for turn in stride(from: 0.02, to: 1, by: 0.07) {
+                let place = pose.place(of: pose.point(turn, on: ring), slop: 10)
+                XCTAssertEqual(place?.ring, ring)
+                XCTAssertEqual(place?.turn ?? -1, turn, accuracy: 1e-6)
+            }
         }
     }
 

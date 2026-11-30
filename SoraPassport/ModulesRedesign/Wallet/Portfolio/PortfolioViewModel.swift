@@ -230,11 +230,11 @@ final class PortfolioViewModel {
         update()
     }
 
-    /// A legend chip or a ray: the first tap highlights the group; a second tap on a token opens
-    /// Where it lives, on any other group it clears the highlight.
+    /// A legend chip or a piece of the rings: the first tap highlights the group or the network; a second
+    /// tap on a token opens Where it lives, on anything else it clears the highlight.
     func tapGroup(_ key: String) {
         if state.highlighted == key {
-            if state.lens == .tokens, key != PortfolioAllocation.otherKey {
+            if state.lens == .tokens, key != PortfolioAllocation.otherKey, PortfolioNetwork(rawValue: key) == nil {
                 onRoute?(.tokenDetail(tokenId: key, holdingId: nil))
             }
             state.highlighted = nil

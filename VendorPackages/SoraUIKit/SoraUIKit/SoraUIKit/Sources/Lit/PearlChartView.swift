@@ -3,27 +3,25 @@ import QuartzCore
 import UIKit
 import simd
 
-/// The compiled shader and what it samples, one for the whole app. Building it from source takes up to a couple of
-/// seconds the first time (the system keeps the result for later launches), so it never happens on the main thread.
-private final class LitHeroPipeline {
+/// The compiled shader, one for the whole app. Building it from source takes up to a couple of seconds the first time
+/// (the system keeps the result for later launches), so it never happens on the main thread.
+private final class PearlChartPipeline {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let state: MTLRenderPipelineState
-    let sampler: MTLSamplerState
-    let mark: MTLTexture
 
     private enum Status {
         case idle
         case building
-        case ready(LitHeroPipeline)
+        case ready(PearlChartPipeline)
         case failed
     }
 
     private static var status = Status.idle
-    private static var waiting: [(LitHeroPipeline?) -> Void] = []
+    private static var waiting: [(PearlChartPipeline?) -> Void] = []
 
     /// Main thread only, and calls back on it: at once if the shader is already built, nil if it cannot be.
-    static func request(_ completion: @escaping (LitHeroPipeline?) -> Void) {
+    static func request(_ completion: @escaping (PearlChartPipeline?) -> Void) {
         switch status {
         case let .ready(pipeline):
             completion(pipeline)
@@ -35,7 +33,7 @@ private final class LitHeroPipeline {
             status = .building
             waiting.append(completion)
             DispatchQueue.global(qos: .userInitiated).async {
-                let pipeline = LitHeroPipeline()
+                let pipeline = PearlChartPipeline()
                 DispatchQueue.main.async {
                     status = pipeline.map(Status.ready) ?? .failed
                     let callbacks = waiting
@@ -49,75 +47,78 @@ private final class LitHeroPipeline {
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         do {
-            let library = try device.makeLibrary(source: LitHeroShader.source, options: nil)
+            let library = try device.makeLibrary(source: PearlChartShader.source, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "litVertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "litFragment")
+            descriptor.vertexFunction = library.makeFunction(name: "pearlVertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "pearlFragment")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             state = try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
             return nil
         }
-        let samplerDescriptor = MTLSamplerDescriptor()
-        samplerDescriptor.minFilter = .linear
-        samplerDescriptor.magFilter = .linear
-        samplerDescriptor.mipFilter = .linear
-        samplerDescriptor.sAddressMode = .clampToEdge
-        samplerDescriptor.tAddressMode = .clampToEdge
-        guard let sampler = device.makeSamplerState(descriptor: samplerDescriptor),
-              let mark = Self.makeMarkTexture(device: device) else { return nil }
         self.device = device
         self.queue = queue
-        self.sampler = sampler
-        self.mark = mark
-    }
-
-    /// The mark's mask, from the same outline the plain drawing uses. Every level is drawn on the CPU: this can run
-    /// while the app is in the background, where the GPU takes no work.
-    private static func makeMarkTexture(device: MTLDevice) -> MTLTexture? {
-        let side = 512
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: side, height: side, mipmapped: true)
-        descriptor.usage = .shaderRead
-        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
-        for level in 0..<texture.mipmapLevelCount {
-            let size = max(side >> level, 1)
-            guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
-                  let data = context.data else { return nil }
-            context.setFillColor(gray: 0, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
-            // The bitmap's rows run top to bottom in memory only with Core Graphics' axis flipped.
-            context.translateBy(x: 0, y: CGFloat(size))
-            context.scaleBy(x: 1, y: -1)
-            context.addPath(PortfolioLitMark.path(side: CGFloat(size)))
-            context.setFillColor(gray: 1, alpha: 1)
-            context.fillPath()
-            texture.replace(region: MTLRegionMake2D(0, 0, size, size), mipmapLevel: level, withBytes: data, bytesPerRow: size)
-        }
-        return texture
     }
 }
 
-/// Draws the hero scene with `LitHeroShader` into a Metal layer. Frames are drawn only while something
-/// moves: the comet, the ring drawing in, a highlight easing, or the phone turning.
-public final class LitHeroView: UIView {
-    public struct Segment: Equatable {
+/// The stack of discs the chart is drawn on, in points. One set of numbers for the shader, the plain drawing and the
+/// hit test.
+public enum PearlChartGeometry {
+    public static let markRadius: CGFloat = 31
+    public static let collarRadius: CGFloat = 38
+    public static let networkDisc: CGFloat = 60
+    public static let groupDisc: CGFloat = 90
+    public static let baseRadius: CGFloat = 101
+    /// The pieces' middle line and half width on each ring.
+    public static let groupMiddle: CGFloat = 75
+    public static let groupHalf: CGFloat = 11.5
+    public static let networkMiddle: CGFloat = 49
+    public static let networkHalf: CGFloat = 8
+    /// How far apart two neighbours lie.
+    public static let gap: CGFloat = 2.2
+    /// How far a disc stands above the one it lies on.
+    static let step: CGFloat = 3.4
+    /// How far a ring's disc lies under the top of the stack, which the mark stands on.
+    public static let groupDepth: CGFloat = 2 * step
+    public static let networkDepth: CGFloat = step
+    /// How far the stack leans at full deflection, per point of height, and how far the lamp moves.
+    public static let lean: CGFloat = 0.75
+    static let lamp: CGFloat = 0.5
+}
+
+/// Draws the ring chart with `PearlChartShader` into a Metal layer. Frames are drawn only while something moves: the
+/// sheen, the discs spreading, the chart being laid, a highlight easing, or the phone turning.
+public final class PearlChartView: UIView {
+    /// One piece of shell on a ring. Angles in radians from the top, clockwise.
+    public struct Piece: Equatable {
         public var start: CGFloat
         public var sweep: CGFloat
         public var color: UIColor
+        /// 1 keeps its dye; 0 is plain shell, as the others are while one is chosen.
         public var strength: CGFloat
-        public var widthScale: CGFloat
+        /// 1 stands up from the ring: the chosen one.
         public var lift: CGFloat
 
-        public init(start: CGFloat, sweep: CGFloat, color: UIColor, strength: CGFloat = 1, widthScale: CGFloat = 1, lift: CGFloat = 0) {
+        public init(start: CGFloat, sweep: CGFloat, color: UIColor, strength: CGFloat = 1, lift: CGFloat = 0) {
             self.start = start
             self.sweep = sweep
             self.color = color
             self.strength = strength
-            self.widthScale = widthScale
             self.lift = lift
         }
+
+        fileprivate func isSamePlace(as other: Piece) -> Bool {
+            start == other.start && sweep == other.sweep && color == other.color
+        }
+
+        fileprivate func isFar(from other: Piece) -> Bool {
+            abs(strength - other.strength) > 0.002 || abs(lift - other.lift) > 0.002
+        }
     }
+
+    /// The most pieces each ring can carry.
+    public static let groupLimit = PearlChartUniforms.groupLimit
+    public static let networkLimit = PearlChartUniforms.networkLimit
 
     /// False if this device cannot draw the scene; the caller keeps its plain drawing. True from the start on any
     /// device with Metal; a shader that then fails to build turns it false and calls `onUnavailable`.
@@ -127,43 +128,65 @@ public final class LitHeroView: UIView {
     public override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
-    private var renderer: LitHeroPipeline?
+    private var renderer: PearlChartPipeline?
     private var link: CADisplayLink?
-    private var uniforms = LitHeroUniforms()
+    private var uniforms = PearlChartUniforms()
     private var needsFrame = true
 
     // Scene state
-    public var planetCenter: CGPoint = .zero { didSet { if planetCenter != oldValue { setNeedsFrame() } } }
-    public var planetRadius: CGFloat = 46 { didSet { if planetRadius != oldValue { setNeedsFrame() } } }
-    public var ringRadius: CGFloat = 128
-    public var ringWidth: CGFloat = 13
-    public var ringThickness: CGFloat = 3.2
-    public var outerOrbit: CGFloat = 150
-    public var aspect: CGFloat = 0.31 { didSet { if aspect != oldValue { setNeedsFrame() } } }
-    public var rollRadians: CGFloat = -10 * .pi / 180 { didSet { if rollRadians != oldValue { setNeedsFrame() } } }
+    public var markCenter: CGPoint = .zero { didSet { if markCenter != oldValue { setNeedsFrame() } } }
     public var tilt: CGPoint = .zero { didSet { if tilt != oldValue { setNeedsFrame() } } }
     public var isDarkPage = false { didSet { if isDarkPage != oldValue { setNeedsFrame() } } }
-    public var bottomFade: CGFloat = 60
+    /// Over how much of its height, at the bottom, the two outer discs sink into the page.
+    public var bottomFade: CGFloat = 40
 
-    /// Whether the comet laps the ring. When off it fades out and the view stops drawing.
-    public var isCometRunning = false { didSet { if isCometRunning != oldValue { updateLink() } } }
-    /// Seconds per lap: short while the wallet is reading the chain.
+    /// Whether a sheen goes round the rings. When off it fades out and the view stops drawing.
+    public var isSheenRunning = false { didSet { if isSheenRunning != oldValue { updateLink() } } }
+    /// Seconds per lap.
     public var lapDuration: CFTimeInterval = 9
+    /// A pulse runs out through the discs while the wallet reads its balances.
+    public var isPulsing = false { didSet { if isPulsing != oldValue { updateLink() } } }
 
-    /// How much of the ring is drawn, 0...1.
-    public private(set) var reveal: CGFloat = 1
-    private var revealFrom: CFTimeInterval?
-    private var revealDuration: CFTimeInterval = 1.1
-    private var revealWaiting = false
+    /// How far the discs have spread from under the mark, and how much of the chart has been laid: 0...1.
+    public private(set) var rise: CGFloat = 1
+    public private(set) var laid: CGFloat = 1
+    private var riseFrom: CFTimeInterval?
+    private var layFrom: CFTimeInterval?
+    private var riseDuration: CFTimeInterval = 0.9
+    private var layDuration: CFTimeInterval = 1.1
+    private var riseWaiting = false
+    private var layWaiting = false
 
-    private var ringStart: CGFloat = 0
-    private var targets: [Segment] = []
-    private var shown: [Segment] = []
-    private var cometAngle: CGFloat = .pi / 2
-    private var cometPower: CGFloat = 0
+    private struct Ring {
+        var targets: [Piece] = []
+        var shown: [Piece] = []
+
+        var isEasing: Bool { zip(targets, shown).contains { $0.isFar(from: $1) } }
+
+        /// New colours or places take effect at once; strength and lift ease over a moment.
+        mutating func set(_ pieces: [Piece]) {
+            targets = pieces
+            if pieces.count != shown.count || !zip(pieces, shown).allSatisfy({ $0.isSamePlace(as: $1) }) {
+                shown = pieces
+            }
+        }
+
+        mutating func ease(_ amount: CGFloat) {
+            for index in shown.indices where index < targets.count {
+                shown[index].strength += (targets[index].strength - shown[index].strength) * amount
+                shown[index].lift += (targets[index].lift - shown[index].lift) * amount
+            }
+        }
+    }
+
+    private var groups = Ring()
+    private var networks = Ring()
+    private var sheenAngle: CGFloat = .pi / 2
+    private var sheenPower: CGFloat = 0
+    private var pulseClock: CFTimeInterval = -1
     private var lastTick: CFTimeInterval = 0
     private var bloom: CGFloat = 0
-    /// The GPU fell behind the comet for over a second: it rests until then. A busy moment passes, so it tries again
+    /// The GPU fell behind the sheen for over a second: it rests until then. A busy moment passes, so it tries again
     /// after a rest that doubles each time it is needed.
     private static var restUntil: CFTimeInterval = 0
     private static var restSeconds: CFTimeInterval = 30
@@ -172,13 +195,15 @@ public final class LitHeroView: UIView {
     /// Frames handed to the GPU and not yet finished. Counted where the GPU says so, under a lock: handing
     /// each one back through the main queue woke the main thread thirty more times a second.
     private let inFlight = LitFrameCount()
-    private var cometShouldRun: Bool { isCometRunning && CACurrentMediaTime() >= Self.restUntil }
+    private var isRested: Bool { CACurrentMediaTime() >= Self.restUntil }
+    private var sheenShouldRun: Bool { isSheenRunning && isRested }
+    private var pulseShouldRun: Bool { isPulsing && isRested && !UIAccessibility.isReduceMotionEnabled }
     private var isOnScreen = false
     /// Looks again, once a second, while the scene is in a window but hidden: whoever hides it may show it
     /// again without telling anyone.
     private var hiddenCheck: Timer?
     /// The GPU was behind and a frame was skipped: it is drawn on a later tick. Kept apart from `needsFrame`,
-    /// which says something other than the comet changed and asks for sixty frames a second.
+    /// which says something other than the sheen changed and asks for sixty frames a second.
     private var retryFrame = false
     private var missedFrames = 0
     private var isInBackground = false
@@ -221,9 +246,9 @@ public final class LitHeroView: UIView {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
-    /// Builds the shader ahead of the first hero, off the main thread. Call it from the main thread, early at launch.
+    /// Builds the shader ahead of the first chart, off the main thread. Call it from the main thread, early at launch.
     public static func preload(then completion: (() -> Void)? = nil) {
-        LitHeroPipeline.request { _ in completion?() }
+        PearlChartPipeline.request { _ in completion?() }
     }
 
     private func setUpRenderer() {
@@ -236,11 +261,11 @@ public final class LitHeroView: UIView {
         metalLayer.maximumDrawableCount = 3
         isAvailable = true
         var isSettingUp = true
-        LitHeroPipeline.request { [weak self] built in self?.rendererArrived(built, late: !isSettingUp) }
+        PearlChartPipeline.request { [weak self] built in self?.rendererArrived(built, late: !isSettingUp) }
         isSettingUp = false
     }
 
-    private func rendererArrived(_ built: LitHeroPipeline?, late: Bool) {
+    private func rendererArrived(_ built: PearlChartPipeline?, late: Bool) {
         guard let built else {
             isAvailable = false
             onUnavailable?()
@@ -255,40 +280,57 @@ public final class LitHeroView: UIView {
             fade.duration = 0.35
             layer.add(fade, forKey: "arrive")
         }
-        if revealWaiting {
-            revealWaiting = false
-            revealFrom = CACurrentMediaTime()
+        if riseWaiting {
+            riseWaiting = false
+            riseFrom = CACurrentMediaTime()
+        }
+        if layWaiting {
+            layWaiting = false
+            layFrom = CACurrentMediaTime() + (riseFrom == nil ? 0 : riseDuration * 0.55)
         }
         setNeedsFrame()
     }
 
     // MARK: Scene updates
 
-    /// Sets the ring. New colours or arcs take effect at once; strength, width and lift ease over a moment.
-    public func setSegments(_ segments: [Segment], ringStart start: CGFloat) {
-        ringStart = start
-        if segments.count == shown.count, zip(segments, shown).allSatisfy({ $0.start == $1.start && $0.sweep == $1.sweep && $0.color == $1.color }) {
-            targets = segments
+    /// Sets the two rings, outer first. A ring without pieces shows the empty place for them.
+    public func setPieces(groups newGroups: [Piece], networks newNetworks: [Piece]) {
+        groups.set(Array(newGroups.prefix(Self.groupLimit)))
+        networks.set(Array(newNetworks.prefix(Self.networkLimit)))
+        setNeedsFrame()
+    }
+
+    /// The discs spread out from under the mark.
+    public func runRise(duration: CFTimeInterval) {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            rise = 1
+            setNeedsFrame()
+            return
+        }
+        rise = 0
+        riseDuration = duration
+        if renderer == nil {
+            riseWaiting = true
         } else {
-            targets = segments
-            shown = segments
+            riseFrom = CACurrentMediaTime()
         }
         setNeedsFrame()
     }
 
-    /// Draws the ring in from its start.
-    public func runReveal(duration: CFTimeInterval) {
+    /// Lays the chart's pieces one after the other, clockwise from the top.
+    public func runLaying(duration: CFTimeInterval) {
         guard !UIAccessibility.isReduceMotionEnabled else {
-            reveal = 1
+            laid = 1
             setNeedsFrame()
             return
         }
-        reveal = 0
-        revealDuration = duration
+        laid = 0
+        layDuration = duration
         if renderer == nil {
-            revealWaiting = true
+            layWaiting = true
         } else {
-            revealFrom = CACurrentMediaTime()
+            // On discs that are still spreading the laying waits until they nearly lie.
+            layFrom = CACurrentMediaTime() + (riseFrom == nil ? 0 : riseDuration * 0.55)
         }
         setNeedsFrame()
     }
@@ -361,15 +403,16 @@ public final class LitHeroView: UIView {
         }
     }
 
-    private var isAnimating: Bool {
-        if cometShouldRun || cometPower > 0.001 { return true }
-        if revealFrom != nil || bloom > 0.003 { return true }
-        return zip(targets, shown).contains { abs($0.strength - $1.strength) > 0.002 || abs($0.widthScale - $1.widthScale) > 0.002 || abs($0.lift - $1.lift) > 0.002 }
+    /// The sheen and the pulse, which go on by themselves.
+    private var isAlive: Bool { sheenShouldRun || sheenPower > 0.001 || pulseShouldRun || pulseClock >= 0 }
+    /// Everything that moves once and then rests.
+    private var isSettling: Bool {
+        riseFrom != nil || layFrom != nil || bloom > 0.003 || groups.isEasing || networks.isEasing
     }
 
     private func updateLink() {
         lookWhetherShown()
-        guard renderer != nil, isOnScreen, !isInBackground, needsFrame || retryFrame || isAnimating else {
+        guard renderer != nil, isOnScreen, !isInBackground, needsFrame || retryFrame || isAlive || isSettling else {
             link?.invalidate()
             link = nil
             return
@@ -389,7 +432,7 @@ public final class LitHeroView: UIView {
             : CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
     }
 
-    /// Frames a second the frame loop asks for: thirty while only the comet moves, sixty for anything else.
+    /// Frames a second the frame loop asks for: thirty while only the sheen or the pulse moves, sixty for anything else.
     private var cadence = 60
 
     private func setCadence(_ wanted: Int) {
@@ -403,47 +446,49 @@ public final class LitHeroView: UIView {
         let dt = CGFloat(min(now - lastTick, 0.1))
         lastTick = now
 
-        cometPower += ((cometShouldRun ? 1 : 0) - cometPower) * min(dt * 3.5, 1)
-        if cometPower < 0.002, !cometShouldRun { cometPower = 0 }
-        if cometPower > 0 {
-            cometAngle += dt * 2 * .pi / CGFloat(lapDuration)
-            cometAngle = cometAngle.truncatingRemainder(dividingBy: 2 * .pi)
+        sheenPower += ((sheenShouldRun ? 1 : 0) - sheenPower) * min(dt * 3.5, 1)
+        if sheenPower < 0.002, !sheenShouldRun { sheenPower = 0 }
+        if sheenPower > 0 {
+            sheenAngle += dt * 2 * .pi / CGFloat(lapDuration)
+            sheenAngle = sheenAngle.truncatingRemainder(dividingBy: 2 * .pi)
+        }
+        // A pulse that has begun runs out to the last disc before it stops.
+        if pulseClock >= 0 || pulseShouldRun {
+            let before = max(pulseClock, 0)
+            pulseClock = before + CFTimeInterval(dt)
+            if !pulseShouldRun, Int(before / Self.pulsePeriod) != Int(pulseClock / Self.pulsePeriod) { pulseClock = -1 }
         }
         if bloom > 0 {
             bloom *= CGFloat(exp(-Double(dt) * 3.4))
             if bloom <= 0.003 { bloom = 0 }
         }
-        if let from = revealFrom {
-            let t = min((now - from) / revealDuration, 1)
-            reveal = CGFloat(1 - pow(1 - t, 3))
-            if t >= 1 {
-                reveal = 1
-                revealFrom = nil
-            }
+        if let from = riseFrom {
+            rise = CGFloat(min(max((now - from) / riseDuration, 0), 1))
+            if rise >= 1 { riseFrom = nil }
         }
-        for index in shown.indices where index < targets.count {
-            let k = min(dt * 11, 1)
-            shown[index].strength += (targets[index].strength - shown[index].strength) * k
-            shown[index].widthScale += (targets[index].widthScale - shown[index].widthScale) * k
-            shown[index].lift += (targets[index].lift - shown[index].lift) * k
+        if let from = layFrom {
+            let t = min(max((now - from) / layDuration, 0), 1)
+            laid = CGFloat(t * t * (3 - 2 * t))
+            if t >= 1 { layFrom = nil }
         }
-        // A comet alone needs only thirty frames a second; anything else that moves gets sixty. The frame
-        // loop itself slows to thirty then: it used to wake sixty times a second and draw on every other one.
-        let onlyComet = !needsFrame && revealFrom == nil && bloom == 0 && zip(targets, shown).allSatisfy {
-            abs($0.strength - $1.strength) <= 0.002 && abs($0.widthScale - $1.widthScale) <= 0.002 && abs($0.lift - $1.lift) <= 0.002
-        }
-        setCadence(onlyComet ? 30 : 60)
+        groups.ease(min(dt * 11, 1))
+        networks.ease(min(dt * 11, 1))
+        // Alone, the sheen and the pulse need only thirty frames a second; anything else that moves gets sixty. The
+        // frame loop itself slows to thirty then.
+        setCadence(!needsFrame && !isSettling ? 30 : 60)
         needsFrame = false
         retryFrame = false
         drawFrame()
         updateLink()
     }
 
-    /// Whether the GPU is keeping up with the comet, the one thing that asks for frames on its own. Frames waiting
-    /// on the GPU more often than not, over a second and more: it cannot carry the comet on this phone. What else the
+    private static let pulsePeriod: CFTimeInterval = 1.9
+
+    /// Whether the GPU is keeping up with the sheen, the one thing that asks for frames on its own. Frames waiting
+    /// on the GPU more often than not, over a second and more: it cannot carry the sheen on this phone. What else the
     /// first moments on screen are busy with does not count.
     private func notePace(behind: Bool) {
-        guard cometShouldRun else {
+        guard sheenShouldRun else {
             motionStarted = nil
             lateTicks = 0
             return
@@ -488,9 +533,8 @@ public final class LitHeroView: UIView {
             return
         }
         encoder.setRenderPipelineState(renderer.state)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LitHeroUniforms>.stride, index: 0)
-        encoder.setFragmentTexture(renderer.mark, index: 0)
-        encoder.setFragmentSamplerState(renderer.sampler, index: 0)
+        let packed = uniforms.packed
+        encoder.setFragmentBytes(packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         inFlight.add(1)
@@ -508,45 +552,39 @@ public final class LitHeroView: UIView {
     }
 
     private func fillUniforms(scale: CGFloat) {
-        uniforms.viewport = SIMD4(Float(bounds.width), Float(bounds.height), Float(scale), 0)
-        uniforms.center = SIMD4(Float(planetCenter.x), Float(planetCenter.y), Float(planetRadius), isDarkPage ? 1 : 0)
-        uniforms.ring = SIMD4(Float(ringRadius), Float(ringWidth), Float(ringThickness), Float(reveal))
-        uniforms.pose = SIMD4(Float(aspect), Float(rollRadians), Float(tilt.x), Float(tilt.y))
-        uniforms.comet = SIMD4(Float(cometAngle), Float(cometPower), Float(bottomFade), Float(bloom))
-        uniforms.ringInfo = SIMD4(Float(ringStart), Float(min(shown.count, 6)), 0.65, Float(outerOrbit))
-        var angles = [SIMD4<Float>](repeating: .zero, count: 6)
-        var colors = [SIMD4<Float>](repeating: .zero, count: 6)
-        for (index, segment) in shown.prefix(6).enumerated() {
-            angles[index] = SIMD4(Float(segment.start), Float(segment.sweep), Float(segment.strength), Float(segment.widthScale))
-            var linear = Self.linear(segment.color)
-            linear.w = Float(segment.lift)
-            colors[index] = linear
-        }
-        uniforms.segmentAngles = (angles[0], angles[1], angles[2], angles[3], angles[4], angles[5])
-        uniforms.segmentColors = (colors[0], colors[1], colors[2], colors[3], colors[4], colors[5])
-        var bounce = [SIMD4<Float>](repeating: .zero, count: 8)
-        if !shown.isEmpty {
-            for sample in 0..<8 {
-                let angle = (CGFloat(sample) + 0.5) * 2 * .pi / 8
-                for (index, segment) in shown.prefix(6).enumerated() {
-                    var off = (angle - segment.start).truncatingRemainder(dividingBy: 2 * .pi)
-                    if off < 0 { off += 2 * .pi }
-                    if off < segment.sweep {
-                        var color = colors[index]
-                        color *= Float(segment.strength)
-                        bounce[sample] = color
-                        break
-                    }
-                }
-            }
-        }
-        uniforms.bounce = (bounce[0], bounce[1], bounce[2], bounce[3], bounce[4], bounce[5], bounce[6], bounce[7])
+        typealias Geometry = PearlChartGeometry
+        uniforms.view = SIMD4(Float(bounds.width), Float(bounds.height), Float(scale), Float(bottomFade))
+        uniforms.center = SIMD4(Float(markCenter.x), Float(markCenter.y), Float(Geometry.markRadius), isDarkPage ? 1 : 0)
+        uniforms.pose = SIMD4(Float(tilt.x * Geometry.lean), Float(tilt.y * Geometry.lean),
+                              Float(tilt.x * Geometry.lamp), Float(tilt.y * Geometry.lamp))
+        uniforms.state = SIMD4(Float(rise), Float(laid), Float(bloom), Float(pulseClock))
+        uniforms.info = SIMD4(Float(groups.shown.count), Float(networks.shown.count), Float(sheenAngle), Float(sheenPower))
+        uniforms.bands = SIMD4(Float(Geometry.groupMiddle), Float(Geometry.groupHalf),
+                               Float(Geometry.networkMiddle), Float(Geometry.networkHalf))
+        uniforms.discs = SIMD4(Float(Geometry.collarRadius), Float(Geometry.networkDisc),
+                               Float(Geometry.groupDisc), Float(Geometry.baseRadius))
+        let outer = Self.places(groups.shown, limit: PearlChartUniforms.groupLimit)
+        uniforms.groupArcs = outer.arcs
+        uniforms.groupInks = outer.inks
+        let inner = Self.places(networks.shown, limit: PearlChartUniforms.networkLimit)
+        uniforms.networkArcs = inner.arcs
+        uniforms.networkInks = inner.inks
     }
 
-    private static func linear(_ color: UIColor) -> SIMD4<Float> {
+    private static func places(_ pieces: [Piece], limit: Int) -> (arcs: [SIMD4<Float>], inks: [SIMD4<Float>]) {
+        var arcs = [SIMD4<Float>](repeating: .zero, count: limit)
+        var inks = arcs
+        for (index, piece) in pieces.prefix(limit).enumerated() {
+            arcs[index] = SIMD4(Float(piece.start - .pi / 2), Float(piece.sweep), Float(piece.strength), Float(piece.lift))
+            inks[index] = ink(piece.color)
+        }
+        return (arcs, inks)
+    }
+
+    private static func ink(_ color: UIColor) -> SIMD4<Float> {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return SIMD4(pow(Float(r), 2.2), pow(Float(g), 2.2), pow(Float(b), 2.2), 0)
+        return SIMD4(Float(r), Float(g), Float(b), 1)
     }
 }
 
@@ -574,7 +612,7 @@ private final class LitLinkTarget: NSObject {
     @objc func tick() { action() }
 }
 
-/// The 天 outline on its 22-unit disc, for the renderer's mask.
+/// The 天 outline on its 22-unit disc.
 enum PortfolioLitMark {
     static func path(side: CGFloat) -> CGPath {
         let scale = side / 22

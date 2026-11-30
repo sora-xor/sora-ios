@@ -12,20 +12,29 @@ enum PortfolioTheme {
     static var tokens: NeonTokens { NeonTokens.current }
     static var isDark: Bool { SoramitsuUI.shared.theme == .dark }
 
-    // MARK: Chart slots (red to ink: told apart by lightness, so they hold for colour-blind eyes; colour follows the entity)
+    // MARK: Chart slots
 
+    /// The dyes of the outer ring's shell. Any two are told apart by colour-blind eyes as well (checked pair by pair:
+    /// 10 or more apart under protanopia and deuteranopia, 19 or more without). Colour follows the entity.
     static let slotColors: [UIColor] = [
         UIColor(portfolioHex: 0xDA2530),
-        UIColor(portfolioHex: 0x3A3836),
-        UIColor(portfolioHex: 0xEE8A84),
-        UIColor(portfolioHex: 0x86131B),
-        UIColor(portfolioHex: 0xB9B2A6)
+        UIColor(portfolioHex: 0x109A90),
+        UIColor(portfolioHex: 0xDF9A14),
+        UIColor(portfolioHex: 0x2C52B4),
+        UIColor(portfolioHex: 0xA070D4)
     ]
     static let otherColor = UIColor(portfolioHex: 0x8A847A)
+    /// The inner ring's shades: shell in its own colours, grey-blue and bronze, so no network passes for a token.
+    static let networkColors: [UIColor] = [
+        UIColor(portfolioHex: 0x6C8B9B),
+        UIColor(portfolioHex: 0xC08A4E),
+        UIColor(portfolioHex: 0x7F8A63)
+    ]
 
     static func color(for slot: PortfolioSlot) -> UIColor {
         switch slot {
         case let .slot(index): return slotColors.indices.contains(index) ? slotColors[index] : otherColor
+        case let .network(index): return networkColors.indices.contains(index) ? networkColors[index] : otherColor
         case .other: return otherColor
         }
     }
@@ -35,37 +44,8 @@ enum PortfolioTheme {
     /// The Polkaswap flower's fill wherever the app draws the mark itself: the app's red, as every control is.
     static let flowerPink = Lit.lacquerText
 
-    /// SORA's red (the logo and the XOR icon) and the shading of the hero's planet.
+    /// SORA's red (the logo and the XOR icon).
     static let soraRed = UIColor(portfolioHex: 0xE3232C)
-    static let soraLight = UIColor(portfolioHex: 0xF2403F)
-    static let soraDeep = UIColor(portfolioHex: 0x9E1620)
-    static let soraEdge = UIColor(portfolioHex: 0x5E0A10)
-    static let soraGlow = UIColor(portfolioHex: 0xF2403F)
-
-    // MARK: Sky
-
-    /// Night (dark) or dawn (light) gradient. It fades out at the bottom, so the sky runs into the
-    /// app's page backdrop (the aurora behind every tab) without a seam.
-    static func skyColors() -> [CGColor] {
-        let fade = tokens.canvas.withAlphaComponent(0).cgColor
-        if isDark {
-            return [UIColor(portfolioHex: 0x08070F).cgColor, UIColor(portfolioHex: 0x1A0A14).cgColor, fade]
-        }
-        return [UIColor.white.withAlphaComponent(0.30).cgColor, UIColor.white.withAlphaComponent(0.10).cgColor, fade]
-    }
-
-    static let skyLocations: [NSNumber] = [0, 0.72, 1]
-
-    /// The halo behind the planet.
-    static var glowColor: UIColor { soraGlow.withAlphaComponent(isDark ? 0.5 : 0.12) }
-
-    static var hazeViolet: UIColor { UIColor(portfolioHex: 0x6C3BFF, alpha: isDark ? 0.16 : 0) }
-    static var hazeCyan: UIColor { UIColor(portfolioHex: 0x22D3EE, alpha: isDark ? 0.10 : 0) }
-    static var starColor: UIColor { UIColor(portfolioHex: 0xFFE9E4) }
-    /// The planet's rim on its shadow side.
-    static var rimColor: UIColor { isDark ? UIColor(portfolioHex: 0x8AF3FF) : UIColor.white.withAlphaComponent(0.85) }
-    /// Orbit lines and the empty band.
-    static var ringLine: UIColor { isDark ? .white : UIColor(portfolioHex: 0x3A0B14) }
 
     /// The floor of a well that means something: mostly white, a breath of the colour.
     static func tintedFloor(_ color: UIColor) -> UIColor {
@@ -99,45 +79,32 @@ enum PortfolioTheme {
 
     // MARK: Geometry
 
-    /// The SORA planet and its ring. The ring is a flat band seen from just above, so on screen it is
-    /// widest at the sides and thinnest in front and behind, and every segment keeps its share of the
-    /// band's area. Angles are degrees of the ring's own circle: 0 at the right, 90 in front.
+    /// The hero: the stack of shell discs with the mark on it, centred under the scope chip. The discs' own sizes are
+    /// `PearlChartGeometry`.
     enum Sky {
         /// Height below the safe area.
-        static let height: CGFloat = 214
-        /// Planet centre below the safe area.
-        static let planetCenterY: CGFloat = 132
-        static let planetRadius: CGFloat = 46
-        /// The ring in its own plane: the band's centre line and width, and the two orbit lines.
-        static let ringRadius: CGFloat = 128
-        static let ringWidth: CGFloat = 13
-        static let orbitOuter: CGFloat = 150
-        static let orbitInner: CGFloat = 106
-        /// How far beyond the band, on screen, a tap still picks a segment.
-        static let tapSlop: CGFloat = 12
-        /// The ring plane at rest: its height over its width, and its roll (negative: right side up).
-        static let aspect: CGFloat = 0.31
-        static let rollDeg: CGFloat = -10
-        /// How much more the plane opens and rolls at full deflection.
-        static let aspectTilt: CGFloat = 0.07
-        static let rollTiltDeg: CGFloat = 6
-        /// Gap between two segments, in degrees of the ring's own circle.
-        static let gapDeg: CGFloat = 2.4
-        static let degreesPerRay: CGFloat = 360 / CGFloat(PortfolioAllocation.rayCount)
-        static let selectedWidth: CGFloat = 1.35
-        static let dimmedAlpha: Float = 0.26
-        /// Seconds per lap of the light that runs round the ring, and for the ring to draw itself in.
-        static let cometLap: CFTimeInterval = 9
-        static let intro: CFTimeInterval = 1.1
+        static let height: CGFloat = 258
+        /// The mark's centre below the safe area: the outer ring stands clear of the scope chip above it.
+        static let centerY: CGFloat = 144
+        /// How far beyond the outer ring's pieces a tap still picks one.
+        static let tapSlop: CGFloat = 10
+        /// The coin laid on a piece of the outer ring, and the least length of ring it needs.
+        static let coin: CGFloat = 18
+        static let coinRoom: CGFloat = 27
+        static let dimmedCoin: CGFloat = 0.34
+        /// Seconds: a lap of the sheen, the discs spreading, the chart being laid.
+        static let sheenLap: CFTimeInterval = 9
+        static let rise: CFTimeInterval = 0.9
+        static let laying: CFTimeInterval = 1.1
         static let cardOverlap: CGFloat = 10
+        /// How far the two outer discs reach above the sky's bottom before they begin to sink into the page.
+        static let bottomFade: CGFloat = 40
     }
 
     enum Depth {
         // Points at full deflection (x; y is about 0.65 x).
-        static let stars: CGFloat = 3
-        /// The planet and its ring move as one.
-        static let planet: CGFloat = 14
-        static let glow: CGFloat = 10
+        /// The stack moves as one; its own leaning does the rest.
+        static let stack: CGFloat = 4
         static let ring: CGFloat = 3
         static let orb: CGFloat = 8
         static let satellites: CGFloat = 15

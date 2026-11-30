@@ -6,9 +6,8 @@ import Foundation
 // MARK: - View models
 
 struct PortfolioSkyModel: Equatable {
-    var segments: [PortfolioFanSegment]
+    var rings = PortfolioRings.empty
     var highlightedKey: String?
-    var showsFan: Bool
 }
 
 enum PortfolioChangeDirection: Equatable {
@@ -200,7 +199,7 @@ enum PortfolioPresenter {
         let walletSlots = walletSlots(snapshot.wallets.map { ($0, valuation.total(for: $0.id)) }, store: store)
         let lens = lenses(for: state.scope).contains(state.lens) ? state.lens : .tokens
         let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens, valuation: valuation, total: summary.total)
-        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, store: store, now: now)
+        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, valuation: valuation, store: store, now: now)
         let list = list(snapshot, state: state, lens: lens, summary: summary, groups: groups, walletSlots: walletSlots, now: now)
         return PortfolioRender(hero: hero, list: list)
     }
@@ -208,7 +207,7 @@ enum PortfolioPresenter {
     // MARK: Hero
 
     private static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                             summary: PortfolioSummary, groups: [PortfolioGroup], store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
+                             summary: PortfolioSummary, groups: [PortfolioGroup], valuation: PortfolioValuation, store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
         let isLoading = snapshot.isLoading && !summary.hasHoldings
         // A wallet whose read failed is not an empty wallet: its balance is unknown.
         let isUnread = !summary.hasHoldings && !isLoading && summary.hasUnreadWallet
@@ -218,9 +217,19 @@ enum PortfolioPresenter {
         // Nothing but testnet holdings: they have no value, which is not "$0" either.
         let isTestnetOnly = summary.total == 0 && summary.unpricedCount == 0 && summary.testnetCount > 0
         let segments = isEmpty ? [] : fan(values: groups.map { ($0.key, $0.value) }, scope: state.scope, lens: lens, store: store)
-        let highlighted = segments.contains(where: { $0.key == state.highlighted }) ? state.highlighted : nil
+        let networks: [PortfolioFanSegment]
+        if isEmpty || lens == .networks {
+            networks = segments
+        } else {
+            let networkGroups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: .networks,
+                                                          valuation: valuation, total: summary.total)
+            networks = fan(values: networkGroups.map { ($0.key, $0.value) }, scope: state.scope, lens: .networks, store: store)
+        }
+        let rings = rings(snapshot, segments: segments, groups: groups, networks: networks)
+        let selectable = segments.map(\.key) + rings.networks.map(\.key)
+        let highlighted = state.highlighted.flatMap { selectable.contains($0) ? $0 : nil }
 
-        let legend = segments.map { segment -> PortfolioLegendChip in
+        let tokenChips = segments.map { segment -> PortfolioLegendChip in
             let title = segment.isOther ? PortfolioStrings.other : groupTitle(segment.key, groups: groups,
                                                                              snapshot: snapshot)
             let percent = PortfolioAllocation.percentText(rays: segment.rays, share: segment.share)
@@ -229,6 +238,7 @@ enum PortfolioPresenter {
                                        opensToken: lens == .tokens && !segment.isOther,
                                        accessibilityLabel: "\(title), \(percent), \(PortfolioFormat.fiat(segment.value))")
         }
+        let legend = tokenChips + (lens == .networks ? [] : networkChips(networks, rings: rings, highlighted: highlighted))
 
         let hasNoTotal = isPriceless || isUnread || isTestnetOnly
         let parts = hasNoTotal ? (whole: "—", fraction: "") : PortfolioFormat.fiatParts(summary.total)
@@ -277,7 +287,7 @@ enum PortfolioPresenter {
                                       canChangeScope: !snapshot.wallets.isEmpty, totalWhole: "—", totalFraction: "",
                                       isDimmed: true, changeAmount: nil, changePercent: nil, direction: .flat,
                                       caption: nil, chipText: "", chipTone: chip.tone, unreachable: [],
-                                      sky: PortfolioSkyModel(segments: [], highlightedKey: nil, showsFan: false),
+                                      sky: PortfolioSkyModel(),
                                       legend: [], isEmpty: false, isLoading: true,
                                       accessibilityTotal: PortfolioStrings.text("Total balance") + ", " +
                                           PortfolioStrings.readingBalances)
@@ -302,8 +312,7 @@ enum PortfolioPresenter {
                                   chipText: chip.text,
                                   chipTone: chip.tone,
                                   unreachable: summary.freshness.unreachable,
-                                  sky: PortfolioSkyModel(segments: segments, highlightedKey: highlighted,
-                                                         showsFan: !isEmpty && summary.total > 0),
+                                  sky: PortfolioSkyModel(rings: rings, highlightedKey: highlighted),
                                   legend: legend,
                                   isEmpty: isEmpty,
                                   isLoading: false,
@@ -592,5 +601,62 @@ enum PortfolioPresenter {
                             value: value, detail: freshness, tag: nil, isExpandable: true, isExpanded: expanded,
                             children: children, link: expanded ? PortfolioStrings.openAlone(wallet.name) : nil,
                             accessibilityLabel: "\(wallet.name), \(value), \(subtitle), \(freshness)")
+    }
+}
+
+// MARK: - Ring chart
+
+extension PortfolioPresenter {
+    /// The hero's two rings: the fan's groups laid along the networks they are on, largest network first.
+    static func rings(_ snapshot: PortfolioSnapshot, segments: [PortfolioFanSegment], groups: [PortfolioGroup],
+                      networks: [PortfolioFanSegment]) -> PortfolioRings {
+        let groupByKey = Dictionary(groups.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var valueByPlace: [String: [PortfolioNetwork: Decimal]] = [:]
+        for segment in segments {
+            var byNetwork: [PortfolioNetwork: Decimal] = [:]
+            for key in segment.isOther ? segment.members : [segment.key] {
+                for holding in groupByKey[key]?.holdings ?? [] {
+                    byNetwork[holding.network, default: 0] += PortfolioAggregator.value(of: holding)
+                }
+            }
+            valueByPlace[segment.key] = byNetwork
+        }
+        let stretches = networks.enumerated().compactMap { index, fan -> PortfolioRings.Stretch? in
+            guard let network = PortfolioNetwork(rawValue: fan.key) else { return nil }
+            let entries = segments.compactMap { segment -> PortfolioRings.Entry? in
+                guard let value = valueByPlace[segment.key]?[network], value > 0 else { return nil }
+                return PortfolioRings.Entry(key: segment.key, slot: segment.slot,
+                                            icon: segment.isOther ? nil : groupByKey[segment.key].map(coin),
+                                            title: segment.isOther ? PortfolioStrings.other
+                                                : groupTitle(segment.key, groups: groups, snapshot: snapshot),
+                                            value: value)
+            }
+            let shade: Int
+            if case let .slot(slot) = fan.slot { shade = slot } else { shade = index }
+            return PortfolioRings.Stretch(network: network, slot: .network(shade),
+                                          title: PortfolioStrings.networkName(network), entries: entries)
+        }
+        return PortfolioRings(stretches: stretches)
+    }
+
+    private static func coin(_ group: PortfolioGroup) -> PortfolioIcon {
+        switch group.kind {
+        case let .token(token): return .token(id: token.id, symbol: token.symbol, icon: token.icon)
+        case let .network(network): return .network(network)
+        case let .wallet(wallet): return .wallet(id: wallet.id, name: wallet.name)
+        }
+    }
+
+    /// The inner ring's chips, once there is more than one network to tell apart.
+    static func networkChips(_ networks: [PortfolioFanSegment], rings: PortfolioRings,
+                             highlighted: String?) -> [PortfolioLegendChip] {
+        guard rings.networks.count > 1 else { return [] }
+        return networks.compactMap { segment in
+            guard let piece = rings.networks.first(where: { $0.key == segment.key }) else { return nil }
+            let percent = PortfolioAllocation.percentText(rays: segment.rays, share: segment.share)
+            return PortfolioLegendChip(key: segment.key, title: piece.title, percent: percent, slot: piece.slot,
+                                       isSelected: segment.key == highlighted, opensToken: false,
+                                       accessibilityLabel: "\(piece.title), \(percent), \(PortfolioFormat.fiat(segment.value))")
+        }
     }
 }
