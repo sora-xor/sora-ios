@@ -176,14 +176,25 @@ final class PortfolioDetailViewController: UIViewController {
         return wrapper
     }
 
-    func reload() {
+    func reload(forceAppearance: Bool = false) {
         guard isViewLoaded else { return }
         guard let model = modelProvider(tokenId, selectedHoldingId) else {
-            navigationController?.popViewController(animated: true)
+            self.model = nil
+            scrollView.isHidden = true
+            navigationItem.title = nil
+            if let navigation = navigationController {
+                if navigation.topViewController === self {
+                    navigation.popViewController(animated: true)
+                } else if navigation.viewControllers.contains(where: { $0 === self }) {
+                    navigation.setViewControllers(navigation.viewControllers.filter { $0 !== self }, animated: false)
+                }
+            }
             return
         }
-        self.model = model
         selectedHoldingId = model.panel?.holdingId
+        guard forceAppearance || self.model != model else { return }
+        self.model = model
+        scrollView.isHidden = false
         let tokens = PortfolioTheme.tokens
         view.backgroundColor = tokens.canvas
         orbit.configure(model)
@@ -401,7 +412,7 @@ extension PortfolioDetailViewController: SoramitsuObserver {
     func styleDidChange(options: UpdateOptions) {
         guard options.contains(.palette) else { return }
         orbit.applyTheme()
-        reload()
+        reload(forceAppearance: true)
     }
 }
 

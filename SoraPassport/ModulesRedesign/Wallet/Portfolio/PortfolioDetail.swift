@@ -95,28 +95,16 @@ struct PortfolioDetailModel: Equatable {
 
 enum PortfolioDetailPresenter {
     static func model(tokenId: String, selectedHoldingId: String?, snapshot: PortfolioSnapshot,
-                      scope: PortfolioScope, walletSlots: [String: PortfolioSlot]) -> PortfolioDetailModel? {
+                      scope: PortfolioScope, walletSlots: [String: PortfolioSlot],
+                      scopeTotal: Decimal? = nil) -> PortfolioDetailModel? {
         let holdings = PortfolioAggregator.holdings(ofToken: tokenId, in: snapshot, scope: scope)
-        guard let first = holdings.first else { return nil }
-        let token = holdings.first { $0.network == .sora2 }?.token ?? first.token
-        let group = PortfolioAggregator.groups(snapshot, scope: scope, lens: .tokens).first { $0.key == tokenId }
-        let selectedId = holdings.contains { $0.id == selectedHoldingId } ? selectedHoldingId : first.id
-
-        let networks = PortfolioNetwork.ordered(Array(Set(holdings.map(\.network))), directory: snapshot.directory)
-        let maxAmount = networks.map { network in
-            holdings.filter { $0.network == network }.reduce(Decimal(0)) { $0 + $1.amount }
-        }.max() ?? 1
-        let satellites = networks.map { network -> PortfolioDetailModel.Satellite in
-            let members = holdings.filter { $0.network == network }
-            let amount = members.reduce(Decimal(0)) { $0 + $1.amount }
-            let ready = members.contains {
-                PortfolioReadiness.evaluate($0, swapsAvailable: snapshot.swapsAvailable) == .ready
-            }
-            let weight = maxAmount > 0 ? NSDecimalNumber(decimal: amount / maxAmount).doubleValue : 0
-            return .init(network: network, amount: PortfolioFormat.amount(amount), weight: weight,
-                         isSwapReady: ready, isTestnet: network.isTestnet, holdingId: members[0].id)
-        }
-
+        guard let first = holdings.first,
+              let group = PortfolioAggregator.tokenGroup(sortedHoldings: holdings,
+                  scopeTotal: scopeTotal ?? PortfolioAggregator.walletValues(snapshot, scope: scope).reduce(Decimal(0)) { $0 + $1.value }),
+              case let .token(token) = group.kind else { return nil }
+        let selected = selectedHoldingId.flatMap { id in holdings.first { $0.id == id } } ?? first
+        let selectedId = selected.id
+        let satellites = satellites(for: holdings, snapshot: snapshot)
         let rows = holdings.map { holding -> PortfolioDetailModel.Holding in
             let wallet = snapshot.wallet(holding.walletId)?.name ?? ""
             let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
@@ -131,23 +119,48 @@ enum PortfolioDetailPresenter {
                              + PortfolioPresenter.spokenNumbers(value: value, amount: amount))
         }
 
-        let panel = holdings.first { $0.id == selectedId }.map { panel(for: $0, snapshot: snapshot) }
-        let amount = group?.tokenAmount ?? first.amount
-        let value = PortfolioPresenter.valueText(of: holdings)
-        // Without a price a token has no share of a total: the page does not say 0%.
-        let share = (group?.value ?? 0) > 0 ? PortfolioStrings.shareOfScope(PortfolioFormat.share(group?.share ?? 0),
-                                                                            allWallets: scope == .allWallets) : ""
+        let panel = panel(for: selected, snapshot: snapshot)
+        let value = PortfolioPresenter.valueText(of: holdings, countedValue: group.value)
+        let share = group.value > 0 ? PortfolioStrings.shareOfScope(PortfolioFormat.share(group.share),
+                                                                    allWallets: scope == .allWallets) : ""
         let counts = PortfolioStrings.upper(PortfolioStrings.holdingsCount(holdings.count)) + " · " +
-            PortfolioStrings.upper(PortfolioStrings.networksCount(networks.count))
+            PortfolioStrings.upper(PortfolioStrings.networksCount(satellites.count))
 
         return PortfolioDetailModel(tokenId: tokenId, symbol: token.symbol, name: token.name,
                                     icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
-                                    amount: PortfolioFormat.amount(amount, symbol: token.symbol),
+                                    amount: PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol),
                                     value: value, change: PortfolioPresenter.changeText(token.change24h),
                                     direction: PortfolioPresenter.direction(of: token.change24h),
                                     share: share, counts: counts, satellites: satellites, holdings: rows,
                                     panel: panel,
                                     polkaswap: polkaswapCard(holdings: holdings, selectedId: selectedId, snapshot: snapshot))
+    }
+
+    private static func satellites(for holdings: [PortfolioHolding], snapshot: PortfolioSnapshot) -> [PortfolioDetailModel.Satellite] {
+        struct NetworkBalance {
+            let largestHoldingId: String
+            var amount: Decimal = 0
+            var isSwapReady = false
+
+            mutating func add(_ holding: PortfolioHolding, swapsAvailable: Bool) {
+                amount += holding.amount
+                isSwapReady = isSwapReady || PortfolioReadiness.evaluate(holding, swapsAvailable: swapsAvailable) == .ready
+            }
+        }
+
+        var balances: [PortfolioNetwork: NetworkBalance] = [:]
+        // Holdings are already largest first, including the order of equal-valued entries.
+        for holding in holdings {
+            balances[holding.network, default: NetworkBalance(largestHoldingId: holding.id)]
+                .add(holding, swapsAvailable: snapshot.swapsAvailable)
+        }
+        let largest = balances.values.map(\.amount).max() ?? 0
+        return PortfolioNetwork.ordered(Array(balances.keys), directory: snapshot.directory).compactMap { network in
+            guard let balance = balances[network] else { return nil }
+            let weight = largest > 0 ? NSDecimalNumber(decimal: balance.amount / largest).doubleValue : 0
+            return .init(network: network, amount: PortfolioFormat.amount(balance.amount), weight: weight,
+                         isSwapReady: balance.isSwapReady, isTestnet: network.isTestnet, holdingId: balance.largestHoldingId)
+        }
     }
 
     static func panel(for holding: PortfolioHolding, snapshot: PortfolioSnapshot) -> PortfolioDetailModel.Panel {

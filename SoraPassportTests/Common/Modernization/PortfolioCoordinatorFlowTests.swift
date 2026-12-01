@@ -645,6 +645,29 @@ final class PortfolioDetailActionCoverageTests: XCTestCase {
         f.controller.styleDidChange(options: .effects)
         XCTAssertEqual(f.requests.count, before)
     }
+    func testEqualDetailKeepsExistingRowsUntilPaletteChanges() throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        let first = try XCTUnwrap(views(PortfolioDetailHoldingRow.self, controller.view).first)
+        controller.reload()
+        XCTAssertTrue(first === views(PortfolioDetailHoldingRow.self, controller.view).first)
+        controller.styleDidChange(options: .palette)
+        let refreshed = try XCTUnwrap(views(PortfolioDetailHoldingRow.self, controller.view).first)
+        XCTAssertFalse(first === refreshed)
+    }
+
+    func testMissingDetailBelowAnotherScreenRemovesOnlyTheDetail() {
+        let fixture = Fixture()
+        let root = UIViewController(), next = UIViewController()
+        let navigation = UINavigationController(rootViewController: root)
+        let detail = fixture.controller
+        navigation.setViewControllers([root, detail, next], animated: false)
+        fixture.available = false
+        detail.reload()
+        XCTAssertEqual(navigation.viewControllers, [root, next])
+        XCTAssertTrue(views(UIScrollView.self, detail.view).first?.isHidden == true)
+    }
+
     func testMissingTokenReturnsToThePreviousScreen() async {
         let f = Fixture(); let root = UIViewController()
         let navigation = UINavigationController(rootViewController: root)

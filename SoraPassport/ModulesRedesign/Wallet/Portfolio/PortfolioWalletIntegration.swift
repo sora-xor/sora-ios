@@ -111,7 +111,6 @@ final class PortfolioHome {
         lensItem.lenses = render.list.lenses
         lensItem.selected = render.list.lens
         listItem.model = render.list
-        coordinator?.renderDidChange()
         let holdings = viewModel.snapshot.holdings.filter { $0.network != .sora2 }
         let amounts = Dictionary(holdings.map { ($0.id, $0.amount) }, uniquingKeysWith: { first, _ in first })
         if let known = otherNetworkAmounts, known != amounts { onOtherNetworksChange?() }

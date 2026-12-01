@@ -405,6 +405,22 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(taira?.panel?.route.text, PortfolioStrings.testnetNoValue)
     }
 
+    func testDetailShareIncludesOtherTokensAndObeysWalletScope() throws {
+        let snapshot = PortfolioFixtures.snapshot()
+        let detail = try XCTUnwrap(PortfolioDetailPresenter.model(tokenId: PortfolioFixtures.xor.id,
+            selectedHoldingId: "B|sora2|\(PortfolioFixtures.xor.id)", snapshot: snapshot,
+            scope: .wallet("A"), walletSlots: ["A": .slot(2)]))
+        XCTAssertEqual(detail.share, "100% of this wallet")
+        XCTAssertEqual(detail.panel?.holdingId, "A|sora2|\(PortfolioFixtures.xor.id)")
+        XCTAssertEqual(detail.holdings.map(\.walletSlot), [.slot(2), .slot(2)])
+        XCTAssertEqual(detail.satellites.map(\.weight), [1, 0.05])
+        XCTAssertNil(PortfolioDetailPresenter.model(tokenId: PortfolioFixtures.eth.id, selectedHoldingId: nil,
+                                                     snapshot: snapshot, scope: .wallet("A"), walletSlots: [:]))
+        let beta = try XCTUnwrap(PortfolioDetailPresenter.model(tokenId: PortfolioFixtures.xor.id, selectedHoldingId: nil,
+            snapshot: snapshot, scope: .wallet("B"), walletSlots: [:]))
+        XCTAssertEqual(beta.share, PortfolioStrings.shareOfScope(PortfolioFormat.share(Decimal(200) / 1200), allWallets: false))
+    }
+
     func testNoRouteCopyNeverInventsARoute() {
         var snapshot = PortfolioFixtures.snapshot()
         snapshot = PortfolioSnapshot(wallets: snapshot.wallets,
@@ -533,6 +549,29 @@ final class PortfolioViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.render?.hero.chipText.hasPrefix("SAVED") ?? false)
         viewModel.viewDidDisappear()
         XCTAssertEqual(source.stopped, 1)
+    }
+
+    func testTransferableChangeUpdatesDetailWhileTheDashboardStaysEqual() throws {
+        let original = PortfolioFixtures.snapshot()
+        let (viewModel, source) = makeViewModel(original)
+        viewModel.update()
+        var dashboardUpdates = 0
+        viewModel.onRender = { _ in dashboardUpdates += 1 }
+        var detail: PortfolioDetailModel?
+        viewModel.onDetailChange = {
+            detail = viewModel.detailModel(tokenId: PortfolioFixtures.xor.id, holdingId: original.holdings[0].id)
+        }
+
+        var holdings = original.holdings
+        holdings[0] = PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.xor, "100000", transferable: "1")
+        source.publish(PortfolioSnapshot(wallets: original.wallets, holdings: holdings, networks: original.networks,
+                                         swapsAvailable: original.swapsAvailable, swapDisclaimerAccepted: original.swapDisclaimerAccepted,
+                                         liveNetworks: original.liveNetworks))
+        XCTAssertEqual(dashboardUpdates, 0)
+        XCTAssertEqual(try XCTUnwrap(detail?.panel).transferable, "1 XOR")
+        XCTAssertEqual(detail?.panel?.locked, "99,999 XOR")
+        viewModel.selectScope(.wallet("B"))
+        XCTAssertEqual(detail?.panel?.holdingId, "B|sora2|\(PortfolioFixtures.xor.id)")
     }
 
     func testMovableAndSwappableHoldings() {

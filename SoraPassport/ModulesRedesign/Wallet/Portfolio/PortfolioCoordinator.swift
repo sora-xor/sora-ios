@@ -59,11 +59,7 @@ final class PortfolioCoordinator {
         self.inbox = inbox
         self.asset = asset
         viewModel.onRoute = { [weak self] route in self?.handle(route) }
-    }
-
-    /// The numbers changed: an open Where it lives follows them.
-    func renderDidChange() {
-        detail?.reload()
+        viewModel.onDetailChange = { [weak self] in self?.detail?.reload() }
     }
 
     private var presenter: UIViewController? {
@@ -89,21 +85,22 @@ final class PortfolioCoordinator {
         guard let presenter else { return }
         let snapshot = viewModel.snapshot
         let now = Date()
-        let all = PortfolioAggregator.summary(snapshot, scope: .allWallets)
+        let valuation = PortfolioValuation(snapshot)
         var entries: [PortfolioWalletsSheet.Entry] = []
         if snapshot.wallets.count >= 2 {
+            let all = valuation.summary(for: .allWallets)
             entries.append(.init(scope: .allWallets, icon: .allWallets, title: PortfolioStrings.allWallets,
                                  subtitle: PortfolioStrings.format("%d wallets together", snapshot.wallets.count),
-                                 value: PortfolioPresenter.totalText(snapshot, scope: .allWallets),
+                                 value: PortfolioPresenter.totalText(all),
                                  detail: all.changePercent.map { PortfolioFormat.signedPercent($0) + " " + PortfolioStrings.hours24 } ?? ""))
         }
         for wallet in snapshot.wallets.sorted(by: { $0.order < $1.order }) {
-            let summary = PortfolioAggregator.summary(snapshot, scope: .wallet(wallet.id))
+            let summary = valuation.summary(for: .wallet(wallet.id))
             let freshness = PortfolioPresenter.chip(wallet.freshness, now: now).text
             entries.append(.init(scope: .wallet(wallet.id), icon: .wallet(id: wallet.id, name: wallet.name),
                                  title: wallet.name,
                                  subtitle: PortfolioStrings.networksCount(wallet.networks.count) + " · " + freshness,
-                                 value: PortfolioPresenter.totalText(snapshot, scope: .wallet(wallet.id)),
+                                 value: PortfolioPresenter.totalText(summary),
                                  detail: summary.changePercent.map {
                                      PortfolioFormat.signedPercent($0) + " " + PortfolioStrings.hours24
                                  } ?? ""))
@@ -264,11 +261,11 @@ final class PortfolioCoordinator {
         guard let presenter else { return }
         let sheet = PortfolioPickerSheet(title: action == .send ? PortfolioStrings.sendFromWhichWallet
                                                                 : PortfolioStrings.receiveToWhichWallet)
-        let snapshot = viewModel.snapshot
+        let valuation = PortfolioValuation(viewModel.snapshot)
         sheet.options = wallets.map { wallet in
             return .init(id: wallet.id, icon: .wallet(id: wallet.id, name: wallet.name), title: wallet.name,
                          subtitle: PortfolioFormat.shortAddress(wallet.id),
-                         value: PortfolioPresenter.totalText(snapshot, scope: .wallet(wallet.id)), detail: nil)
+                         value: PortfolioPresenter.totalText(valuation.summary(for: .wallet(wallet.id))), detail: nil)
         }
         sheet.onPick = { [weak self, weak sheet] walletId in
             sheet?.dismiss(animated: true) {

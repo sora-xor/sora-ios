@@ -4,6 +4,7 @@
 import Foundation
 import RobinHood
 import SoraKeystore
+import zlib
 
 enum PortfolioFeature {
     /// Debug inputs (the sample portfolio, an injected tilt) exist only outside Release builds.
@@ -163,6 +164,53 @@ enum PortfolioSnapshotBuilder {
 
 // MARK: - Live wallets
 
+/// Small snapshots and legacy caches are plain JSON. Larger snapshots can use a version byte,
+/// the four-byte big-endian JSON length, and a checksummed zlib stream.
+private enum PortfolioReadEncoding {
+    static let maximumBytes = 8 * 1024 * 1024
+    private static let deflateVersion: UInt8 = 1
+    private static let headerBytes = 5
+
+    static func store(_ json: Data) -> Data? {
+        guard json.count <= maximumBytes else { return nil }
+        guard json.count >= 1024 else { return json }
+        // Limit the destination so a successful compression always reduces the stored size.
+        var stored = Data(count: json.count - 1)
+        var length = uLongf(stored.count - headerBytes)
+        let status = stored.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+            json.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+                compress2(output.bindMemory(to: Bytef.self).baseAddress?.advanced(by: headerBytes), &length,
+                          input.bindMemory(to: Bytef.self).baseAddress, uLong(json.count), Z_BEST_SPEED)
+            }
+        }
+        guard status == Z_OK else { return json }
+        stored[0] = deflateVersion
+        withUnsafeBytes(of: UInt32(json.count).bigEndian) { stored.replaceSubrange(1..<headerBytes, with: $0) }
+        stored.count = headerBytes + Int(length)
+        return stored
+    }
+
+    static func json(from stored: Data) -> Data? {
+        guard !stored.isEmpty, stored.count <= maximumBytes else { return nil }
+        guard stored.first == deflateVersion else { return stored }
+        guard stored.count > headerBytes else { return nil }
+        let expected = stored.dropFirst().prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        guard (1...maximumBytes).contains(expected) else { return nil }
+        var json = Data(count: expected)
+        var length = uLongf(expected)
+        let payloadBytes = uLong(stored.count - headerBytes)
+        var consumed = payloadBytes
+        let status = json.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+            stored.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+                uncompress2(output.bindMemory(to: Bytef.self).baseAddress, &length,
+                            input.bindMemory(to: Bytef.self).baseAddress?.advanced(by: headerBytes), &consumed)
+            }
+        }
+        guard status == Z_OK, length == expected, consumed == payloadBytes else { return nil }
+        return json
+    }
+}
+
 /// The last reads on this device, so a launch shows every wallet's balances at once and refreshes
 /// them after. Public chain data only (addresses, balances, prices), never anything from the keys.
 final class PortfolioReadStore {
@@ -192,15 +240,19 @@ final class PortfolioReadStore {
 
     func load() -> (reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource)? {
         guard let data = defaults.data(forKey: Self.key),
-              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
+              let json = PortfolioReadEncoding.json(from: data),
+              let saved = try? JSONDecoder().decode(Saved.self, from: json) else {
+            lastSaved = nil
+            return nil
+        }
         lastSaved = saved
         var reads: [String: PortfolioWalletReadState] = [:]
         for (id, wallet) in saved.wallets {
             var state = PortfolioWalletReadState()
             state.sora2 = wallet.sora2?.compactMapValues { values in
-                let parts = values.compactMap { Decimal(string: $0) }
-                guard parts.count == 3 else { return nil }
-                return PortfolioRawBalance(free: parts[0], reserved: parts[1], frozen: parts[2])
+                guard values.count == 3, let free = Decimal(string: values[0]),
+                      let reserved = Decimal(string: values[1]), let frozen = Decimal(string: values[2]) else { return nil }
+                return PortfolioRawBalance(free: free, reserved: reserved, frozen: frozen)
             }
             for (network, amount) in wallet.nexus {
                 guard let network = PortfolioNetwork(rawValue: network),
@@ -230,7 +282,13 @@ final class PortfolioReadStore {
         }
         let saved = Saved(wallets: wallets, usd: prices.usd.mapValues { "\($0)" },
                           change: prices.change.mapValues { "\($0)" }, asOf: prices.asOf, readAt: prices.readAt)
-        guard saved != lastSaved, let data = try? JSONEncoder().encode(saved) else { return }
+        guard saved != lastSaved else { return }
+        guard let json = try? JSONEncoder().encode(saved), let data = PortfolioReadEncoding.store(json) else {
+            // A previous, smaller snapshot may still contain a wallet the user has removed.
+            defaults.removeObject(forKey: Self.key)
+            lastSaved = nil
+            return
+        }
         defaults.set(data, forKey: Self.key)
         lastSaved = saved
     }
@@ -239,17 +297,42 @@ final class PortfolioReadStore {
 /// Reads that outlive one Wallet tab: an account switch rebuilds the tab, and the other wallets'
 /// numbers should not blink back to OFFLINE. The shared cache also keeps them across launches.
 final class PortfolioReadCache {
-    static let shared = PortfolioReadCache(store: PortfolioReadStore())
+    static let shared = PortfolioReadCache(store: PortfolioReadStore(), preferences: PortfolioPreferences())
     var wallets: [PortfolioWalletSource] = []
     var reads: [String: PortfolioWalletReadState] = [:]
     var prices = PortfolioPriceSource()
     private let store: PortfolioReadStore?
+    private let preferences: PortfolioPreferences?
+    private var lastPreferenceInventory: Set<String>?
 
-    init(store: PortfolioReadStore? = nil) {
+    init(store: PortfolioReadStore? = nil, preferences: PortfolioPreferences? = nil) {
         self.store = store
+        self.preferences = preferences
         if let saved = store?.load() {
             reads = saved.reads
             prices = saved.prices
+        }
+    }
+
+    /// Account switches can leave two dashboard instances awaiting the shared repository.
+    private(set) var inventoryRequest: UInt64 = 0
+
+    func beginInventoryRead() -> UInt64 {
+        inventoryRequest &+= 1
+        return inventoryRequest
+    }
+
+    /// Called after the account repository returns a complete inventory.
+    func updateWallets(_ wallets: [PortfolioWalletSource]) {
+        self.wallets = wallets
+        let ids = Set(wallets.map(\.id))
+        if let preferences, ids != lastPreferenceInventory {
+            preferences.retainWallets(ids)
+            lastPreferenceInventory = ids
+        }
+        if reads.keys.contains(where: { !ids.contains($0) }) {
+            reads = reads.filter { ids.contains($0.key) }
+            save()
         }
     }
 
@@ -440,15 +523,17 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     private func performRefresh(force: Bool) async {
         defer { finishedPasses += 1 }
-        do {
-            try await loadWallets()
-        } catch {
+        let request = cache.beginInventoryRead()
+        let accounts = try? await fetchAccounts()
+        guard request == cache.inventoryRequest else { return }
+        guard let accounts else {
             // A failed repository read says nothing about whether stored wallets were deleted.
             // Keep the last snapshot until an authoritative account list is available. A launch
             // that knows no wallet yet stays loading: it has not found the wallet empty.
             publish()
             return
         }
+        loadWallets(accounts)
         // Every wallet's saved balances, before anything is read.
         publish()
         let assets = self.assets
@@ -621,8 +706,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         publish()
     }
 
-    private func loadWallets() async throws {
-        let accounts: [AccountItem] = try await withCheckedThrowingContinuation { continuation in
+    private func fetchAccounts() async throws -> [AccountItem] {
+        try await withCheckedThrowingContinuation { continuation in
             let operation = accountRepository.fetchAllOperation(with: RepositoryFetchOptions())
             operation.completionBlock = {
                 do {
@@ -633,6 +718,9 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             }
             Self.listQueue.addOperation(operation)
         }
+    }
+
+    private func loadWallets(_ accounts: [AccountItem]) {
         let selected = SelectedWalletSettings.shared.currentAccount?.address
         let stored = (try? storedNetworkAccounts()) ?? []
         let shown = shownNetworks
@@ -652,10 +740,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
                                          addresses: addresses)
         }
         networkAccounts = byWallet
-        cache.wallets = wallets
-        // A removed wallet's saved balances leave with it.
-        let ids = Set(wallets.map(\.id))
-        cache.reads = cache.reads.filter { ids.contains($0.key) }
+        cache.updateWallets(wallets)
     }
 
     /// The tokens whose prices are read: those any wallet holds, and XOR.

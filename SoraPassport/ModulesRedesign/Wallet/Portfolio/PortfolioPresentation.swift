@@ -158,11 +158,10 @@ enum PortfolioPresenter {
     }
 
     /// Stable fan for a scope and lens; persists the slot map.
-    static func fan(_ snapshot: PortfolioSnapshot, scope: PortfolioScope, lens: PortfolioLens,
-                    store: PortfolioSlotStoring) -> [PortfolioFanSegment] {
-        let groups = PortfolioAggregator.groups(snapshot, scope: scope, lens: lens)
+    private static func fan(values: [(key: String, value: Decimal)], scope: PortfolioScope, lens: PortfolioLens,
+                            store: PortfolioSlotStoring) -> [PortfolioFanSegment] {
         let previous = store.slots(scope: scope, lens: lens) ?? PortfolioAllocation.seed(for: lens)
-        let result = PortfolioAllocation.fan(values: groups.map { ($0.key, $0.value) }, previousSlots: previous)
+        let result = PortfolioAllocation.fan(values: values, previousSlots: previous)
         if result.slots != previous {
             store.setSlots(result.slots, scope: scope, lens: lens)
         }
@@ -170,11 +169,17 @@ enum PortfolioPresenter {
     }
 
     /// Colour of each wallet (its slot in the All wallets fan, by wallet).
-    static func walletSlots(_ snapshot: PortfolioSnapshot, store: PortfolioSlotStoring) -> [String: PortfolioSlot] {
-        let segments = fan(snapshot, scope: .allWallets, lens: .wallets, store: store)
+    static func walletSlots(_ values: [(wallet: PortfolioWallet, value: Decimal)], store: PortfolioSlotStoring) -> [String: PortfolioSlot] {
+        let ranked = values.filter { $0.value > 0 }.sorted { lhs, rhs in
+            lhs.value == rhs.value ? lhs.wallet.order < rhs.wallet.order : lhs.value > rhs.value
+        }
+        let top = ranked.prefix(PortfolioAllocation.slotCount).map { $0.wallet.id }
         var result: [String: PortfolioSlot] = [:]
-        for segment in segments where !segment.isOther {
-            result[segment.key] = segment.slot
+        if !top.isEmpty {
+            let previous = store.slots(scope: .allWallets, lens: .wallets) ?? PortfolioAllocation.seed(for: .wallets)
+            let slots = PortfolioAllocation.assignSlots(topKeys: top, previous: previous)
+            if slots != previous { store.setSlots(slots, scope: .allWallets, lens: .wallets) }
+            for id in top { result[id] = slots[id].map(PortfolioSlot.slot) }
         }
         // Wallets without counted value still get a dot colour: the next free slots, then Other.
         let used = Set(result.values.compactMap { slot -> Int? in
@@ -182,37 +187,37 @@ enum PortfolioPresenter {
             return nil
         })
         var free = (0..<PortfolioAllocation.slotCount).filter { !used.contains($0) }
-        for wallet in snapshot.wallets.sorted(by: { $0.order < $1.order }) where result[wallet.id] == nil {
-            result[wallet.id] = free.isEmpty ? .other : .slot(free.removeFirst())
+        for entry in values.sorted(by: { $0.wallet.order < $1.wallet.order }) where result[entry.wallet.id] == nil {
+            result[entry.wallet.id] = free.isEmpty ? .other : .slot(free.removeFirst())
         }
         return result
     }
 
     static func render(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState,
                        store: PortfolioSlotStoring, now: Date) -> PortfolioRender {
-        let walletSlots = walletSlots(snapshot, store: store)
+        let valuation = PortfolioValuation(snapshot)
+        let summary = valuation.summary(for: state.scope)
+        let walletSlots = walletSlots(snapshot.wallets.map { ($0, valuation.total(for: $0.id)) }, store: store)
         let lens = lenses(for: state.scope).contains(state.lens) ? state.lens : .tokens
-        let hero = hero(snapshot, state: state, lens: lens, store: store, now: now)
-        let list = list(snapshot, state: state, lens: lens, walletSlots: walletSlots, now: now)
+        let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens, valuation: valuation, total: summary.total)
+        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, store: store, now: now)
+        let list = list(snapshot, state: state, lens: lens, summary: summary, groups: groups, walletSlots: walletSlots, now: now)
         return PortfolioRender(hero: hero, list: list)
     }
 
     // MARK: Hero
 
-    static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                     store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
-        let summary = PortfolioAggregator.summary(snapshot, scope: state.scope)
-        let scoped = PortfolioAggregator.scopedHoldings(snapshot, scope: state.scope)
-        let isLoading = snapshot.isLoading && scoped.isEmpty
+    private static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
+                             summary: PortfolioSummary, groups: [PortfolioGroup], store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
+        let isLoading = snapshot.isLoading && !summary.hasHoldings
         // A wallet whose read failed is not an empty wallet: its balance is unknown.
-        let isUnread = scoped.isEmpty && !isLoading && hasUnreadWallet(snapshot, scope: state.scope)
-        let isEmpty = scoped.isEmpty && !isLoading && !isUnread
+        let isUnread = !summary.hasHoldings && !isLoading && summary.hasUnreadWallet
+        let isEmpty = !summary.hasHoldings && !isLoading && !isUnread
         // Holdings without any price: the total is unknown, never "$0".
         let isPriceless = summary.total == 0 && summary.unpricedCount > 0
         // Nothing but testnet holdings: they have no value, which is not "$0" either.
         let isTestnetOnly = summary.total == 0 && summary.unpricedCount == 0 && summary.testnetCount > 0
-        let segments = isEmpty ? [] : fan(snapshot, scope: state.scope, lens: lens, store: store)
-        let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens)
+        let segments = isEmpty ? [] : fan(values: groups.map { ($0.key, $0.value) }, scope: state.scope, lens: lens, store: store)
         let highlighted = segments.contains(where: { $0.key == state.highlighted }) ? state.highlighted : nil
 
         let legend = segments.map { segment -> PortfolioLegendChip in
@@ -305,17 +310,14 @@ enum PortfolioPresenter {
                                   accessibilityTotal: spoken)
     }
 
-    /// A wallet in the scope that was never read: its balance is unknown, so is the scope's total.
-    static func hasUnreadWallet(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> Bool {
-        PortfolioAggregator.wallets(in: snapshot, scope: scope).contains { $0.freshness.updatedAt == nil }
+    /// A scope's total for a row or a sheet.
+    static func totalText(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> String {
+        totalText(PortfolioAggregator.summary(snapshot, scope: scope))
     }
 
-    /// A scope's total for a row or a sheet: a dash while it is unknown, never "$0".
-    static func totalText(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> String {
-        let summary = PortfolioAggregator.summary(snapshot, scope: scope)
-        let scoped = PortfolioAggregator.scopedHoldings(snapshot, scope: scope)
+    static func totalText(_ summary: PortfolioSummary) -> String {
         if summary.total == 0, summary.unpricedCount > 0 || summary.testnetCount > 0 ||
-            (scoped.isEmpty && hasUnreadWallet(snapshot, scope: scope)) {
+            (!summary.hasHoldings && summary.hasUnreadWallet) {
             return "—"
         }
         return PortfolioFormat.fiat(summary.total)
@@ -346,9 +348,10 @@ enum PortfolioPresenter {
 
     // MARK: List
 
-    static func list(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                     walletSlots: [String: PortfolioSlot], now: Date) -> PortfolioListModel {
-        var groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens)
+    private static func list(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
+                             summary: PortfolioSummary, groups: [PortfolioGroup],
+                             walletSlots: [String: PortfolioSlot], now: Date) -> PortfolioListModel {
+        var groups = groups
         if lens == .networks {
             // A list of networks follows the app's network order (main first); the fan stays largest first.
             let order = PortfolioNetwork.ordered(PortfolioNetwork.allCases, directory: snapshot.directory)
@@ -376,8 +379,7 @@ enum PortfolioPresenter {
             emptyText = nil
         } else if snapshot.isLoading {
             emptyText = PortfolioStrings.readingBalances
-        } else if PortfolioAggregator.scopedHoldings(snapshot, scope: state.scope).isEmpty,
-                  hasUnreadWallet(snapshot, scope: state.scope) {
+        } else if !summary.hasHoldings && summary.hasUnreadWallet {
             emptyText = WalletUX.balanceUnavailableText
         } else {
             emptyText = PortfolioStrings.noBalanceYet
@@ -395,8 +397,8 @@ enum PortfolioPresenter {
         return (percent < 0 ? "▼ " : "▲ ") + PortfolioFormat.signedPercent(percent)
     }
 
-    static func valueText(of holdings: [PortfolioHolding]) -> String {
-        let value = holdings.reduce(Decimal(0)) { $0 + PortfolioAggregator.value(of: $1) }
+    static func valueText(of holdings: [PortfolioHolding], countedValue: Decimal? = nil) -> String {
+        let value = countedValue ?? holdings.reduce(Decimal(0)) { $0 + PortfolioAggregator.value(of: $1) }
         if value > 0 { return PortfolioFormat.fiat(value) }
         if holdings.allSatisfy({ $0.network.isTestnet }) { return "—" }
         if holdings.contains(where: { $0.token.priceUSD == nil && !$0.network.isTestnet }) {
@@ -482,7 +484,7 @@ enum PortfolioPresenter {
         }
         let expandable = group.holdings.count >= 2
         let expanded = expandable && state.expanded.contains(group.key)
-        let value = valueText(of: group.holdings)
+        let value = valueText(of: group.holdings, countedValue: group.value)
         let amount = PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol)
         let numbers = rowNumbers(value: value, amount: amount)
         let change = changeText(token.change24h)

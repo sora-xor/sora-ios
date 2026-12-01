@@ -80,6 +80,60 @@ final class PortfolioAggregatorTests: XCTestCase {
         XCTAssertEqual(PortfolioAggregator.summary(snapshot, scope: .allWallets).total, a + b)
     }
 
+    func testInterleavedWalletsKeepDecimalOrderAndExcludeOrphanReads() {
+        let positive = PortfolioFixtures.token("p", "P", "1", nil)
+        let negative = PortfolioFixtures.token("n", "N", "-1", nil)
+        let zero = PortfolioFixtures.token("z", "Z", "0", "-100")
+        let large = "1" + String(repeating: "0", count: 60)
+        var hidden = PortfolioFixtures.holding("B", .taira, PortfolioFixtures.meme, "5", hidden: true)
+        hidden.isBlacklisted = true
+        let holdings = [
+            PortfolioFixtures.holding("A", .sora2, positive, large),
+            PortfolioFixtures.holding("B", .sora2, positive, "1"),
+            PortfolioFixtures.holding("A", .sora2, negative, large),
+            PortfolioFixtures.holding("A", .sora2, positive, "7"),
+            PortfolioFixtures.holding("B", .sora2, zero, "1"), hidden,
+            PortfolioFixtures.holding("removed", .sora2, positive, large),
+            PortfolioFixtures.holding("removed", .sora2, PortfolioFixtures.meme, "1"),
+            PortfolioFixtures.holding("C", .sora2, positive, "0")
+        ]
+        let snapshot = PortfolioSnapshot(wallets: [PortfolioFixtures.wallet("A", "A", order: 0),
+                                                   PortfolioFixtures.wallet("B", "B", order: 1),
+                                                   PortfolioFixtures.wallet("C", "C", order: 2, freshness: .offline)],
+                                         holdings: holdings, networks: [.sora2, .taira], swapsAvailable: true,
+                                         swapDisclaimerAccepted: true, liveNetworks: [.sora2])
+        let valuation = PortfolioValuation(snapshot)
+        let all = valuation.summary(for: .allWallets)
+        XCTAssertEqual(all.total, 8)
+        XCTAssertEqual(all.changePercent, 0)
+        XCTAssertTrue(all.hasUnreadWallet)
+        XCTAssertEqual(all.hiddenCount, 1)
+        XCTAssertEqual(all.blacklistedCount, 1)
+        XCTAssertEqual(all.testnetCount, 0)
+        XCTAssertEqual(all.unpricedCount, 0)
+        XCTAssertFalse(valuation.summary(for: .wallet("removed")).hasHoldings)
+        XCTAssertFalse(valuation.summary(for: .wallet("C")).hasHoldings)
+        XCTAssertEqual(PortfolioAggregator.walletValues(snapshot).map(\.value), [7, 1, 0])
+        XCTAssertEqual(PortfolioAggregator.walletValues(snapshot, scope: .wallet("B")).map(\.value), [1])
+        let rows = PortfolioAggregator.groups(snapshot, scope: .allWallets, lens: .wallets)
+        XCTAssertEqual(rows.map(\.value), [7, 1, 0])
+    }
+
+    func testTiedHoldingsKeepInputOrderAndTokenMetadataInAllLenses() throws {
+        let first = PortfolioFixtures.token("shared", "FIRST", "2", nil)
+        let second = PortfolioFixtures.token("shared", "SECOND", "2", nil)
+        let holdings = [PortfolioFixtures.holding("A", .sora2, first, "3"),
+                        PortfolioFixtures.holding("A", .sora2, second, "3")]
+        let snapshot = PortfolioSnapshot(wallets: [PortfolioFixtures.wallet("A", "A", order: 0)], holdings: holdings,
+                                         networks: [.sora2], swapsAvailable: true, swapDisclaimerAccepted: true, liveNetworks: [.sora2])
+        for lens in PortfolioLens.allCases {
+            let group = try XCTUnwrap(PortfolioAggregator.groups(snapshot, scope: .allWallets, lens: lens).first)
+            XCTAssertEqual(group.holdings, holdings)
+            if lens == .tokens { XCTAssertEqual(group.kind, .token(first)) }
+        }
+        XCTAssertEqual(PortfolioAggregator.holdings(ofToken: first.id, in: snapshot, scope: .allWallets), holdings)
+    }
+
     func testRowsAddUpToTheHeaderInEveryLens() {
         for scope in [PortfolioScope.allWallets, .wallet("A"), .wallet("B")] {
             let total = PortfolioAggregator.summary(snapshot, scope: scope).total
