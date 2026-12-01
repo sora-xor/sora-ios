@@ -146,6 +146,17 @@ final class PortfolioNetworkAssetRowView: UIControl {
         return 24 + max(40, texts)
     }
 
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: Self.height)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            invalidateIntrinsicContentSize()
+        }
+    }
+
     private let icon = LitCoinImageView(diameter: 40)
     private let title = UILabel.portfolio(FontType.textM, .body, maximum: 28)
     private let amount = UILabel.portfolio(FontType.amountM, .body, maximum: 28)
