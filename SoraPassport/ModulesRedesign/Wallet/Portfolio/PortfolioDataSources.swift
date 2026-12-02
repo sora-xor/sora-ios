@@ -658,6 +658,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     private func performRefresh(force: Bool) async {
         defer { finishedPasses += 1 }
+        guard isCurrent else { return }
         let request = cache.beginInventoryRead()
         let accounts = try? await fetchAccounts()
         guard isCurrent, request == cache.inventoryRequest else { return }

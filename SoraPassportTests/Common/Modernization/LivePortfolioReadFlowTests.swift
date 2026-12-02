@@ -790,10 +790,13 @@ extension LivePortfolioReadFlowTests {
         XCTAssertEqual(saved?.reads.keys.sorted(), ["wallet-a"])
         // The data source of the forgotten wallets, were it still alive, reads, shows and saves nothing more.
         let calls = f.reader.calls.count, passes = f.subject.finishedPasses
+        let currentInventoryRequest = f.cache.inventoryRequest
         var shown = 0
         f.subject.onChange = { _ in shown += 1 }
         f.subject.refreshAll()
         await wait { f.subject.finishedPasses > passes }
+        XCTAssertEqual(f.cache.inventoryRequest, currentInventoryRequest,
+                       "A forgotten wallet cannot supersede the new wallet’s inventory request")
         XCTAssertEqual(f.reader.calls.count, calls)
         XCTAssertEqual(shown, 0)
         XCTAssertEqual(f.cache.wallets.map(\.id), ["wallet-a"])
