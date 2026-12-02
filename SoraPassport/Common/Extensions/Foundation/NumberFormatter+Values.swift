@@ -136,6 +136,17 @@ extension NumberFormatter {
         return formatter
     }
     
+    /// A holding's amount on the asset and pool rows: three decimals, rounded down, in the language's
+    /// own separators (unlike `cryptoAmounts`, which always writes "1,234.5").
+    static var holdingAmounts: NumberFormatter {
+        let formatter = NumberFormatter.amount
+        formatter.roundingMode = .floor
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 3
+        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
+        return formatter
+    }
+
     static func inputedAmoutFormatter(with precision: UInt32) -> NumberFormatter {
         let formatter = NumberFormatter()
         formatter.roundingMode = .floor
@@ -146,5 +157,24 @@ extension NumberFormatter {
         formatter.alwaysShowsDecimalSeparator = false
         formatter.locale = Locale.current
         return formatter
+    }
+}
+
+extension NumberFormatter {
+    /// The smallest positive amount this formatter writes as other than zero: one unit of its last
+    /// fraction digit ("0.001" for three digits).
+    var smallestAmountStep: Decimal {
+        Decimal(sign: .plus, exponent: -max(0, maximumFractionDigits), significand: 1)
+    }
+
+    /// A token amount as this formatter writes it, except that a positive amount below its smallest
+    /// step reads "<0.001" (in the formatter's own digits and separator, see `AmountThreshold`)
+    /// instead of a "0" that would say the holding is empty. Zero stays "0".
+    func holdingAmountString(_ value: Decimal) -> String {
+        let step = smallestAmountStep
+        if value > 0, value < step {
+            return AmountThreshold.written(step: stringFromDecimal(step) ?? "")
+        }
+        return stringFromDecimal(value) ?? ""
     }
 }

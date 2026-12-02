@@ -67,12 +67,11 @@ final class PortfolioDetailViewController: UIViewController {
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            content.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
             content.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            content.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -32),
-            content.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
+            content.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -32)
         ])
+        // The same place on a phone; a readable column in the middle of a wider window.
+        WalletDisplay.pinReadable(content, inScroll: scrollView, margin: 0)
 
         orbit.translatesAutoresizingMaskIntoConstraints = false
         orbit.heightAnchor.constraint(equalToConstant: 250).isActive = true
@@ -149,6 +148,7 @@ final class PortfolioDetailViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        parallax?.surface = orbit
         parallax?.start()
         parallax?.setHeroVisible(true)
         #if !F_RELEASE
@@ -176,14 +176,25 @@ final class PortfolioDetailViewController: UIViewController {
         return wrapper
     }
 
-    func reload() {
+    func reload(forceAppearance: Bool = false) {
         guard isViewLoaded else { return }
         guard let model = modelProvider(tokenId, selectedHoldingId) else {
-            navigationController?.popViewController(animated: true)
+            self.model = nil
+            scrollView.isHidden = true
+            navigationItem.title = nil
+            if let navigation = navigationController {
+                if navigation.topViewController === self {
+                    navigation.popViewController(animated: true)
+                } else if navigation.viewControllers.contains(where: { $0 === self }) {
+                    navigation.setViewControllers(navigation.viewControllers.filter { $0 !== self }, animated: false)
+                }
+            }
             return
         }
-        self.model = model
         selectedHoldingId = model.panel?.holdingId
+        guard forceAppearance || self.model != model else { return }
+        self.model = model
+        scrollView.isHidden = false
         let tokens = PortfolioTheme.tokens
         view.backgroundColor = tokens.canvas
         orbit.configure(model)
@@ -191,16 +202,24 @@ final class PortfolioDetailViewController: UIViewController {
         symbolLabel.textColor = tokens.textPrimary
         nameLabel.text = model.name
         nameLabel.textColor = tokens.textSecondary
+        // "XOR XOR": the name says nothing the symbol has not.
+        nameLabel.isHidden = model.name.caseInsensitiveCompare(model.symbol) == .orderedSame
         amountLabel.text = model.amount
         amountLabel.textColor = tokens.textPrimary
-        let summary = NSMutableAttributedString(string: model.value, attributes: [.foregroundColor: tokens.textSecondary])
-        if let change = model.change {
-            summary.append(NSAttributedString(string: "   " + change, attributes: [
-                .foregroundColor: model.direction == .down ? tokens.error : tokens.success
-            ]))
+        // The small line under the amount: its dollar value, change and share. Never "Price unavailable"
+        // or the testnet dash under what the user holds: without a dollar value that part is left out,
+        // and with nothing left the line is not shown.
+        let summary = NSMutableAttributedString()
+        func add(_ part: String, _ color: UIColor) {
+            guard !part.isEmpty else { return }
+            summary.append(NSAttributedString(string: (summary.length > 0 ? "   " : "") + part,
+                                              attributes: [.foregroundColor: color]))
         }
-        summary.append(NSAttributedString(string: "   " + model.share, attributes: [.foregroundColor: tokens.textSecondary]))
+        add(PortfolioPresenter.fiatLine(model.value), tokens.textSecondary)
+        add(model.change ?? "", model.direction == .down ? tokens.error : tokens.success)
+        add(model.share, tokens.textSecondary)
         summaryLabel.attributedText = summary
+        summaryLabel.isHidden = summary.length == 0
         sectionTitle.textColor = tokens.textPrimary
         countsLabel.setEyebrow(model.counts, color: tokens.textSecondary)
         navigationItem.title = scrollView.contentOffset.y > 220 ? PortfolioStrings.format("%@ · where it lives", model.symbol) : nil
@@ -353,7 +372,8 @@ final class PortfolioDetailViewController: UIViewController {
         top.spacing = 14
         top.alignment = .center
         polkaswapStack.addArrangedSubview(top)
-        for check in model.polkaswap.checks {
+        // Only what is still to do: ticks for what is already true were a list to read past.
+        for check in model.polkaswap.checks where !check.isMet {
             let symbol = check.isMet ? "checkmark" : "circle"
             let color = check.isMet ? tokens.success : tokens.textTertiary
             let label = UILabel.portfolio(FontType.textS, .subheadline, lines: 0, maximum: 26)
@@ -366,8 +386,8 @@ final class PortfolioDetailViewController: UIViewController {
             polkaswapStack.addArrangedSubview(label)
         }
         let action = model.polkaswap.action
-        let button = PortfolioPrimaryButton(title: action.title, style: action.kind == .swap ? .swap : .primary,
-                                            showsFlower: action.kind == .swap) { [weak self] in
+        // A raised pad: the holding's own action above is the page's one slab of red glass.
+        let button = PortfolioSecondaryButton(action: action) { [weak self] in
             guard let self else { return }
             if action.kind == .swap {
                 self.onPolkaswap?(self.model?.polkaswap.holdingId)
@@ -377,7 +397,7 @@ final class PortfolioDetailViewController: UIViewController {
         }
         polkaswapStack.setCustomSpacing(16, after: polkaswapStack.arrangedSubviews.last!)
         polkaswapStack.addArrangedSubview(button)
-        if let reason = action.reason {
+        if let reason = action.reason, reason != PortfolioStrings.polkaswapRunsOnSora2 {
             polkaswapStack.addArrangedSubview(reasonLabel(reason))
         }
     }
@@ -396,11 +416,11 @@ extension PortfolioDetailViewController: SoramitsuObserver {
     func styleDidChange(options: UpdateOptions) {
         guard options.contains(.palette) else { return }
         orbit.applyTheme()
-        reload()
+        reload(forceAppearance: true)
     }
 }
 
-/// A holding row in Where it lives.
+/// A holding row in Where it lives: the network and wallet, the token amount over its dollar value.
 final class PortfolioDetailHoldingRow: UIControl {
     var onTap: (() -> Void)?
     private let separator = UIView()
@@ -409,8 +429,8 @@ final class PortfolioDetailHoldingRow: UIControl {
     private let dot = UIView()
     private let subtitle = UILabel.portfolio(FontType.textS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
     private let tagView = PortfolioTagView()
-    private let value = UILabel.portfolio(FontType.amountM, .body, maximum: 30)
-    private let amount = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
+    private let amount = UILabel.portfolio(FontType.amountM, .body, maximum: 30)
+    private let value = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -418,31 +438,35 @@ final class PortfolioDetailHoldingRow: UIControl {
         addSubview(separator)
         dot.layer.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
-        let titleLine = UIStackView(arrangedSubviews: [title, tagView])
-        titleLine.spacing = 6
-        titleLine.alignment = .center
-        // The tag and the fiat value never truncate; the amount scales down, then the names give way.
+        // The network and its balance share the first line. The wallet name and network tag
+        // can use the whole text column below it, including the space under a long amount.
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        value.setContentCompressionResistancePriority(.required, for: .horizontal)
-        title.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        tagView.setContentHuggingPriority(.required, for: .horizontal)
+        amount.setContentCompressionResistancePriority(.defaultHigh + 2, for: .horizontal)
+        amount.adjustsFontSizeToFitWidth = true
+        amount.minimumScaleFactor = 0.75
         subtitle.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
-        amount.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        let subtitleLine = UIStackView(arrangedSubviews: [dot, subtitle])
+        subtitle.numberOfLines = 0
+        value.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let subtitleLine = UIStackView(arrangedSubviews: [dot, subtitle, tagView])
         subtitleLine.spacing = 6
         subtitleLine.alignment = .center
-        let left = UIStackView(arrangedSubviews: [titleLine, subtitleLine])
-        left.axis = .vertical
-        left.spacing = 3
-        left.alignment = .leading
-        let right = UIStackView(arrangedSubviews: [value, amount])
+        let right = UIStackView(arrangedSubviews: [amount, value])
         right.axis = .vertical
         right.spacing = 3
         right.alignment = .trailing
-        value.textAlignment = .right
         amount.textAlignment = .right
-        amount.adjustsFontSizeToFitWidth = true
-        amount.minimumScaleFactor = 0.75
-        let main = UIStackView(arrangedSubviews: [badge, left, UIView(), right])
+        value.textAlignment = .right
+        value.adjustsFontSizeToFitWidth = true
+        value.minimumScaleFactor = 0.75
+        let balanceLine = UIStackView(arrangedSubviews: [title, UIView(), right])
+        balanceLine.spacing = 6
+        balanceLine.alignment = .top
+        let texts = UIStackView(arrangedSubviews: [balanceLine, subtitleLine])
+        texts.axis = .vertical
+        texts.spacing = 3
+        let main = UIStackView(arrangedSubviews: [badge, texts])
         main.spacing = 12
         main.alignment = .center
         main.isUserInteractionEnabled = false
@@ -487,10 +511,11 @@ final class PortfolioDetailHoldingRow: UIControl {
         } else {
             tagView.isHidden = true
         }
-        value.text = holding.value
-        value.textColor = tokens.textPrimary
         amount.text = holding.amount
-        amount.textColor = tokens.textSecondary
+        amount.textColor = tokens.textPrimary
+        value.text = holding.value
+        value.isHidden = holding.value.isEmpty
+        value.textColor = tokens.textSecondary
         accessibilityLabel = holding.accessibilityLabel
         accessibilityTraits = holding.isSelected ? [.button, .selected] : .button
     }
@@ -506,11 +531,11 @@ final class PortfolioDetailHoldingRow: UIControl {
 final class PortfolioBreakdownView: UIView {
     private let bar = PortfolioBreakdownBar()
     private let rows = UIStackView()
+    private lazy var backing = LitBacking(host: self)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = 16
-        layer.cornerCurve = .continuous
+        backing.style = .pressed(floor: nil, depth: 2.6)
         rows.axis = .vertical
         rows.spacing = 10
         let stack = UIStackView(arrangedSubviews: [bar, rows])
@@ -532,13 +557,16 @@ final class PortfolioBreakdownView: UIView {
     }
 
     func configure(_ panel: PortfolioDetailModel.Panel) {
-        let tokens = PortfolioTheme.tokens
-        backgroundColor = PortfolioTheme.isDark ? UIColor.black.withAlphaComponent(0.28) : tokens.layer1
         bar.fraction = CGFloat(panel.transferableFraction)
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rows.addArrangedSubview(row(swatch: .solid, title: PortfolioStrings.transferable, value: panel.transferable))
         rows.addArrangedSubview(row(swatch: .striped, title: PortfolioStrings.locked, value: panel.locked))
         rows.addArrangedSubview(row(swatch: nil, title: PortfolioStrings.totalCounted, value: panel.total))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        backing.layout(radius: 16)
     }
 
     private enum Swatch {
@@ -588,15 +616,16 @@ final class PortfolioBreakdownView: UIView {
         line.spacing = 10
         line.alignment = .center
         line.isAccessibilityElement = true
-        line.accessibilityLabel = "\(title), \(value)"
+        line.accessibilityLabel = "\(title), \(AmountThreshold.spoken(value))"
         return line
     }
 }
 
 /// The breakdown's bar: a solid transferable part, a gap, then the locked part in stripes.
 final class PortfolioBreakdownBar: UIView {
-    static let lockedFill = UIColor(portfolioHex: 0x8B5CFF, alpha: 0.35)
-    static let lockedStripe = UIColor(portfolioHex: 0x8B5CFF)
+    // Ink stripes, not violet: the page is white and red.
+    static let lockedFill = Lit.inkTertiary.withAlphaComponent(0.22)
+    static let lockedStripe = Lit.inkSecondary
 
     var fraction: CGFloat = 1 {
         didSet { setNeedsLayout() }
@@ -653,12 +682,10 @@ final class PortfolioBreakdownBar: UIView {
 final class PortfolioRouteCard: UIView {
     private let chips = UIStackView()
     private let text = UILabel.portfolio(FontType.paragraphS, .subheadline, lines: 0, maximum: 28)
+    private lazy var backing = LitBacking(host: self)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = 16
-        layer.cornerCurve = .continuous
-        layer.borderWidth = 1
         chips.axis = .horizontal
         chips.spacing = 8
         chips.alignment = .center
@@ -689,26 +716,27 @@ final class PortfolioRouteCard: UIView {
         case .ready:
             chips.addArrangedSubview(arrow(dashed: false))
             chips.addArrangedSubview(polkaswapChip(dimmed: false))
-            backgroundColor = tokens.polkaswapContainer.withAlphaComponent(PortfolioTheme.isDark ? 0.6 : 1)
-            layer.borderColor = PortfolioTheme.flowerPink.withAlphaComponent(0.35).cgColor
+            backing.style = .pressed(floor: PortfolioTheme.tintedFloor(PortfolioTheme.flowerPink), depth: 2.2)
         case .noRoute:
             chips.addArrangedSubview(arrow(dashed: true))
             chips.addArrangedSubview(polkaswapChip(dimmed: true))
-            backgroundColor = .clear
-            layer.borderColor = tokens.hairline.cgColor
+            backing.style = .pressed(floor: nil, depth: 2.2)
         case .notListed:
-            backgroundColor = .clear
-            layer.borderColor = tokens.hairline.cgColor
+            backing.style = .pressed(floor: nil, depth: 2.2)
         case .test:
             let tag = PortfolioTagView()
             tag.configure(.network(.testnet))
             chips.addArrangedSubview(tag)
-            backgroundColor = tokens.warningContainer.withAlphaComponent(PortfolioTheme.isDark ? 0.6 : 1)
-            layer.borderColor = tokens.warning.withAlphaComponent(0.3).cgColor
+            backing.style = .pressed(floor: PortfolioTheme.tintedFloor(tokens.warning), depth: 2.2)
         }
         text.text = route.text
         text.textColor = tokens.textPrimary
         accessibilityLabel = route.text
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        backing.layout(radius: 16)
     }
 
     private func networkChip(_ network: PortfolioNetwork) -> UIView {
@@ -751,15 +779,13 @@ final class PortfolioSecondaryButton: UIControl {
     private let label = UILabel.portfolio(FontType.buttonM, .headline, maximum: 26)
     private let glyph = UIImageView()
     private let handler: () -> Void
+    private lazy var backing = LitBacking(host: self)
 
     init(action: PortfolioDetailModel.Action, handler: @escaping () -> Void) {
         self.handler = handler
         super.init(frame: .zero)
         let tokens = PortfolioTheme.tokens
-        layer.borderWidth = 1
-        layer.borderColor = (PortfolioTheme.isDark ? UIColor.white.withAlphaComponent(0.18) : tokens.hairline).cgColor
-        layer.cornerCurve = .continuous
-        backgroundColor = PortfolioTheme.isDark ? UIColor.white.withAlphaComponent(0.04) : tokens.surface
+        backing.style = .raised(elevation: 8)
         switch action.kind {
         case .send: glyph.image = PortfolioGlyphs.symbol("arrow.up.right", pointSize: 15, color: tokens.textPrimary)
         case .move: glyph.image = PortfolioGlyphs.moveImage(size: 20, color: tokens.textPrimary)
@@ -799,11 +825,11 @@ final class PortfolioSecondaryButton: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
+        backing.layout(radius: bounds.height / 2)
     }
 
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.7 : (isEnabled ? 1 : 0.45) }
+        didSet { if isHighlighted != oldValue { LitMotion.press(self, pressed: isHighlighted) } }
     }
 
     @objc private func tapped() { handler() }

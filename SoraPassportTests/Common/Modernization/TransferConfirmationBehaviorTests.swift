@@ -49,7 +49,7 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         updated.expectedFulfillmentCount = 2
         fixture.model.setupItems = { items in
             XCTAssertTrue(Thread.isMainThread, "Price completion mutated UI state off the main thread")
-            XCTAssertEqual(items.count, 7)
+            XCTAssertEqual(items.count, 5)
             updated.fulfill()
         }
         fixture.model.viewDidLoad()
@@ -67,10 +67,22 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         let fixture = make(balances: [WalletAssetId.xor.rawValue: 6])
         XCTAssertTrue(try button(fixture.model).isEnable)
         XCTAssertNil(notice(fixture.model))
-        XCTAssertEqual(fixture.model.items.count, 7)
+        XCTAssertEqual(fixture.model.items.count, 5)
         XCTAssertEqual(fixture.balances.additions, 1)
         XCTAssertNotNil(fixture.model.title)
         XCTAssertNil(fixture.model.imageName)
+    }
+    func testReviewSaysWhatWillBeSentToWhomAndTheButtonSaysItToo() throws {
+        let fixture = make(balances: [WalletAssetId.xor.rawValue: 6])
+        let review = try XCTUnwrap(fixture.model.items.compactMap { $0 as? SendReviewItem }.first)
+        XCTAssertEqual(review.amount, "5"); XCTAssertEqual(review.symbol, "XOR"); XCTAssertEqual(review.recipient, "fixture-recipient")
+        XCTAssertEqual(try button(fixture.model).title.attributedString.string, WalletUX.format("Send %@", "5 XOR"))
+    }
+    func testReviewTotalsTheFeeOnlyWithTheTokenThatPaysIt() throws {
+        func titles(_ model: ConfirmSendingViewModel) -> [String] { model.items.compactMap { $0 as? ConfirmDetailsItem }.flatMap(\.detailViewModels).map(\.title) }
+        let total = WalletUX.text("Total including fee")
+        XCTAssertTrue(titles(make(balances: [WalletAssetId.xor.rawValue: 6]).model).contains(total))
+        XCTAssertFalse(titles(make(asset: WalletAssetId.val.rawValue, balances: [WalletAssetId.val.rawValue: 5, WalletAssetId.xor.rawValue: 1]).model).contains(total))
     }
     func testXORShortfallIncludesAmountAndFee() throws {
         let fixture = make(balances: [WalletAssetId.xor.rawValue: 4])
@@ -115,7 +127,7 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         fixture.model.processBalance(data: [])
         XCTAssertFalse(try button(fixture.model).isEnable)
         XCTAssertNotNil(notice(fixture.model))
-        XCTAssertEqual(fixture.model.items.compactMap { $0 as? SendAssetItem }.first?.balance, WalletUX.balanceUnavailableText)
+        XCTAssertEqual(notice(fixture.model), WalletUX.balanceUnavailableText)
     }
     func testBalanceUpdatesRecoverFromFeeShortfall() throws {
         let fixture = make(asset: WalletAssetId.val.rawValue,

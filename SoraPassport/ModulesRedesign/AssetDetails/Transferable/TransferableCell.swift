@@ -25,6 +25,7 @@ enum TransferableActionType {
     case send
     case receive
     case swap
+    case bridge
     case frozenDetails
 }
 
@@ -38,6 +39,13 @@ final class TransferableCell: SoramitsuTableViewCell {
             // The cell is reused: what an earlier item published is not
             // for this one.
             cancellables.removeAll()
+            item.bridgeable
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] bridgeable in
+                    self?.bridgeButton.sora.isHidden = !bridgeable
+                    self?.actionsStackView.spacing = bridgeable ? 8 : 20
+                }
+                .store(in: &cancellables)
             item.service.$balanceUnavailable
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
@@ -55,7 +63,7 @@ final class TransferableCell: SoramitsuTableViewCell {
                 .sink { [weak self] value in
                     guard let value = value, !value.isEmpty,
                           self?.transferableItem?.service.balanceUnavailable == false else { return }
-                    self?.fiatLabel.sora.text = value
+                    self?.showFiat(value)
                 }
                 .store(in: &cancellables)
             item.service.$publishedFrozenAmount
@@ -72,7 +80,7 @@ final class TransferableCell: SoramitsuTableViewCell {
                 .sink { [weak self] value in
                     guard let value = value, !value.isEmpty,
                           self?.transferableItem?.service.balanceUnavailable == false else { return }
-                    self?.frozenFiatAmountLabel.sora.text = value
+                    self?.showFrozenFiat(value)
                 }
                 .store(in: &cancellables)
         }
@@ -108,18 +116,28 @@ final class TransferableCell: SoramitsuTableViewCell {
         return label
     }()
     
-    private let fiatLabel: SoramitsuLabel = {
+    /// The card's number: the liquid token amount, as large as the heading beside it.
+    private let balanceLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.headline2
         label.sora.textColor = .fgPrimary
+        label.sora.isUserInteractionEnabled = false
+        // A long amount does not fit beside the heading on a 375-point phone: it gets smaller (the
+        // heading never gives way) and keeps 8 points from it.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.6
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         return label
     }()
     
-    private let balanceLabel: SoramitsuLabel = {
+    /// The amount's dollar value, small under it; the notice when the balance could not be read.
+    private let fiatLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
         label.sora.isUserInteractionEnabled = false
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.75
         label.sora.text = " "
         return label
     }()
@@ -146,6 +164,7 @@ final class TransferableCell: SoramitsuTableViewCell {
         label.sora.textColor = .fgSecondary
         label.sora.text = R.string.localizable.detailsFrozen(preferredLanguages: .currentLocale)
         label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         return label
     }()
     
@@ -159,19 +178,26 @@ final class TransferableCell: SoramitsuTableViewCell {
         return view
     }()
     
+    /// The frozen token amount, at the right of its heading in the heading's type.
     private let frozenAmountLabel: SoramitsuLabel = {
-        let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldXS
-        label.sora.textColor = .fgSecondary
-        label.sora.text = " "
-        return label
-    }()
-    
-    private let frozenFiatAmountLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.headline3
         label.sora.textColor = .fgSecondary
         label.sora.alignment = .right
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.6
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        label.sora.text = " "
+        return label
+    }()
+    
+    /// Its dollar value, small under it.
+    private let frozenFiatAmountLabel: SoramitsuLabel = {
+        let label = SoramitsuLabel()
+        label.sora.font = FontType.textBoldXS
+        label.sora.textColor = .fgSecondary
+        label.sora.alignment = .right
+        label.sora.text = " "
         return label
     }()
     
@@ -214,11 +240,26 @@ final class TransferableCell: SoramitsuTableViewCell {
     private lazy var swapButton: AssetActionView = {
         let view = AssetActionView()
         view.titleLabel.sora.text = R.string.localizable.historySwap(preferredLanguages: .currentLocale)
-        view.button.sora.leftImage = R.image.wallet.swap()
+        // Polkaswap is the only swap the wallet has: its flower, in its own colour.
+        view.button.sora.leftImage = PortfolioGlyphs.polkaswapMark
         view.button.sora.horizontalOffset = 16
         view.accessibilityIdentifier = "assetDetails.swap"
         view.sora.addHandler(for: .touchUpInside) { [weak self] in
             self?.transferableItem?.actionHandler?(.swap)
+        }
+        return view
+    }()
+
+    /// HASHI bridge: shown once the asset is known to be registered on the bridge.
+    private lazy var bridgeButton: AssetActionView = {
+        let view = AssetActionView()
+        view.titleLabel.sora.text = HashiBridgeL10n.bridgeAction
+        view.button.sora.leftImage = HashiBridgeGlyph.image()
+        view.button.sora.horizontalOffset = 16
+        view.accessibilityIdentifier = "assetDetails.bridge"
+        view.sora.isHidden = true
+        view.sora.addHandler(for: .touchUpInside) { [weak self] in
+            self?.transferableItem?.actionHandler?(.bridge)
         }
         return view
     }()
@@ -234,9 +275,9 @@ final class TransferableCell: SoramitsuTableViewCell {
 
     private func setupView() {
         contentView.addSubview(containerView)
-        actionsStackView.addArrangedSubviews(sendButton, receiveButton, swapButton)
-        transferableContainerView.addSubviews(transferableLabel, fiatLabel, balanceLabel)
-        frozenContainerView.addSubviews(frozenTitleLabel, frozenAmountLabel, frozenFiatAmountLabel, logoImageView)
+        actionsStackView.addArrangedSubviews(sendButton, receiveButton, swapButton, bridgeButton)
+        transferableContainerView.addSubviews(transferableLabel, balanceLabel, fiatLabel)
+        frozenContainerView.addSubviews(frozenTitleLabel, logoImageView, frozenAmountLabel, frozenFiatAmountLabel)
         containerView.addArrangedSubviews(transferableContainerView, frozenContainerView, separatorView, actionsStackView)
         
         containerView.setCustomSpacing(16, after: transferableContainerView)
@@ -260,31 +301,32 @@ final class TransferableCell: SoramitsuTableViewCell {
             transferableLabel.leadingAnchor.constraint(equalTo: transferableContainerView.leadingAnchor),
             transferableLabel.topAnchor.constraint(equalTo: transferableContainerView.topAnchor),
             
-            fiatLabel.trailingAnchor.constraint(equalTo: transferableContainerView.trailingAnchor),
-            fiatLabel.topAnchor.constraint(equalTo: transferableContainerView.topAnchor),
-
-            balanceLabel.leadingAnchor.constraint(equalTo: transferableContainerView.leadingAnchor),
+            // The amount at the right of the heading, its dollar value under it.
             balanceLabel.trailingAnchor.constraint(equalTo: transferableContainerView.trailingAnchor),
-            balanceLabel.topAnchor.constraint(equalTo: transferableLabel.bottomAnchor, constant: 4),
-            balanceLabel.bottomAnchor.constraint(equalTo: transferableContainerView.bottomAnchor),
+            balanceLabel.leadingAnchor.constraint(greaterThanOrEqualTo: transferableLabel.trailingAnchor, constant: 8),
+            balanceLabel.topAnchor.constraint(equalTo: transferableContainerView.topAnchor),
+
+            fiatLabel.leadingAnchor.constraint(greaterThanOrEqualTo: transferableContainerView.leadingAnchor),
+            fiatLabel.trailingAnchor.constraint(equalTo: transferableContainerView.trailingAnchor),
+            fiatLabel.topAnchor.constraint(equalTo: balanceLabel.bottomAnchor, constant: 4),
+            fiatLabel.topAnchor.constraint(greaterThanOrEqualTo: transferableLabel.bottomAnchor, constant: 4),
+            fiatLabel.bottomAnchor.constraint(equalTo: transferableContainerView.bottomAnchor),
             
             frozenTitleLabel.leadingAnchor.constraint(equalTo: frozenContainerView.leadingAnchor),
             frozenTitleLabel.topAnchor.constraint(equalTo: frozenContainerView.topAnchor),
-            
-            frozenTitleLabel.leadingAnchor.constraint(equalTo: frozenContainerView.leadingAnchor),
-            frozenTitleLabel.topAnchor.constraint(equalTo: frozenContainerView.topAnchor),
-            
-            frozenAmountLabel.leadingAnchor.constraint(equalTo: frozenContainerView.leadingAnchor),
-            frozenAmountLabel.topAnchor.constraint(equalTo: frozenTitleLabel.bottomAnchor, constant: 4),
-            frozenAmountLabel.bottomAnchor.constraint(equalTo: frozenContainerView.bottomAnchor),
             
             logoImageView.leadingAnchor.constraint(equalTo: frozenTitleLabel.trailingAnchor, constant: 8),
             logoImageView.centerYAnchor.constraint(equalTo: frozenTitleLabel.centerYAnchor),
             
+            frozenAmountLabel.trailingAnchor.constraint(equalTo: frozenContainerView.trailingAnchor),
+            frozenAmountLabel.topAnchor.constraint(equalTo: frozenContainerView.topAnchor),
+            frozenAmountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: logoImageView.trailingAnchor, constant: 8),
+            frozenAmountLabel.bottomAnchor.constraint(equalTo: frozenTitleLabel.bottomAnchor),
+            
+            frozenFiatAmountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: frozenContainerView.leadingAnchor),
             frozenFiatAmountLabel.trailingAnchor.constraint(equalTo: frozenContainerView.trailingAnchor),
-            frozenFiatAmountLabel.topAnchor.constraint(equalTo: frozenContainerView.topAnchor),
-            frozenFiatAmountLabel.leadingAnchor.constraint(equalTo: logoImageView.trailingAnchor, constant: 8),
-            frozenFiatAmountLabel.bottomAnchor.constraint(equalTo: frozenTitleLabel.bottomAnchor),
+            frozenFiatAmountLabel.topAnchor.constraint(equalTo: frozenTitleLabel.bottomAnchor, constant: 4),
+            frozenFiatAmountLabel.bottomAnchor.constraint(equalTo: frozenContainerView.bottomAnchor),
             
             frozenContainerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 24),
             frozenContainerView.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
@@ -296,12 +338,23 @@ final class TransferableCell: SoramitsuTableViewCell {
     }
     
     private func update(balance: Decimal?, symbol: String) {
-        let text = NumberFormatter.cryptoAssets.stringFromDecimal(balance ?? Decimal(0)) ?? ""
+        let text = NumberFormatter.cryptoAssets.holdingAmountString(balance ?? Decimal(0))
         let balanceText = text + " " + symbol
         let balanceTextReversed = symbol + " " + text
 
         balanceLabel.sora.text = localizationManager.isRightToLeft ? balanceTextReversed : balanceText
-        balanceLabel.sora.alignment = localizationManager.isRightToLeft ? .right : .left
+        balanceLabel.accessibilityLabel = AmountThreshold.spoken(balanceLabel.sora.text ?? "")
+        balanceLabel.sora.alignment = localizationManager.isRightToLeft ? .left : .right
+        fiatLabel.sora.alignment = localizationManager.isRightToLeft ? .left : .right
+    }
+
+    /// The dollar value under the amount. A blank line keeps the card's height while there is none.
+    private func showFiat(_ value: String) {
+        fiatLabel.sora.text = value.isEmpty ? " " : value
+    }
+
+    private func showFrozenFiat(_ value: String) {
+        frozenFiatAmountLabel.sora.text = value.isEmpty ? " " : value
     }
 }
 
@@ -321,10 +374,10 @@ extension TransferableCell: SoramitsuTableViewCellProtocol {
         update(balance: item.balance.decimalValue, symbol: item.assetInfo.symbol)
         sendButton.sora.isHidden = item.balance.decimalValue.isZero
         
-        fiatLabel.sora.text = item.fiat
+        showFiat(item.fiat)
         frozenContainerView.sora.isHidden = (item.frozenAmount?.decimalValue ?? Decimal(0)).isZero
         frozenAmountLabel.sora.text = (item.frozenAmount?.stringValue ?? "") + " " + item.assetInfo.symbol
-        frozenFiatAmountLabel.sora.text = item.frozenFiatAmount
+        showFrozenFiat(item.frozenFiatAmount ?? "")
     }
 }
 
@@ -341,25 +394,26 @@ private extension TransferableCell {
         update(balance: value, symbol: item.assetInfo.symbol)
         sendButton.sora.isHidden = value.isZero
         // The value and the frozen part of the balance that was read; they
-        // were cleared while it was unavailable.
-        if let fiat = item.service.fiatBalanceText {
-            fiatLabel.sora.text = fiat
-        }
+        // were cleared while it was unavailable, and the notice leaves the
+        // small line even before a value has been worked out.
+        showFiat(item.service.fiatBalanceText ?? "")
         if let frozen = item.service.publishedFrozenAmount {
             frozenContainerView.sora.isHidden = frozen.decimalValue.isZero
             frozenAmountLabel.sora.text = frozen.stringValue + " " + item.assetInfo.symbol
         }
         if let frozenFiat = item.service.frozenFiat {
-            frozenFiatAmountLabel.sora.text = frozenFiat
+            showFrozenFiat(frozenFiat)
         }
     }
 
     /// No amount, no value and no frozen part: none of them is known. An
     /// amount of zero next to the notice would contradict it. Nothing can
-    /// be sent from a balance that is not known either.
+    /// be sent from a balance that is not known either. The notice takes
+    /// the small line; the amount's place stays empty.
     func showBalanceUnavailable() {
-        balanceLabel.sora.text = WalletUX.balanceUnavailableText
-        fiatLabel.sora.text = ""
+        balanceLabel.sora.text = ""
+        balanceLabel.accessibilityLabel = nil
+        fiatLabel.sora.text = WalletUX.balanceUnavailableText
         sendButton.sora.isHidden = true
         frozenContainerView.sora.isHidden = true
         frozenAmountLabel.sora.text = ""

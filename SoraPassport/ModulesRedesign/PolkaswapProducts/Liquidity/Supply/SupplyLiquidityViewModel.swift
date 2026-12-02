@@ -511,16 +511,8 @@ extension SupplyLiquidityViewModel {
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        let balanceText = fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
-        complention(balanceText)
+        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {

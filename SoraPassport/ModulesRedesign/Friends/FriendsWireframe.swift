@@ -81,7 +81,6 @@ final class FriendsWireframe: FriendsWireframeProtocol {
             return
         }
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.completionHandler = completion
         containerView.add(activityDetailsController)
         

@@ -33,9 +33,6 @@ struct TransactionExtrinsicInfo {
     let hex: String
 }
 
-private typealias ResultAndFeeOperationWrapper =
-    CompoundOperationWrapper<(TransactionSubscriptionResult, Decimal)>
-
 final class TransactionSubscription {
     let engine: JSONRPCEngine
     let address: String
@@ -209,7 +206,9 @@ extension TransactionSubscription {
         let extractionOperation = ClosureOperation<Set<Data>> {
             try processingOperaton.extractNoCancellableResultData()
                 .reduce(into: Set<Data>()) { result, item in
-                    if let peerId = item.processingResult.peerId {
+                    // The contacts are offered as recipients. Whoever sends this wallet something must not
+                    // become one: an address made to look like a known one would be a tap away.
+                    if item.processingResult.isSentByAccount, let peerId = item.processingResult.peerId {
 
                         let address = try addressFactory.accountId(
                             fromAddress: peerId,

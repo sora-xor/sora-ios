@@ -106,6 +106,12 @@ final class TransactionSubscriptionFlowTests: XCTestCase {
         let f = try SubscriptionFixture(); try f.track(); await process(f); await process(f)
         equal(try rows(f).count, 1); equal(f.contacts.addresses, [try f.address(f.bob)]); equal(f.events.insertions, 1)
     }
+    /// Contacts are offered as recipients: one who sends this wallet something must not become one, or an
+    /// address made to look like a known one would be a tap away.
+    func testSenderOfAnIncomingTransferIsNeverOfferedAsARecipient() async throws {
+        let f = try SubscriptionFixture(incoming: true); try f.track(); await process(f)
+        equal(try rows(f).count, 1); equal(try rows(f).first?.sender, try f.address(f.alice)); equal(f.contacts.addresses, [])
+    }
     func testContactFailureDoesNotDiscardConfirmedHistory() async throws {
         let f = try SubscriptionFixture(); try f.track(); f.contacts.failure = SubscriptionFailure.offline
         await process(f); equal(try rows(f).count, 1)
@@ -129,7 +135,9 @@ private final class SubscriptionFixture {
     let rows = SubscriptionRepository()
     let operations = SubscriptionOperations(), storage = SubscriptionStorage(), contacts = SubscriptionContacts(), engine = SubscriptionEngine(), runtime = SubscriptionRuntime(), events = SubscriptionEvents()
     var subject: TransactionSubscription!
-    var address: String { try! address(alice) }
+    /// The wallet's own account is the receiver of the transfer instead of its sender.
+    private let incoming: Bool
+    var address: String { try! address(incoming ? bob : alice) }
   static let coder: Result<RuntimeCoderFactory, Error> = Result {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -179,7 +187,8 @@ private final class SubscriptionFixture {
       ]))
   }
 
-    init() throws {
+    init(incoming: Bool = false) throws {
+        self.incoming = incoming
         runtime.coder = try Self.coder.get(); storage.events = [try event()]; engine.extrinsics = [hex]
         subject = TransactionSubscription(engine: engine, address: address, chain: .sora, addressFactory: SS58AddressFactory(), runtimeService: runtime, txStorage: AnyDataProviderRepository(rows), contactOperationFactory: contacts, storageRequestFactory: storage, operationManager: operations, eventCenter: events, logger: Logger.shared)
     }

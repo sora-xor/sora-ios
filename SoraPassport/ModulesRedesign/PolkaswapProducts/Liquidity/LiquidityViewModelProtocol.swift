@@ -44,6 +44,8 @@ protocol LiquidityViewModelProtocol: InputAccessoryViewDelegate {
     func reviewButtonTapped()
     func recalculate(field: FocusedField)
     func viewWillAppear()
+    /// Whether "Max" beside this field's balance has anything to enter.
+    func canUseWholeBalance(of field: FocusedField) -> Bool
 }
 
 extension LiquidityViewModelProtocol {
@@ -56,4 +58,5 @@ extension LiquidityViewModelProtocol {
     var firstFieldEmptyStateFullFiatText: String? { "" }
     var secondFieldEmptyStateFullFiatText: String? { "" }
     func viewWillAppear() {}
+    func canUseWholeBalance(of field: FocusedField) -> Bool { true }
 }

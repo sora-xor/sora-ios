@@ -29,7 +29,7 @@ final class ExploreNavigationFlowTests: XCTestCase {
   }
   private func content<T: UIViewController>(_ type: T.Type, _ f: ExploreRouteFixture) throws -> T {
     let blur = try XCTUnwrap(f.host.shown.last as? BlurViewController)
-    XCTAssertEqual(blur.modalPresentationStyle, .overFullScreen)
+    XCTAssertEqual(blur.modalPresentationStyle, .pageSheet)
     let child = try XCTUnwrap(blur.children.first)
     return try XCTUnwrap((child as? UINavigationController)?.topViewController as? T ?? child as? T)
   }

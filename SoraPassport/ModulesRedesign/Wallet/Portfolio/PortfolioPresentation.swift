@@ -6,9 +6,8 @@ import Foundation
 // MARK: - View models
 
 struct PortfolioSkyModel: Equatable {
-    var segments: [PortfolioFanSegment]
+    var rings = PortfolioRings.empty
     var highlightedKey: String?
-    var showsFan: Bool
 }
 
 enum PortfolioChangeDirection: Equatable {
@@ -83,7 +82,9 @@ struct PortfolioChildRow: Equatable {
     let title: String
     let subtitle: String
     let walletSlot: PortfolioSlot?
+    /// The large line at the right: a holding's token amount.
     let value: String
+    /// The small line under it: the dollar value, empty when there is none.
     let detail: String
     let tag: PortfolioTag?
     let target: Target
@@ -105,7 +106,11 @@ struct PortfolioRow: Equatable {
     let direction: PortfolioChangeDirection
     let subtitle: String
     let walletDots: [PortfolioSlot]
+    /// The large line at the right: the token amount on a token row, the fiat total on a network or
+    /// wallet row.
     let value: String
+    /// The small line under it: the token row's dollar value (empty when there is none), the holdings
+    /// count or freshness on a total.
     let detail: String
     let tag: PortfolioTag?
     let isExpandable: Bool
@@ -152,11 +157,10 @@ enum PortfolioPresenter {
     }
 
     /// Stable fan for a scope and lens; persists the slot map.
-    static func fan(_ snapshot: PortfolioSnapshot, scope: PortfolioScope, lens: PortfolioLens,
-                    store: PortfolioSlotStoring) -> [PortfolioFanSegment] {
-        let groups = PortfolioAggregator.groups(snapshot, scope: scope, lens: lens)
+    private static func fan(values: [(key: String, value: Decimal)], scope: PortfolioScope, lens: PortfolioLens,
+                            store: PortfolioSlotStoring) -> [PortfolioFanSegment] {
         let previous = store.slots(scope: scope, lens: lens) ?? PortfolioAllocation.seed(for: lens)
-        let result = PortfolioAllocation.fan(values: groups.map { ($0.key, $0.value) }, previousSlots: previous)
+        let result = PortfolioAllocation.fan(values: values, previousSlots: previous)
         if result.slots != previous {
             store.setSlots(result.slots, scope: scope, lens: lens)
         }
@@ -164,11 +168,17 @@ enum PortfolioPresenter {
     }
 
     /// Colour of each wallet (its slot in the All wallets fan, by wallet).
-    static func walletSlots(_ snapshot: PortfolioSnapshot, store: PortfolioSlotStoring) -> [String: PortfolioSlot] {
-        let segments = fan(snapshot, scope: .allWallets, lens: .wallets, store: store)
+    static func walletSlots(_ values: [(wallet: PortfolioWallet, value: Decimal)], store: PortfolioSlotStoring) -> [String: PortfolioSlot] {
+        let ranked = values.filter { $0.value > 0 }.sorted { lhs, rhs in
+            lhs.value == rhs.value ? lhs.wallet.order < rhs.wallet.order : lhs.value > rhs.value
+        }
+        let top = ranked.prefix(PortfolioAllocation.slotCount).map { $0.wallet.id }
         var result: [String: PortfolioSlot] = [:]
-        for segment in segments where !segment.isOther {
-            result[segment.key] = segment.slot
+        if !top.isEmpty {
+            let previous = store.slots(scope: .allWallets, lens: .wallets) ?? PortfolioAllocation.seed(for: .wallets)
+            let slots = PortfolioAllocation.assignSlots(topKeys: top, previous: previous)
+            if slots != previous { store.setSlots(slots, scope: .allWallets, lens: .wallets) }
+            for id in top { result[id] = slots[id].map(PortfolioSlot.slot) }
         }
         // Wallets without counted value still get a dot colour: the next free slots, then Other.
         let used = Set(result.values.compactMap { slot -> Int? in
@@ -176,34 +186,50 @@ enum PortfolioPresenter {
             return nil
         })
         var free = (0..<PortfolioAllocation.slotCount).filter { !used.contains($0) }
-        for wallet in snapshot.wallets.sorted(by: { $0.order < $1.order }) where result[wallet.id] == nil {
-            result[wallet.id] = free.isEmpty ? .other : .slot(free.removeFirst())
+        for entry in values.sorted(by: { $0.wallet.order < $1.wallet.order }) where result[entry.wallet.id] == nil {
+            result[entry.wallet.id] = free.isEmpty ? .other : .slot(free.removeFirst())
         }
         return result
     }
 
     static func render(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState,
                        store: PortfolioSlotStoring, now: Date) -> PortfolioRender {
-        let walletSlots = walletSlots(snapshot, store: store)
+        let valuation = PortfolioValuation(snapshot)
+        let summary = valuation.summary(for: state.scope)
+        let walletSlots = walletSlots(snapshot.wallets.map { ($0, valuation.total(for: $0.id)) }, store: store)
         let lens = lenses(for: state.scope).contains(state.lens) ? state.lens : .tokens
-        let hero = hero(snapshot, state: state, lens: lens, store: store, now: now)
-        let list = list(snapshot, state: state, lens: lens, walletSlots: walletSlots, now: now)
+        let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens, valuation: valuation, total: summary.total)
+        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, valuation: valuation, store: store, now: now)
+        let list = list(snapshot, state: state, lens: lens, summary: summary, groups: groups, walletSlots: walletSlots, now: now)
         return PortfolioRender(hero: hero, list: list)
     }
 
     // MARK: Hero
 
-    static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                     store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
-        let summary = PortfolioAggregator.summary(snapshot, scope: state.scope)
-        let scoped = PortfolioAggregator.scopedHoldings(snapshot, scope: state.scope)
-        let isLoading = snapshot.isLoading && scoped.isEmpty
-        let isEmpty = scoped.isEmpty && !isLoading
-        let segments = isEmpty ? [] : fan(snapshot, scope: state.scope, lens: lens, store: store)
-        let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens)
-        let highlighted = segments.contains(where: { $0.key == state.highlighted }) ? state.highlighted : nil
+    private static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
+                             summary: PortfolioSummary, groups: [PortfolioGroup], valuation: PortfolioValuation, store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
+        let isLoading = snapshot.isLoading && !summary.hasHoldings
+        // A wallet whose read failed is not an empty wallet: its balance is unknown.
+        let isUnread = !summary.hasHoldings && !isLoading && summary.hasUnreadWallet
+        let isEmpty = !summary.hasHoldings && !isLoading && !isUnread
+        // Holdings without any price: the total is unknown, never "$0".
+        let isPriceless = summary.total == 0 && summary.unpricedCount > 0
+        // Nothing but testnet holdings: they have no value, which is not "$0" either.
+        let isTestnetOnly = summary.total == 0 && summary.unpricedCount == 0 && summary.testnetCount > 0
+        let segments = isEmpty ? [] : fan(values: groups.map { ($0.key, $0.value) }, scope: state.scope, lens: lens, store: store)
+        let networks: [PortfolioFanSegment]
+        if isEmpty || lens == .networks {
+            networks = segments
+        } else {
+            let networkGroups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: .networks,
+                                                          valuation: valuation, total: summary.total)
+            networks = fan(values: networkGroups.map { ($0.key, $0.value) }, scope: state.scope, lens: .networks, store: store)
+        }
+        let rings = rings(snapshot, segments: segments, groups: groups, networks: networks)
+        let selectable = segments.map(\.key) + rings.networks.map(\.key)
+        let highlighted = state.highlighted.flatMap { selectable.contains($0) ? $0 : nil }
 
-        let legend = segments.map { segment -> PortfolioLegendChip in
+        let tokenChips = segments.map { segment -> PortfolioLegendChip in
             let title = segment.isOther ? PortfolioStrings.other : groupTitle(segment.key, groups: groups,
                                                                              snapshot: snapshot)
             let percent = PortfolioAllocation.percentText(rays: segment.rays, share: segment.share)
@@ -212,8 +238,10 @@ enum PortfolioPresenter {
                                        opensToken: lens == .tokens && !segment.isOther,
                                        accessibilityLabel: "\(title), \(percent), \(PortfolioFormat.fiat(segment.value))")
         }
+        let legend = tokenChips + (lens == .networks ? [] : networkChips(networks, rings: rings, highlighted: highlighted))
 
-        let parts = PortfolioFormat.fiatParts(summary.total)
+        let hasNoTotal = isPriceless || isUnread || isTestnetOnly
+        let parts = hasNoTotal ? (whole: "—", fraction: "") : PortfolioFormat.fiatParts(summary.total)
         let direction: PortfolioChangeDirection
         if PortfolioFormat.isFlat(summary.changePercent) {
             direction = .flat
@@ -233,24 +261,38 @@ enum PortfolioPresenter {
             scopeIcon = .wallet(id: id, name: scopeTitle)
         }
 
-        let chip = isLoading ? (text: "", tone: PortfolioChipTone.saved)
+        // While the first read runs, saved balances show without a chip until a wallet has an age.
+        let chip = isLoading || (snapshot.isLoading && summary.freshness.state == .offline)
+            ? (text: "", tone: PortfolioChipTone.saved)
             : PortfolioPresenter.chip(summary.freshness, now: now)
-        let caption = isLoading ? nil : PortfolioStrings.notIncluded(hidden: summary.hiddenCount,
-                                                                     unpriced: summary.unpricedCount,
-                                                                     testnet: summary.testnetCount)
+        let caption: String?
+        if isLoading {
+            caption = nil
+        } else if isUnread {
+            caption = WalletUX.balanceUnavailableText
+        } else if isPriceless {
+            caption = WalletUX.priceUnavailableText
+        } else if isTestnetOnly {
+            caption = PortfolioStrings.testnetNoValue
+        } else {
+            let notes = [snapshot.pricesAsOf.map { WalletUX.pricesAsOfText($0) },
+                         PortfolioStrings.notIncluded(hidden: summary.hiddenCount, unpriced: summary.unpricedCount,
+                                                      testnet: summary.testnetCount)].compactMap { $0 }
+            caption = notes.isEmpty ? nil : notes.joined(separator: " · ")
+        }
         let changeAmount = summary.changePercent == nil || isLoading ? nil : PortfolioFormat.signedFiat(summary.change24h)
         let changePercent = isLoading ? nil : summary.changePercent.map(PortfolioFormat.signedPercent)
         guard !isLoading else {
             return PortfolioHeroModel(scopeTitle: scopeTitle, scopeIcon: scopeIcon,
-                                      canChangeScope: snapshot.wallets.count >= 2, totalWhole: "—", totalFraction: "",
+                                      canChangeScope: !snapshot.wallets.isEmpty, totalWhole: "—", totalFraction: "",
                                       isDimmed: true, changeAmount: nil, changePercent: nil, direction: .flat,
                                       caption: nil, chipText: "", chipTone: chip.tone, unreachable: [],
-                                      sky: PortfolioSkyModel(segments: [], highlightedKey: nil, showsFan: false),
+                                      sky: PortfolioSkyModel(),
                                       legend: [], isEmpty: false, isLoading: true,
                                       accessibilityTotal: PortfolioStrings.text("Total balance") + ", " +
                                           PortfolioStrings.readingBalances)
         }
-        var spoken = "\(PortfolioStrings.text("Total balance")), \(PortfolioFormat.fiat(summary.total))"
+        var spoken = "\(PortfolioStrings.text("Total balance")), \(parts.whole)\(parts.fraction)"
         if let changeAmount, let changePercent {
             spoken += ". " + PortfolioStrings.format("%@, %@ in 24 hours", changeAmount, changePercent)
         }
@@ -259,10 +301,10 @@ enum PortfolioPresenter {
 
         return PortfolioHeroModel(scopeTitle: scopeTitle,
                                   scopeIcon: scopeIcon,
-                                  canChangeScope: snapshot.wallets.count >= 2,
+                                  canChangeScope: !snapshot.wallets.isEmpty,
                                   totalWhole: parts.whole,
                                   totalFraction: parts.fraction,
-                                  isDimmed: summary.freshness.state == .offline,
+                                  isDimmed: summary.freshness.state == .offline || hasNoTotal,
                                   changeAmount: changeAmount,
                                   changePercent: changePercent,
                                   direction: direction,
@@ -270,12 +312,24 @@ enum PortfolioPresenter {
                                   chipText: chip.text,
                                   chipTone: chip.tone,
                                   unreachable: summary.freshness.unreachable,
-                                  sky: PortfolioSkyModel(segments: segments, highlightedKey: highlighted,
-                                                         showsFan: !isEmpty && summary.total > 0),
+                                  sky: PortfolioSkyModel(rings: rings, highlightedKey: highlighted),
                                   legend: legend,
                                   isEmpty: isEmpty,
                                   isLoading: false,
                                   accessibilityTotal: spoken)
+    }
+
+    /// A scope's total for a row or a sheet.
+    static func totalText(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> String {
+        totalText(PortfolioAggregator.summary(snapshot, scope: scope))
+    }
+
+    static func totalText(_ summary: PortfolioSummary) -> String {
+        if summary.total == 0, summary.unpricedCount > 0 || summary.testnetCount > 0 ||
+            (!summary.hasHoldings && summary.hasUnreadWallet) {
+            return "—"
+        }
+        return PortfolioFormat.fiat(summary.total)
     }
 
     static func chip(_ freshness: PortfolioFreshness, now: Date) -> (text: String, tone: PortfolioChipTone) {
@@ -303,9 +357,10 @@ enum PortfolioPresenter {
 
     // MARK: List
 
-    static func list(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                     walletSlots: [String: PortfolioSlot], now: Date) -> PortfolioListModel {
-        var groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens)
+    private static func list(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
+                             summary: PortfolioSummary, groups: [PortfolioGroup],
+                             walletSlots: [String: PortfolioSlot], now: Date) -> PortfolioListModel {
+        var groups = groups
         if lens == .networks {
             // A list of networks follows the app's network order (main first); the fan stays largest first.
             let order = PortfolioNetwork.ordered(PortfolioNetwork.allCases, directory: snapshot.directory)
@@ -328,8 +383,16 @@ enum PortfolioPresenter {
                 return walletRow(group, wallet: wallet, snapshot: snapshot, state: state, now: now)
             }
         }
-        let emptyText = rows.isEmpty
-            ? (snapshot.isLoading ? PortfolioStrings.readingBalances : PortfolioStrings.noBalanceYet) : nil
+        let emptyText: String?
+        if !rows.isEmpty {
+            emptyText = nil
+        } else if snapshot.isLoading {
+            emptyText = PortfolioStrings.readingBalances
+        } else if !summary.hasHoldings && summary.hasUnreadWallet {
+            emptyText = WalletUX.balanceUnavailableText
+        } else {
+            emptyText = PortfolioStrings.noBalanceYet
+        }
         return PortfolioListModel(lenses: lenses(for: state.scope), lens: lens, rows: rows, emptyText: emptyText)
     }
 
@@ -343,8 +406,8 @@ enum PortfolioPresenter {
         return (percent < 0 ? "▼ " : "▲ ") + PortfolioFormat.signedPercent(percent)
     }
 
-    static func valueText(of holdings: [PortfolioHolding]) -> String {
-        let value = holdings.reduce(Decimal(0)) { $0 + PortfolioAggregator.value(of: $1) }
+    static func valueText(of holdings: [PortfolioHolding], countedValue: Decimal? = nil) -> String {
+        let value = countedValue ?? holdings.reduce(Decimal(0)) { $0 + PortfolioAggregator.value(of: $1) }
         if value > 0 { return PortfolioFormat.fiat(value) }
         if holdings.allSatisfy({ $0.network.isTestnet }) { return "—" }
         if holdings.contains(where: { $0.token.priceUSD == nil && !$0.network.isTestnet }) {
@@ -357,6 +420,32 @@ enum PortfolioPresenter {
         if holding.network.isTestnet { return "—" }
         guard holding.token.priceUSD != nil else { return PortfolioStrings.noPrice }
         return PortfolioFormat.fiat(PortfolioAggregator.value(of: holding))
+    }
+
+    /// The dollar value on a picker row, under the transferable amount the row shows: that amount
+    /// priced, never the whole holding. Nothing when there is no price or no value (testnet).
+    static func pickerValue(_ holding: PortfolioHolding) -> String? {
+        if holding.network.isTestnet || holding.token.priceUSD == nil { return nil }
+        return PortfolioFormat.fiat(PortfolioAggregator.value(of: holding, amount: holding.transferable))
+    }
+
+    /// The small dollar line under a token amount: empty for "No price" and the testnet "—", so a
+    /// row never puts a note or a dash under what the user holds. "$0.00" stays.
+    static func fiatLine(_ value: String) -> String {
+        value == PortfolioStrings.noPrice || value == "—" ? "" : value
+    }
+
+    /// A holding's two numbers: the token amount is the row's number, its dollar value the smaller
+    /// line under it, or nothing when there is no dollar value.
+    static func rowNumbers(value: String, amount: String) -> (value: String, detail: String) {
+        (amount, fiatLine(value))
+    }
+
+    /// What VoiceOver reads for a holding's numbers: the amount, then its dollar value when there is one.
+    static func spokenNumbers(value: String, amount: String) -> String {
+        let fiat = fiatLine(value)
+        let spokenAmount = AmountThreshold.spoken(amount)
+        return fiat.isEmpty ? spokenAmount : spokenAmount + ", " + fiat
     }
 
     /// Swap-ready when actionable; otherwise the network's own tag where a row needs one (Testnet,
@@ -376,13 +465,14 @@ enum PortfolioPresenter {
         let network = PortfolioStrings.networkName(holding.network)
         let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
         let value = holdingValueText(holding)
+        let numbers = rowNumbers(value: value, amount: amount)
         let tag = tag(for: holding, snapshot: snapshot)
-        var spoken = "\(network), \(walletName), \(amount), \(value)"
+        var spoken = "\(network), \(walletName), " + spokenNumbers(value: value, amount: amount)
         if tag == .swapReady { spoken += ", " + PortfolioStrings.swapReady }
         if tag == .network(.testnet) { spoken += ", " + PortfolioStrings.testnetNoValue }
         return PortfolioChildRow(key: holding.id, icon: .network(holding.network), title: network,
                                  subtitle: walletName, walletSlot: walletSlots[holding.walletId],
-                                 value: value, detail: amount, tag: tag, target: .holding(holding.id),
+                                 value: numbers.value, detail: numbers.detail, tag: tag, target: .holding(holding.id),
                                  accessibilityLabel: spoken)
     }
 
@@ -391,8 +481,12 @@ enum PortfolioPresenter {
                          showsWalletDots: Bool) -> PortfolioRow {
         let networks = group.networks
         let walletIds = group.walletIds
+        // The token's name, as every asset list names it ("XOR" over "SORA"); where it lives is
+        // in the row's expansion.
         let subtitle: String
-        if networks.count > 1 {
+        if !token.name.isEmpty, token.name != token.symbol {
+            subtitle = token.name
+        } else if networks.count > 1 {
             subtitle = PortfolioStrings.networksCount(networks.count)
         } else if walletIds.count > 1 {
             subtitle = PortfolioStrings.walletsCount(walletIds.count)
@@ -401,17 +495,19 @@ enum PortfolioPresenter {
         }
         let expandable = group.holdings.count >= 2
         let expanded = expandable && state.expanded.contains(group.key)
-        let value = valueText(of: group.holdings)
+        let value = valueText(of: group.holdings, countedValue: group.value)
         let amount = PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol)
+        let numbers = rowNumbers(value: value, amount: amount)
         let change = changeText(token.change24h)
-        var spoken = "\(token.symbol), \(value), \(amount), \(subtitle)"
+        var spoken = "\(token.symbol), " + spokenNumbers(value: value, amount: amount) + ", \(subtitle)"
         if let change { spoken += ", " + change }
         return PortfolioRow(key: group.key, kind: .token,
                             icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
                             title: token.symbol, change: change, direction: direction(of: token.change24h),
                             subtitle: subtitle,
                             walletDots: showsWalletDots ? walletIds.compactMap { walletSlots[$0] } : [],
-                            value: value, detail: amount, tag: group.isTestnetOnly ? .network(.testnet) : nil,
+                            value: numbers.value, detail: numbers.detail,
+                            tag: group.isTestnetOnly ? .network(.testnet) : nil,
                             isExpandable: expandable, isExpanded: expanded,
                             children: expanded ? group.holdings.map {
                                 holdingChild($0, snapshot: snapshot, walletSlots: walletSlots)
@@ -454,13 +550,15 @@ enum PortfolioPresenter {
                 : PortfolioStrings.walletsCount(walletIds.count)
             let value = valueText(of: holdings)
             let amountText = PortfolioFormat.amount(amount, symbol: token.symbol)
+            let numbers = rowNumbers(value: value, amount: amountText)
             return PortfolioChildRow(key: "\(network.rawValue)|\(token.id)",
                                      icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
                                      title: token.symbol, subtitle: walletText,
                                      walletSlot: walletIds.count == 1 ? walletSlots[holdings[0].walletId] : nil,
-                                     value: value, detail: amountText,
+                                     value: numbers.value, detail: numbers.detail,
                                      tag: nil, target: .token(token.id),
-                                     accessibilityLabel: "\(token.symbol), \(walletText), \(amountText), \(value)")
+                                     accessibilityLabel: "\(token.symbol), \(walletText), "
+                                         + spokenNumbers(value: value, amount: amountText))
         } : []
         let value = network.isTestnet ? "—" : PortfolioFormat.fiat(group.value)
         return PortfolioRow(key: group.key, kind: .network, icon: .network(network), title: name, change: nil,
@@ -485,15 +583,17 @@ enum PortfolioPresenter {
         let children: [PortfolioChildRow] = expanded ? group.holdings.prefix(childLimit).map { holding in
             let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
             let value = holdingValueText(holding)
+            let numbers = rowNumbers(value: value, amount: amount)
             let network = PortfolioStrings.networkName(holding.network)
             return PortfolioChildRow(key: holding.id,
                                      icon: .token(id: holding.token.id, symbol: holding.token.symbol,
                                                   icon: holding.token.icon),
                                      title: holding.token.symbol, subtitle: network, walletSlot: nil,
-                                     value: value, detail: amount,
+                                     value: numbers.value, detail: numbers.detail,
                                      tag: tag(for: holding, snapshot: snapshot),
                                      target: .holding(holding.id),
-                                     accessibilityLabel: "\(holding.token.symbol), \(network), \(amount), \(value)")
+                                     accessibilityLabel: "\(holding.token.symbol), \(network), "
+                                         + spokenNumbers(value: value, amount: amount))
         } : []
         let value = PortfolioFormat.fiat(group.value)
         return PortfolioRow(key: group.key, kind: .wallet, icon: .wallet(id: wallet.id, name: wallet.name),
@@ -501,5 +601,62 @@ enum PortfolioPresenter {
                             value: value, detail: freshness, tag: nil, isExpandable: true, isExpanded: expanded,
                             children: children, link: expanded ? PortfolioStrings.openAlone(wallet.name) : nil,
                             accessibilityLabel: "\(wallet.name), \(value), \(subtitle), \(freshness)")
+    }
+}
+
+// MARK: - Ring chart
+
+extension PortfolioPresenter {
+    /// The hero's two rings: the fan's groups laid along the networks they are on, largest network first.
+    static func rings(_ snapshot: PortfolioSnapshot, segments: [PortfolioFanSegment], groups: [PortfolioGroup],
+                      networks: [PortfolioFanSegment]) -> PortfolioRings {
+        let groupByKey = Dictionary(groups.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var valueByPlace: [String: [PortfolioNetwork: Decimal]] = [:]
+        for segment in segments {
+            var byNetwork: [PortfolioNetwork: Decimal] = [:]
+            for key in segment.isOther ? segment.members : [segment.key] {
+                for holding in groupByKey[key]?.holdings ?? [] {
+                    byNetwork[holding.network, default: 0] += PortfolioAggregator.value(of: holding)
+                }
+            }
+            valueByPlace[segment.key] = byNetwork
+        }
+        let stretches = networks.enumerated().compactMap { index, fan -> PortfolioRings.Stretch? in
+            guard let network = PortfolioNetwork(rawValue: fan.key) else { return nil }
+            let entries = segments.compactMap { segment -> PortfolioRings.Entry? in
+                guard let value = valueByPlace[segment.key]?[network], value > 0 else { return nil }
+                return PortfolioRings.Entry(key: segment.key, slot: segment.slot,
+                                            icon: segment.isOther ? nil : groupByKey[segment.key].map(coin),
+                                            title: segment.isOther ? PortfolioStrings.other
+                                                : groupTitle(segment.key, groups: groups, snapshot: snapshot),
+                                            value: value)
+            }
+            let shade: Int
+            if case let .slot(slot) = fan.slot { shade = slot } else { shade = index }
+            return PortfolioRings.Stretch(network: network, slot: .network(shade),
+                                          title: PortfolioStrings.networkName(network), entries: entries)
+        }
+        return PortfolioRings(stretches: stretches)
+    }
+
+    private static func coin(_ group: PortfolioGroup) -> PortfolioIcon {
+        switch group.kind {
+        case let .token(token): return .token(id: token.id, symbol: token.symbol, icon: token.icon)
+        case let .network(network): return .network(network)
+        case let .wallet(wallet): return .wallet(id: wallet.id, name: wallet.name)
+        }
+    }
+
+    /// The inner ring's chips, once there is more than one network to tell apart.
+    static func networkChips(_ networks: [PortfolioFanSegment], rings: PortfolioRings,
+                             highlighted: String?) -> [PortfolioLegendChip] {
+        guard rings.networks.count > 1 else { return [] }
+        return networks.compactMap { segment in
+            guard let piece = rings.networks.first(where: { $0.key == segment.key }) else { return nil }
+            let percent = PortfolioAllocation.percentText(rays: segment.rays, share: segment.share)
+            return PortfolioLegendChip(key: segment.key, title: piece.title, percent: percent, slot: piece.slot,
+                                       isSelected: segment.key == highlighted, opensToken: false,
+                                       accessibilityLabel: "\(piece.title), \(percent), \(PortfolioFormat.fiat(segment.value))")
+        }
     }
 }

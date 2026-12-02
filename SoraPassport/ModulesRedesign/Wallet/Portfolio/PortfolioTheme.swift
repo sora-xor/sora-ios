@@ -12,48 +12,45 @@ enum PortfolioTheme {
     static var tokens: NeonTokens { NeonTokens.current }
     static var isDark: Bool { SoramitsuUI.shared.theme == .dark }
 
-    // MARK: Chart slots (validated for colour-blind separation; colour follows the entity)
+    // MARK: Chart slots
 
+    /// The dyes of the outer ring's shell. Any two are told apart by colour-blind eyes as well (checked pair by pair:
+    /// 10 or more apart under protanopia and deuteranopia, 19 or more without). Colour follows the entity.
     static let slotColors: [UIColor] = [
-        UIColor(portfolioHex: 0xFF009A),
-        UIColor(portfolioHex: 0x4693F1),
-        UIColor(portfolioHex: 0xA97416),
-        UIColor(portfolioHex: 0x8B5CFF),
-        UIColor(portfolioHex: 0x3CA694)
+        UIColor(portfolioHex: 0xDA2530),
+        UIColor(portfolioHex: 0x109A90),
+        UIColor(portfolioHex: 0xDF9A14),
+        UIColor(portfolioHex: 0x2C52B4),
+        UIColor(portfolioHex: 0xA070D4)
     ]
-    static let otherColor = UIColor(portfolioHex: 0x6F7280)
+    static let otherColor = UIColor(portfolioHex: 0x8A847A)
+    /// The inner ring's shades: shell in its own colours, grey-blue and bronze, so no network passes for a token.
+    static let networkColors: [UIColor] = [
+        UIColor(portfolioHex: 0x6C8B9B),
+        UIColor(portfolioHex: 0xC08A4E),
+        UIColor(portfolioHex: 0x7F8A63)
+    ]
 
     static func color(for slot: PortfolioSlot) -> UIColor {
         switch slot {
         case let .slot(index): return slotColors.indices.contains(index) ? slotColors[index] : otherColor
+        case let .network(index): return networkColors.indices.contains(index) ? networkColors[index] : otherColor
         case .other: return otherColor
         }
     }
 
     // MARK: Brand
 
-    /// The Polkaswap flower's own fill (the asset catalogue vector). The mark is never recoloured.
-    static let flowerPink = UIColor(portfolioHex: 0xFF0066)
+    /// The Polkaswap flower's fill wherever the app draws the mark itself: the app's red, as every control is.
+    static let flowerPink = Lit.lacquerText
 
-    // MARK: Sky
+    /// SORA's red (the logo and the XOR icon).
+    static let soraRed = UIColor(portfolioHex: 0xE3232C)
 
-    /// Night (dark) or dawn (light) gradient. It fades out at the bottom, so the sky runs into the
-    /// app's page backdrop (the aurora behind every tab) without a seam.
-    static func skyColors() -> [CGColor] {
-        let fade = tokens.canvas.withAlphaComponent(0).cgColor
-        if isDark {
-            return [UIColor(portfolioHex: 0x0B0A14).cgColor, UIColor(portfolioHex: 0x1B0C24).cgColor, fade]
-        }
-        return [UIColor(portfolioHex: 0xFFF6FA).cgColor, UIColor(portfolioHex: 0xFFE3EE).cgColor, fade]
+    /// The floor of a well that means something: mostly white, a breath of the colour.
+    static func tintedFloor(_ color: UIColor) -> UIColor {
+        Lit.wellFloor.blended(with: .white, 0.42).blended(with: color, 0.09)
     }
-
-    static let skyLocations: [NSNumber] = [0, 0.72, 1]
-
-    static var glowColor: UIColor {
-        isDark ? UIColor(portfolioHex: 0xFF0066, alpha: 0.34) : UIColor(portfolioHex: 0xFF0066, alpha: 0.16)
-    }
-
-    static var starColor: UIColor { UIColor(portfolioHex: 0xFFE7C2) }
 
     // MARK: Text and status
 
@@ -82,30 +79,32 @@ enum PortfolioTheme {
 
     // MARK: Geometry
 
+    /// The hero: the stack of shell discs with the mark on it, centred under the scope chip. The discs' own sizes are
+    /// `PearlChartGeometry`.
     enum Sky {
         /// Height below the safe area.
-        static let height: CGFloat = 214
-        /// Flower centre below the safe area.
-        static let flowerCenterY: CGFloat = 138
-        static let flowerSize: CGFloat = 76
-        static let innerRadius: CGFloat = 52
-        static let outerRadius: CGFloat = 108
-        static let rayWidth: CGFloat = 1.7
-        /// Rays fade in over the inner 30 % of their length.
-        static let fadeFraction: CGFloat = 0.3
-        static let highlightLift: CGFloat = 6
-        static let dimmedAlpha: Float = 0.26
-        static let cardOverlap: CGFloat = 22
+        static let height: CGFloat = 258
+        /// The mark's centre below the safe area: the outer ring stands clear of the scope chip above it.
+        static let centerY: CGFloat = 144
+        /// How far beyond the outer ring's pieces a tap still picks one.
+        static let tapSlop: CGFloat = 10
+        /// The coin laid on a piece of the outer ring, and the least length of ring it needs.
+        static let coin: CGFloat = 18
+        static let coinRoom: CGFloat = 27
+        static let dimmedCoin: CGFloat = 0.34
+        /// Seconds: a lap of the sheen, the discs spreading, the chart being laid.
+        static let sheenLap: CFTimeInterval = 9
+        static let rise: CFTimeInterval = 0.9
+        static let laying: CFTimeInterval = 1.1
+        static let cardOverlap: CGFloat = 10
+        /// How far the two outer discs reach above the sky's bottom before they begin to sink into the page.
+        static let bottomFade: CGFloat = 40
     }
 
     enum Depth {
         // Points at full deflection (x; y is about 0.65 x).
-        static let stars: CGFloat = 3
-        static let fan: CGFloat = 7
-        static let sheen: CGFloat = 7
-        static let flower: CGFloat = 22
-        static let flowerRotationDeg: CGFloat = 1.4
-        static let glow: CGFloat = 10
+        /// The stack moves as one; its own leaning does the rest.
+        static let stack: CGFloat = 4
         static let ring: CGFloat = 3
         static let orb: CGFloat = 8
         static let satellites: CGFloat = 15
@@ -120,5 +119,15 @@ extension UIColor {
                   green: CGFloat((rgb >> 8) & 0xFF) / 255,
                   blue: CGFloat(rgb & 0xFF) / 255,
                   alpha: alpha)
+    }
+
+    /// This colour mixed with `other`: 0 keeps it, 1 gives `other`.
+    func blended(with other: UIColor, _ fraction: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * fraction, green: g1 + (g2 - g1) * fraction,
+                       blue: b1 + (b2 - b1) * fraction, alpha: a1 + (a2 - a1) * fraction)
     }
 }

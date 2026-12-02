@@ -136,12 +136,8 @@ class PortfolioSheetViewController: UIViewController {
 
     func banner(_ text: String, link: String? = nil, action: (() -> Void)? = nil) -> UIView {
         let tokens = PortfolioTheme.tokens
-        let container = UIView()
-        container.backgroundColor = tokens.infoContainer
-        container.layer.cornerRadius = 16
-        container.layer.cornerCurve = .continuous
-        let accent = UIView()
-        accent.backgroundColor = tokens.info
+        let container = PortfolioPressedWell()
+        container.setFloor(PortfolioTheme.tintedFloor(tokens.info), depth: 2.2)
         let icon = UIImageView(image: PortfolioGlyphs.symbol("info.circle", pointSize: 16, color: tokens.info))
         icon.setContentHuggingPriority(.required, for: .horizontal)
         let label = paragraph(text, color: tokens.textPrimary)
@@ -160,21 +156,14 @@ class PortfolioSheetViewController: UIViewController {
         let stack = UIStackView(arrangedSubviews: [icon, texts])
         stack.spacing = 10
         stack.alignment = .top
-        [accent, stack].forEach {
-            $0.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview($0)
-        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
         NSLayoutConstraint.activate([
-            accent.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            accent.topAnchor.constraint(equalTo: container.topAnchor),
-            accent.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            accent.widthAnchor.constraint(equalToConstant: 4),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
             stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14)
         ])
-        container.clipsToBounds = true
         return container
     }
 
@@ -207,42 +196,78 @@ extension PortfolioSheetViewController: SoramitsuObserver {
 /// A card row used by the sheets.
 final class PortfolioOptionRow: UIControl {
     var onTap: (() -> Void)?
+    private lazy var backing = LitBacking(host: self)
     private let icon = PortfolioTokenIconView(size: 40)
     private let title = UILabel.portfolio(FontType.textBoldM, .body, lines: 0, maximum: 30)
     private let subtitle = UILabel.portfolio(FontType.textS, .subheadline, color: PortfolioTheme.textSecondary,
                                              lines: 0, maximum: 26)
     private let value = UILabel.portfolio(FontType.amountM, .body, maximum: 30)
     private let detail = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
+    /// The amount as configured, on one line; `layoutSubviews` decides where it stands and how it is
+    /// broken (`ValueFit`).
+    private var valueText: String?
+    /// The title keeps its longest word, so it wraps between words, never inside one. Not required,
+    /// so it can never make the row unsatisfiable.
+    private lazy var titleMinimumWidth: NSLayoutConstraint = {
+        let constraint = title.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        constraint.priority = UILayoutPriority(999)
+        return constraint
+    }()
+    private let left = UIStackView()
+    private let right = UIStackView()
+    private let spacer = UIView()
+    private let main = UIStackView()
+    /// Where the amount stands and how its text is broken, as last laid out.
+    private(set) var valueFit = ValueFit(under: false, text: "", breaksInsideNumber: false)
+
+    /// The amount beside the title while it fits there at its smallest scale (0.7); otherwise under the
+    /// title, where it has the row's whole text column: on one line, then with its symbol on a second
+    /// line, and only a number wider than the whole column (dozens of digits) runs on to further lines.
+    struct ValueFit: Equatable {
+        let under: Bool
+        let text: String
+        let breaksInsideNumber: Bool
+    }
+
+    private static let margin: CGFloat = 16
+    private static let iconSize: CGFloat = 40
+    private static let spacing: CGFloat = 12
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = 20
-        layer.cornerCurve = .continuous
-        layer.borderWidth = 1
-        let left = UIStackView(arrangedSubviews: [title, subtitle])
+        left.addArrangedSubview(title)
+        left.addArrangedSubview(subtitle)
         left.axis = .vertical
         left.spacing = 3
-        let right = UIStackView(arrangedSubviews: [value, detail])
+        right.addArrangedSubview(value)
+        right.addArrangedSubview(detail)
         right.axis = .vertical
         right.spacing = 3
         right.alignment = .trailing
         value.textAlignment = .right
         detail.textAlignment = .right
-        let main = UIStackView(arrangedSubviews: [icon, left, UIView(), right])
-        main.spacing = 12
+        [icon, left, spacer, right].forEach(main.addArrangedSubview)
+        main.spacing = Self.spacing
         main.alignment = .center
         main.isUserInteractionEnabled = false
         main.translatesAutoresizingMaskIntoConstraints = false
         addSubview(main)
         NSLayoutConstraint.activate([
-            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
+            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin),
             main.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             main.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 68)
         ])
-        title.setContentCompressionResistancePriority(.required, for: .horizontal)
-        value.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // A long amount is never cut: the title wraps first (down to its longest word), then the
+        // amount gets smaller, down to 0.7; past that it stands under the title (`layoutSubviews`).
+        // The dollar line under it scales the same way.
+        titleMinimumWidth.isActive = true
+        value.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        value.adjustsFontSizeToFitWidth = true
+        value.minimumScaleFactor = Self.smallestScale
+        detail.adjustsFontSizeToFitWidth = true
+        detail.minimumScaleFactor = Self.smallestScale
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -258,24 +283,110 @@ final class PortfolioOptionRow: UIControl {
         icon.configure(iconModel)
         self.title.text = title
         self.title.textColor = tokens.textPrimary
+        let titleFont: UIFont = self.title.font
+        let longestWord = title.split(separator: " ")
+            .map { (String($0) as NSString).size(withAttributes: [.font: titleFont]).width }
+            .max() ?? 0
+        titleMinimumWidth.constant = ceil(longestWord)
         self.subtitle.text = subtitle
         self.subtitle.textColor = tokens.textSecondary
+        valueText = value
         self.value.text = value
         self.value.isHidden = value == nil
         self.value.textColor = tokens.textPrimary
         self.detail.text = detail
         self.detail.isHidden = detail == nil
         self.detail.textColor = tokens.textSecondary
-        backgroundColor = selected ? PortfolioTheme.flowerPink.withAlphaComponent(PortfolioTheme.isDark ? 0.14 : 0.07)
-            : (PortfolioTheme.isDark ? UIColor.white.withAlphaComponent(0.04) : tokens.surface)
-        layer.borderColor = (selected ? PortfolioTheme.flowerPink : tokens.hairline).cgColor
-        layer.borderWidth = selected ? 1.5 : 1
-        accessibilityLabel = [title, subtitle, value, detail].compactMap { $0 }.joined(separator: ", ")
+        // Fitted again at the next layout.
+        valueFit = ValueFit(under: valueFit.under, text: "", breaksInsideNumber: false)
+        setNeedsLayout()
+        // Raised at rest, pressed in when it is the current choice.
+        backing.style = selected ? .pressed(floor: PortfolioTheme.tintedFloor(WalletUX.accent), depth: 2.6) : .raised(elevation: 8)
+        accessibilityLabel = [title, subtitle, value.map(AmountThreshold.spoken), detail].compactMap { $0 }
+            .joined(separator: ", ")
         accessibilityTraits = selected ? [.button, .selected] : .button
     }
 
+    override func layoutSubviews() {
+        // Before the row's own layout, so it is laid out once, fitted.
+        fitValue(toWidth: bounds.width)
+        super.layoutSubviews()
+        backing.layout(radius: 20)
+    }
+
+    /// The width the title and the amount share in a row `width` points wide.
+    static func textWidth(inRow width: CGFloat) -> CGFloat {
+        width - 2 * margin - iconSize - spacing
+    }
+
+    /// The smallest the amount and its dollar line get: seven tenths of their size.
+    static let smallestScale: CGFloat = 0.7
+
+    private func fitValue(toWidth width: CGFloat) {
+        guard let valueText, width > 0 else { return }
+        let column = Self.textWidth(inRow: width)
+        // Beside the title the amount has what the title's longest word and the two gaps leave.
+        let beside = column - titleMinimumWidth.constant - 2 * Self.spacing
+        let fit = Self.fit(valueText, font: value.font, detail: detail.isHidden ? nil : detail.text, detailFont: detail.font,
+                           beside: beside, column: column)
+        // The width a broken number wraps at, set outright rather than left to the last layout.
+        let wrapWidth = fit.under ? column : max(0, beside)
+        if value.preferredMaxLayoutWidth != wrapWidth { value.preferredMaxLayoutWidth = wrapWidth }
+        guard fit != valueFit else { return }
+        let moved = fit.under != valueFit.under
+        valueFit = fit
+        if moved {
+            right.removeFromSuperview()
+            if fit.under {
+                left.addArrangedSubview(right)
+                right.alignment = .leading
+            } else {
+                main.addArrangedSubview(right)
+                right.alignment = .trailing
+            }
+            spacer.isHidden = fit.under
+        }
+        let alignment: NSTextAlignment = fit.under ? .natural : .right
+        value.textAlignment = alignment
+        detail.textAlignment = alignment
+        value.text = fit.text
+        value.numberOfLines = fit.breaksInsideNumber ? 0 : fit.text.components(separatedBy: "\n").count
+        value.lineBreakMode = fit.breaksInsideNumber ? .byCharWrapping : .byTruncatingTail
+        // A number broken over lines is drawn at its size; shrinking applies to whole lines only.
+        value.adjustsFontSizeToFitWidth = !fit.breaksInsideNumber
+        value.invalidateIntrinsicContentSize()
+        superview?.setNeedsLayout()
+    }
+
+    /// Where the amount `text` stands and how it is broken. `beside` is the width it has beside the
+    /// title, `column` the row's whole text column under it.
+    static func fit(_ text: String, font: UIFont, detail: String?, detailFont: UIFont, beside: CGFloat,
+                    column: CGFloat) -> ValueFit {
+        func fits(_ text: String, _ font: UIFont, in width: CGFloat) -> Bool {
+            let widest = text.components(separatedBy: "\n")
+                .map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+                .max() ?? 0
+            return ceil(widest * smallestScale) <= width + 0.5
+        }
+        let detailFits: (CGFloat) -> Bool = { width in detail.map { fits($0, detailFont, in: width) } ?? true }
+        if fits(text, font, in: beside), detailFits(beside) {
+            return ValueFit(under: false, text: text, breaksInsideNumber: false)
+        }
+        if fits(text, font, in: column) {
+            return ValueFit(under: true, text: text, breaksInsideNumber: false)
+        }
+        let split = twoLines(text)
+        return ValueFit(under: true, text: split, breaksInsideNumber: !fits(split, font, in: column))
+    }
+
+    /// "123,456,789.12 PSWAP" as "123,456,789.12" over "PSWAP": the symbol on a line of its own, at
+    /// whichever end it stands (`RowAmountFit.symbolsOnTheirOwnLines`).
+    static func twoLines(_ text: String) -> String {
+        RowAmountFit.symbolsOnTheirOwnLines(text)
+    }
+
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.75 : 1 }
+        didSet { if isHighlighted != oldValue { LitMotion.press(self, pressed: isHighlighted, scale: 0.98) } }
     }
 
     @objc private func tapped() { onTap?() }
@@ -309,9 +420,12 @@ final class PortfolioWalletsSheet: PortfolioSheetViewController {
             })
         }
         contentStack.setCustomSpacing(18, after: contentStack.arrangedSubviews.last ?? contentStack)
-        contentStack.addArrangedSubview(banner(
-            PortfolioStrings.text("All wallets adds each wallet's own total. Wallets that are not selected refresh about once a minute while you look, so each one shows how old its numbers are."),
-            link: PortfolioStrings.text("Refresh all wallets")) { [weak self] in self?.onRefresh?() })
+        // With one wallet there is nothing to add up or to refresh in the background.
+        if entries.count >= 2 {
+            contentStack.addArrangedSubview(banner(
+                PortfolioStrings.text("All wallets adds each wallet's own total. Wallets that are not selected refresh about once a minute while you look, so each one shows how old its numbers are."),
+                link: PortfolioStrings.text("Refresh all wallets")) { [weak self] in self?.onRefresh?() })
+        }
         let manage = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in self?.onManage?() })
         var configuration = UIButton.Configuration.plain()
         configuration.attributedTitle = AttributedString(PortfolioStrings.text("Manage wallets"), attributes: AttributeContainer([
@@ -321,6 +435,7 @@ final class PortfolioWalletsSheet: PortfolioSheetViewController {
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 4, bottom: 12, trailing: 4)
         manage.configuration = configuration
         manage.contentHorizontalAlignment = .leading
+        manage.accessibilityIdentifier = "portfolio.manage-wallets"
         contentStack.addArrangedSubview(manage)
         let assets = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in self?.onManageAssets?() })
         configuration.attributedTitle = AttributedString(PortfolioStrings.text("Manage selected wallet's assets"), attributes: AttributeContainer([

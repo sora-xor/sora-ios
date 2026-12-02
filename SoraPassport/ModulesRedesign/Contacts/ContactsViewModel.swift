@@ -38,13 +38,6 @@ public struct ContactModuleParameters {
     public let assetId: String
 }
 
-protocol ContactsViewModelProtocol {
-    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
-    func viewDidLoad()
-    func search(_ pattern: String)
-    func openQR()
-}
-
 final class ContactsViewModel: NSObject {
     
     private struct Constants {
@@ -52,9 +45,10 @@ final class ContactsViewModel: NSObject {
     }
     
     weak var view: ContactsViewProtocol?
-    
-    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
-    var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+
+    var setupItems: (([SendRecipientRow]) -> Void)?
+    /// An address of another network the wallet can send on: what the form can do about it.
+    var otherNetworkNote: ((String) -> SendRecipientNote?)?
 
     private let wireframe: ContactsWireframeProtocol
     private let networkFacade: WalletNetworkOperationFactoryProtocol
@@ -77,8 +71,12 @@ final class ContactsViewModel: NSObject {
     private var searchOperation: CancellableCall?
     private var isWaitingSearch: Bool = false
     var completion: ((ScanQRResult) -> Void)?
-    
-    var recentContantsItems: [SoramitsuTableViewItemProtocol] = []
+
+    /// The rows shown while nothing is typed: the user's other accounts, then recent recipients.
+    var recentRows: [SendRecipientRow] = []
+    /// The wallet's own accounts and the addresses it has sent to.
+    private var contacts: [SearchData]?
+    static let maximumRecentRows = 5
     
     deinit {
         cancelSearch()
@@ -122,8 +120,8 @@ final class ContactsViewModel: NSObject {
                 switch change {
                 case .insert(let items), .update(let items):
                     self?.handleContacts(with: items)
-                default:
-                    break
+                case .delete:
+                    self?.handleContacts(with: [])
                 }
             } else {
                 self?.handleContacts(with: nil)
@@ -133,61 +131,61 @@ final class ContactsViewModel: NSObject {
         dataProvider.addObserver(self,
                                  deliverOn: .main,
                                  executing: changesBlock,
-                                 failing: { _ in },
+                                 failing: { [weak self] _ in
+                                     guard let self, recentRows.isEmpty else { return }
+                                     recentRows = [.note(SendRecipientNote(text: WalletUX.text("Recent recipients unavailable")))]
+                                     if searchPattern.isEmpty { setupItems?(recentRows) }
+                                 },
                                  options: DataProviderObserverOptions(alwaysNotifyOnRefresh: true))
     }
-    
+
     private func handleContacts(with updatedContacts: [SearchData]?) {
-        guard let contacts = updatedContacts else {
+        // The provider can deliver an empty change set on its first refresh.
+        // A later no-change notification must retain the last known recipients.
+        guard updatedContacts != nil || recentRows.isEmpty else { return }
+        let contacts = updatedContacts ?? []
+        if updatedContacts != nil { self.contacts = contacts }
+        // The user's other accounts come first; the selected one is no one to send to.
+        let others = contacts.filter { $0.firstName != settingsManager.currentAccount?.address }
+        let own = others.filter(Self.isOwnAccount), recent = others.filter { !Self.isOwnAccount($0) }
+        recentRows = (own + recent).prefix(Self.maximumRecentRows).map { row(for: $0) }
+        if searchPattern.isEmpty { setupItems?(recentRows) }
+    }
+
+    /// Contacts made from the wallet's own accounts carry the account's name; those of past transfers have none.
+    private static func isOwnAccount(_ contact: SearchData) -> Bool {
+        !contact.lastName.isEmpty
+    }
+
+    private func row(for contact: SearchData) -> SendRecipientRow {
+        let name = contact.lastName.isEmpty ? nil : contact.lastName
+        return .choice(SendRecipientChoice(address: contact.firstName, name: name) { [weak self] in
+            self?.choose(ScanQRResult(firstName: contact.firstName))
+        })
+    }
+
+    /// The one way a recipient leaves this form: never the wallet that sends.
+    private func choose(_ result: ScanQRResult) {
+        guard result.firstName != settingsManager.currentAccount?.address else {
+            view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
             return
         }
-        
-        recentContantsItems = [ ContactHeaderCellItem(title: R.string.localizable.recentRecipients(preferredLanguages: .currentLocale).uppercased()) ]
-        recentContantsItems.append(contentsOf:
-                                    contacts.map { contact in
-            ContactCellItem(title: contact.firstName, onTap: { [weak self] in
-                guard contact.firstName != self?.settingsManager.currentAccount?.address else {
-                    self?.view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
-                    return
-                }
-                self?.view?.controller.dismiss(animated: true, completion: { [weak self] in
-                    self?.completion?(ScanQRResult(firstName: contact.firstName))
-                })
-            })
-        })
-        recentContantsItems.append(ContactFooterItem())
-        
-        setupItems?(recentContantsItems)
+        cancelSearch()
+        searchPattern = ""
+        setupItems?(recentRows)
+        completion?(result)
     }
 
     private func handleSearch(with foundData: [SearchData]) {
-        let filtered: [SearchData]
-
-        filtered = foundData.filter { $0.accountId != settingsManager.currentAccount?.address }
+        let filtered = foundData.filter { $0.firstName != settingsManager.currentAccount?.address }
 
         if filtered.isEmpty {
-            setupItems?(recentContantsItems)
+            showNoResults()
             return
         }
-        
-        let headerTitle = R.string.localizable.contactsSearchResults(preferredLanguages: .currentLocale).uppercased()
-        var cellItems: [SoramitsuTableViewItemProtocol] = [ ContactHeaderCellItem(title: headerTitle) ]
-        cellItems.append(contentsOf:
-                            filtered.map { contact in
-            ContactCellItem(title: contact.firstName, onTap: { [weak self] in
-                guard contact.firstName != self?.settingsManager.currentAccount?.address else {
-                    self?.view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
-                    return
-                }
-                self?.view?.controller.dismiss(animated: true, completion: { [weak self] in
-                    self?.completion?(ScanQRResult(firstName: contact.firstName))
-                })
-            })
-        })
-        cellItems.append(ContactFooterItem())
-        setupItems?(cellItems)
+        setupItems?(filtered.prefix(Self.maximumRecentRows).map { row(for: $0) })
     }
-    
+
     private func cancelSearch() {
         searchRequestID = nil
         if isWaitingSearch {
@@ -218,19 +216,20 @@ final class ContactsViewModel: NSObject {
                 cancelSearch()
             }
 
-            let headerTitle = R.string.localizable.contactsSearchResults(preferredLanguages: .currentLocale).uppercased()
-            var cellItems: [SoramitsuTableViewItemProtocol] = [ ContactHeaderCellItem(title: headerTitle) ]
-            cellItems.append(contentsOf:
-                                localSearchResults.map { contact in
-                ContactCellItem(title: contact.firstName, onTap: { [weak self] in
-                    self?.view?.controller.dismiss(animated: true, completion: { [weak self] in
-                        self?.completion?(ScanQRResult(firstName: contact.firstName))
-                    })
-                })
-            })
-            cellItems.append(ContactFooterItem())
-            setupItems?(cellItems)
+            // A whole valid address is the recipient: there is nothing to pick. An empty answer is this
+            // wallet's own address.
+            guard let found = localSearchResults.first else {
+                setupItems?([])
+                view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
+                return
+            }
+            choose(ScanQRResult(firstName: found.firstName))
+            return
+        }
 
+        if let note = otherNetworkNote?(searchPattern) {
+            cancelSearch()
+            setupItems?([.note(note)])
             return
         }
 
@@ -253,16 +252,28 @@ final class ContactsViewModel: NSObject {
                 guard let self, searchRequestID == requestID, searchPattern == pattern else { return }
                 searchRequestID = nil
                 searchOperation = nil
-                guard let result else { return }
+                guard let result else { showSearchUnavailable(); return }
                 switch result {
                 case .success(let contacts): handleSearch(with: contacts ?? [])
-                case .failure(let error): handleSearchError(error)
+                case .failure: showSearchUnavailable()
                 }
             }
         }
     }
 
-    private func handleSearchError(_ error: Error) {
+    private func showNoResults() {
+        setupItems?([.note(SendRecipientNote(
+            text: R.string.localizable.addressNotFound1(preferredLanguages: .currentLocale), isError: true))])
+    }
+
+    private func showSearchUnavailable() {
+        let query = searchPattern
+        setupItems?([.note(SendRecipientNote(
+            text: WalletUX.text("Search unavailable"), isError: true,
+            actionTitle: R.string.localizable.commonRetry(preferredLanguages: .currentLocale)) { [weak self] in
+                guard let self, searchPattern == query else { return }
+                search(query)
+            })])
     }
 }
 
@@ -278,10 +289,11 @@ extension ContactsViewModel: ContactsViewModelProtocol {
         
         guard !searchPattern.isEmpty else {
             cancelSearch()
-            setupItems?(recentContantsItems)
+            setupItems?(recentRows)
             return
         }
 
+        setupItems?([])
         scheduleSearch()
     }
     
@@ -296,15 +308,12 @@ extension ContactsViewModel: ContactsViewModelProtocol {
                              feeProvider: feeProvider,
                              marketCapService: marketCapService,
                              completion: { [weak self] result in
-            guard result.firstName != self?.settingsManager.currentAccount?.address else {
-                self?.view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
-                return
-            }
-            
-            self?.view?.controller.dismiss(animated: true, completion: { [weak self] in
-                self?.completion?(result)
-            })
+            self?.choose(result)
         })
+    }
+
+    func name(for address: String) -> String? {
+        contacts?.first { $0.firstName == address && Self.isOwnAccount($0) }?.lastName
     }
 }
 

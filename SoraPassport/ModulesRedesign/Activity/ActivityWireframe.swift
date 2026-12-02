@@ -44,7 +44,6 @@ final class ActivityWireframe: ActivityWireframeProtocol {
         viewModel.view = assetDetailsController
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(assetDetailsController)
         
         controller?.present(containerView, animated: true)

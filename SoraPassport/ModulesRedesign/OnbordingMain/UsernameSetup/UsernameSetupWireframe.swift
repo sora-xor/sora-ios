@@ -41,6 +41,7 @@ final class UsernameSetupWireframe: UsernameSetupWireframeProtocol {
         let pinCodeView = PinViewFactory.createPostImportPinView()
         
         let containerView = BlurViewController()
+        containerView.isClosable = false
         containerView.modalPresentationStyle = .overFullScreen
         containerView.add(pinCodeView?.controller)
         

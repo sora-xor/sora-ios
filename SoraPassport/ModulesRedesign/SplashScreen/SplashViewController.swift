@@ -17,7 +17,6 @@
 
 import Foundation
 import UIKit
-import Lottie
 import SoraUIKit
 import SnapKit
 
@@ -30,43 +29,81 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private var animationPhase: AnimationPhase = .notStarted
     private var startupCompletion: (() -> Void)?
     
-    private lazy var animationView: LottieAnimationView = {
-        let animationView = LottieAnimationView(filePath: R.file.soraSplashJson.path()!)
-        animationView.contentMode = .scaleAspectFit
-        animationView.backgroundBehavior = .pauseAndRestore
-        animationView.translatesAutoresizingMaskIntoConstraints = false
-        Self.applyNeonColors(to: animationView)
-        return animationView
-    }()
+    /// The launch scene: the mark comes down onto the page and rings of mother of pearl spread out from
+    /// under it. They wait there, a pulse running through them, until the wallet is ready; then the mark
+    /// flies to where the first screen shows it. A phone that can draw the traced scene gets it, with the
+    /// shell's colours answering its tilt; one saving power gets the same scene in plain layers.
+    private(set) var flight: (UIView & SacredFlight)?
+    private let flightHost = UIView()
+    /// How long the traced scene's shader may take to build before the plain scene goes instead.
+    static var sceneWait: TimeInterval = 0.6
+    /// Whether the traced scene is reaching the screen: the GPU has finished a frame without an error
+    /// and did not fail the last one. A phone whose GPU builds the shader but then hands out no frame,
+    /// or fails them, would show the bare page or a stuck picture, so it is asked when the rings should
+    /// be lying spread and again before the mark flies off.
+    static var tracedSceneIsDrawing: (SacredTenmonView) -> Bool = { $0.isReachingTheScreen }
+    /// The launch page: the light page whatever theme is stored, the same as the launch screen before it.
+    static let page = SoramitsuThemeType.light.palette.color(.bgPage)
 
-    /// The splash animation was drawn for a light page: its rings are light
-    /// grey and the mark is SORA red. Recolour both for the theme in use so
-    /// dark mode has no light flash (spec §8.1).
-    private static func applyNeonColors(to animationView: LottieAnimationView) {
-        let tokens = NeonTokens.current
-        func lottie(_ color: UIColor) -> LottieColor {
-            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-            return LottieColor(r: Double(red), g: Double(green), b: Double(blue), a: Double(alpha))
-        }
-        let rings: [UIColor] = tokens.isDark
-            ? [tokens.canvas, tokens.layer1, tokens.surface]
-            : [tokens.canvas, tokens.layer1, tokens.surfaceVariant]
-        animationView.setValueProvider(
-            GradientValueProvider(rings.map(lottie), locations: [0.75, 0.875, 1]),
-            keypath: AnimationKeypath(keypath: "**.Gradient Fill 1.Colors")
-        )
-        animationView.setValueProvider(
-            ColorValueProvider(lottie(tokens.brandRed)),
-            keypath: AnimationKeypath(keypath: "**.Fill 1.Color")
-        )
+    /// Reduced effects and Reduce Motion show where the mark lands, and nothing moves.
+    private var showsMotion: Bool { !(FxPolicy.reduceEffects || FxPolicy.current.reduceMotion) }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
+
+    // The launch scene fills the screen; nothing of it belongs in a bar down the side.
+    @available(iOS 27.1, *)
+    override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+
+    private func install(_ view: UIView & SacredFlight) {
+        flight?.removeFromSuperview()
+        // The flight measures its scene from its size, so the screen is laid out first.
+        self.view.layoutIfNeeded()
+        view.frame = flightHost.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        flightHost.addSubview(view)
+        flight = view
     }
-    
+
+    private func plainScene() -> SacredRingsView {
+        let rings = SacredRingsView()
+        rings.page = Self.page
+        return rings
+    }
+
+    /// Picks the scene and starts it. The traced scene is used when its shader is built in time.
+    private func startFlight() {
+        guard SacredTenmonView.canFly else {
+            flyIntro(plainScene())
+            return
+        }
+        let scene = SacredTenmonView()
+        scene.page = Self.page
+        #if F_RELEASE
+        let wait = Self.sceneWait
+        #else
+        // `-SacredSceneWait 8` on a slow simulator, to film the traced scene there.
+        let wait = max(Self.sceneWait, UserDefaults.standard.double(forKey: "SacredSceneWait"))
+        #endif
+        SacredTenmonPipeline.shared.whenReady(within: wait) { [weak self] ready in
+            guard let self, self.animationPhase == .intro, self.flight == nil else { return }
+            let chosen: UIView & SacredFlight = ready ? scene : self.plainScene()
+            self.flyIntro(chosen)
+        }
+    }
+
+    private func flyIntro(_ view: UIView & SacredFlight) {
+        install(view)
+        view.playIntro { [weak self] in
+            self?.introCompleted()
+        }
+    }
+
     private var messageLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.text = R.string.localizable.launchScreenLoadingTitle(preferredLanguages: .currentLocale)
         label.sora.font = FontType.textS
-        label.sora.textColor = .fgSecondary
+        // Ink, for the light launch page whatever theme is stored.
+        label.sora.textColor = .custom(uiColor: Lit.ink.withAlphaComponent(0.62))
         label.sora.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
@@ -75,7 +112,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private var loaderView: UIActivityIndicatorView = {
         let loaderView = UIActivityIndicatorView(style: .large)
         loaderView.translatesAutoresizingMaskIntoConstraints = false
-        loaderView.color = NeonTokens.current.cyan
+        loaderView.color = Lit.ink.withAlphaComponent(0.62)
         return loaderView
     }()
     
@@ -88,7 +125,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = SoramitsuUI.shared.theme.palette.color(.bgPage)
+        // The launch screen's own page: the mark comes down onto it.
+        view.backgroundColor = Self.page
         setupHierarchy()
         setupLayout()
     }
@@ -97,19 +135,20 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         super.viewDidAppear(animated)
         guard animationPhase == .notStarted, !isWaitingForStorage else { return }
         animationPhase = .intro
-        if FxPolicy.reduceEffects || FxPolicy.current.reduceMotion {
-            animationView.currentProgress = 0.8
-            introCompleted()
+        if showsMotion {
+            startFlight()
         } else {
-            animationView.play(fromProgress: 0, toProgress: 0.8, loopMode: .playOnce) { [weak self] _ in
-                self?.introCompleted()
-            }
+            let still = plainScene()
+            install(still)
+            still.showArrival()
+            introCompleted()
         }
     }
 
     private func introCompleted() {
         guard animationPhase == .intro else { return }
         animationPhase = .holding
+        replaceTracedSceneIfItIsNotDrawing()
         if startupCompletion != nil {
             finishAnimationIfReady()
         } else {
@@ -120,8 +159,17 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         }
     }
     
+    /// A traced scene that is not reaching the screen gives way to the plain one, already spread and
+    /// at rest: the same picture, in plain layers.
+    private func replaceTracedSceneIfItIsNotDrawing() {
+        guard let traced = flight as? SacredTenmonView, !Self.tracedSceneIsDrawing(traced) else { return }
+        let plain = plainScene()
+        install(plain)
+        plain.rest()
+    }
+
     private func setupHierarchy() {
-        view.addSubview(animationView)
+        view.addSubview(flightHost)
         view.addSubview(containerView)
         
         containerView.addSubview(messageLabel)
@@ -132,7 +180,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         let containerViewBottomOffset: CGFloat = 76
         let spinnerViewTopOffset: CGFloat = 24
         
-        animationView.snp.makeConstraints { make in
+        flightHost.isUserInteractionEnabled = false
+        flightHost.snp.makeConstraints { make in
             make.center.width.height.equalTo(view)
         }
         
@@ -170,8 +219,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         storageRetryView = nil
         isWaitingForStorage = false
         hideLoader()
-        // Local startup can finish before the view even appears. Keep the original
-        // ring-and-logo introduction, then play its exit once startup is ready.
+        // Local startup can finish before the view even appears. The rings still spread first, and
+        // the mark flies off once startup is ready.
         startupCompletion = completion
         finishAnimationIfReady()
     }
@@ -179,12 +228,14 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private func finishAnimationIfReady() {
         guard animationPhase == .holding, startupCompletion != nil, !isWaitingForStorage else { return }
         animationPhase = .outro
-        if FxPolicy.reduceEffects || FxPolicy.current.reduceMotion {
-            animationCompleted()
-        } else {
-            animationView.play(fromProgress: 0.8, toProgress: 1, loopMode: .playOnce) { [weak self] _ in
+        // The GPU may have failed while the rings waited: the mark then flies off from the plain scene.
+        replaceTracedSceneIfItIsNotDrawing()
+        if showsMotion, let flight {
+            flight.playOutro { [weak self] in
                 self?.animationCompleted()
             }
+        } else {
+            animationCompleted()
         }
     }
 
@@ -193,7 +244,28 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         animationPhase = .finished
         let completion = startupCompletion
         startupCompletion = nil
+        let window = view.window
         completion?()
+        handOver(in: window)
+    }
+
+    /// The next screen replaces this one at once. What the scene ended on stays over it for a moment and
+    /// fades, so a PIN screen's own emblem, standing where the mark landed, simply takes its place.
+    private func handOver(in window: UIWindow?) {
+        guard let window, window.rootViewController !== self, let landed = flight,
+              landed.superview === flightHost else { return }
+        landed.removeFromSuperview()
+        landed.autoresizingMask = []
+        landed.translatesAutoresizingMaskIntoConstraints = true
+        landed.frame = window.bounds
+        window.addSubview(landed)
+        // It fills the window while it fades, also when the window is resized under it.
+        landed.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        UIView.animate(withDuration: SacredGeometry.beat(2), delay: 0, options: [.curveEaseOut]) {
+            landed.alpha = 0
+        } completion: { _ in
+            landed.removeFromSuperview()
+        }
     }
 
     func showStorageSpaceRetry(onRetry: @escaping () -> Void) {
@@ -202,7 +274,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         startupCompletion = nil
         animationPhase = .holding
         hideLoader()
-        animationView.pause()
+        flight?.rest()
         storageRetryView?.removeFromSuperview()
 
         // Safe Mode panel (spec §9.2 U4): calm, theme coloured, one action.

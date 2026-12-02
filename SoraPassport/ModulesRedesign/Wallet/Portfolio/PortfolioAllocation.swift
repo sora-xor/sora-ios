@@ -7,6 +7,8 @@ import Foundation
 enum PortfolioSlot: Hashable {
     case slot(Int)
     case other
+    /// A network's own shade, on the inner ring and its chip.
+    case network(Int)
 }
 
 /// One group of the allocation fan and its legend chip.
@@ -23,6 +25,105 @@ struct PortfolioFanSegment: Equatable {
     let members: [String]
 
     var isOther: Bool { slot == .other }
+}
+
+/// One piece of a ring of the hero's chart.
+struct PortfolioRingPiece: Equatable {
+    /// What a tap on it selects: the group (or Other) on the outer ring, the network on the inner one.
+    let key: String
+    /// The network it lies on.
+    let network: PortfolioNetwork
+    let slot: PortfolioSlot
+    /// The coin laid on it (nil for Other and for networks, which wear their name).
+    let icon: PortfolioIcon?
+    let title: String
+    /// Turns of the ring, clockwise from the top: 0...1.
+    let start: Double
+    let sweep: Double
+
+    var end: Double { start + sweep }
+    var middle: Double { start + sweep / 2 }
+}
+
+/// The hero's two rings. The inner one is the networks; the outer one is what lies on each of them, laid along that
+/// network's own stretch, so a glance outwards says what is where. Together the pieces of a ring always close it.
+struct PortfolioRings: Equatable {
+    var groups: [PortfolioRingPiece] = []
+    var networks: [PortfolioRingPiece] = []
+
+    static let empty = PortfolioRings()
+
+    var isEmpty: Bool { groups.isEmpty }
+
+    func contains(_ key: String) -> Bool {
+        groups.contains { $0.key == key } || networks.contains { $0.key == key }
+    }
+
+    /// Whether a piece keeps its colour while `key` is highlighted: the pieces of that group and the networks it is
+    /// on, or that network and everything on it.
+    func isLit(_ piece: PortfolioRingPiece, highlighting key: String?) -> Bool {
+        guard let key else { return true }
+        if piece.key == key { return true }
+        if networks.contains(where: { $0.key == key }) { return piece.network.rawValue == key }
+        let isNetwork = networks.contains { $0.key == piece.key }
+        return isNetwork && groups.contains { $0.key == key && $0.network == piece.network }
+    }
+
+    /// What goes into one piece of the outer ring, before it has a place.
+    struct Entry {
+        let key: String
+        let slot: PortfolioSlot
+        let icon: PortfolioIcon?
+        let title: String
+        let value: Decimal
+    }
+
+    /// A network with what lies on it, in the order it is laid.
+    struct Stretch {
+        let network: PortfolioNetwork
+        let slot: PortfolioSlot
+        let title: String
+        let entries: [Entry]
+    }
+
+    /// A piece narrower than this would be lost in the gap beside it and is left out.
+    static let narrowest = 0.006
+    /// The most pieces the chart draws on each ring (`PearlChartView`).
+    static let groupLimit = 12
+    static let networkLimit = 4
+
+    /// Lays the stretches round the ring in the order given. What is too narrow to see is left out and the rest closes
+    /// the ring; past the limit the smallest pieces go, whichever network they are on.
+    init(stretches: [Stretch]) {
+        let shown = Array(stretches.prefix(Self.networkLimit))
+        let values = shown.flatMap(\.entries).map { max(NSDecimalNumber(decimal: $0.value).doubleValue, 0) }
+        let total = values.reduce(0, +)
+        guard total > 0, total.isFinite else { return }
+        let largestFirst = values.indices.sorted { values[$0] == values[$1] ? $0 < $1 : values[$0] > values[$1] }
+        let laid = Set(largestFirst.prefix(Self.groupLimit).enumerated()
+            .filter { rank, index in rank == 0 || values[index] >= total * Self.narrowest }
+            .map(\.element))
+        let whole = laid.reduce(0) { $0 + values[$1] }
+        var index = 0
+        var reached = 0.0
+        for stretch in shown {
+            let from = reached
+            for entry in stretch.entries {
+                defer { index += 1 }
+                guard laid.contains(index) else { continue }
+                let sweep = values[index] / whole
+                groups.append(PortfolioRingPiece(key: entry.key, network: stretch.network, slot: entry.slot,
+                                                 icon: entry.icon, title: entry.title, start: reached, sweep: sweep))
+                reached += sweep
+            }
+            guard reached > from else { continue }
+            networks.append(PortfolioRingPiece(key: stretch.network.rawValue, network: stretch.network,
+                                               slot: stretch.slot, icon: nil, title: stretch.title,
+                                               start: from, sweep: reached - from))
+        }
+    }
+
+    private init() {}
 }
 
 enum PortfolioAllocation {
@@ -114,6 +215,14 @@ enum PortfolioAllocation {
         return assigned
     }
 
+    /// One group of the fan before its rays are counted.
+    private struct FanEntry {
+        let key: String
+        let value: Decimal
+        let slot: PortfolioSlot
+        let members: [String]
+    }
+
     /// The fan for groups sorted largest first. At most five groups keep a slot; the rest fold
     /// into Other, which is always the last segment.
     static func fan(values: [(key: String, value: Decimal)], previousSlots: [String: Int])
@@ -125,11 +234,13 @@ enum PortfolioAllocation {
         let tail = Array(counted.dropFirst(slotCount))
         let slots = assignSlots(topKeys: head.map(\.key), previous: previousSlots)
 
-        var entries: [(key: String, value: Decimal, slot: PortfolioSlot, members: [String])] = head.map {
-            ($0.key, $0.value, slots[$0.key].map { PortfolioSlot.slot($0) } ?? .other, [])
+        var entries: [FanEntry] = head.map {
+            FanEntry(key: $0.key, value: $0.value, slot: slots[$0.key].map { PortfolioSlot.slot($0) } ?? .other,
+                     members: [])
         }
         if !tail.isEmpty {
-            entries.append((otherKey, tail.reduce(Decimal(0)) { $0 + $1.value }, .other, tail.map(\.key)))
+            entries.append(FanEntry(key: otherKey, value: tail.reduce(Decimal(0)) { $0 + $1.value }, slot: .other,
+                                    members: tail.map(\.key)))
         }
 
         let total = entries.reduce(Decimal(0)) { $0 + $1.value }

@@ -30,11 +30,34 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let settings: InMemorySettingsManager
     let store: WalletNetworkStore
     let gate: WalletRecoveryCapabilityGate
+    let lifecycle: WalletLifecycleCoordinator
     let account: NetworkAccount
     let request: NexusTransferRequest
     var selection: CoordinatorSelection
   }
-  private func make(amount: String = "2") throws -> Fixture {
+  /// Status reads a moment apart, for a moment: what nobody can find is given up on at once.
+  private static let quick = NexusSendTracking(
+    delay: { _ in 0.005 }, lifetime: 0.05, lookAfterAnswer: 0.05, readLimit: 5, checksLimit: 20,
+    now: { ProcessInfo.processInfo.systemUptime },
+    sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
+  private final class Steps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [NexusSendStep] = []
+    func add(_ step: NexusSendStep) { lock.withLock { kept.append(step) } }
+    var all: [NexusSendStep] { lock.withLock { kept } }
+    var names: [String] {
+      all.map {
+        switch $0 {
+        case .signing: return "signing"
+        case .sending: return "sending"
+        case .received: return "received"
+        case .checking: return "checking"
+        case .applied: return "applied"
+        }
+      }
+    }
+  }
+  private func make(amount: String = "2", tracking: NexusSendTracking = quick) throws -> Fixture {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     directories.append(directory)
     let settings = InMemorySettingsManager()
@@ -72,14 +95,16 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let finality = CoordinatorFinality()
     let transport = CoordinatorTransport(hash: transactionHash)
     let pending = try NexusPendingTransactionStore(baseURL: directory)
+    let lifecycle = WalletLifecycleCoordinator(recoveryGate: gate)
     let model = NexusTransactionCoordinator(
       readClient: read, submissionClient: transport, signer: sign, finalityReader: finality,
       pendingStore: pending, settings: settings, networkStore: { store },
-      lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate), recoveryGate: gate)
+      lifecycleCoordinator: lifecycle, recoveryGate: gate,
+      tracking: tracking)
     return Fixture(
       model: model, read: read, sign: sign, finality: finality, transport: transport,
       pending: pending,
-      settings: settings, store: store, gate: gate, account: account,
+      settings: settings, store: store, gate: gate, lifecycle: lifecycle, account: account,
       request: NexusTransferRequest(
         walletId: account.walletId, networkId: .taira, sender: sender, receiver: receiver,
         amount: try PIQuantity(amount)),
@@ -277,6 +302,9 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     XCTAssertEqual(result.state, .committed)
     XCTAssertNotNil(result.historyReconciledAt)
     XCTAssertEqual(result.terminalBlockHeight, 10)
+    // Both history proofs ask for the block the status reported, not the
+    // whole chain (Taira walked every block range: minutes per send).
+    XCTAssertEqual(f.read.proofBlockHeights, [10, 10])
     XCTAssertEqual(result.sender, sender)
     XCTAssertEqual(result.receiver, receiver)
     XCTAssertEqual(result.amount.rawValue, "2")
@@ -376,10 +404,224 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let rows = try await journal(f)
     XCTAssertEqual(rows.first?.state, .failedBeforeSubmission)
   }
+  /// 2026-11-30: one fresh round, its reads together, and nothing read again before the bytes leave.
+  /// Five definition reads, two quotes and two balances in a row were most of what a send waited for.
+  func testASendReadsEverythingOnceBetweenConfirmAndHandOver() async throws {
+    let f = try make()
+    f.sign.expiry = nil
+    let p = try await prepare(f)
+    XCTAssertEqual(f.read.definitionReads, 1)
+    XCTAssertEqual(f.sign.quotes, 1)
+    XCTAssertEqual(f.read.balanceRequests.count, 1)
+    f.transport.onSubmit = {
+      XCTAssertEqual(f.read.definitionReads, 2)
+      XCTAssertEqual(f.sign.quotes, 2)
+      XCTAssertEqual(f.read.balanceRequests.count, 2)
+      XCTAssertEqual(f.finality.reads, 0)
+    }
+    _ = try await send(f, p)
+    XCTAssertEqual(f.sign.signs, 1)
+  }
+  func testTheReadsOfAReviewGoOutTogether() async throws {
+    let f = try make()
+    let gate = ReadGate(expected: 3)
+    f.read.onDefinition = { await gate.arrive() }
+    f.read.onBalance = { await gate.arrive() }
+    f.sign.onQuote = { await gate.arrive() }
+    _ = try await prepare(f)
+    let together = await gate.mostWaiting
+    XCTAssertEqual(together, 3, "Each read waits for the other two to have started")
+  }
+  func testTheStepsComeInOrderAndSuccessBeforeTheReadBacks() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    let steps = Steps()
+    f.read.onProof = { XCTAssertEqual(steps.names, ["signing", "sending", "applied"], "The proofs come after success is said") }
+    let result = try await f.model.send(p, selectedAccount: { f.selection.account }, progress: { steps.add($0) })
+    XCTAssertEqual(steps.names, ["signing", "sending", "applied"])
+    guard case let .applied(row)? = steps.all.last else { return XCTFail("Success was not said") }
+    XCTAssertEqual(row.state, .committedPendingReconciliation)
+    XCTAssertEqual(row.terminalBlockHeight, 10)
+    XCTAssertEqual(result.state, .committed, "The journal's record is still seen through")
+    XCTAssertEqual(f.read.proofBlockHeights, [10, 10])
+  }
+  func testSuccessIsSaidByAStatusReadWhileTheSubmissionStillHangs() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    let steps = Steps()
+    f.transport.onSubmit = { try await Task.sleep(nanoseconds: 60_000_000_000) }
+    let started = Date()
+    let result = try await f.model.send(p, selectedAccount: { f.selection.account }, progress: { steps.add($0) })
+    XCTAssertEqual(steps.names, ["signing", "sending", "applied"])
+    XCTAssertEqual(result.state, .committed)
+    XCTAssertLessThan(Date().timeIntervalSince(started), 20)
+    XCTAssertEqual(f.transport.requests.count, 1)
+    XCTAssertEqual(f.sign.signs, 1)
+  }
+  func testASubmissionThatFailedButArrivedIsSuccess() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    let steps = Steps()
+    f.transport.error = CoordinatorFailure.injected
+    let result = try await f.model.send(p, selectedAccount: { f.selection.account }, progress: { steps.add($0) })
+    XCTAssertEqual(steps.names, ["signing", "sending", "checking", "applied"])
+    XCTAssertEqual(result.state, .committed)
+    XCTAssertNil(result.errorClass)
+    XCTAssertEqual(f.transport.requests.count, 1)
+    await fails(.confirmationAlreadySubmitted) { try await send(f, p) }
+  }
+  func testASubmissionTheNodeRejectedIsNotSuccess() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    let steps = Steps()
+    f.transport.error = NexusToriiError.server
+    f.read.kind = "rejected"
+    let result = try await f.model.send(p, selectedAccount: { f.selection.account }, progress: { steps.add($0) })
+    XCTAssertEqual(result.state, .rejected)
+    XCTAssertFalse(steps.names.contains("applied"))
+    let rows = try await journal(f)
+    XCTAssertEqual(rows.first?.state, .rejected)
+  }
+  func testACachedEndIsNoEnd() async throws {
+    for kind in ["applied", "rejected", "expired"] {
+      let f = try make()
+      let p = try await prepare(f)
+      let steps = Steps()
+      f.transport.error = CoordinatorFailure.injected
+      f.read.kind = kind
+      f.read.resolvedFrom = "cache"
+      do {
+        _ = try await f.model.send(p, selectedAccount: { f.selection.account }, progress: { steps.add($0) })
+        XCTFail("A cached \(kind) ended a send")
+      } catch { XCTAssertEqual(String(describing: error), String(describing: NexusToriiError.ambiguousSubmission)) }
+      XCTAssertFalse(steps.names.contains("applied"), kind)
+      let rows = try await journal(f)
+      XCTAssertEqual(rows.first?.state, .submissionUnknown, kind)
+    }
+  }
+  func testTheJournalSaysUnknownWhileItIsBeingCheckedOn() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    f.transport.error = CoordinatorFailure.injected
+    var seen: NexusPendingState?
+    f.read.onStatus = {
+      if seen == nil { seen = try? await f.pending.all().first?.state }
+    }
+    f.read.kind = "queued"
+    f.read.resolvedFrom = "queue"
+    do { _ = try await send(f, p); XCTFail("Nobody saw it applied") } catch {}
+    XCTAssertEqual(seen, .submissionUnknown)
+  }
+  /// Offline, the reads before the hand-over used to wait for a connection for minutes, behind a card
+  /// that cannot be pulled away.
+  func testAnUnreachableNetworkGivesTheDraftBackInTime() async throws {
+    let f = try make(tracking: NexusSendTracking(
+      delay: { _ in 0.005 }, lifetime: 0.05, lookAfterAnswer: 0.05, readLimit: 5, checksLimit: 0.2,
+      now: { ProcessInfo.processInfo.systemUptime },
+      sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }))
+    let p = try await prepare(f)
+    f.read.onDefinition = { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+    let started = Date()
+    await fails(.deploymentUnavailable) { try await send(f, p) }
+    XCTAssertLessThan(Date().timeIntervalSince(started), 20)
+    XCTAssertFalse(p.submissionMayHaveStarted)
+    XCTAssertEqual(f.sign.signs, 0)
+    let rows = try await journal(f)
+    XCTAssertTrue(rows.isEmpty)
+  }
+  func testASubmissionThatCannotGoOutIsFoundBeforeAnythingIsSigned() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    f.transport.prepareError = NexusToriiError.mcpContractMismatch
+    await fails(.mcpContractMismatch) { try await send(f, p) }
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertFalse(p.submissionMayHaveStarted)
+  }
+  /// A swap or another send started right after success was shown was refused: the read-backs held
+  /// the lifecycle lease while the node answered them.
+  func testTheWalletIsFreeWhileTheReadBacksRun() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    var free = 0
+    f.read.onProof = {
+      if let lease = try? f.lifecycle.tryAcquireForMutableWalletAccess() {
+        free += 1
+        lease.release()
+      }
+    }
+    let result = try await send(f, p)
+    XCTAssertEqual(result.state, .committed)
+    XCTAssertEqual(free, 1, "The history proof runs without the lease")
+  }
+  func testAWalletRemovedDuringTheReadBacksIsNotWrittenFor() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    f.read.onProof = {
+      try? f.store.recordExplicitRemoval(
+        walletId: f.account.walletId, expectedWalletIds: [f.account.walletId],
+        selectedWalletId: f.account.walletId)
+    }
+    let result = try await send(f, p)
+    XCTAssertEqual(result.state, .committedPendingReconciliation)
+    XCTAssertNil(result.historyReconciledAt)
+  }
+  /// The lease can be handed to someone else between signing and the hand-over.
+  func testTheHandOverWaitsItsTurnForTheWallet() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    f.sign.onSign = {
+      Task.detached {
+        let lease = await f.lifecycle.acquireAsync()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        lease.release()
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let result = try await send(f, p)
+    XCTAssertEqual(result.state, .committed)
+    XCTAssertEqual(f.transport.requests.count, 1)
+  }
+  func testASignedTransferThatWaitedTooLongForTheWalletIsNotHandedOver() async throws {
+    let clock = HandClock()
+    let f = try make(tracking: NexusSendTracking(
+      delay: { _ in 0.005 }, lifetime: 0.05, lookAfterAnswer: 0.05, readLimit: 5, checksLimit: 20,
+      now: { clock.now }, sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }))
+    let p = try await prepare(f)
+    f.sign.onSign = {
+      Task.detached {
+        let lease = await f.lifecycle.acquireAsync()
+        clock.advance(16)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        lease.release()
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    // The clock stands still while it signs, and jumps while it waits for the lease.
+    await fails(.quoteExpired) { try await send(f, p) }
+    XCTAssertEqual(f.transport.requests.count, 0)
+    XCTAssertFalse(p.submissionMayHaveStarted)
+    let rows = try await journal(f)
+    XCTAssertEqual(rows.first?.state, .failedBeforeSubmission)
+  }
+  func testAccountsCanChangeWhileTheAnswerIsWaitedFor() async throws {
+    let f = try make()
+    let p = try await prepare(f)
+    var free = false
+    f.transport.onSubmit = {
+      try await Task.sleep(nanoseconds: 20_000_000)
+      if let lease = try? f.lifecycle.tryAcquireForMutableWalletAccess() {
+        free = true
+        lease.release()
+      }
+    }
+    _ = try await send(f, p)
+    XCTAssertTrue(free, "The lifecycle lease is not held for the length of a submission")
+  }
   func testTransportDisconnectRemainsAmbiguousAndCannotBeResubmitted() async throws {
     let f = try make()
     let p = try await prepare(f)
     f.transport.error = CoordinatorFailure.injected
+    f.read.statusError = CoordinatorFailure.injected
     await fails(.ambiguousSubmission) { try await send(f, p) }
     XCTAssertTrue(p.submissionMayHaveStarted)
     let rows = try await journal(f)
@@ -392,6 +634,7 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let f = try make()
     let p = try await prepare(f)
     f.transport.hash = String(repeating: "b", count: 64)
+    f.read.statusError = CoordinatorFailure.injected
     await fails(.transactionHashMismatch) { try await send(f, p) }
     let rows = try await journal(f)
     XCTAssertEqual(rows.first?.state, .submissionUnknown)
@@ -584,6 +827,27 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     } catch { XCTAssertTrue(error is CancellationError) }
   }
 }
+/// Holds every read until the expected number of them have arrived, or a second has gone by.
+private actor ReadGate {
+  let expected: Int
+  private var waiting = 0
+  private(set) var mostWaiting = 0
+  init(expected: Int) { self.expected = expected }
+  func arrive() async {
+    waiting += 1
+    mostWaiting = max(mostWaiting, waiting)
+    for _ in 0..<200 where mostWaiting < expected {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    waiting -= 1
+  }
+}
+private final class HandClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var time: TimeInterval = 100
+  var now: TimeInterval { lock.withLock { time } }
+  func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
+}
 @MainActor private final class CoordinatorSelection {
   var account: NetworkAccount?
   init(_ account: NetworkAccount?) { self.account = account }
@@ -594,9 +858,15 @@ private final class CoordinatorRead: NexusToriiReading {
   var quantity = "100", definition: String, historyAmount = "2", statusHash: String
   var definitionReads = 0, statusReads = 0
   var balanceRequests: [String] = []
+  /// The committed block each narrowed history proof asked for.
+  var proofBlockHeights: [Int64] = []
   var wrongAccount = false, authoritative = true, duplicateHistory = false
   var kind = "applied", resolvedFrom = "state"
   var statusError: Error?
+  var onDefinition: (() async -> Void)?
+  var onBalance: (() async -> Void)?
+  var onStatus: (() async -> Void)?
+  var onProof: (() -> Void)?
   init(account: String, receiver: String, asset: String, hash: String) {
     self.account = account
     self.receiver = receiver
@@ -609,6 +879,7 @@ private final class CoordinatorRead: NexusToriiReading {
     -> NexusAssetDefinition
   {
     definitionReads += 1
+    await onDefinition?()
     return NexusAssetDefinition(id: definition)
   }
   func accountAssets(
@@ -616,6 +887,7 @@ private final class CoordinatorRead: NexusToriiReading {
     offset: Int
   ) async throws -> NexusAccountAssetList {
     balanceRequests.append(account)
+    await onBalance?()
     let row: [String: Any] = [
       "account_id": wrongAccount ? receiver : account, "asset": asset, "asset_name": "xor", "asset_alias": "xor#universal", "scope": "global",
       "quantity": quantity,
@@ -630,6 +902,7 @@ private final class CoordinatorRead: NexusToriiReading {
     -> NexusPipelineStatus
   {
     statusReads += 1
+    await onStatus?()
     if let statusError { throw statusError }
     return try JSONDecoder().decode(
       NexusPipelineStatus.self,
@@ -657,6 +930,23 @@ private final class CoordinatorRead: NexusToriiReading {
       sender: account, receiver: receiver)
     return duplicateHistory ? [item, item] : [item]
   }
+  func hasAuthoritativeCommittedTransaction(
+    account: String, configuration: NexusNetworkConfiguration, assetDefinitionID: String,
+    transactionHash: String, committedBlockHeight: Int64
+  ) async throws -> Bool {
+    proofBlockHeights.append(committedBlockHeight)
+    onProof?()
+    return authoritative
+  }
+  func committedXorTransfers(
+    account: String, configuration: NexusNetworkConfiguration, assetDefinitionID: String,
+    transactionHash: String, committedBlockHeight: Int64
+  ) async throws -> [NexusTransferHistoryItem] {
+    proofBlockHeights.append(committedBlockHeight)
+    return try await committedXorTransfers(
+      account: account, configuration: configuration, assetDefinitionID: assetDefinitionID,
+      transactionHash: transactionHash)
+  }
 }
 private final class CoordinatorSign: NexusTransactionSigning {
   var qualified = true, quotes = 0, signs = 0
@@ -665,6 +955,7 @@ private final class CoordinatorSign: NexusTransactionSigning {
   var authority: String?, receiver: String?, asset: String?, amount: String?, network: NetworkId?
   var error: Error?
   var onSign: (() async throws -> Void)?
+  var onQuote: (() async -> Void)?
   init(hash: String) { self.hash = hash }
   func isQualified(for configuration: NexusNetworkConfiguration) -> Bool { qualified }
   func quoteTransfer(
@@ -672,6 +963,7 @@ private final class CoordinatorSign: NexusTransactionSigning {
     configuration: NexusNetworkConfiguration
   ) async throws -> NexusTransferFeeQuote {
     quotes += 1
+    await onQuote?()
     return NexusTransferFeeQuote(
       networkId: network ?? request.networkId, authority: authority ?? request.sender,
       receiver: receiver ?? request.receiver,
@@ -708,7 +1000,11 @@ private final class CoordinatorTransport: NexusToriiSubmitting {
   var hash: String, error: Error?
   var requests: [(Data, UUID)] = []
   var onSubmit: (() async throws -> Void)?
+  var prepareError: Error?
   init(hash: String) { self.hash = hash }
+  func prepareToSubmit(configuration: NexusNetworkConfiguration) async throws {
+    if let prepareError { throw prepareError }
+  }
   func submit(
     signedNorito: Data, idempotencyKey: UUID, expectedHash: String,
     configuration: NexusNetworkConfiguration

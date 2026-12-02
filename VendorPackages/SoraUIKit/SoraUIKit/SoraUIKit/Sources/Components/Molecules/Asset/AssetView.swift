@@ -17,6 +17,8 @@ public final class AssetView: UIView, Molecule {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.spacing = 0
+        // Centred, so the icons keep their size when an edited row grows past 40 points.
+        stackView.alignment = .center
         stackView.isUserInteractionEnabled = false
         return stackView
     }()
@@ -64,6 +66,8 @@ public final class AssetView: UIView, Molecule {
         label.sora.textColor = .fgSecondary
         label.sora.isHidden = true
         label.sora.isUserInteractionEnabled = false
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
@@ -80,30 +84,62 @@ public final class AssetView: UIView, Molecule {
         return stackView
     }()
     
+    /// The row's number: the token amount, in the type of asset amounts.
     public let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textM
+        label.sora.font = FontType.amountM
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .right
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // The amount is never cut: it keeps its width ahead of the name, which gives way down to
+        // `keepNameWidth(atLeast:)`; past that the amount gets smaller, down to 0.7.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
+        label.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
     }()
     
+    /// The least width the name column keeps beside a long amount (see `keepNameWidth(atLeast:)`).
+    /// Not required, so it can never make the row's layout unsatisfiable on a narrow phone.
+    private lazy var infoMinimumWidth: NSLayoutConstraint = {
+        let constraint = infoStackView.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        constraint.priority = UILayoutPriority(999)
+        return constraint
+    }()
+
+    /// The name column keeps at least `width` (the symbol's, say) however long the amount is.
+    public func keepNameWidth(atLeast width: CGFloat) {
+        infoMinimumWidth.constant = max(0, ceil(width))
+    }
+
+    /// Editing hides the amount column and the amount moves to the line under the name: that line
+    /// then wraps rather than being cut, on as many lines as it needs, and the row grows to hold it.
+    /// Out of editing the column is the usual two equal lines.
+    func updateNameColumn(editing: Bool) {
+        infoStackView.distribution = editing ? .fill : .fillEqually
+        subtitleLabel.sora.numberOfLines = editing ? 0 : 1
+        subtitleLabel.sora.lineBreakMode = editing ? .byWordWrapping : .byTruncatingTail
+        let vertical: UILayoutPriority = editing ? .required : .defaultHigh
+        titleLabel.setContentCompressionResistancePriority(vertical, for: .vertical)
+        subtitleLabel.setContentCompressionResistancePriority(vertical, for: .vertical)
+    }
+
     public let amountDownView: SoramitsuView = {
         let view = SoramitsuView()
         view.sora.backgroundColor = .custom(uiColor: .clear)
         return view
     }()
     
+    /// Under the amount: its dollar value and the price change, smaller.
     public let amountDownLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .statusSuccess
         label.sora.alignment = .right
         label.sora.text = " "
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // It keeps its width; not required, so the column hidden while editing can fold it away.
+        label.setContentCompressionResistancePriority(UILayoutPriority(999), for: .horizontal)
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
@@ -171,6 +207,10 @@ private extension AssetView {
         stackView.addArrangedSubview(amountStackView)
         stackView.addArrangedSubview(actionsStackView)
 
+        infoMinimumWidth.isActive = true
+        // 40 points, taller only for an edited row whose amount takes two lines.
+        let rowHeight = stackView.heightAnchor.constraint(equalToConstant: 40)
+        rowHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             tappableArea.leadingAnchor.constraint(equalTo: leadingAnchor),
             tappableArea.topAnchor.constraint(equalTo: topAnchor),
@@ -181,9 +221,12 @@ private extension AssetView {
             stackView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             stackView.centerXAnchor.constraint(equalTo: centerXAnchor),
             stackView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stackView.heightAnchor.constraint(equalToConstant: 40),
+            rowHeight,
             
-            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor)
+            // The line under the amount widens the column instead of running into the name.
+            amountDownLabel.leadingAnchor.constraint(greaterThanOrEqualTo: amountDownView.leadingAnchor),
+            amountDownLabel.trailingAnchor.constraint(equalTo: amountDownView.trailingAnchor),
+            amountDownLabel.centerYAnchor.constraint(equalTo: amountDownView.centerYAnchor)
         ])
     }
     

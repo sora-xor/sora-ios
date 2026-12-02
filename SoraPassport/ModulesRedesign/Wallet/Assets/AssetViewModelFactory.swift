@@ -41,19 +41,22 @@ extension AssetViewModelFactory {
         }
         
         let isRTL = LocalizationManager.shared.isRightToLeft
-        let balance = (NumberFormatter.cryptoAmounts.stringFromDecimal(balanceData.balance.decimalValue) ?? "") + " " + asset.symbol
-        let balanceReversed = asset.symbol + " " + (NumberFormatter.cryptoAmounts.stringFromDecimal(balanceData.balance.decimalValue) ?? "")
+        let number = NumberFormatter.holdingAmounts.holdingAmountString(balanceData.balance.decimalValue)
+        let balance = number + " " + asset.symbol
+        let balanceReversed = asset.symbol + " " + number
         var fiatText = ""
         if let priceUsd = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
             let fiatDecimal = balanceData.balance.decimalValue * priceUsd
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
+            // A positive value below one cent reads "<$0.01", never a "$0" under an amount that is held.
+            fiatText = fiatDecimal.priceText()
         }
         
         let deltaArributedText = priceDelta?.priceDeltaAttributedText()
         
         return AssetViewModel(identifier: asset.identifier,
                               title: asset.name,
-                              subtitle: isRTL ? balanceReversed : balance,
+                              subtitle: asset.symbol,
+                              amountText: isRTL ? balanceReversed : balance,
                               fiatText: fiatText,
                               icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                               mode: mode,
@@ -78,6 +81,26 @@ extension AssetViewModelFactory {
                                        deltaPriceText: nil)
         // Nothing more will arrive for this row: no loading placeholder.
         viewModel.priceLoadFinished = true
+        return viewModel
+    }
+
+    /// The row of an asset whose balance is still being read: the token's
+    /// name, icon and symbol, which are known before any read, and no
+    /// amount or value yet.
+    func createBalanceLoadingViewModel(assetId: String, mode: WalletViewMode) -> AssetViewModel? {
+        guard let asset = walletAssets.first(where: { $0.identifier == assetId }),
+              let assetInfo = assetManager.assetInfo(for: asset.identifier) else {
+            return nil
+        }
+        var viewModel = AssetViewModel(identifier: asset.identifier,
+                                       title: asset.name,
+                                       subtitle: asset.symbol,
+                                       fiatText: "",
+                                       icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
+                                       mode: mode,
+                                       isFavorite: assetInfo.visible,
+                                       deltaPriceText: nil)
+        viewModel.balanceIsLoading = true
         return viewModel
     }
 
@@ -120,26 +143,30 @@ extension AssetViewModelFactory {
               let viewModel = build(balance, assetInfo) else {
             return nil
         }
-        return AssetListItem(assetInfo: assetInfo, assetViewModel: viewModel, balance: balance.balance.decimalValue)
+        return AssetListItem(assetInfo: assetInfo, assetViewModel: viewModel,
+                             balance: balance.balance.decimalValue, owned: balance.owned)
     }
 
     func createAssetViewModel(with balanceData: BalanceData, assetInfo: AssetInfo, fiatData: [PIExactFiatData], mode: WalletViewMode, priceDelta: Decimal? = nil) -> AssetViewModel? {
         
         let isRTL = LocalizationManager.shared.isRightToLeft
-        let balance = (NumberFormatter.cryptoAmounts.stringFromDecimal(balanceData.balance.decimalValue) ?? "") + " " + assetInfo.symbol
-        let balanceReversed = assetInfo.symbol + " " + (NumberFormatter.cryptoAmounts.stringFromDecimal(balanceData.balance.decimalValue) ?? "")
+        let number = NumberFormatter.holdingAmounts.holdingAmountString(balanceData.balance.decimalValue)
+        let balance = number + " " + assetInfo.symbol
+        let balanceReversed = assetInfo.symbol + " " + number
         
         var fiatText = ""
         if let priceUsd = fiatData.first(where: { $0.id == assetInfo.assetId })?.priceUsd?.decimalValue {
             let fiatDecimal = balanceData.balance.decimalValue * priceUsd
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
+            // A positive value below one cent reads "<$0.01", never a "$0" under an amount that is held.
+            fiatText = fiatDecimal.priceText()
         }
         
         let deltaArributedText = priceDelta?.priceDeltaAttributedText()
         
         return AssetViewModel(identifier: assetInfo.identifier,
                               title: assetInfo.name,
-                              subtitle: isRTL ? balanceReversed : balance,
+                              subtitle: assetInfo.symbol,
+                              amountText: isRTL ? balanceReversed : balance,
                               fiatText: fiatText,
                               icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                               mode: mode,

@@ -18,8 +18,6 @@
 import Foundation
 import UIKit
 import SoraUIKit
-import SSFUtils
-import UIKit
 
 protocol InputAssetAmountViewProtocol: ControllerBackedProtocol, Warningable {
     func updateFirstAsset(balance: String)
@@ -30,22 +28,29 @@ protocol InputAssetAmountViewProtocol: ControllerBackedProtocol, Warningable {
     func set(firstAmountText: String)
     func setupButton(isEnabled: Bool)
     func focusFirstField()
+    /// What the form waits for; its button says it.
+    func show(step: SendStep)
+    /// The network fee as text, or nil while it is not known.
+    func show(fee: String?)
 }
 
+extension InputAssetAmountViewProtocol {
+    func show(step: SendStep) {}
+    func show(fee: String?) {}
+}
+
+/// The Send form: the network where there is a choice, who to, how much, and one button. Every network
+/// is sent from this one form.
 final class InputAssetAmountViewController: SoramitsuViewController {
-    
-    private let generator = PolkadotIconGenerator()
-    private var spaceConstraint: NSLayoutConstraint?
-    
-    private let stackView: SoramitsuStackView = {
-        let stackView = SoramitsuStackView()
-        stackView.sora.alignment = .center
-        stackView.sora.axis = .vertical
-        stackView.sora.distribution = .fill
-        stackView.spacing = 24
+
+    /// The screen's content column: the networks, the recipient, the amount, the fee and a warning.
+    private let stackView: LitColumnStackView = {
+        let stackView = LitColumnStackView()
+        stackView.backgroundColor = .clear
+        stackView.spacing = 16
+        stackView.topInset = 12
+        stackView.bottomInset = 16
         stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 0, right: 16)
-        stackView.isLayoutMarginsRelativeArrangement = true
         return stackView
     }()
 
@@ -56,16 +61,21 @@ final class InputAssetAmountViewController: SoramitsuViewController {
         scrollView.delegate = self
         return scrollView
     }()
-    
-    public lazy var recipientView: RecipientAddressView = {
-        let view = RecipientAddressView()
-        view.contactView.button.isHidden = false
-        view.contactView.onTap = { [weak self] in
-            self?.viewModel.selectAddress()
+
+    let networkPills = SendNetworkPills()
+
+    private(set) lazy var recipientCard: SendRecipientCard = {
+        let card = SendRecipientCard()
+        card.onText = { [weak self] text in self?.viewModel.recipientSearch?.search(text) }
+        card.onScan = { [weak self] in self?.viewModel.recipientSearch?.openQR() }
+        card.onClear = { [weak self] in
+            self?.viewModel.clearRecipient()
+            self?.recipientCard.focus()
         }
-        return view
+        card.onLayoutChange = { [weak self] changes in self?.animateLayout(changes) }
+        return card
     }()
-    
+
     private lazy var accessoryView: InputAccessoryView = {
         let rect = CGRect(origin: .zero, size: CGSize(width: UIScreen.main.bounds.width, height: 48))
         let view = InputAccessoryView(frame: rect)
@@ -76,47 +86,57 @@ final class InputAssetAmountViewController: SoramitsuViewController {
                           InputAccessoryVariant(displayValue: "100%", value: 1) ]
         return view
     }()
-    
+
     public lazy var assetView: InputAssetField = {
         let field = InputAssetField()
         field.sora.assetArrow = R.image.wallet.arrow()
-        field.sora.assetImage = R.image.wallet.emptyToken()
+        field.sora.assetImage = PortfolioGlyphs.emptyTokenImage()
+        // How much is the form's main line: larger than on the swap screen, smaller again before it is cut.
+        field.textField.sora.font = FontType.displayM
+        field.textField.sora.placeholderFont = FontType.displayM
+        field.textField.adjustsFontSizeToFitWidth = true
+        field.textField.minimumFontSize = 13
         field.textField.sora.placeholder = "0"
         field.sora.inputedFiatAmountText = "$0"
         field.translatesAutoresizingMaskIntoConstraints = false
         field.sora.state = .default
         field.textField.keyboardType = .decimalPad
         field.textField.inputAccessoryView = accessoryView
+        field.textField.accessibilityIdentifier = "send.amount"
         field.textField.sora.addHandler(for: .editingChanged) { [weak self] in
             self?.viewModel.inputedFirstAmount = Decimal.parseLocalizedAmount(field.textField.text ?? "", locale: Locale.current) ?? 0
         }
         field.sora.assetChoiceHandler = { [weak self] in
             self?.viewModel.choiceBaseAssetButtonTapped()
         }
+        // Max beside the balance takes all of it, as on the swap screen.
+        field.sora.maxAccessibilityHint = WalletUX.text("Use the whole balance")
         return field
     }()
-    
+
+    let feeRow = SendFeeRow()
+
     private lazy var warningView: WarningView = {
         let view = WarningView()
         view.sora.isHidden = true
         return view
     }()
 
-    private lazy var reviewLiquidity: SoramitsuButton = {
-        let button = SoramitsuButton()
-        button.sora.horizontalOffset = 0
-        button.sora.title = R.string.localizable.review(preferredLanguages: .currentLocale)
-        button.sora.cornerRadius = .circle
-        button.sora.backgroundColor = .additionalPolkaswap
-        // The one screen-level CTA here: static glow, no pulse (spec §4.5).
-        button.sora.glows = true
-        button.sora.addHandler(for: .touchUpInside) { [weak self] in
-            self?.viewModel.reviewButtonTapped()
-        }
+    /// Pinned above the keyboard, so the next step is never scrolled away.
+    private(set) lazy var stepButton: SendStepButton = {
+        let button = SendStepButton()
+        button.onTap = { [weak self] step in self?.act(on: step) }
         return button
     }()
 
     var viewModel: InputAssetAmountViewModelProtocol
+    /// The picture of a recipient without an identicon, for networks that have none.
+    var recipientImage: ((String) -> UIImage?)?
+    /// Told once the form has gone, however it was closed.
+    var onClosed: (() -> Void)?
+
+    private var showsKeyboardOnce = true
+    private(set) var step: SendStep = .needsRecipient
 
     init(viewModel: InputAssetAmountViewModelProtocol) {
         self.viewModel = viewModel
@@ -132,96 +152,192 @@ final class InputAssetAmountViewController: SoramitsuViewController {
 
         setupView()
         setupConstraints()
-        
-        navigationItem.title = R.string.localizable.commonEnterAmount(preferredLanguages: .currentLocale)
-        
+
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardShown),
+                                               name: UIResponder.keyboardDidShowNotification, object: nil)
+        navigationItem.title = R.string.localizable.commonSend(preferredLanguages: .currentLocale)
+        // Back from the review is the arrow alone: the form's title beside it only repeats it.
+        navigationItem.backButtonDisplayMode = .minimal
+
         addCloseButton()
 
+        if let search = viewModel.recipientSearch {
+            search.view = self
+            search.setupItems = { [weak self] rows in self?.showRecipients(rows) }
+            search.viewDidLoad()
+        }
         viewModel.viewDidLoad()
     }
-    
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        spaceConstraint?.constant = UIScreen.main.bounds.height - 300
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // With the recipient known the amount is what is left to say. Without one the keyboard stays
+        // down: pasting, scanning or a recent recipient is what most people do next.
+        guard showsKeyboardOnce else { return }
+        showsKeyboardOnce = false
+        if !recipientCard.address.isEmpty, viewModel.inputedFirstAmount == 0 { focusFirstField() }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isLeavingWithItsCard { onClosed?() }
     }
 
     private func setupView() {
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubviews(scrollView)
         scrollView.addSubview(stackView)
-        
-        stackView.addArrangedSubview(recipientView)
+        view.addSubview(stepButton)
+
+        stackView.addArrangedSubview(networkPills)
+        stackView.addArrangedSubview(recipientCard)
         stackView.addArrangedSubview(assetView)
+        stackView.addArrangedSubview(feeRow)
         stackView.addArrangedSubview(warningView)
-        stackView.addArrangedSubview(reviewLiquidity)
-        let spaceView = SoramitsuView()
-        spaceConstraint = spaceView.heightAnchor.constraint(equalToConstant: 0)
-        spaceConstraint?.isActive = true
-        stackView.addArrangedSubviews(spaceView)
     }
 
     private func setupConstraints() {
         NSLayoutConstraint.activate([
-            stackView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
-            stackView.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.heightAnchor.constraint(equalTo: view.heightAnchor),
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            
-            recipientView.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: 16),
-            recipientView.centerXAnchor.constraint(equalTo: stackView.centerXAnchor),
-            
-            assetView.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: 16),
-            assetView.centerXAnchor.constraint(equalTo: stackView.centerXAnchor),
-            
-            warningView.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: 16),
-            warningView.centerXAnchor.constraint(equalTo: stackView.centerXAnchor),
-            
-            reviewLiquidity.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: 16),
-            reviewLiquidity.centerXAnchor.constraint(equalTo: stackView.centerXAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: stepButton.topAnchor, constant: -8),
+
+            // The button ends where the keyboard begins, or at the safe area's end without one.
+            stepButton.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor),
+            stepButton.trailingAnchor.constraint(equalTo: view.litColumnGuide.trailingAnchor),
+            stepButton.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
+
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor)
         ])
+    }
+
+    /// What is being typed in stays in view: on a short phone the keyboard and the button leave little room.
+    @objc private func keyboardShown() {
+        let card: UIView
+        if assetView.textField.isFirstResponder {
+            card = assetView
+        } else if recipientCard.textField.isFirstResponder {
+            card = recipientCard
+        } else {
+            return
+        }
+        view.layoutIfNeeded()
+        let frame = card.convert(card.bounds, to: scrollView)
+        // A card taller than the room shows its top, where its field is.
+        let room = scrollView.bounds.height - scrollView.adjustedContentInset.top
+        scrollView.scrollRectToVisible(CGRect(x: 0, y: frame.minY - 8, width: 1, height: min(frame.height + 16, room)),
+                                       animated: LitMotion.allowed)
+    }
+
+    private func animateLayout(_ changes: @escaping () -> Void) {
+        guard view.window != nil, LitMotion.allowed else {
+            changes()
+            return
+        }
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) { [self] in
+            changes()
+            view.layoutIfNeeded()
+        }
+    }
+
+    private func showRecipients(_ rows: [SendRecipientRow]) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.showRecipients(rows) }
+            return
+        }
+        recipientCard.show(rows: rows)
+    }
+
+    private func act(on step: SendStep) {
+        switch step {
+        case .needsRecipient: recipientCard.focus()
+        case .needsAmount: focusFirstField()
+        case .ready: viewModel.reviewButtonTapped()
+        case .blocked: viewModel.retryChecks()
+        case .checking, .notEnough, .balanceUnavailable, .reviewing: break
+        }
+    }
+
+    /// While the review is prepared nothing of what it is prepared from can change.
+    private func setLocked(_ locked: Bool) {
+        recipientCard.isUserInteractionEnabled = !locked
+        assetView.isUserInteractionEnabled = !locked
+        networkPills.isLocked = locked
+        if locked { view.endEditing(true) }
+    }
+}
+
+extension InputAssetAmountViewController: ContactsViewProtocol {
+    func show(error: String) {
+        recipientCard.show(error: error)
     }
 }
 
 extension InputAssetAmountViewController: InputAssetAmountViewProtocol {
-    
+
     func updateFirstAsset(balance: String) {
+        // "Balance unavailable" says what it is already, and there is nothing for Max to take.
+        let isReadable = balance != WalletUX.balanceUnavailableText && balance != WalletUX.text("Loading…")
+        assetView.sora.balanceTitle = isReadable ? R.string.localizable.commonBalance(preferredLanguages: .currentLocale) : nil
+        assetView.sora.maxTitle = isReadable
+            ? R.string.localizable.commonMax(preferredLanguages: .currentLocale).uppercased() : nil
         assetView.sora.fullFiatText = balance
+        // Max and the balance itself take all of it, less the fee when the token pays fees.
+        if assetView.sora.balanceTapHandler == nil {
+            assetView.sora.balanceTapHandler = { [weak self] in self?.viewModel.didSelect(variant: 1) }
+        }
     }
-    
+
     func updateFirstAsset(symbol: String, image: UIImage?) {
         assetView.sora.assetSymbol = symbol
         assetView.sora.assetImage = image
     }
-    
+
     func updateFirstAsset(fiatText: String) {
         assetView.sora.inputedFiatAmountText = fiatText
     }
-    
+
     func set(firstAmountText: String) {
         DispatchQueue.main.async {
             self.assetView.textField.sora.text = firstAmountText == "0" ? "" : firstAmountText
         }
     }
-    
+
     func setupButton(isEnabled: Bool) {
-        DispatchQueue.main.async {
-            self.reviewLiquidity.sora.isEnabled = isEnabled
-            if isEnabled {
-                self.reviewLiquidity.sora.backgroundColor = .additionalPolkaswap
-            }
-        }
+        // The step says everything there is to say; a model without steps only turns the button on and off.
+        guard !viewModel.reportsSteps else { return }
+        show(step: isEnabled ? .ready : .needsAmount)
     }
-    
+
+    func show(step: SendStep) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.show(step: step) }
+            return
+        }
+        self.step = step
+        loadViewIfNeeded()
+        stepButton.show(step)
+        setLocked(step == .reviewing)
+    }
+
+    func show(fee: String?) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.show(fee: fee) }
+            return
+        }
+        feeRow.show(fee)
+    }
+
     func focusFirstField() {
         assetView.textField.becomeFirstResponder()
     }
-    
+
     func updateFirstAsset(state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor) {
         DispatchQueue.main.async {
             self.assetView.sora.state = state
@@ -229,17 +345,12 @@ extension InputAssetAmountViewController: InputAssetAmountViewProtocol {
             self.assetView.inputedFiatAmountLabel.sora.textColor = fiatColor
         }
     }
-    
+
     func updateRecipientView(with address: String) {
-        recipientView.contactView.accountTitle.sora.text = address.isEmpty
-            ? R.string.localizable.selectRecipient(preferredLanguages: .currentLocale) : address
-        recipientView.contactView.accountImageView.image = address.isEmpty
-            ? UIImage(systemName: "person.crop.circle") : try? generator.generateFromAddress(address)
-            .imageWithFillColor(UIColor.white,
-                                size: CGSize(width: 40.0, height: 40.0),
-                                contentScale: UIScreen.main.scale)
+        recipientCard.show(address: address, name: viewModel.recipientSearch?.name(for: address),
+                           image: address.isEmpty ? nil : recipientImage?(address))
     }
-    
+
     func updateWarinignView(model: WarningViewModel) {
         DispatchQueue.main.async {
             self.warningView.setupView(with: model)

@@ -38,14 +38,6 @@ extension UIViewController {
         }
     }
     
-    func addBackButton() {
-        let backButton = UIBarButtonItem(image: R.image.wallet.backArrow(),
-                                     style: .plain,
-                                     target: self,
-                                     action: #selector(backward))
-        
-        navigationItem.leftBarButtonItem = backButton
-    }
     
     @objc
     func close() {
@@ -59,10 +51,24 @@ extension UIViewController {
     }
 }
 
-extension SoramitsuViewController: UIScrollViewDelegate {
-    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.isTracking, scrollView.contentOffset.y < -120 {
-            close()
+extension UIViewController {
+    /// Whether this screen is leaving because the card it is on is, and not by a push or a pop on that card.
+    var isLeavingWithItsCard: Bool {
+        sequence(first: self, next: { $0.parent }).contains { $0.isBeingDismissed }
+    }
+
+    /// For `viewWillDisappear`: what must happen only if this screen really leaves. A card pulled down a
+    /// little and let go says it will disappear and then stays, so a leave under a finger is waited out.
+    func onceItLeaves(_ work: @escaping () -> Void) {
+        guard let transition = transitionCoordinator, transition.initiallyInteractive else {
+            work()
+            return
+        }
+        transition.animate(alongsideTransition: nil) { context in
+            if !context.isCancelled { work() }
         }
     }
 }
+
+// Closing by pulling a list down past its top is the card's own (`BlurViewController`).
+extension SoramitsuViewController: UIScrollViewDelegate {}

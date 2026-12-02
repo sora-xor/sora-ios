@@ -27,15 +27,6 @@ enum ConfirmationState: Equatable {
     case unavailable(String)
     case readyToSubmit
 
-    var title: String {
-        switch self {
-        case .readyToSubmit:
-            return R.string.localizable.commonConfirm(preferredLanguages: .currentLocale)
-        case .notEnoughtBalance, .unavailable:
-            return R.string.localizable.commonConfirm(preferredLanguages: .currentLocale)
-        }
-    }
-
     var textColor: SoramitsuColor {
         switch self {
         case .readyToSubmit:
@@ -162,6 +153,8 @@ final class ConfirmSendingViewModel {
 
     let assetId: String
     let recipientAddress: String
+    /// The name of the user's own account it goes to.
+    let recipientName: String?
     var firstAssetAmount: Decimal
     var details: [DetailViewModel] = []
     let transactionType: TransactionType
@@ -180,6 +173,8 @@ final class ConfirmSendingViewModel {
         return nil
     }
 
+    var keepsConfirmInReach: Bool { true }
+
     init(
         wireframe: ConfirmWireframeProtocol?,
         fiatService: FiatServiceProtocol,
@@ -187,6 +182,7 @@ final class ConfirmSendingViewModel {
         detailsFactory: DetailViewModelFactoryProtocol,
         assetId: String,
         recipientAddress: String,
+        recipientName: String? = nil,
         firstAssetAmount: Decimal,
         transactionType: TransactionType,
         fee: Decimal,
@@ -195,6 +191,7 @@ final class ConfirmSendingViewModel {
     ) {
         self.assetId = assetId
         self.recipientAddress = recipientAddress
+        self.recipientName = recipientName
         self.fiatService = fiatService
         self.wireframe = wireframe
         self.assetManager = assetManager
@@ -253,22 +250,33 @@ extension ConfirmSendingViewModel: AssetProviderObserverProtocol {
 extension ConfirmSendingViewModel {
     func updateContent(with fiatData: [PIExactFiatData] = []) {
 
-        let addressItem = RecipientAddressItem(address: self.recipientAddress)
-
         let firstAsset = self.assetManager.assetInfo(for: self.assetId)
         let firstAssetPrecision = firstAsset?.precision ?? 0
         let firstAssetFormatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: firstAssetPrecision)
 
-        let sendAssetItem = SendAssetItem(imageViewModel: WalletSvgImageViewModel(svgString: firstAsset?.icon ?? ""),
-                                          symbol: firstAsset?.symbol ?? "",
-                                          amount: firstAssetFormatter.stringFromDecimal(self.firstAssetAmount) ?? "",
-                                          balance: self.balanceUnavailable ? WalletUX.balanceUnavailableText : self.setupFullBalanceText(from: self.firstAssetBalance, fiatData: fiatData),
-                                          fiat: self.setupFiatText(from: self.firstAssetAmount, assetId: self.assetId, fiatData: fiatData))
+        let symbol = firstAsset?.symbol ?? ""
+        let amountText = firstAssetFormatter.stringFromDecimal(self.firstAssetAmount) ?? ""
 
-        let details = self.detailsFactory.createSendingAssetViewModels(fee: self.fee, fiatData: fiatData, viewModel: self)
+        let reviewItem = SendReviewItem(imageViewModel: WalletSvgImageViewModel(svgString: firstAsset?.icon ?? ""),
+                                        symbol: symbol,
+                                        amount: amountText,
+                                        fiat: self.setupFiatText(from: self.firstAssetAmount, assetId: self.assetId, fiatData: fiatData),
+                                        recipient: self.recipientAddress,
+                                        recipientName: self.recipientName)
+
+        var details = self.detailsFactory.createSendingAssetViewModels(fee: self.fee, fiatData: fiatData, viewModel: self)
+        // What leaves the wallet in all, where the fee is paid in the same token.
+        if firstAsset?.isFeeAsset == true, !self.fee.isNaN, !self.firstAssetAmount.isNaN {
+            let total = firstAssetFormatter.stringFromDecimal(self.firstAssetAmount + self.fee) ?? ""
+            details.append(DetailViewModel(
+                title: WalletUX.text("Total including fee"),
+                assetAmountText: SoramitsuTextItem(text: "\(total) \(symbol)", fontData: FontType.textS,
+                                                   textColor: .fgPrimary, alignment: .right)))
+        }
         let detailItem = ConfirmDetailsItem(detailViewModels: details)
 
-        let buttonText = SoramitsuTextItem(text: self.confirmationState.title,
+        // The button says what it does.
+        let buttonText = SoramitsuTextItem(text: WalletUX.format("Send %@", "\(amountText) \(symbol)"),
                                            fontData: FontType.buttonM,
                                            textColor: self.confirmationState.textColor,
                                            alignment: .center)
@@ -276,9 +284,7 @@ extension ConfirmSendingViewModel {
             self?.submit()
         }
 
-        self.items = [addressItem,
-                      SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)),
-                      sendAssetItem,
+        self.items = [reviewItem,
                       SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)),
                       detailItem,
                       SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)),
@@ -310,6 +316,7 @@ extension ConfirmSendingViewModel {
             return
         }
         isSubmitting = true
+        setCardLocked(true)
         wireframe?.showActivityIndicator()
         preflightTask = Task { @MainActor [weak self] in
             await self?.runExactTransferPreflight()
@@ -403,10 +410,16 @@ extension ConfirmSendingViewModel {
         } catch is CancellationError {
             isSubmitting = false
             preflightTask = nil
+            setCardLocked(false)
             wireframe?.hideActivityIndicator()
         } catch {
             finishExactTransferPreflight(with: error)
         }
+    }
+
+    /// While it is signed and handed to the network the card cannot be pulled away.
+    private func setCardLocked(_ locked: Bool) {
+        view?.controller.isModalInPresentation = locked
     }
 
     private func requireReviewedAmount(_ amount: Decimal) throws {
@@ -517,6 +530,7 @@ extension ConfirmSendingViewModel {
     private func finishExactTransfer(with result: Result<Data, Swift.Error>) {
         isSubmitting = false
         preflightTask = nil
+        setCardLocked(false)
         wireframe?.hideActivityIndicator()
         handleTransfer(result: result)
     }
@@ -525,6 +539,7 @@ extension ConfirmSendingViewModel {
     private func finishExactTransferPreflight(with error: Swift.Error) {
         isSubmitting = false
         preflightTask = nil
+        setCardLocked(false)
         wireframe?.hideActivityIndicator()
         let message: String
         if let runtimeMessage = ExtrinsicServiceError.runtimeUserMessage(
@@ -574,21 +589,18 @@ extension ConfirmSendingViewModel {
                                                   transferType: .outcoming,
                                                   tokenId: assetId)
         EventCenter.shared.notify(with: NewTransactionCreatedEvent(item: transaction))
-        wireframe?.showActivityDetails(on: view?.controller, model: transaction, assetManager: assetManager) { [weak self] in
+        let asset = assetManager.assetInfo(for: assetId)
+        let amount = NumberFormatter.inputedAmoutFormatter(with: asset?.precision ?? 18).stringFromDecimal(firstAssetAmount) ?? ""
+        let image = assetId == WalletAssetId.xor.rawValue
+            ? SacredPlanet.image(diameter: 120) : RemoteSerializer.shared.image(with: asset?.icon ?? "")
+        let isUncertain: Bool
+        if case .failure = result { isUncertain = projection.status == .pending } else { isUncertain = false }
+        let status = Sora2SendStatus(amount: "\(amount) \(asset?.symbol ?? "")", tokenImage: image,
+                                     recipient: recipientAddress, transactionHash: projection.transactionHash,
+                                     status: projection.status, isUncertain: isUncertain)
+        wireframe?.showSendStatus(status, on: view?.controller, details: transaction, assetManager: assetManager) { [weak self] in
             self?.view?.dismiss(competion: {})
         }
-    }
-
-    func setupFullBalanceText(from balanceData: BalanceData, fiatData: [PIExactFiatData]) -> String {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-
-        return fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
     }
 
     func setupFiatText(from amount: Decimal, assetId: String, fiatData: [PIExactFiatData]) -> String {

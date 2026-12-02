@@ -27,6 +27,17 @@ protocol ConfirmWireframeProtocol: AlertPresentable {
     func hideActivityIndicator()
     
     func showActivityDetails(on controller: UIViewController?, model: Transaction, assetManager: AssetManagerProtocol, completion: (() -> Void)?)
+
+    /// How a transfer that was handed to the network goes on. `details` is its entry in the activity.
+    func showSendStatus(_ status: Sora2SendStatus, on controller: UIViewController?, details: Transaction,
+                        assetManager: AssetManagerProtocol, completion: (() -> Void)?)
+}
+
+extension ConfirmWireframeProtocol {
+    func showSendStatus(_ status: Sora2SendStatus, on controller: UIViewController?, details: Transaction,
+                        assetManager: AssetManagerProtocol, completion: (() -> Void)?) {
+        showActivityDetails(on: controller, model: details, assetManager: assetManager, completion: completion)
+    }
 }
 
 final class ConfirmWireframe {
@@ -47,6 +58,47 @@ extension ConfirmWireframe: ConfirmWireframeProtocol {
         activityIndicatorWindow = nil
     }
     
+    /// The status takes the place of the form and the review in their card: there is nothing to go back to.
+    @MainActor func showSendStatus(_ status: Sora2SendStatus, on controller: UIViewController?, details: Transaction,
+                                   assetManager: AssetManagerProtocol, completion: (() -> Void)?) {
+        guard let navigation = controller?.navigationController else {
+            showActivityDetails(on: controller, model: details, assetManager: assetManager, completion: completion)
+            return
+        }
+        let screen = SendStatusViewController(content: SendStatusContent(amount: status.amount, tokenImage: status.tokenImage,
+                                                                         recipient: status.recipient))
+        var tracker: Sora2SendTracker?
+        if status.status == .pending, !status.transactionHash.isEmpty {
+            tracker = Sora2SendTracker(hash: status.transactionHash) { [weak screen] step in screen?.show(step) }
+        }
+        screen.onDone = { [weak screen] in
+            // The screen keeps its tracker for as long as it is there.
+            _ = tracker
+            screen?.dismiss(animated: true)
+        }
+        if !status.transactionHash.isEmpty {
+            screen.onDetails = { [weak screen] in
+                self.showActivityDetails(on: screen, model: details, assetManager: assetManager, completion: nil)
+            }
+        }
+        if navigation.viewIfLoaded?.window != nil, SacredSendView.moves {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            navigation.view.layer.add(fade, forKey: "send.status.replace")
+        }
+        navigation.setViewControllers([screen], animated: false)
+        switch status.status {
+        case .failed:
+            screen.show(.rejected(nil))
+        case .success:
+            screen.show(.succeeded)
+        default:
+            screen.show(.sending)
+            screen.show(status.isUncertain ? .checking(WalletUX.statusDetail(.submissionUnknown)) : .received)
+        }
+    }
+
     @MainActor func showActivityDetails(on controller: UIViewController?, model: Transaction, assetManager: AssetManagerProtocol, completion: (() -> Void)?) {
         guard let selectedAccount = SelectedWalletSettings.shared.currentAccount, let aseetList = assetManager.getAssetList() else { return }
 
@@ -67,7 +119,6 @@ extension ConfirmWireframe: ConfirmWireframeProtocol {
         viewModel.view = assetDetailsController
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.completionHandler = completion
         containerView.add(assetDetailsController)
         

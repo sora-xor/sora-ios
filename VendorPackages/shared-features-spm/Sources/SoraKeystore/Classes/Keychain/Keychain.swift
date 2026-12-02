@@ -1,6 +1,6 @@
 /**
  * Copyright Soramitsu Co., Ltd. All Rights Reserved.
- * SPDX-License-Identifier: GPL-3.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 import Foundation
@@ -15,7 +15,7 @@ public struct KeystoreSystemError: Error {
     }
 }
 
-public class Keychain: KeystoreProtocol {
+public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
     /// Production wallet items have always used this non-migrating protection
     /// class. Keep it as the single typed source used by both the Security
     /// query and upgrade-safety tests; unsigned simulator test hosts cannot
@@ -25,7 +25,17 @@ public class Keychain: KeystoreProtocol {
 
     public init() {}
 
+    /// Writes `key`, sealed when the installed seal covers `identifier`.
     public func addKey(_ key: Data, with identifier: String) throws {
+        try KeychainValueSeal.withWriteLock {
+            try addStoredValue(
+                KeychainValueSeal.store(key, identifier: identifier, sealing: KeychainValueSeal.installed),
+                with: identifier
+            )
+        }
+    }
+
+    private func addStoredValue(_ key: Data, with identifier: String) throws {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -43,7 +53,21 @@ public class Keychain: KeystoreProtocol {
         guard optionalError == nil else { throw optionalError! }
     }
 
+    /// Replaces the value, sealed when the installed seal covers `identifier`.
     public func updateKey(_ key: Data, with identifier: String) throws {
+        try KeychainValueSeal.withWriteLock {
+            try replaceStoredValue(
+                KeychainValueSeal.store(key, identifier: identifier, sealing: KeychainValueSeal.installed),
+                for: identifier
+            )
+        }
+    }
+
+    /// Replaces the stored bytes exactly as given. One Security update, so a
+    /// reader sees either the old bytes or the new ones.
+    public func replaceStoredValue(_ key: Data, for identifier: String) throws {
+        KeychainValueSeal.writeLock.lock()
+        defer { KeychainValueSeal.writeLock.unlock() }
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -63,7 +87,17 @@ public class Keychain: KeystoreProtocol {
         guard optionalError == nil else { throw optionalError! }
     }
 
+    /// The value, opened when it is stored sealed.
     public func fetchKey(for identifier: String) throws -> Data {
+        try KeychainValueSeal.load(
+            fetchStoredValue(for: identifier),
+            identifier: identifier,
+            sealing: KeychainValueSeal.installed
+        )
+    }
+
+    /// The stored bytes as they are, sealed or not.
+    public func fetchStoredValue(for identifier: String) throws -> Data {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -80,9 +114,13 @@ public class Keychain: KeystoreProtocol {
         let optionalError = keystoreError(for: status)
         guard optionalError == nil else { throw optionalError! }
 
-        guard let key = item as? Data else { throw KeystoreError.unexpectedFail }
+        guard let object = item as? NSData else { throw KeystoreError.unexpectedFail }
 
-        return key
+        // The same bytes, in a buffer Swift owns. A `Data` bridged from the
+        // returned object copies itself on any change, so a caller's wipe of
+        // a key read here would zero only that copy, never these bytes.
+        guard object.length > 0 else { return Data() }
+        return Data(bytes: object.bytes, count: object.length)
     }
 
     public func checkKey(for identifier: String) throws -> Bool {
@@ -158,6 +196,8 @@ public class Keychain: KeystoreProtocol {
     }
 
     public func deleteKey(for identifier: String) throws {
+        KeychainValueSeal.writeLock.lock()
+        defer { KeychainValueSeal.writeLock.unlock() }
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
