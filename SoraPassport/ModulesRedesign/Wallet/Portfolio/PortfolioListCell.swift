@@ -207,6 +207,8 @@ extension PortfolioListItem: SoramitsuTableViewItemProtocol {
 }
 
 final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellProtocol {
+    private static let cardInset: CGFloat = 16
+    private var fittingWidth: CGFloat?
     private weak var item: PortfolioListItem?
     private let card = GlassView()
     private let stack = UIStackView()
@@ -257,8 +259,8 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             emptyLabel.topAnchor.constraint(equalTo: emptyView.topAnchor, constant: 22),
             emptyLabel.bottomAnchor.constraint(equalTo: emptyView.bottomAnchor, constant: -22),
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.cardInset),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.cardInset),
             cardBottom,
             stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 6),
             stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
@@ -270,6 +272,31 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func fitRows(to cellWidth: CGFloat) {
+        let rowWidth = cellWidth - 2 * Self.cardInset
+        guard rowWidth > 0 else { return }
+        for row in rowViews.values { row.fitTitleLine(to: rowWidth) }
+    }
+
+    override func systemLayoutSizeFitting(_ targetSize: CGSize,
+                                          withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
+                                          verticalFittingPriority: UILayoutPriority) -> CGSize {
+        // UIKit can lay out the cell at temporary bounds while fitting it. Keep the target width
+        // throughout that pass so the table measures the same row configuration it will display.
+        let previousWidth = fittingWidth
+        fittingWidth = targetSize.width
+        defer { fittingWidth = previousWidth }
+        fitRows(to: targetSize.width)
+        return super.systemLayoutSizeFitting(targetSize,
+                                             withHorizontalFittingPriority: horizontalFittingPriority,
+                                             verticalFittingPriority: verticalFittingPriority)
+    }
+
+    override func layoutSubviews() {
+        fitRows(to: fittingWidth ?? bounds.width)
+        super.layoutSubviews()
     }
 
     func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
@@ -344,6 +371,7 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             }
         }
         stack.portfolioArrange(views)
+        fitRows(to: fittingWidth ?? bounds.width)
         accessibilityElements = elements
     }
 }
@@ -509,7 +537,6 @@ final class PortfolioRowView: UIControl {
         main.alignment = large ? .leading : .center
         rightStack.alignment = large ? .leading : .trailing
 
-        setNeedsLayout()
         accessibilityLabel = row.accessibilityLabel
         if row.isExpandable {
             accessibilityValue = row.isExpanded ? PortfolioStrings.text("Expanded") : PortfolioStrings.text("Collapsed")
@@ -533,9 +560,9 @@ final class PortfolioRowView: UIControl {
         }
     }
 
-    override func layoutSubviews() {
+    fileprivate func fitTitleLine(to rowWidth: CGFloat) {
         var axis = NSLayoutConstraint.Axis.horizontal
-        if !change.isHidden, main.axis == .horizontal, bounds.width > 0 {
+        if !change.isHidden, main.axis == .horizontal {
             // Use the full widths of both columns so changing the axis cannot change the decision.
             let numbersWidth = max(value.intrinsicContentSize.width,
                                    detail.isHidden ? 0 : detail.intrinsicContentSize.width)
@@ -543,16 +570,14 @@ final class PortfolioRowView: UIControl {
                 : tagView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + titleLine.spacing
             let titleWidth = title.intrinsicContentSize.width + titleLine.spacing + change.intrinsicContentSize.width + tagWidth
             let chevronSpace = chevron.isHidden ? 0 : Self.chevronWidth + main.spacing
-            let beside = bounds.width - Self.leadingInset - Self.trailingInset - Self.iconWidth
+            let beside = rowWidth - Self.leadingInset - Self.trailingInset - Self.iconWidth
                 - 3 * main.spacing - chevronSpace - numbersWidth
             if titleWidth > beside { axis = .vertical }
         }
         if titleLine.axis != axis {
             titleLine.axis = axis
             titleLine.alignment = axis == .vertical ? .leading : .center
-            superview?.setNeedsLayout()
         }
-        super.layoutSubviews()
     }
 
     override var isHighlighted: Bool {
