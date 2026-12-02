@@ -207,8 +207,6 @@ extension PortfolioListItem: SoramitsuTableViewItemProtocol {
 }
 
 final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellProtocol {
-    private static let cardInset: CGFloat = 16
-    private var fittingWidth: CGFloat?
     private weak var item: PortfolioListItem?
     private let card = GlassView()
     private let stack = UIStackView()
@@ -259,8 +257,8 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             emptyLabel.topAnchor.constraint(equalTo: emptyView.topAnchor, constant: 22),
             emptyLabel.bottomAnchor.constraint(equalTo: emptyView.bottomAnchor, constant: -22),
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.cardInset),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.cardInset),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             cardBottom,
             stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 6),
             stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
@@ -272,31 +270,6 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    private func fitRows(to cellWidth: CGFloat) {
-        let rowWidth = cellWidth - 2 * Self.cardInset
-        guard rowWidth > 0 else { return }
-        for row in rowViews.values { row.fitTitleLine(to: rowWidth) }
-    }
-
-    override func systemLayoutSizeFitting(_ targetSize: CGSize,
-                                          withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
-                                          verticalFittingPriority: UILayoutPriority) -> CGSize {
-        // UIKit can lay out the cell at temporary bounds while fitting it. Keep the target width
-        // throughout that pass so the table measures the same row configuration it will display.
-        let previousWidth = fittingWidth
-        fittingWidth = targetSize.width
-        defer { fittingWidth = previousWidth }
-        fitRows(to: targetSize.width)
-        return super.systemLayoutSizeFitting(targetSize,
-                                             withHorizontalFittingPriority: horizontalFittingPriority,
-                                             verticalFittingPriority: verticalFittingPriority)
-    }
-
-    override func layoutSubviews() {
-        fitRows(to: fittingWidth ?? bounds.width)
-        super.layoutSubviews()
     }
 
     func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
@@ -371,7 +344,6 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             }
         }
         stack.portfolioArrange(views)
-        fitRows(to: fittingWidth ?? bounds.width)
         accessibilityElements = elements
     }
 }
@@ -399,13 +371,8 @@ final class PortfolioRowView: UIControl {
     var onTap: (() -> Void)?
     var onCustomAction: ((PortfolioQuickAction?) -> Void)?
 
-    private static let iconWidth: CGFloat = 40
-    private static let chevronWidth: CGFloat = 18
-    private static let leadingInset: CGFloat = 16
-    private static let trailingInset: CGFloat = 14
-
     private let separator = LitEngravedLine()
-    private let icon = PortfolioTokenIconView(size: PortfolioRowView.iconWidth)
+    private let icon = PortfolioTokenIconView(size: 40)
     private let title = UILabel.portfolio(FontType.textBoldM, .body, maximum: 30)
     private let change = UILabel.portfolio(FontType.textBoldXS, .caption1, maximum: 20)
     private let tagView = PortfolioTagView()
@@ -416,9 +383,9 @@ final class PortfolioRowView: UIControl {
     private let detail = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary,
                                            maximum: 26)
     private let chevron = UIImageView()
-    private let titleLine = UIStackView()
     private let leftStack = UIStackView()
     private let rightStack = UIStackView()
+    private let columnSpacer = UIView()
     private let main = UIStackView()
     private var row: PortfolioRow?
 
@@ -427,7 +394,8 @@ final class PortfolioRowView: UIControl {
         separator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(separator)
 
-        [title, change, tagView].forEach(titleLine.addArrangedSubview)
+        let titleLine = UIStackView(arrangedSubviews: [title, change, tagView])
+        // Keep the price change readable while the balance scales within its supported range.
         change.setContentCompressionResistancePriority(.defaultHigh + 3, for: .horizontal)
         titleLine.axis = .horizontal
         titleLine.spacing = 6
@@ -471,7 +439,7 @@ final class PortfolioRowView: UIControl {
         main.spacing = 12
         main.alignment = .center
         main.isUserInteractionEnabled = false
-        [icon, leftStack, UIView(), rightStack, chevron].forEach { main.addArrangedSubview($0) }
+        [icon, leftStack, columnSpacer, rightStack, chevron].forEach { main.addArrangedSubview($0) }
         main.translatesAutoresizingMaskIntoConstraints = false
         addSubview(main)
         NSLayoutConstraint.activate([
@@ -479,12 +447,12 @@ final class PortfolioRowView: UIControl {
             separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 70),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             separator.heightAnchor.constraint(equalToConstant: 2),
-            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.leadingInset),
-            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.trailingInset),
+            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             main.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             main.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 72),
-            chevron.widthAnchor.constraint(equalToConstant: Self.chevronWidth)
+            chevron.widthAnchor.constraint(equalToConstant: 18)
         ])
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         isAccessibilityElement = true
@@ -534,6 +502,10 @@ final class PortfolioRowView: UIControl {
 
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         main.axis = large ? .vertical : .horizontal
+        // The flexible spacer absorbs spare width. Keep one small gap between columns when funds
+        // and price change both need their full line on a narrow phone.
+        main.setCustomSpacing(large ? UIStackView.spacingUseDefault : 0, after: leftStack)
+        main.setCustomSpacing(large ? UIStackView.spacingUseDefault : 6, after: columnSpacer)
         main.alignment = large ? .leading : .center
         rightStack.alignment = large ? .leading : .trailing
 
@@ -557,26 +529,6 @@ final class PortfolioRowView: UIControl {
             ]
         } else {
             accessibilityCustomActions = nil
-        }
-    }
-
-    fileprivate func fitTitleLine(to rowWidth: CGFloat) {
-        var axis = NSLayoutConstraint.Axis.horizontal
-        if !change.isHidden, main.axis == .horizontal {
-            // Use the full widths of both columns so changing the axis cannot change the decision.
-            let numbersWidth = max(value.intrinsicContentSize.width,
-                                   detail.isHidden ? 0 : detail.intrinsicContentSize.width)
-            let tagWidth = tagView.isHidden ? 0
-                : tagView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + titleLine.spacing
-            let titleWidth = title.intrinsicContentSize.width + titleLine.spacing + change.intrinsicContentSize.width + tagWidth
-            let chevronSpace = chevron.isHidden ? 0 : Self.chevronWidth + main.spacing
-            let beside = rowWidth - Self.leadingInset - Self.trailingInset - Self.iconWidth
-                - 3 * main.spacing - chevronSpace - numbersWidth
-            if titleWidth > beside { axis = .vertical }
-        }
-        if titleLine.axis != axis {
-            titleLine.axis = axis
-            titleLine.alignment = axis == .vertical ? .leading : .center
         }
     }
 
