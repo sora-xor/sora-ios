@@ -1399,15 +1399,29 @@ final class NexusSendFlow {
             showUnsentError(WalletUX.statusDetail(transaction.state))
             return
         }
-        finish(with: NexusActivityDetailsViewModel.Model(
-            title: TransferTransaction.TransferType.outcoming.detailsTitle,
+        finish(with: Self.details(of: transaction), step: Self.statusStep(of: transaction.state))
+    }
+
+    /// A send that nobody could find was found after all.
+    func showLateEnd(_ transaction: NexusPendingTransaction) {
+        guard completed, let statusController, statusController.step.isEnd, !statusController.step.isFinal,
+              Self.statusStep(of: transaction.state).isFinal
+        else { return }
+        finish(with: Self.details(of: transaction), step: Self.statusStep(of: transaction.state))
+    }
+
+    private static func details(of transaction: NexusPendingTransaction) -> NexusActivityDetailsViewModel.Model {
+        let step = statusStep(of: transaction.state)
+        return NexusActivityDetailsViewModel.Model(
+            // "Sent" is the word for success.
+            title: step == .succeeded
+                ? TransferTransaction.TransferType.outcoming.detailsTitle : WalletUX.status(transaction.state),
             incoming: false, amount: transaction.amount.rawValue,
             status: NexusSora2Presentation.status(of: transaction.state),
             statusText: WalletUX.status(transaction.state), date: transaction.updatedAt,
             fee: transaction.fee.rawValue, transactionId: transaction.hash,
             sender: transaction.sender, recipient: transaction.receiver,
-            note: WalletUX.statusDetail(transaction.state)),
-            step: Self.statusStep(of: transaction.state))
+            note: WalletUX.statusDetail(transaction.state))
     }
 
     private static func statusStep(of state: NexusPendingState) -> SendStatusStep {
@@ -1426,7 +1440,7 @@ final class NexusSendFlow {
         setBusy(false)
         let prepared = confirmViewModel?.prepared
         finish(with: NexusActivityDetailsViewModel.Model(
-            title: TransferTransaction.TransferType.outcoming.detailsTitle,
+            title: WalletUX.status(.submissionUnknown),
             incoming: false, amount: prepared?.request.amount.rawValue,
             status: .pending, statusText: WalletUX.status(.submissionUnknown), date: Date(),
             fee: prepared?.quote.fee.rawValue, transactionId: nil,

@@ -8,8 +8,9 @@ import Foundation
 enum NexusSendStep: Equatable {
     /// The fresh checks passed; the transaction is being signed.
     case signing
-    /// Its hash is in the journal and its bytes are on their way.
-    case sending
+    /// Its hash is in the journal, under this id, and its bytes are on their
+    /// way.
+    case sending(UUID)
     /// The node answered for this hash, with nothing final yet.
     case received
     /// The submission call failed after the bytes had left. Whether the
@@ -28,7 +29,7 @@ struct NexusSendTracking {
     /// the 100 s a signed transfer lives, and some for the clocks.
     let lifetime: TimeInterval
     /// How long to go on looking after the node itself answered the call with
-    /// an error: it has said what it has to say, so this is short.
+    /// an error, and goes on answering that it does not know the transaction.
     let lookAfterAnswer: TimeInterval
     /// How long one status read may take before another is made.
     let readLimit: TimeInterval
@@ -115,6 +116,9 @@ struct NexusSendFollower {
     enum Report {
         case received
         case submissionFailed(Error)
+        /// The transaction can no longer enter a block, and the call has
+        /// still not come back.
+        case overdue
     }
 
     let expectedHash: String
@@ -126,7 +130,8 @@ struct NexusSendFollower {
         case submitted(Int64?)
         case submissionFailed(Error)
         case status(NexusPipelineStatus)
-        case lifetimeOver
+        case overdue
+        case readsOver
     }
 
     /// `submission` answers with the block that applied the transaction, or
@@ -147,28 +152,24 @@ struct NexusSendFollower {
                 feed.yield(.submissionFailed(error))
             }
         }
-        let ending = Ending(after: tracking.lifetime)
-        let reads = readsStatus ? Task { await readStatus(status, until: ending, into: feed) } : nil
+        let call = Call()
+        let reads = readsStatus ? Task { await readStatus(status, call: call, into: feed) } : nil
         defer {
             reads?.cancel()
             feed.finish()
         }
 
-        var submissionFailed = false
-        var lifetimeIsOver = false
         var received = false
         for await signal in signals {
             switch signal {
             case let .submitted(height):
                 return height.map { .applied(blockHeight: $0) } ?? .handedOver
             case let .submissionFailed(error):
-                submissionFailed = true
                 // A node that knows the transaction is asked to the end.
-                if !received, NexusSendTracking.isAnswer(error) {
-                    ending.shorten(to: tracking.lookAfterAnswer, from: tracking.now())
-                }
+                let isRefusal = !received && NexusSendTracking.isAnswer(error)
+                call.ended(patience: isRefusal ? tracking.lookAfterAnswer : nil)
                 await report(.submissionFailed(error))
-                if lifetimeIsOver || !readsStatus {
+                if !readsStatus {
                     return .unanswered
                 }
             case let .status(status):
@@ -182,15 +183,14 @@ struct NexusSendFollower {
                 case nil:
                     if !received, status.isOf(transaction: expectedHash) {
                         received = true
-                        ending.restore()
+                        call.isKnown()
                         await report(.received)
                     }
                 }
-            case .lifetimeOver:
-                lifetimeIsOver = true
-                if submissionFailed {
-                    return .unanswered
-                }
+            case .overdue:
+                await report(.overdue)
+            case .readsOver:
+                return .unanswered
             }
         }
         return .unanswered
@@ -198,63 +198,71 @@ struct NexusSendFollower {
 
     /// One read at a time. A read that fails, or a node that does not know
     /// the transaction yet, is read again: neither says anything about it.
+    /// The reads go on as long as the transaction can still enter a block,
+    /// and as long as the call that submitted it is out.
     private func readStatus(
         _ status: @escaping @Sendable () async throws -> NexusPipelineStatus,
-        until ending: Ending,
+        call: Call,
         into feed: AsyncStream<Signal>.Continuation
     ) async {
         let start = tracking.now()
-        ending.begin(at: start)
+        var last = start
+        var isOverdue = false
         while !Task.isCancelled {
             let elapsed = tracking.now() - start
-            guard tracking.now() < ending.time else {
-                feed.yield(.lifetimeOver)
+            let isPast = elapsed >= tracking.lifetime
+            if (isPast && call.isOver) || call.patienceIsUsedUp {
+                feed.yield(.readsOver)
                 return
+            }
+            if isPast, !isOverdue {
+                isOverdue = true
+                feed.yield(.overdue)
             }
             do {
                 try await tracking.sleep(tracking.delay(elapsed))
-            } catch {
-                return
-            }
-            // A read that hangs must not hold up the next one.
-            let answer = try? await NexusSendTracking.run(
-                within: tracking.readLimit,
-                else: URLError(.timedOut),
-                status
-            )
-            if let answer {
+                // A read that hangs must not hold up the next one.
+                let answer = try await NexusSendTracking.run(
+                    within: tracking.readLimit,
+                    else: URLError(.timedOut),
+                    status
+                )
                 feed.yield(.status(answer))
+            } catch is CancellationError {
+                return
+            } catch {
+                // Only a node that answered, and did not know it, uses up the
+                // patience left after a refusal. Silence says nothing.
+                if NexusSendTracking.isAnswer(error) {
+                    call.usePatience(tracking.now() - last)
+                }
             }
+            last = tracking.now()
         }
     }
 
-    /// When the reads stop. Set by the reads' start, and moved nearer once the
-    /// node has answered the call with an error.
-    private final class Ending: @unchecked Sendable {
+    /// What the reads know of the submission call beside them.
+    private final class Call: @unchecked Sendable {
         private let lock = NSLock()
-        private let lifetime: TimeInterval
-        private var last = TimeInterval.infinity
-        private var full = TimeInterval.infinity
+        private var over = false
+        private var patience: TimeInterval?
 
-        init(after lifetime: TimeInterval) {
-            self.lifetime = lifetime
-        }
+        var isOver: Bool { lock.withLock { over } }
+        var patienceIsUsedUp: Bool { lock.withLock { patience.map { $0 <= 0 } ?? false } }
 
-        var time: TimeInterval { lock.withLock { last } }
-
-        func begin(at start: TimeInterval) {
+        func ended(patience: TimeInterval?) {
             lock.withLock {
-                full = start + lifetime
-                last = min(last, full)
+                over = true
+                self.patience = patience
             }
         }
 
-        func shorten(to seconds: TimeInterval, from now: TimeInterval) {
-            lock.withLock { last = min(last, now + seconds) }
+        func usePatience(_ seconds: TimeInterval) {
+            lock.withLock { patience = patience.map { $0 - seconds } }
         }
 
-        func restore() {
-            lock.withLock { last = full }
+        func isKnown() {
+            lock.withLock { patience = nil }
         }
     }
 }

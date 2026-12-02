@@ -1360,18 +1360,13 @@ final class CardPresentationTests: XCTestCase {
         await close(card)
     }
 
-    func testACardStandsUnderItsGrabberAndWritesTheClockForTheThemesPage() async {
+    func testACardStandsUnderItsGrabberAndWritesTheClockDarkOnTheLightPage() async {
         let bare = BlurViewController()
         bare.add(UIViewController())
         await present(bare)
         XCTAssertEqual(bare.additionalSafeAreaInsets.top, 20)
         XCTAssertTrue(bare.modalPresentationCapturesStatusBarAppearance)
-        let mode = SoramitsuUI.shared.themeMode
-        defer { SoramitsuUI.shared.themeMode = mode }
-        SoramitsuUI.shared.themeMode = .manual(.light)
-        XCTAssertEqual(bare.preferredStatusBarStyle, .darkContent)
-        SoramitsuUI.shared.themeMode = .manual(.dark)
-        XCTAssertEqual(bare.preferredStatusBarStyle, .lightContent)
+        XCTAssertEqual(bare.preferredStatusBarStyle, .darkContent, "The app is light only, whatever the choice stored")
         await close(bare)
         let barred = BlurViewController()
         barred.add(UINavigationController(rootViewController: UIViewController()))

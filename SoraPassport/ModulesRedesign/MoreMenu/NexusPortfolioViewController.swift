@@ -689,6 +689,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     private var isSending = false
     private var warmTask: Task<Void, Never>?
     private var sendingFlow: NexusSendFlow?
+    /// The journal's record of a transfer that has left the phone.
+    private var handedOver: UUID?
     private var loadTask: Task<Void, Never>?
     private var historyPageTask: Task<Void, Never>?
     private var historyCursor = NexusHistoryCursor()
@@ -1828,6 +1830,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         // while it is still on its way.
         let sendFlow = sendFlow
         sendingFlow = sendFlow
+        handedOver = nil
         sendFlow?.showSending(prepared)
         Task { [weak self] in
             guard let self else {
@@ -1863,10 +1866,31 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 }
                 if WalletUX.sendOutcomeNeedsChecking(error, submissionMayHaveStarted: prepared.submissionMayHaveStarted) {
                     sendFlow?.showUncertainSubmission(WalletUX.sendError(NexusToriiError.ambiguousSubmission))
+                    watchForLateEnd(of: handedOver, in: sendFlow)
                 } else {
                     sendFlow?.showUnsentError(WalletUX.sendError(error))
                 }
                 reload()
+            }
+        }
+    }
+
+    /// Nobody could say what became of it when its time was over. While the
+    /// screen still says so, the journal is brought up to date now and then,
+    /// and an answer that comes late is shown. It sends and signs nothing.
+    private func watchForLateEnd(of id: UUID?, in flow: NexusSendFlow?) {
+        guard let id, let flow, let coordinator else { return }
+        Task { [weak self, weak flow] in
+            for _ in 0..<60 {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard flow?.isPresented == true, self?.networkActionContextIsCurrent() == true else { return }
+                guard let row = try? await coordinator.resumePending().first(where: { $0.id == id }) else { continue }
+                guard let self, networkActionContextIsCurrent() else { return }
+                flow?.showLateEnd(row)
+                if flow?.statusController?.step.isFinal == true {
+                    reload()
+                    return
+                }
             }
         }
     }
@@ -1893,6 +1917,9 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     private func sendCame(to step: NexusSendStep, flow: NexusSendFlow?) {
         guard networkActionContextIsCurrent() else { return }
         flow?.show(step)
+        if case let .sending(id) = step {
+            handedOver = id
+        }
         if case .applied = step {
             sendEnded(flow)
             // The balance and the list are read again now, not when the

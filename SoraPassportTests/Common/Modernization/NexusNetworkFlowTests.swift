@@ -678,6 +678,7 @@ import XCTest
     XCTAssertTrue(flow.completed)
     XCTAssertEqual(flow.resultViewModel?.model.status, .success)
     XCTAssertEqual(flow.resultViewModel?.model.statusText, WalletUX.status(.committed))
+    XCTAssertEqual(flow.resultViewModel?.model.title, TransferTransaction.TransferType.outcoming.detailsTitle)
     XCTAssertFalse(flow.busy)
     var rows = try await f.pending.all()
     XCTAssertEqual(rows.first?.state, .committedPendingReconciliation)
@@ -733,6 +734,20 @@ import XCTest
     XCTAssertTrue(flow.resultViewModel?.model.note?.contains("Activity") == true)
     XCTAssertEqual(flow.statusController?.step.rank, SendStatusStep.unknown(nil).rank)
     XCTAssertTrue(flow.statusController?.noteText?.contains("Activity") == true)
+    XCTAssertNotEqual(flow.resultViewModel?.model.title, TransferTransaction.TransferType.outcoming.detailsTitle,
+                      "Sent is the word for success")
+    // It is found after all: the same screen says so, and nothing turns it back.
+    var row = try XCTUnwrap(try await f.pending.all().first)
+    row.state = .submitted
+    flow.showLateEnd(row)
+    XCTAssertEqual(flow.statusController?.step.rank, SendStatusStep.unknown(nil).rank, "Not an end")
+    row.state = .committedPendingReconciliation
+    flow.showLateEnd(row)
+    XCTAssertEqual(flow.statusController?.step, .succeeded)
+    XCTAssertEqual(flow.resultViewModel?.model.status, .success)
+    row.state = .rejected
+    flow.showLateEnd(row)
+    XCTAssertEqual(flow.statusController?.step, .succeeded)
     XCTAssertTrue(review.isUsed)
     review.confirm()
     flow.amountViewModel.reviewButtonTapped()

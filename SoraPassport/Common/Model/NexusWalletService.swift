@@ -5841,6 +5841,7 @@ actor NexusTransactionCoordinator {
             throw NexusToriiError.invalidResponse
         }
 
+        let signedAt = tracking.now()
         var acquiredTransportLease: WalletLifecycleLease?
         do {
             // Waits its turn: the lease is only ever held for moments, and
@@ -5850,6 +5851,11 @@ actor NexusTransactionCoordinator {
                 .acquireForMutableWalletAccessAsync()
             acquiredTransportLease = lifecycleLease
             try Task.checkCancellation()
+            // The signer took a draft with at least 20 s of its 100 s left.
+            // One that waited too long here could only expire.
+            guard tracking.now() - signedAt < 15 else {
+                throw NexusToriiError.quoteExpired
+            }
             try await pendingStore.requireCurrentChainMutationAdmission()
             try await validateLiveFeatureFlags(for: request.networkId)
             try await validateExpiry(
@@ -5908,6 +5914,7 @@ actor NexusTransactionCoordinator {
         let immutableIdempotencyKey = pending.idempotencyKey
         let submissionClient = submissionClient
         let readClient = readClient
+        let pendingID = pending.id
         var submissionError: Error?
         prepared.markTransportStarted()
         // The follower's submission owns the immutable signed request from
@@ -5926,7 +5933,7 @@ actor NexusTransactionCoordinator {
                     configuration: configuration
                 )
                 transportLease.release()
-                progress(.sending)
+                progress(.sending(pendingID))
                 return try await submitted.validate(
                     expectedHash: expectedHash,
                     configuration: configuration
@@ -5942,6 +5949,8 @@ actor NexusTransactionCoordinator {
                 switch report {
                 case .received:
                     progress(.received)
+                case .overdue:
+                    progress(.checking)
                 case let .submissionFailed(error):
                     // What became of the bytes is unknown from here, and a
                     // process that ends now must find it so in the journal.

@@ -180,9 +180,17 @@ final class NexusSendTrackingTests: XCTestCase {
   func testAnAnswerThatIsAnErrorIsNotLookedPastForLong() async {
     for error in [NexusToriiError.server, .httpStatus(400), .mcpContractMismatch, .transactionHashMismatch] {
       let clock = Clock()
-      let outcome = await follow(clock, answers: Answers([], then: .failure(Failure())), submission: { throw error })
+      let outcome = await follow(clock, answers: Answers([], then: .failure(NexusToriiError.server)), submission: { throw error })
       XCTAssertEqual(outcome, .unanswered)
+      XCTAssertGreaterThanOrEqual(clock.now() - 100, 20, "\(error)")
       XCTAssertLessThan(clock.now() - 100, 25, "\(error)")
+    }
+    // The same refusal comes back for a transfer the node took, while its own look at the result fails.
+    // Only a node that answers that it does not know it uses the twenty seconds up: silence does not.
+    for silence: Error in [URLError(.timedOut), Failure(), NexusToriiError.httpStatus(502)] {
+      let clock = Clock()
+      _ = await follow(clock, answers: Answers([], then: .failure(silence)), submission: { throw NexusToriiError.server })
+      XCTAssertGreaterThanOrEqual(clock.now() - 100, 120, "\(silence)")
     }
     // No answer, or a gateway's: the bytes may be under way.
     for error: Error in [URLError(.timedOut), NexusToriiError.httpStatus(502), NexusToriiError.deploymentUnavailable] {
@@ -197,6 +205,19 @@ final class NexusSendTrackingTests: XCTestCase {
     let known = [Result<NexusPipelineStatus, Error>](repeating: .success(status("Queued", from: "queue", height: nil)), count: 100)
     let outcome = await follow(clock, answers: Answers(known, then: .success(status("Applied"))), submission: { throw NexusToriiError.server })
     XCTAssertEqual(outcome, .applied(blockHeight: 10), "A hundred reads are more than twenty seconds")
+  }
+
+  /// The call may be out for longer than the transaction can live: the reads go on, and the screen says so.
+  func testTheReadsGoOnForAsLongAsTheCallIsOut() async {
+    let clock = Clock()
+    let silent = [Result<NexusPipelineStatus, Error>](repeating: .failure(Failure()), count: 190)
+    var reports: [String] = []
+    let outcome = await follow(clock, answers: Answers(silent, then: .success(status("Applied"))), reports: {
+      if case .overdue = $0 { reports.append("overdue") } else { reports.append("other") }
+    }, submission: { try await self.never() })
+    XCTAssertEqual(outcome, .applied(blockHeight: 10))
+    XCTAssertEqual(reports, ["overdue"])
+    XCTAssertGreaterThan(clock.now() - 100, 120)
   }
 
   func testAReadThatHangsDoesNotHoldUpTheNext() async {

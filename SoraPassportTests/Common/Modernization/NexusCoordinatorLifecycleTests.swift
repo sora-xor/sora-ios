@@ -581,6 +581,28 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     XCTAssertEqual(result.state, .committed)
     XCTAssertEqual(f.transport.requests.count, 1)
   }
+  func testASignedTransferThatWaitedTooLongForTheWalletIsNotHandedOver() async throws {
+    let clock = HandClock()
+    let f = try make(tracking: NexusSendTracking(
+      delay: { _ in 0.005 }, lifetime: 0.05, lookAfterAnswer: 0.05, readLimit: 5, checksLimit: 20,
+      now: { clock.now }, sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }))
+    let p = try await prepare(f)
+    f.sign.onSign = {
+      Task.detached {
+        let lease = await f.lifecycle.acquireAsync()
+        clock.advance(16)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        lease.release()
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    // The clock stands still while it signs, and jumps while it waits for the lease.
+    await fails(.quoteExpired) { try await send(f, p) }
+    XCTAssertEqual(f.transport.requests.count, 0)
+    XCTAssertFalse(p.submissionMayHaveStarted)
+    let rows = try await journal(f)
+    XCTAssertEqual(rows.first?.state, .failedBeforeSubmission)
+  }
   func testAccountsCanChangeWhileTheAnswerIsWaitedFor() async throws {
     let f = try make()
     let p = try await prepare(f)
@@ -819,6 +841,12 @@ private actor ReadGate {
     }
     waiting -= 1
   }
+}
+private final class HandClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var time: TimeInterval = 100
+  var now: TimeInterval { lock.withLock { time } }
+  func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
 }
 @MainActor private final class CoordinatorSelection {
   var account: NetworkAccount?
