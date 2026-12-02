@@ -5805,7 +5805,8 @@ actor NexusTransactionCoordinator {
 
         let signingResult: (
             signed: NexusSignedTransaction,
-            pending: NexusPendingTransaction
+            pending: NexusPendingTransaction,
+            signingBeganAt: TimeInterval
         )
         do {
             signingResult = try await signAndStage(
@@ -5841,7 +5842,6 @@ actor NexusTransactionCoordinator {
             throw NexusToriiError.invalidResponse
         }
 
-        let signedAt = tracking.now()
         var acquiredTransportLease: WalletLifecycleLease?
         do {
             // Waits its turn: the lease is only ever held for moments, and
@@ -5851,11 +5851,6 @@ actor NexusTransactionCoordinator {
                 .acquireForMutableWalletAccessAsync()
             acquiredTransportLease = lifecycleLease
             try Task.checkCancellation()
-            // The signer took a draft with at least 20 s of its 100 s left.
-            // One that waited too long here could only expire.
-            guard tracking.now() - signedAt < 15 else {
-                throw NexusToriiError.quoteExpired
-            }
             try await pendingStore.requireCurrentChainMutationAdmission()
             try await validateLiveFeatureFlags(for: request.networkId)
             try await validateExpiry(
@@ -5900,6 +5895,11 @@ actor NexusTransactionCoordinator {
         do {
             try recoveryGate
                 .requireAuthorizedLifecycleContinuation()
+            // The Taira signer admits drafts with at least 20 seconds left. Include signing,
+            // journaling, waiting for the wallet lease, and the final validation in this budget.
+            if request.networkId == .taira, tracking.now() - signingResult.signingBeganAt >= 15 {
+                throw NexusToriiError.quoteExpired
+            }
         } catch {
             pending.state = .failedBeforeSubmission
             pending.updatedAt = Date()
@@ -6102,7 +6102,8 @@ actor NexusTransactionCoordinator {
         selectedAccount: @MainActor @escaping () -> NetworkAccount?
     ) async throws -> (
         signed: NexusSignedTransaction,
-        pending: NexusPendingTransaction
+        pending: NexusPendingTransaction,
+        signingBeganAt: TimeInterval
     ) {
         let lifecycleLease =
             try await lifecycleCoordinator
@@ -6180,6 +6181,7 @@ actor NexusTransactionCoordinator {
             selected: selected
         )
         try await pendingStore.requireCurrentChainMutationAdmission()
+        let signingBeganAt = tracking.now()
         var signed = try await signer.signTransfer(
             request,
             assetDefinitionID: finalQuote.assetDefinitionId,
@@ -6216,7 +6218,7 @@ actor NexusTransactionCoordinator {
             pending.hash = expectedHash
             pending.updatedAt = Date()
             pending = try await pendingStore.put(pending)
-            return (signed, pending)
+            return (signed, pending, signingBeganAt)
         } catch {
             signed.payload.resetBytes(
                 in: signed.payload.startIndex ..< signed.payload.endIndex
