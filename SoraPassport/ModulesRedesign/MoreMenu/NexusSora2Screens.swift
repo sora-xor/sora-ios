@@ -1215,6 +1215,7 @@ final class NexusSendFlow {
     private(set) var resultViewModel: NexusActivityDetailsViewModel?
     /// The screen a confirmed send is followed on. Nil until Confirm.
     private(set) var statusController: SendStatusViewController?
+    private(set) var pendingTransactionID: UUID?
     private(set) weak var container: UIViewController?
     private(set) weak var navigation: UINavigationController?
 
@@ -1357,7 +1358,8 @@ final class NexusSendFlow {
         switch step {
         case .signing:
             statusController?.show(.signing)
-        case .sending:
+        case let .sending(id):
+            pendingTransactionID = id
             statusController?.show(.sending)
             // From here on it goes its way whether or not anyone looks.
             releaseCard()
@@ -1404,7 +1406,8 @@ final class NexusSendFlow {
 
     /// A send that nobody could find was found after all.
     func showLateEnd(_ transaction: NexusPendingTransaction) {
-        guard completed, let statusController, statusController.step.isEnd, !statusController.step.isFinal,
+        guard transaction.id == pendingTransactionID, completed, let statusController,
+              statusController.step.isEnd, !statusController.step.isFinal,
               Self.statusStep(of: transaction.state).isFinal
         else { return }
         finish(with: Self.details(of: transaction), step: Self.statusStep(of: transaction.state))

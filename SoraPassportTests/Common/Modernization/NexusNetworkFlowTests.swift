@@ -737,7 +737,9 @@ import XCTest
     XCTAssertNotEqual(flow.resultViewModel?.model.title, TransferTransaction.TransferType.outcoming.detailsTitle,
                       "Sent is the word for success")
     // It is found after all: the same screen says so, and nothing turns it back.
-    var row = try XCTUnwrap(try await f.pending.all().first)
+    let rows = try await f.pending.all()
+    var row = try XCTUnwrap(rows.first)
+    XCTAssertEqual(flow.pendingTransactionID, row.id)
     row.state = .submitted
     flow.showLateEnd(row)
     XCTAssertEqual(flow.statusController?.step.rank, SendStatusStep.unknown(nil).rank, "Not an end")
