@@ -147,7 +147,8 @@ enum SacredTenmonShader {
         float band = 0.5 + 0.5 * sin(TAU * (0.75 * grain + 0.31 * which) + 5.0 * slide + 2.0 * wave);
         float lustre = band * (0.55 + 0.9 * fibre * band);
         float3 body = float3(0.945, 0.942, 0.938) * (0.984 + 0.052 * lustre);
-        return body + (hue - mean) * (0.016 + 0.058 * lustre);
+        // The colours stay a faint tint: 2 % of the hue where the shell is dull, 7 % at its brightest.
+        return body + (hue - mean) * (0.02 + 0.05 * min(lustre, 1.0));
     }
 
     // The colour of a ring's face: a polished disc of mother of pearl, very slightly domed, with a rounded

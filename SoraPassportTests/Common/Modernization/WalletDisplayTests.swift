@@ -664,7 +664,6 @@ private final class DuoAmountModel: InputAssetAmountViewModelProtocol {
     func viewDidLoad() {}
     func choiceBaseAssetButtonTapped() {}
     func reviewButtonTapped() {}
-    func selectAddress() {}
     func didSelect(variant: Decimal) {}
 }
 

@@ -349,6 +349,75 @@ import XCTest
                        value: "2 XOR", detail: "$10", selected: false)
         try assertAmount("2 XOR", over: "$10", in: view)
     }
+    /// A long amount beside the symbol is never cut: the title keeps its word, the amount scales down.
+    func testPickerRowNeverCutsALongAmount() throws {
+        let view = PortfolioOptionRow()
+        view.configure(icon: .token(id: "pswap", symbol: "PSWAP", icon: nil), title: "PSWAP", subtitle: "SORA2 · Main",
+                       value: "123,456,789.123456 PSWAP", detail: "$1,234,567.89", selected: false)
+        view.frame = CGRect(x: 0, y: 0, width: 375, height: 96)
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        for text in ["123,456,789.123456 PSWAP", "PSWAP"] {
+            let label = try shownLabel(text, in: view)
+            let scale = label.adjustsFontSizeToFitWidth ? label.minimumScaleFactor : 1
+            let width = ceil((text as NSString).size(withAttributes: [.font: label.font as Any]).width)
+            XCTAssertLessThanOrEqual(width * scale, label.bounds.width + 0.5, "\(text) is cut in \(label.bounds.width) pt")
+        }
+    }
+    /// The picker inside its sheet at 320 and 375 points and at a large accessibility size: the long
+    /// amount is never cut (it scales, then puts its symbol on a second line), nor is the title.
+    func testPickerRowFitsInsideItsSheetAtEveryWidthAndTextSize() throws {
+        let sizes: [(CGFloat, UIContentSizeCategory)] = [
+            (320, .large), (375, .large), (320, .accessibilityExtraLarge), (375, .accessibilityExtraLarge),
+            (320, .accessibilityExtraExtraExtraLarge), (375, .accessibilityExtraExtraExtraLarge)
+        ]
+        for (width, category) in sizes {
+            let sheet = PortfolioPickerSheet(title: "Move")
+            sheet.options = [.init(id: "p", icon: .token(id: "pswap", symbol: "PSWAP", icon: nil), title: "PSWAP",
+                                   subtitle: "SORA2 · Main", value: "123,456,789.123456 PSWAP", detail: "$1,234,567.89")]
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 800))
+            if #available(iOS 17.0, *) { window.traitOverrides.preferredContentSizeCategory = category }
+            window.rootViewController = sheet
+            window.makeKeyAndVisible()
+            sheet.loadViewIfNeeded()
+            sheet.rebuild()
+            for _ in 0..<3 { window.setNeedsLayout(); window.layoutIfNeeded() }
+            let context = "\(Int(width)) pt, \(category.rawValue)"
+            let row = try XCTUnwrap(descendants(PortfolioOptionRow.self, sheet.view).first, context)
+            XCTAssertFalse(row.hasAmbiguousLayout, context)
+            let icons = descendants(PortfolioTokenIconView.self, row)
+            let labels = descendants(UILabel.self, row).filter { label in
+                !label.isHidden && !icons.contains { label.isDescendant(of: $0) }
+            }
+            XCTAssertTrue(labels.contains { $0.text?.hasPrefix("123,456,789.123456") == true }, context)
+            labels.forEach { assertLabelShowsAllItsText($0, context) }
+            XCTAssertEqual(row.accessibilityLabel?.contains("123,456,789.123456 PSWAP"), true, context)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+    }
+    /// The picker's amount stands beside the title while it fits there at seven tenths of its size; past
+    /// that it stands under the title with the row's whole text column, then puts its symbol on a line of
+    /// its own, and only a number wider than the column runs on to the next line. Never cut.
+    func testPickerAmountStandsBesideThenUnderTheTitleAndIsNeverCut() {
+        let font = UIFont.systemFont(ofSize: 30, weight: .bold), small = UIFont.systemFont(ofSize: 26)
+        let text = "123,456,789.123456 PSWAP"
+        let wide = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let number = ceil(("123,456,789.123456" as NSString).size(withAttributes: [.font: font]).width)
+        func fit(beside: CGFloat, column: CGFloat, detail: String? = nil, _ amount: String = text) -> PortfolioOptionRow.ValueFit {
+            PortfolioOptionRow.fit(amount, font: font, detail: detail, detailFont: small, beside: beside, column: column)
+        }
+        XCTAssertEqual(fit(beside: wide, column: wide + 60), .init(under: false, text: text, breaksInsideNumber: false))
+        XCTAssertEqual(fit(beside: wide * 0.7 + 1, column: wide + 60), .init(under: false, text: text, breaksInsideNumber: false),
+                       "beside down to seven tenths")
+        XCTAssertEqual(fit(beside: wide * 0.6, column: wide), .init(under: true, text: text, breaksInsideNumber: false),
+                       "then under the title, on one line while the column holds it")
+        XCTAssertEqual(fit(beside: 40, column: number * 0.85), .init(under: true, text: "123,456,789.123456\nPSWAP", breaksInsideNumber: false),
+                       "the symbol on a line of its own")
+        XCTAssertEqual(fit(beside: 40, column: number * 0.6), .init(under: true, text: "123,456,789.123456\nPSWAP", breaksInsideNumber: true),
+                       "a number wider than the column runs on")
+        XCTAssertTrue(fit(beside: 60, column: 300, detail: "$1,234,567,890.12", "1 XOR").under,
+                      "a dollar line too wide beside the title takes the amount under it too")
+    }
     func testOtherNetworkRowDrawsItsAmountInTheTokenAmountType() throws {
         let account = NetworkAccount(walletId: "A", networkId: .taira, derivationVersion: 1,
                                      publicKey: Data(repeating: 1, count: 32), address: "testu-a")

@@ -72,6 +72,7 @@ public final class AssetViewConfiguration<Type: AssetView>: SoramitsuViewConfigu
     func updateView() {
         owner?.favoriteButton.sora.isHidden = mode == .view || mode == .selection
         owner?.amountStackView.isHidden = mode == .edit
+        owner?.updateNameColumn(editing: mode == .edit)
         owner?.actionsStackView.isHidden = mode == .view || mode == .selection
 
         owner?.favoriteButton.sora.image = isFavorite ? favoriteButtonImage : unfavoriteButtonImage
@@ -87,7 +88,13 @@ public final class AssetViewConfiguration<Type: AssetView>: SoramitsuViewConfigu
             retrigger(self, \.titleText)
             retrigger(self, \.subtitleText)
             retrigger(self, \.upAmountText)
-            retrigger(self, \.downAmountText)
+            // Only a value line written as plain text is written again. One set as attributed text (a
+            // holding's dollar value and change) redraws itself in the new colours, and a row that has
+            // none yet (no price read) must not be emptied and hidden: its value would stay hidden when
+            // the price arrives.
+            if owner?.amountDownLabel.sora.attributedText == nil, !downAmountText.isEmpty {
+                retrigger(self, \.downAmountText)
+            }
         }
     }
 }

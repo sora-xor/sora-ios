@@ -114,9 +114,13 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
         let optionalError = keystoreError(for: status)
         guard optionalError == nil else { throw optionalError! }
 
-        guard let key = item as? Data else { throw KeystoreError.unexpectedFail }
+        guard let object = item as? NSData else { throw KeystoreError.unexpectedFail }
 
-        return key
+        // The same bytes, in a buffer Swift owns. A `Data` bridged from the
+        // returned object copies itself on any change, so a caller's wipe of
+        // a key read here would zero only that copy, never these bytes.
+        guard object.length > 0 else { return Data() }
+        return Data(bytes: object.bytes, count: object.length)
     }
 
     public func checkKey(for identifier: String) throws -> Bool {

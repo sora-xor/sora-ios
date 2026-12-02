@@ -238,6 +238,61 @@ final class SwapEditorFlowTests: XCTestCase {
     await settle()
     XCTAssertNil(f.model.amounts)
   }
+  func testReviewSaysToEnterAnAmountWhileThereIsNone() async {
+    let f = make()
+    f.model.inputedFirstAmount = 0
+    f.model.loadQuote()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertEqual(f.view.hints.last ?? nil, SwapReviewBlocker.enterAmount.text)
+  }
+  /// A quote for the request on screen, as the node delivers it: Review comes on once its fee is in.
+  private func quoted(_ f: SwapEditorFixture) async {
+    f.model.didLoadQuote(SwapValues(amount: "2000000", route: [f.xor, f.val]), dexId: 0, params: f.params)
+    for _ in 0..<200 where !f.view.enabled { try? await Task.sleep(nanoseconds: 10_000_000) }
+  }
+  func testReviewSaysNothingOnceItCanBePressed() async {
+    let f = make()
+    await quoted(f)
+    XCTAssertTrue(f.view.enabled)
+    XCTAssertEqual(f.view.hints.last ?? "not said", nil)
+    XCTAssertNil(f.model.reviewBlocker)
+  }
+  func testReviewNamesTheTokenThatIsShort() async {
+    let f = make()
+    f.balances.values[f.xor] = Decimal(string: "0.5")!
+    f.model.updateAssetsBalance()
+    f.model.loadQuote()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertEqual(f.view.hints.last ?? nil, SwapReviewBlocker.insufficientBalance(symbol: "XOR").text)
+  }
+  func testAKeystrokeThatChangesNothingLeavesReviewOn() async {
+    let f = make()
+    await quoted(f)
+    XCTAssertTrue(f.view.enabled)
+    f.view.enabled = false  // the screen turns Review off at each keystroke
+    f.model.inputedFirstAmount = 1
+    f.model.recalculate(field: .one)
+    XCTAssertTrue(f.view.enabled)
+  }
+  func testAKeystrokeThatChangesTheAmountKeepsReviewOffUntilItsQuote() async {
+    let f = make()
+    await quoted(f)
+    f.view.enabled = false
+    f.model.inputedFirstAmount = 2
+    f.model.recalculate(field: .one)
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertEqual(f.view.hints.last ?? nil, SwapReviewBlocker.fetchingQuote.text)
+  }
+  func testTheSameFundsRuleDecidesReviewAndItsReason() async {
+    let f = make()
+    await quoted(f)
+    XCTAssertTrue(f.view.enabled)
+    XCTAssertNil(f.model.funds.shortfall)
+    f.balances.values[f.xor] = 0
+    f.model.updateAssetsBalance()
+    XCTAssertEqual(f.model.funds.shortfall, .source)
+    XCTAssertFalse(f.view.enabled)
+  }
   func testReverseActionSwapsTokensAndMovesFocusToTheOtherAmount() async {
     let f = make()
     f.model.viewDidLoad()
@@ -351,8 +406,10 @@ private final class SwapEditorAssets: AssetManagerProtocol {
       id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: $0.0 == .val ? 6 : 18, icon: nil,
       displayName: $0.1, visible: true)
   }
+  /// Tokens whose metadata the wallet does not have yet.
+  var unknown: Set<String> = []
   func assetInfo(for identifier: String) -> AssetInfo? {
-    assets.first { $0.identifier == identifier }
+    unknown.contains(identifier) ? nil : assets.first { $0.identifier == identifier }
   }
   func getAssetList() -> [AssetInfo]? { assets }
   func updateAssetList(_ list: [AssetInfo]) {}
@@ -407,10 +464,13 @@ private final class SwapEditorView: UIViewController, LiquidityViewProtocol {
   func setAccessoryView(isHidden: Bool) {}
   func setupMarketButton(isLoadingState: Bool) { marketLoading = isLoadingState }
   func focus(field: FocusedField) { focused = field }
-  func update(isNeedLoadingState: Bool) {}
+  var loading: Bool?
+  func update(isNeedLoadingState: Bool) { loading = isNeedLoadingState }
   func updateReviewButton(title: String) {}
   func updateFirstLiquidityWarinignView(model: WarningViewModel) {}
   func updateWarinignView(model: WarningViewModel) {}
+  var hints = [String?]()
+  func updateReviewHint(_ text: String?, isWaiting: Bool, isProblem: Bool, isRenewal: Bool) { hints.append(text) }
 }
 
 private final class SwapEditorRoutes: LiquidityWireframeProtocol {
@@ -592,7 +652,8 @@ extension SwapEditorFlowTests {
     }
     func testSwappingSidesWhileEditingOutputMovesThatAmountToTheInput() async {
         let f = make(); f.model.viewDidLoad(); await settle(); f.model.focusedField = .two
-        f.model.inputedSecondAmount = 7; f.model.middleButtonActionHandler?()
+        // Typed, as the controller passes a keystroke on: the amount, then the recalculation.
+        f.model.inputedSecondAmount = 7; f.model.recalculate(field: .two); f.model.middleButtonActionHandler?()
         XCTAssertEqual(f.model.firstAssetId, f.val); XCTAssertEqual(f.model.secondAssetId, f.xor)
         XCTAssertEqual(f.model.inputedFirstAmount, 7); XCTAssertEqual(f.view.focused, .one)
     }
@@ -617,6 +678,94 @@ extension SwapEditorFlowTests {
         while !f.view.enabled && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(f.view.enabled); XCTAssertEqual(f.model.amounts?.fromAmount, 1); XCTAssertEqual(f.model.amounts?.toAmount, 2)
     }
+    /// The switch starts Review's wait for a quote; a pair the chain cannot route ends it.
+    func testAPairWithNoRouteEndsTheWaitTheSwitchStarted() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.inputedFirstAmount = 1; f.model.middleButtonActionHandler?()
+        XCTAssertEqual(f.view.loading, true)
+        f.model.didCheckPath(fromAssetId: f.val, toAssetId: f.xor, isAvailable: false)
+        XCTAssertEqual(f.view.loading, false); XCTAssertFalse(f.view.enabled)
+    }
+    /// A node that fails to answer reads as "no route": the pair is looked up again on every new block until it is found.
+    func testAPairAnsweredAsHavingNoRouteIsLookedUpAgainOnANewBlock() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: false)
+        let lookups = f.interactor.paths.count, markets = f.interactor.markets.count
+        f.model.processNewBlockAppeared(event: NewBlockEvent())
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1)
+        XCTAssertEqual(f.interactor.paths.last?.0, f.xor); XCTAssertEqual(f.interactor.paths.last?.1, f.val)
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: true)
+        XCTAssertEqual(f.interactor.markets.count, markets + 1, "found after all: its markets are asked for")
+        f.model.processNewBlockAppeared(event: NewBlockEvent())
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1, "a pair with a route is not looked up again")
+    }
+    /// A look-up the node never answers (a failed one is dropped) is asked again after three blocks, and only one
+    /// is on its way at a time, however slow the node.
+    func testAnUnansweredRouteLookupIsAskedAgainOneAtATime() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: false)
+        let lookups = f.interactor.paths.count
+        for _ in 0..<4 { f.model.processNewBlockAppeared(event: NewBlockEvent()) }
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1, "one look-up on its way at a time")
+        f.model.processNewBlockAppeared(event: NewBlockEvent())
+        XCTAssertEqual(f.interactor.paths.count, lookups + 2, "asked again after three blocks without an answer")
+    }
+    /// A pair whose markets never came (that look-up failed and was dropped) is looked up again after three blocks.
+    func testAPairWhoseMarketsNeverCameIsLookedUpAgain() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: true)
+        let lookups = f.interactor.paths.count
+        for _ in 0..<3 { f.model.processNewBlockAppeared(event: NewBlockEvent()) }
+        XCTAssertEqual(f.interactor.paths.count, lookups, "its markets were still on their way")
+        f.model.processNewBlockAppeared(event: NewBlockEvent())
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1)
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: true)
+        f.model.didLoadMarketSources([LiquiditySourceType.xyk.rawValue], fromAssetId: f.xor, toAssetId: f.val)
+        for _ in 0..<5 { f.model.processNewBlockAppeared(event: NewBlockEvent()) }
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1, "a pair with its markets is not looked up again")
+    }
+    /// A late answer to a look-up asked again, after the pair's markets came, asks for no markets again; an answer
+    /// of "no route" stops the market button's shimmer.
+    func testALateRouteAnswerAsksForNoMarketsAgain() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: true)
+        f.model.didLoadMarketSources([LiquiditySourceType.xyk.rawValue], fromAssetId: f.xor, toAssetId: f.val)
+        let markets = f.interactor.markets.count
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.val, isAvailable: true)
+        XCTAssertEqual(f.interactor.markets.count, markets, "its markets are known")
+        XCTAssertEqual(f.view.marketLoading, false)
+
+        let g = make(); g.model.viewDidLoad(); await settle()
+        g.model.didCheckPath(fromAssetId: g.xor, toAssetId: g.val, isAvailable: true)
+        XCTAssertEqual(g.view.marketLoading, true, "markets asked for")
+        g.model.didCheckPath(fromAssetId: g.xor, toAssetId: g.val, isAvailable: false)
+        XCTAssertEqual(g.view.marketLoading, false, "no route: no markets to wait for")
+    }
+    /// A pair chosen before one of its tokens is known asks for no route until the token is known, then asks once
+    /// and takes the markets that come.
+    func testAPairWhoseTokenBecomesKnownLaterIsLookedUpThen() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.assets.unknown = [f.pswap]
+        f.model.secondAssetId = f.pswap
+        let lookups = f.interactor.paths.count
+        for _ in 0..<5 { f.model.processNewBlockAppeared(event: NewBlockEvent()) }
+        XCTAssertEqual(f.interactor.paths.count, lookups, "no look-up while a token of the pair is not known")
+        f.assets.unknown = []
+        f.model.processNewBlockAppeared(event: NewBlockEvent())
+        XCTAssertEqual(f.interactor.paths.count, lookups + 1)
+        XCTAssertEqual(f.interactor.paths.last?.0, f.xor); XCTAssertEqual(f.interactor.paths.last?.1, f.pswap)
+        f.model.didCheckPath(fromAssetId: f.xor, toAssetId: f.pswap, isAvailable: true)
+        f.model.didLoadMarketSources([LiquiditySourceType.xyk.rawValue], fromAssetId: f.xor, toAssetId: f.pswap)
+        XCTAssertTrue(f.model.marketSourcer?.isLoaded() ?? false, "the markets of the pair on screen are taken")
+    }
+    /// Clearing the amount the switch started waiting for ends the wait.
+    func testClearingTheAmountEndsTheWaitTheSwitchStarted() async {
+        let f = make(); f.model.viewDidLoad(); await settle()
+        f.model.inputedFirstAmount = 1; f.model.middleButtonActionHandler?()
+        XCTAssertEqual(f.view.loading, true)
+        f.model.inputedSecondAmount = 0; f.model.recalculate(field: .two)
+        XCTAssertEqual(f.view.loading, false)
+    }
     func testSuccessfulQuoteCannotEnableReviewAfterFundsDisappear() async {
         let f = make(); f.balances.values[f.xor] = 0; f.model.processBalance(data: [])
         f.model.didLoadQuote(SwapValues(amount: "2000000", route: [f.xor, f.val]), dexId: 4, params: f.params)
@@ -634,7 +783,7 @@ extension SwapEditorFlowTests {
     }
     /// The amount to receive is fixed at 2 VAL; the node answers with the XOR it costs.
     func testFixedOutputQuoteFillsTheSourceFieldInSourceUnitsAndReviewsBothAmounts() async {
-        let f = make(); f.model.focusedField = .two; f.model.inputedSecondAmount = 2
+        let f = make(); f.model.focusedField = .two; f.model.inputedSecondAmount = 2; f.model.recalculate(field: .two)
         let params = PolkaswapMainInteractorQuoteParams(fromAssetId: f.xor, toAssetId: f.val, amount: "2000000",
             swapVariant: .desiredOutput, liquiditySources: [], filterMode: .disabled)
         f.model.didLoadQuote(SwapValues(amount: "1500000000000000000", route: [f.xor, f.val]), dexId: 4, params: params)

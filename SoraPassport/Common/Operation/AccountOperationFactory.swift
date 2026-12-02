@@ -101,27 +101,34 @@ final class PreparedAccount {
             throw AccountCreateError.duplicated
         }
         do {
-            let absent = try missingMaterialLocked(in: keystore)
-            var written: [String] = []
-            do {
-                for (tag, value) in absent {
-                    try keystore.addKey(value, with: tag)
-                    written.append(tag)
-                }
-            } catch {
-                // Each of these tags was proven absent under the lifecycle
-                // lease, so removing only tags written by this failed attempt
-                // cannot delete an installed or adopted item.
-                for tag in written.reversed() {
-                    try? keystore.deleteKey(for: tag)
-                }
-                throw error
-            }
+            try addMissingMaterialLocked(to: keystore)
             isConsumed = true
             wipeLocked()
             stateLock.unlock()
         } catch {
             stateLock.unlock()
+            throw error
+        }
+    }
+
+    /// The list of absent items shares this object's buffers. It ends with
+    /// this call, so it no longer turns the `wipeLocked()` after it into a
+    /// wipe of copies (`WalletSecretWipe`).
+    private func addMissingMaterialLocked(to keystore: KeystoreProtocol) throws {
+        let absent = try missingMaterialLocked(in: keystore)
+        var written: [String] = []
+        do {
+            for (tag, value) in absent {
+                try keystore.addKey(value, with: tag)
+                written.append(tag)
+            }
+        } catch {
+            // Each of these tags was proven absent under the lifecycle
+            // lease, so removing only tags written by this failed attempt
+            // cannot delete an installed or adopted item.
+            for tag in written.reversed() {
+                try? keystore.deleteKey(for: tag)
+            }
             throw error
         }
     }
@@ -262,18 +269,10 @@ final class PreparedAccount {
     }
 
     private func wipeLocked() {
-        secretKey.resetBytes(
-            in: secretKey.startIndex ..< secretKey.endIndex
-        )
-        if let entropyCount = entropy?.count {
-            entropy?.resetBytes(in: 0 ..< entropyCount)
-        }
-        if let seedCount = seed?.count {
-            seed?.resetBytes(in: 0 ..< seedCount)
-        }
-        if let derivationCount = derivation?.count {
-            derivation?.resetBytes(in: 0 ..< derivationCount)
-        }
+        WalletSecretWipe.wipe(&secretKey)
+        WalletSecretWipe.wipe(&entropy)
+        WalletSecretWipe.wipe(&seed)
+        WalletSecretWipe.wipe(&derivation)
         entropy = nil
         seed = nil
         derivation = nil

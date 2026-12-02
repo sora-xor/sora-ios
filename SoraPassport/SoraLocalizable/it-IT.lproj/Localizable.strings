@@ -324,8 +324,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Paghi";
+"swap.want.to" = "Ricevi";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -783,3 +783,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Preparazione dei tuoi XOR di prova… %@\nPuò richiedere alcuni minuti.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Non è stato possibile preparare i tuoi XOR di prova su questo dispositivo. Riprova più tardi.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Bridge HASHI";
+"Bridge" = "Bridge";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Il bridge HASHI è in pausa. I nuovi trasferimenti sono disattivati finché i firmatari del bridge non tornano.";
+"The bridge can't be checked right now. Try again later." = "Al momento non è possibile verificare il bridge. Riprova più tardi.";
+"Transfers already approved can still be received." = "I trasferimenti già approvati possono ancora essere ricevuti.";
+"Choose a token" = "Scegli token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Destinatario";
+"To your SORA account" = "Al tuo account SORA";
+"SORA network fee" = "Commissione di rete SORA";
+"Ethereum gas" = "Gas Ethereum";
+"You receive" = "Ricevi";
+"Ethereum account" = "Account Ethereum";
+"Copied" = "Copiato";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Questo wallet non ha una frase di recupero, quindi non ha un account Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Il tuo ETH potrebbe non coprire il gas per ricevere su Ethereum.";
+"Bridge history" = "Cronologia del bridge";
+"Confirm" = "Conferma";
+"Confirm transfer" = "Conferma trasferimento";
+"Sent on SORA" = "Inviato su SORA";
+"Bridge approval" = "Approvazione del bridge";
+"Receive on Ethereum" = "Ricevi su Ethereum";
+"Received on Ethereum" = "Ricevuto su Ethereum";
+"Approve token" = "Approva token";
+"Deposit on Ethereum" = "Deposita su Ethereum";
+"Waiting for the bridge" = "In attesa del bridge";
+"Received on SORA" = "Ricevuto su SORA";
+"Already received" = "Già ricevuto";
+"Paused by the bridge" = "In pausa dal bridge";
+"Needs bridge operators" = "Servono gli operatori del bridge";
+"Speed up" = "Accelera";
+"Failed" = "Non riuscito";
+"Something went wrong. Nothing was sent." = "Qualcosa è andato storto. Non è stato inviato nulla.";
+"This token can't be bridged." = "Questo token non può passare dal bridge.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Il trasferimento approvato non corrisponde a questo. Non è stato inviato nulla.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "L’importo approvato (%1$@) è diverso da quello previsto (%2$@). Non è stato inviato nulla.";
+"Not enough balance." = "Saldo insufficiente.";
+"Not enough ETH for gas." = "ETH insufficiente per il gas.";
+"Too many decimal places for this token." = "Troppe cifre decimali per questo token.";
+"This amount can't be bridged exactly. Change the amount." = "Questo importo non può essere trasferito esattamente. Modifica l’importo.";
+"Enter an amount." = "Inserisci un importo.";
+"Enter a valid Ethereum address." = "Inserisci un indirizzo Ethereum valido.";
+"ETH can only be sent to an ordinary account." = "Gli ETH possono essere inviati solo a un account ordinario.";
+"The bridge doesn't hold enough of this token right now." = "Il bridge al momento non ha abbastanza di questo token.";
+"The bridge doesn't accept this token." = "Il bridge non accetta questo token.";
+"The SORA network would refuse this transfer: %@" = "La rete SORA rifiuterebbe questo trasferimento: %@";
+"A transaction for this step is still pending." = "Una transazione di questo passaggio è ancora in sospeso.";
+"Ethereum would refuse this transaction: %@" = "Ethereum rifiuterebbe questa transazione: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Il trasferimento non è entrato in un blocco. Non è stato speso nulla.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Il bridge ha segnato questo trasferimento come non riuscito. Controlla il saldo SORA.";
+"The Ethereum transaction failed. You can try again." = "La transazione Ethereum non è riuscita. Puoi riprovare.";
+"Replaced by another transaction. You can try again." = "Sostituita da un’altra transazione. Puoi riprovare.";
+"The approval failed. Nothing was deposited." = "L’approvazione non è riuscita. Non è stato depositato nulla.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Il deposito non è riuscito. I tuoi token sono rimasti su Ethereum.";
+"Not sent. Nothing left your wallet." = "Non inviato. Non è uscito nulla dal tuo wallet.";
+"The SORA network refused the transfer: %@" = "La rete SORA ha rifiutato il trasferimento: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Stato del trasferimento";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "La connessione Ethereum è su un'altra rete. Non è stato inviato nulla.";
+"Ethereum can't be reached right now. Try again later." = "Al momento Ethereum non è raggiungibile. Riprova più tardi.";
+"ETH balance" = "Saldo ETH";
+"Confirm on Ethereum" = "Conferma su Ethereum";
+"%@ of %@ confirmations" = "%1$@ di %2$@ conferme";
+"Submitted" = "Inviato";
+"Waiting for confirmations" = "In attesa di conferme";
+"Waiting for signers" = "In attesa dei firmatari";
+"Ready to claim" = "Pronto da ricevere";
+"Claiming" = "Ricezione in corso";
+"Claimed" = "Ricevuto";
+"Already claimed" = "Ricevuto in precedenza";
+"Approving" = "Approvazione in corso";
+"Waiting for you" = "In attesa di te";
+"The bridge operators haven't confirmed that the signers are online." = "Gli operatori del bridge non hanno confermato che i firmatari sono online.";
+"Not enough bridge signers are online." = "Non ci sono abbastanza firmatari del bridge online.";
+"The bridge guardians have stopped the signers." = "I guardiani del bridge hanno fermato i firmatari.";
+"The SORA network is still restoring the bridge." = "La rete SORA sta ancora ripristinando il bridge.";
+"The bridge is not active on the SORA network." = "Il bridge non è attivo sulla rete SORA.";
+"Earlier transfers are still waiting for signers." = "Trasferimenti precedenti sono ancora in attesa dei firmatari.";
+"Not enough XOR for the SORA network fee." = "XOR insufficiente per la commissione di rete SORA.";
+"The token approval changed. Continue to approve again." = "L'approvazione del token è cambiata. Tocca «Continua» per approvare di nuovo.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Il limite del bridge per questo token è raggiunto per ora. Prova un importo minore o riprova più tardi.";
+"This transfer is already in your bridge history." = "Questo trasferimento è già nella cronologia del bridge.";
+"The cost went up. Check it and confirm again." = "Il costo è aumentato. Controllalo e conferma di nuovo.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "meno di %@";
+
+"Switch" = "Inverti";
+"Switch the token you pay with the token you receive" = "Inverti il token che paghi con il token che ricevi";
+"Use the whole balance" = "Usa tutto il saldo";
+"Choose two different tokens" = "Scegli due token diversi";
+"Amount too small" = "Importo troppo piccolo";
+"Getting a quote…" = "Recupero della quotazione…";
+"Network fee unavailable" = "Fee del network non disponibile";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Autorizzazione del token";
+"Allow up to %@" = "Consenti fino a %@";
+"Reset to 0 first" = "Prima azzera a 0";
+"Allowance for" = "Autorizzazione per";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum l’ha rifiutata per ora. L’app continua a controllarla.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Non inviato (monitorato)";
+"The cost went up, so the app didn't send it." = "Il costo è aumentato, quindi l’app non l’ha inviato.";
+"It's watched until it can no longer enter a block." = "Resta monitorato finché non può più entrare in un blocco.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Un trasferimento precedente non inviato potrebbe ancora andare a buon fine. Riprova tra qualche minuto.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Questo wallet è stato importato con una password nel percorso di derivazione. Il bridge è disattivato per questo wallet: il suo account Ethereum sarebbe protetto solo dalla frase di recupero, non da quella password.";
+"Backed up by your recovery phrase only." = "Il backup è solo la tua frase di recupero.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Questo backup non ripristina l'account Ethereum del wallet per il bridge HASHI. Lo fa solo la frase di recupero.";
+"On hold, not failed. The app sends it when this clears:" = "In sospeso, non fallito. L'app lo invia quando questo si risolve:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Il bridge ha approvato un importo diverso da quello previsto da questo trasferimento. Ricevi l'importo mostrato qui.";
+"Type the amount with one decimal separator and no thousands separators." = "Scrivi l'importo con un solo separatore decimale e senza separatori delle migliaia.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Questo account ha un trasferimento del bridge HASHI non concluso. Rimuovere l'account rimuoverebbe la chiave che lo conclude. Concludi prima il trasferimento, poi riprova. Non è stato rimosso nulla.";

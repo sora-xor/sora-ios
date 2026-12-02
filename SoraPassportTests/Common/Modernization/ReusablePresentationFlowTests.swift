@@ -30,6 +30,38 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertEqual(rows.map { $0.amountDownLabel.attributedText?.string }, ["$1", "$2"], "Their dollar value is under them")
     XCTAssertTrue(rows.allSatisfy { $0.subtitleLabel.isHidden })
   }
+  /// The asset page's pools card on a 320-point phone: two long amounts stand under their pair, whole,
+  /// and the card the table measured before laying it out is tall enough for them.
+  func testPooledCardFitsLongAmountsOnANarrowPhone() throws {
+    let long = PoolViewModel(identifier: "long", title: "XOR-PSWAP", subtitle: "123,456.123456 XOR - 9,876,543.21 PSWAP",
+                             fiatText: "$1,234,567.89")
+    let short = PoolViewModel(identifier: "short", title: "XOR-VAL", subtitle: "1 XOR - 2 VAL", fiatText: "$3")
+    for width in [CGFloat(320), 375] {
+      let cell = PooledCell(style: .default, reuseIdentifier: nil)
+      cell.set(item: PooledItem(assetSymbol: "XOR", poolViewModels: [long, short]), context: nil)
+      let height = cell.systemLayoutSizeFitting(
+        CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+        verticalFittingPriority: .fittingSizeLevel).height
+      cell.frame = CGRect(x: 0, y: 0, width: width, height: ceil(height))
+      cell.layoutIfNeeded()
+      let rows = all(PoolView.self, in: cell)
+      XCTAssertEqual(rows.map(\.amountFit.placement), [.under, .beside], "\(Int(width)) pt")
+      XCTAssertEqual(rows.map(\.amountUpLabel.text), ["123,456.123456 XOR\n9,876,543.21 PSWAP", "1 XOR\n2 VAL"])
+      for row in rows {
+        let context = "\(row.titleLabel.text ?? "") at \(Int(width)) pt"
+        assertLabelDrawsItsLinesAtItsOwnSize(row.amountUpLabel, context)
+        assertLabelDrawsItsLinesAtItsOwnSize(row.titleLabel, context)
+        assertLabelDrawsItsLinesAtItsOwnSize(row.amountDownLabel, context)
+        for label in [row.titleLabel, row.amountUpLabel, row.amountDownLabel] {
+          let frame = label.convert(label.bounds, to: row)
+          XCTAssertTrue(row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) in \(row.bounds), \(context)")
+        }
+      }
+      let frames = rows.map { $0.convert($0.bounds, to: cell) }
+      XCTAssertLessThanOrEqual(frames[0].maxY, frames[1].minY + 0.5, "the rows do not overlap")
+      XCTAssertLessThanOrEqual(frames[1].maxY, cell.bounds.maxY - 23.5, "the card keeps its bottom inset")
+    }
+  }
   func testPooledReuseReplacesRowsWithoutAccumulatingOldControls() {
     let cell = PooledCell(style: .default, reuseIdentifier: nil)
     cell.set(item: pooled(["1", "2"]), context: nil)
@@ -123,60 +155,88 @@ final class ReusablePresentationFlowTests: XCTestCase {
     cell.bind(viewModel: NodesHeaderViewModel(title: "Custom"))
     XCTAssertEqual(all(UILabel.self, in: cell).compactMap(\.text), ["Custom"])
   }
-  private func sent(_ symbol: String, _ amount: String, balance: String = "12", fiat: String = "$3")
-    -> SendAssetItem
-  { .init(imageViewModel: nil, symbol: symbol, amount: amount, balance: balance, fiat: fiat) }
-  func testSentAssetDisplaysSeparateSymbolAmountBalanceAndFiat() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
-    cell.set(item: sent("XOR", "1.25"), context: nil)
-    let row = try XCTUnwrap(all(SendAssetView.self, in: cell).first)
-    XCTAssertEqual(row.symbolLabel.sora.text, "XOR")
-    XCTAssertEqual(row.amountLabel.sora.text, "1.25")
-    XCTAssertEqual(row.balanceLabel.sora.text, "12")
-    XCTAssertEqual(row.fiatLabel.sora.text, "$3")
+  private static let reviewAddress = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+  private func review(_ symbol: String, _ amount: String, fiat: String = "$3", to: String = reviewAddress,
+    name: String? = nil, image: WalletImageViewModelProtocol? = nil) -> SendReviewItem
+  { .init(imageViewModel: image, symbol: symbol, amount: amount, fiat: fiat, recipient: to, recipientName: name) }
+  private func reviewCell() -> SendReviewCell { SendReviewCell(style: .default, reuseIdentifier: nil) }
+  func testReviewShowsTheAmountItsValueAndTheWholeAddress() {
+    let cell = reviewCell()
+    cell.set(item: review("XOR", "1.25"), context: nil)
+    XCTAssertEqual(cell.reviewView.amountLabel.text, "1.25 XOR")
+    XCTAssertEqual(cell.reviewView.fiatLabel.text, "$3")
+    let shown = cell.reviewView.addressLabel.attributedText?.string ?? ""
+    XCTAssertEqual(shown.replacingOccurrences(of: " ", with: ""), Self.reviewAddress)
+    XCTAssertEqual(cell.reviewView.addressLabel.accessibilityLabel, Self.reviewAddress)
+    XCTAssertTrue(cell.reviewView.nameLabel.isHidden)
   }
-  func testSentAssetReuseClearsPriorAmounts() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
-    cell.set(item: sent("XOR", "1.25"), context: nil)
-    cell.set(item: sent("VAL", "0", balance: "", fiat: ""), context: nil)
-    let row = try XCTUnwrap(all(SendAssetView.self, in: cell).first)
-    XCTAssertEqual(row.symbolLabel.sora.text, "VAL")
-    XCTAssertEqual(row.amountLabel.sora.text, "0")
-    XCTAssertEqual(row.balanceLabel.sora.text, "")
-    XCTAssertEqual(row.fiatLabel.sora.text, "")
+  func testReviewMarksBothEndsOfTheAddress() throws {
+    let cell = reviewCell()
+    cell.set(item: review("XOR", "1"), context: nil)
+    let text = try XCTUnwrap(cell.reviewView.addressLabel.attributedText)
+    func color(_ index: Int) -> UIColor? { text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? UIColor }
+    XCTAssertEqual(color(0), color(text.length - 1))
+    XCTAssertNotEqual(color(0), color(6))
   }
-  func testSentAssetWithoutImageClearsAnImageFromAnEarlierBinding() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
-    let row = try XCTUnwrap(all(SendAssetView.self, in: cell).first)
-    row.assetImageView.image = UIImage(systemName: "star")
-    cell.set(item: sent("VAL", "1"), context: nil)
-    XCTAssertNil(row.assetImageView.image)
+  func testReviewNamesTheUsersOwnAccount() {
+    let cell = reviewCell()
+    cell.set(item: review("XOR", "1", name: "Savings"), context: nil)
+    XCTAssertEqual(cell.reviewView.nameLabel.text, "Savings")
+    XCTAssertFalse(cell.reviewView.nameLabel.isHidden)
   }
-  func testRecipientReuseChangesAddressAndKeepsItNonNavigable() {
-    let cell = RecipientAddressCell(style: .default, reuseIdentifier: nil)
-    cell.set(item: RecipientAddressItem(address: "first"), context: nil)
-    cell.set(item: RecipientAddressItem(address: "second"), context: nil)
-    XCTAssertEqual(cell.recipientView.contactView.accountTitle.sora.text, "second")
-    XCTAssertTrue(cell.recipientView.contactView.arrowImageView.isHidden)
+  func testReviewReuseClearsThePriorTransfer() {
+    let cell = reviewCell()
+    cell.set(item: review("XOR", "1.25", name: "Savings"), context: nil)
+    cell.set(item: review("VAL", "0", fiat: "", to: "invalid"), context: nil)
+    XCTAssertEqual(cell.reviewView.amountLabel.text, "0 VAL")
+    XCTAssertTrue(cell.reviewView.fiatLabel.isHidden)
+    XCTAssertTrue(cell.reviewView.nameLabel.isHidden)
+    XCTAssertEqual(cell.reviewView.addressLabel.attributedText?.string, "inva lid")
+    XCTAssertNil(cell.reviewView.avatarView.image)
   }
-  func testNarrowRecipientRowGrowsToFitTheCompleteAddress() {
-    let cell = RecipientAddressCell(style: .default, reuseIdentifier: nil)
-    let row = cell.recipientView.contactView
-    let width: CGFloat = 180
+  func testReviewKeepsEveryDigitOfALongAmount() {
+    let cell = reviewCell()
+    cell.set(item: review("PSWAP", "123456789.123456789123456789"), context: nil)
+    XCTAssertEqual(cell.reviewView.amountLabel.text, "123456789.123456789123456789 PSWAP")
+    XCTAssertTrue(cell.reviewView.amountLabel.adjustsFontSizeToFitWidth)
+  }
+  func testReviewsButtonStaysOutOfTheTableAndInReach() async throws {
+    let taps = ReviewTaps()
+    let screen = ConfirmViewController(viewModel: taps)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 560))
+    window.rootViewController = screen
+    window.isHidden = false
+    defer { window.isHidden = true }
+    try? await Task.sleep(nanoseconds: 40_000_000)
+    window.layoutIfNeeded()
+    XCTAssertFalse(screen.confirmButton.isHidden)
+    XCTAssertEqual(all(SoramitsuTableView.self, in: screen.view).first?.numberOfRows(inSection: 0), 1)
+    XCTAssertLessThanOrEqual(screen.confirmButton.convert(screen.confirmButton.bounds, to: window).maxY, 560)
+    screen.confirmButton.sendActions(for: .touchUpInside)
+    XCTAssertEqual(taps.count, 1)
+    taps.enabled = false
+    taps.publish()
+    try? await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertFalse(screen.confirmButton.isEnabled)
+  }
+  func testNarrowReviewGrowsToFitTheCompleteAddress() {
+    let cell = reviewCell()
     func height(_ value: String) -> CGFloat {
-      cell.set(item: RecipientAddressItem(address: value), context: nil)
-      return row.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+      cell.set(item: review("XOR", "1", to: value), context: nil)
+      return cell.reviewView.systemLayoutSizeFitting(CGSize(width: 220, height: 0),
         withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
     }
-    let short = height("abc")
-    XCTAssertGreaterThan(height(String(repeating: "123456789A", count: 8)), short + 20)
-    XCTAssertTrue(row.button.isHidden)
+    XCTAssertGreaterThan(height(String(repeating: "123456789A", count: 12)), height("abc") + 20)
   }
-  func testInvalidRecipientClearsAnyPreviouslyRenderedIcon() {
-    let cell = RecipientAddressCell(style: .default, reuseIdentifier: nil)
-    cell.recipientView.contactView.accountImageView.image = UIImage(systemName: "star")
-    cell.set(item: RecipientAddressItem(address: "invalid"), context: nil)
-    XCTAssertNil(cell.recipientView.contactView.accountImageView.image)
+  func testAddressGroupsKeepEveryCharacter() {
+    XCTAssertEqual(SendAddress.groups("abcdefghijk"), ["abcd", "efgh", "ijk"])
+    XCTAssertEqual(SendAddress.groups("abcdefghij"), ["abcd", "efghij"], "A letter or two alone are no end to compare")
+    XCTAssertEqual(SendAddress.groups("ab"), ["ab"])
+    XCTAssertEqual(SendAddress.groups(""), [])
+    let kana = "testuﾛ1NｼXCeｱﾈﾁ"
+    XCTAssertEqual(SendAddress.groups(kana).joined(), kana)
+    XCTAssertEqual(SendAddress.short("short"), "short")
+    XCTAssertEqual(SendAddress.short(Self.reviewAddress), "cnVkoGs3…paSRe8qm")
   }
   func testSettingsReuseRemovesArrowWhenSwitchIsShown() {
     let cell = AppSettingsCell(style: .default, reuseIdentifier: nil)
@@ -336,50 +396,39 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertNotNil(cell.selector.superview)
     XCTAssertEqual(cell.selector.selectedSegmentIndex, 1)
   }
-  func testLateImageFromPreviousBindingCannotReplaceCurrentAsset() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
+  func testLateImageFromPreviousBindingCannotReplaceCurrentAsset() {
+    let cell = reviewCell()
     let old = ReuseImageLoader()
     let fresh = ReuseImageLoader()
-    cell.set(
-      item: SendAssetItem(imageViewModel: old, symbol: "OLD", amount: "1", balance: "2", fiat: "3"),
-      context: nil)
-    cell.set(
-      item: SendAssetItem(
-        imageViewModel: fresh, symbol: "NEW", amount: "4", balance: "5", fiat: "6"), context: nil)
+    cell.set(item: review("OLD", "1", image: old), context: nil)
+    cell.set(item: review("NEW", "4", image: fresh), context: nil)
     let expected = UIImage(systemName: "circle")!
     fresh.complete(expected)
     old.complete(UIImage(systemName: "star"))
-    XCTAssertTrue(
-      try XCTUnwrap(all(SendAssetView.self, in: cell).first).assetImageView.image === expected)
+    XCTAssertTrue(cell.reviewView.assetImageView.image === expected)
   }
-  func testLateImageCannotPopulateAnAssetWithNoImage() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
+  func testLateImageCannotPopulateAnAssetWithNoImage() {
+    let cell = reviewCell()
     let loader = ReuseImageLoader()
-    cell.set(
-      item: SendAssetItem(
-        imageViewModel: loader, symbol: "OLD", amount: "1", balance: "2", fiat: "3"), context: nil)
-    cell.set(item: sent("NEW", "1"), context: nil)
+    cell.set(item: review("OLD", "1", image: loader), context: nil)
+    cell.set(item: review("NEW", "1"), context: nil)
     loader.complete(UIImage(systemName: "star"))
-    XCTAssertNil(try XCTUnwrap(all(SendAssetView.self, in: cell).first).assetImageView.image)
+    XCTAssertNil(cell.reviewView.assetImageView.image)
   }
-  func testPreparingAReusedCellInvalidatesItsPendingImage() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
+  func testPreparingAReusedCellInvalidatesItsPendingImage() {
+    let cell = reviewCell()
     let loader = ReuseImageLoader()
-    cell.set(
-      item: SendAssetItem(
-        imageViewModel: loader, symbol: "OLD", amount: "1", balance: "2", fiat: "3"), context: nil)
+    cell.set(item: review("OLD", "1", image: loader), context: nil)
     cell.prepareForReuse()
     loader.complete(UIImage(systemName: "star"))
-    XCTAssertNil(try XCTUnwrap(all(SendAssetView.self, in: cell).first).assetImageView.image)
+    XCTAssertNil(cell.reviewView.assetImageView.image)
   }
-  func testCurrentImageFailureLeavesTheAssetBlank() throws {
-    let cell = SendAssetCell(style: .default, reuseIdentifier: nil)
+  func testCurrentImageFailureLeavesTheAssetBlank() {
+    let cell = reviewCell()
     let loader = ReuseImageLoader()
-    cell.set(
-      item: SendAssetItem(
-        imageViewModel: loader, symbol: "NEW", amount: "1", balance: "2", fiat: "3"), context: nil)
+    cell.set(item: review("NEW", "1", image: loader), context: nil)
     loader.complete(nil)
-    XCTAssertNil(try XCTUnwrap(all(SendAssetView.self, in: cell).first).assetImageView.image)
+    XCTAssertNil(cell.reviewView.assetImageView.image)
   }
 
 }
@@ -539,4 +588,17 @@ private final class AlertDispatchHost: UIViewController, ControllerBackedProtoco
     override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         presented.append(controller); onMain.append(Thread.isMainThread); completion?(); didPresent?()
     }
+}
+private final class ReviewTaps: ConfirmViewModelProtocol {
+  let title: String? = nil, imageName: String? = nil
+  var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+  var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+  var keepsConfirmInReach: Bool { true }
+  var enabled = true, count = 0
+  func viewDidLoad() { publish() }
+  func publish() {
+    let title = SoramitsuTextItem(text: "Send 1 XOR", fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center)
+    setupItems?([SendReviewItem(imageViewModel: nil, symbol: "XOR", amount: "1", fiat: "", recipient: "recipient"),
+                 SoramitsuButtonItem(title: title, isEnable: enabled) { [weak self] in self?.count += 1 }])
+  }
 }

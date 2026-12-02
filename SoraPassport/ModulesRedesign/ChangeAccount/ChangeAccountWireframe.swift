@@ -48,7 +48,6 @@ final class ChangeAccountWireframe: ChangeAccountWireframeProtocol, Authorizatio
     @MainActor
     func showStart(from view: UIViewController, completion: @escaping () -> Void) {
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let onboardingView = OnboardingMainViewFactory.createWelcomeViewForChanging(endAddingBlock: completion)
         

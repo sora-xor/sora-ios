@@ -92,7 +92,7 @@ final class TabConstructionFlowTests: XCTestCase {
     func testDisclaimerIsContainedInAFullScreenBlurPresentation() throws {
         var proceeded = false
         let root = try XCTUnwrap(MainTabBarViewFactory.swapDisclamerController { proceeded = true })
-        XCTAssertTrue(root is BlurViewController); XCTAssertEqual(root.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue(root is BlurViewController); XCTAssertEqual(root.modalPresentationStyle, .pageSheet)
         let child = try XCTUnwrap(root.children.first as? SwapDisclaimerViewController)
         XCTAssertTrue(child.parent === root); XCTAssertFalse(proceeded)
         let viewModel = try XCTUnwrap(child.viewModel as? SwapDisclaimerViewModel)

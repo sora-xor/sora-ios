@@ -124,6 +124,15 @@ enum WalletUX {
         return (amount * price).priceText()
     }
 
+    /// The balance written beside an amount field: "0.468 ($0.51)", or the amount alone while its price is
+    /// not known. A positive balance below the smallest step written reads "<0.001" and a value below one
+    /// cent "<$0.01": never a zero, which would say that nothing is held. Zero stays "0 ($0)".
+    static func heldBalanceText(_ balance: Decimal, price: Decimal?) -> String {
+        let amount = NumberFormatter.polkaswapBalance.holdingAmountString(balance)
+        let value = balanceFiatText(amount: balance, price: price)
+        return value.isEmpty ? amount : "\(amount) (\(value))"
+    }
+
     /// How long a wallet total without prices waits before asking again:
     /// 20 s, then twice as long each time, up to 5 minutes. The price
     /// service applies its own backoff, so asking is cheap.
@@ -252,8 +261,9 @@ enum WalletUX {
         case .submitting: return text("Sending")
         case .submissionUnknown: return text("Checking send status")
         case .submitted, .approved: return text("Awaiting confirmation")
-        case .committedPendingReconciliation: return text("Updating balance")
-        case .committed: return text("Completed")
+        // It is in a block: that state only ever becomes `committed`. What is
+        // still missing are read-backs for the journal.
+        case .committedPendingReconciliation, .committed: return text("Completed")
         case .rejected: return text("Rejected by network")
         case .expired: return text("Expired")
         }
@@ -261,7 +271,7 @@ enum WalletUX {
 
     static func statusDetail(_ state: NexusPendingState) -> String {
         switch state {
-        case .committed: return text("Your transfer is complete.")
+        case .committedPendingReconciliation, .committed: return text("Your transfer is complete.")
         case .failedBeforeSubmission: return text("Nothing was sent. You can edit the details and review a new send.")
         case .rejected: return text("The network rejected this transfer. Check Activity for details before trying again.")
         case .expired: return text("This transfer expired. Check Activity before reviewing a new send.")
@@ -371,7 +381,7 @@ final class WalletAddressScanner: UIViewController, AVCaptureMetadataOutputObjec
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        queue.async { [session] in session.stopRunning() }
+        onceItLeaves { [queue, session] in queue.async { session.stopRunning() } }
     }
     private func startCamera() {
         guard let input = makeCameraInput(), session.canAddInput(input) else {
@@ -782,5 +792,32 @@ final class WalletSensitiveScreenShield {
 enum WalletSecretCopy {
     static func allowsCopying(derivationPath path: String) -> Bool {
         !path.isEmpty && !path.contains("///")
+    }
+}
+
+/// An amount too small to write with the digits a row uses: "<0.001", never "0", which would say the
+/// holding is empty. The sign and the number are one left-to-right isolate, so in a right-to-left
+/// line ("XOR <0.001" in Arabic) the sign stays in front of its number. VoiceOver says "less than".
+enum AmountThreshold {
+    static let start = "\u{2066}<"
+    static let end = "\u{2069}"
+
+    /// "<0.001" for the smallest step as the row's own formatter writes it.
+    static func written(step: String) -> String {
+        start + step + end
+    }
+
+    /// `text` with its thresholds as VoiceOver should say them: "less than 0.001 XOR", each of them
+    /// (a pool of two tiny amounts has two). Other text is returned as it is.
+    static func spoken(_ text: String) -> String {
+        var spoken = ""
+        var rest = Substring(text)
+        while let open = rest.range(of: start),
+              let close = rest.range(of: end, range: open.upperBound..<rest.endIndex) {
+            spoken += rest[..<open.lowerBound]
+            spoken += WalletUX.format("less than %@", String(rest[open.upperBound..<close.lowerBound]))
+            rest = rest[close.upperBound...]
+        }
+        return spoken + rest
     }
 }

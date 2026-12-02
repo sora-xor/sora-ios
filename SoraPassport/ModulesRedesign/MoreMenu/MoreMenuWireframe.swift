@@ -86,7 +86,6 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
             nodesView.controller.hidesBottomBarWhenPushed = true
 
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
 
             let newNav = SoraNavigationController(rootViewController: nodesView.controller)
             newNav.navigationBar.backgroundColor = .clear
@@ -111,6 +110,15 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
     }
 
     @MainActor
+    func showHashiBridge(from view: MoreMenuViewProtocol?) {
+        guard let navigationController = view?.controller.navigationController,
+              let bridge = HashiBridgeFactory.makeViewController(opensWithPicker: true, assetManager: assetManager) else {
+            return
+        }
+        navigationController.pushViewController(bridge, animated: true)
+    }
+
+    @MainActor
     func showFriendsView(from view: MoreMenuViewProtocol?) {
         guard let friendsView = FriendsViewFactory.createView(walletContext: walletContext,
                                                               assetManager: assetManager)
@@ -119,7 +127,6 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
         }
         if let navigationController = view?.controller.navigationController {
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
 
             let newNav = SoraNavigationController(rootViewController: friendsView.controller)
             newNav.navigationBar.backgroundColor = .clear

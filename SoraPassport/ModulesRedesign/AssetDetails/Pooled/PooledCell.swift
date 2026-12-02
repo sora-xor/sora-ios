@@ -36,7 +36,7 @@ final class PooledCell: SoramitsuTableViewCell {
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
         view.sora.distribution = .fill
-        view.layoutMargins = UIEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        view.layoutMargins = UIEdgeInsets(top: 24, left: PooledCell.contentInset, bottom: 24, right: PooledCell.contentInset)
         view.isLayoutMarginsRelativeArrangement = true
         return view
     }()
@@ -58,11 +58,22 @@ final class PooledCell: SoramitsuTableViewCell {
 
     private func setupConstraints() {
         NSLayoutConstraint.activate([
-            fullStackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 24),
+            fullStackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.cardInset),
             fullStackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             fullStackView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             fullStackView.topAnchor.constraint(equalTo: contentView.topAnchor),
         ])
+    }
+
+    /// The card's inset from the cell's sides, and its rows' inset from the card's.
+    private static let cardInset: CGFloat = 24
+    fileprivate static let contentInset: CGFloat = 24
+
+    /// The table measures the card for a width before it lays it out: each pool row is fitted to that
+    /// width first, so the height reported holds a row whose amounts stand under its pair.
+    override func willMeasure(forWidth width: CGFloat) {
+        let rowWidth = width - 2 * (Self.cardInset + Self.contentInset)
+        fullStackView.arrangedSubviews.compactMap { $0 as? PoolView }.forEach { $0.fitAmounts(toWidth: rowWidth) }
     }
     
     private func updateSemantics() {
@@ -102,7 +113,9 @@ extension PooledCell: SoramitsuTableViewCellProtocol {
             poolView.sora.titleText = poolModel.title
             // The pooled amounts are the row's number; their dollar value and the change sit under them.
             poolView.sora.subtitleText = ""
-            poolView.sora.upAmountText = poolModel.subtitle
+            poolView.sora.upAmountText = poolModel.amountLines
+            poolView.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(poolModel.subtitle)
+            poolView.keepNameWidth(atLeast: RowNameWidth.ofLongestPart(poolModel.title))
             poolView.amountDownLabel.sora.attributedText = HoldingValueLine.make(
                 fiat: poolModel.fiatText, change: poolModel.deltaArributedText,
                 isRightToLeft: localizationManager.isRightToLeft)

@@ -167,14 +167,21 @@ final class WalletOwnerPIN {
         return try action()
     }
 
+    /// The encoded record and its read-back are zeroed once compared: a
+    /// rotation journal can hold a PIN, and every record holds verifiers.
     private func save<T: Codable>(_ value: T, tag: String) throws {
-        let bytes = try JSONEncoder().encode(value)
+        var bytes = try JSONEncoder().encode(value)
+        defer { WalletSecretWipe.wipe(&bytes) }
         try keystore.saveKey(bytes, with: tag)
-        guard try keystore.fetchKey(for: tag) == bytes else { throw Failure.persistenceFailed }
+        var readBack = try keystore.fetchKey(for: tag)
+        defer { WalletSecretWipe.wipe(&readBack) }
+        guard readBack == bytes else { throw Failure.persistenceFailed }
     }
 
+    /// The bytes read are zeroed once decoded.
     private func read<T: Decodable>(_ type: T.Type, tag: String) throws -> T? {
-        guard let data = try keystore.loadIfKeyExists(tag) else { return nil }
+        guard var data = try keystore.loadIfKeyExists(tag) else { return nil }
+        defer { WalletSecretWipe.wipe(&data) }
         guard data.count < 1024 * 1024 else { throw Failure.invalidRecord }
         return try JSONDecoder().decode(type, from: data)
     }
@@ -253,7 +260,9 @@ final class WalletOwnerPIN {
                               provenBy pin: String?) throws {
         guard verifier.isWellFormed else { throw Failure.invalidRecord }
         if let pin { guard try verifier.matches(pin) else { throw Failure.invalidRecord } }
-        try keystore.saveKey(try JSONEncoder().encode(verifier), with: KeystoreTag.pincode.rawValue)
+        var json = try JSONEncoder().encode(verifier)
+        defer { WalletSecretWipe.wipe(&json) }
+        try keystore.saveKey(json, with: KeystoreTag.pincode.rawValue)
         guard try WalletPINRecord.load(keystore) == .verifier(verifier) else { throw Failure.persistenceFailed }
     }
 

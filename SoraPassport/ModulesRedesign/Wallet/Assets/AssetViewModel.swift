@@ -64,6 +64,21 @@ struct AssetViewModel {
     }
 }
 
+/// The width `text` takes in the name's type: what a row's name column keeps beside a long amount.
+enum RowNameWidth {
+    static func of(_ text: String, font: FontData = FontType.textM) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font.font]).width)
+    }
+
+    /// The widest piece a pair name wraps into ("XOR-" of "XOR-PSWAP" over "PSWAP"): what it keeps
+    /// beside long amounts so it can wrap at its hyphen but is never cut inside a symbol.
+    static func ofLongestPart(_ text: String, font: FontData = FontType.textM) -> CGFloat {
+        text.components(separatedBy: CharacterSet(charactersIn: " -"))
+            .map { of($0 + "-", font: font) }
+            .max() ?? 0
+    }
+}
+
 /// The small line under a holding's token amount on the SORA2 asset and pool rows: its dollar value in
 /// the secondary colour, then the price change in its own colour. Nil when there is neither.
 enum HoldingValueLine {

@@ -174,9 +174,9 @@ final class InputSendInfoViewModel {
 
     func setupFullBalanceText(from balanceData: BalanceData) -> String {
         guard !balanceUnavailable else { return WalletUX.balanceUnavailableText }
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        let fiatBalanceText = setupInputedFiatText(from: balanceData.balance.decimalValue, assetId: balanceData.identifier)
-        return fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
+        let assetId = assetManager?.assetInfo(for: balanceData.identifier)?.assetId
+        return WalletUX.heldBalanceText(balanceData.balance.decimalValue,
+                                        price: fiatData.first(where: { $0.id == assetId })?.priceUsd?.decimalValue)
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {

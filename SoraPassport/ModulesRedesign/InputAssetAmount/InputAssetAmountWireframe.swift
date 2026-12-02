@@ -31,19 +31,19 @@ protocol InputAssetAmountWireframeProtocol: AlertPresentable {
                              marketCapService: MarketCapServiceProtocol,
                              completion: @escaping (String) -> Void)
     
-    func showSelectAddress(on controller: UIViewController?,
-                           assetId: String,
-                           dataProvider: SingleValueProvider<[SearchData]>,
-                           walletService: WalletServiceProtocol,
-                           networkFacade: WalletNetworkOperationFactoryProtocol,
-                           assetManager: AssetManagerProtocol,
-                           qrEncoder: WalletQREncoderProtocol,
-                           sharingFactory: AccountShareFactoryProtocol,
-                           assetsProvider: AssetProviderProtocol?,
-                           providerFactory: BalanceProviderFactory,
-                           feeProvider: FeeProviderProtocol,
-                           marketCapService: MarketCapServiceProtocol,
-                           completion: ((ScanQRResult) -> Void)?)
+    /// Where the form's recipient comes from: what is typed, pasted or scanned, and who was sent to before.
+    func makeRecipientSearch(assetId: String,
+                             dataProvider: SingleValueProvider<[SearchData]>,
+                             walletService: WalletServiceProtocol,
+                             networkFacade: WalletNetworkOperationFactoryProtocol,
+                             assetManager: AssetManagerProtocol,
+                             qrEncoder: WalletQREncoderProtocol,
+                             sharingFactory: AccountShareFactoryProtocol,
+                             assetsProvider: AssetProviderProtocol?,
+                             providerFactory: BalanceProviderFactory,
+                             feeProvider: FeeProviderProtocol,
+                             marketCapService: MarketCapServiceProtocol,
+                             completion: @escaping (ScanQRResult) -> Void) -> ContactsViewModelProtocol?
     
     func showConfirmSendingAsset(on controller: UINavigationController?,
                                  assetId: String,
@@ -51,6 +51,7 @@ protocol InputAssetAmountWireframeProtocol: AlertPresentable {
                                  assetManager: AssetManagerProtocol,
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
+                                 recipientName: String?,
                                  firstAssetAmount: Decimal,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?)
@@ -78,7 +79,6 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
         let assetListController = ProductListViewController(viewModel: viewModel)
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: assetListController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -87,26 +87,22 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
         controller?.present(containerView, animated: true)
     }
     
-    @MainActor
-    func showSelectAddress(on controller: UIViewController?,
-                           assetId: String,
-                           dataProvider: SingleValueProvider<[SearchData]>,
-                           walletService: WalletServiceProtocol,
-                           networkFacade: WalletNetworkOperationFactoryProtocol,
-                           assetManager: AssetManagerProtocol,
-                           qrEncoder: WalletQREncoderProtocol,
-                           sharingFactory: AccountShareFactoryProtocol,
-                           assetsProvider: AssetProviderProtocol?,
-                           providerFactory: BalanceProviderFactory,
-                           feeProvider: FeeProviderProtocol,
-                           marketCapService: MarketCapServiceProtocol,
-                           completion: ((ScanQRResult) -> Void)?) {
-        guard let currentUser = SelectedWalletSettings.shared.currentAccount else { return }
+    func makeRecipientSearch(assetId: String,
+                             dataProvider: SingleValueProvider<[SearchData]>,
+                             walletService: WalletServiceProtocol,
+                             networkFacade: WalletNetworkOperationFactoryProtocol,
+                             assetManager: AssetManagerProtocol,
+                             qrEncoder: WalletQREncoderProtocol,
+                             sharingFactory: AccountShareFactoryProtocol,
+                             assetsProvider: AssetProviderProtocol?,
+                             providerFactory: BalanceProviderFactory,
+                             feeProvider: FeeProviderProtocol,
+                             marketCapService: MarketCapServiceProtocol,
+                             completion: @escaping (ScanQRResult) -> Void) -> ContactsViewModelProtocol? {
+        guard let currentUser = SelectedWalletSettings.shared.currentAccount else { return nil }
         let viewModelFactory = ContactsViewModelFactory(dataStorageFacade: SubstrateDataStorageFacade.shared)
         let localSearchEngine = ContactsLocalSearchEngine(networkType: currentUser.networkType, contactViewModelFactory: viewModelFactory)
-        
-        let settingsManager = SelectedWalletSettings.shared
-        
+
         let viewModel = ContactsViewModel(dataProvider: dataProvider,
                                           walletService: walletService,
                                           assetId: assetId,
@@ -114,7 +110,7 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
                                           wireframe: ContactsWireframe(),
                                           networkFacade: networkFacade,
                                           assetManager: assetManager,
-                                          settingsManager: settingsManager,
+                                          settingsManager: SelectedWalletSettings.shared,
                                           qrEncoder: qrEncoder,
                                           sharingFactory: sharingFactory,
                                           assetsProvider: assetsProvider,
@@ -123,26 +119,16 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
                                           marketCapService: marketCapService
         )
         viewModel.completion = completion
-        let receiveController = ContactsViewController(viewModel: viewModel)
-        viewModel.view = receiveController
-        
-        let navigationController = UINavigationController(rootViewController: receiveController)
-        navigationController.navigationBar.backgroundColor = .clear
-        navigationController.addCustomTransitioning()
-        
-        let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
-        containerView.add(navigationController)
-        
-        controller?.present(containerView, animated: true)
+        return viewModel
     }
-    
+
     func showConfirmSendingAsset(on controller: UINavigationController?,
                                  assetId: String,
                                  walletService: WalletServiceProtocol,
                                  assetManager: AssetManagerProtocol,
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
+                                 recipientName: String?,
                                  firstAssetAmount: Decimal,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?) {
@@ -152,6 +138,7 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
                                                 detailsFactory: DetailViewModelFactory(assetManager: assetManager),
                                                 assetId: assetId,
                                                 recipientAddress: recipientAddress,
+                                                recipientName: recipientName,
                                                 firstAssetAmount: firstAssetAmount,
                                                 transactionType: .outgoing,
                                                 fee: fee,

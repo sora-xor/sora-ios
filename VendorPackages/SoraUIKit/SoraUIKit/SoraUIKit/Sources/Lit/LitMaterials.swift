@@ -715,11 +715,18 @@ public enum LitStage {
     /// Posted on the main thread when something large was shown, covered or uncovered.
     public static let didChangeNotification = Notification.Name("co.jp.sora.wallet.lit.stage.didChange")
 
-    /// Whether `layer` is in a window on screen with nothing hidden above it.
+    /// Screens a card stands in front of: only their top edge shows, so nothing on them follows the light.
+    private static let resting = NSHashTable<CALayer>.weakObjects()
+
+    static func rest(_ layer: CALayer) { resting.add(layer) }
+    static func wake(_ layer: CALayer) { resting.remove(layer) }
+
+    /// Whether `layer` is in a window on screen with nothing hidden above it, and not behind a card.
     public static func isShown(_ layer: CALayer) -> Bool {
+        let hasResting = resting.count > 0
         var current: CALayer? = layer
         while let here = current {
-            if here.isHidden { return false }
+            if here.isHidden || (hasResting && resting.contains(here)) { return false }
             if here.delegate is UIWindow { return true }
             current = here.superlayer
         }

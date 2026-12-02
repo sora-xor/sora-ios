@@ -14,7 +14,7 @@ actor TairaTransactionSigner: NexusTransactionSigning {
     private var cached: [(request: NexusTransferRequest, draft: TairaClient.Draft, quote: TairaClient.Quote?)] = []
 
     init(
-        client: TairaClient = TairaClient(),
+        client: TairaClient = TairaClient(session: NexusToriiClient.productionSession),
         signMessage: @escaping (Data, IrohaConnectWalletContext) throws -> Data = {
             try IrohaConnectWalletProvider().sign($0, context: $1)
         }
@@ -94,7 +94,7 @@ actor TairaTransactionSigner: NexusTransactionSigning {
 /// independent cryptographic consensus verification or enable production.
 struct TairaToriiConfirmationReader: NexusFinalityReading {
     let client: TairaClient
-    init(client: TairaClient = TairaClient()) { self.client = client }
+    init(client: TairaClient = TairaClient(session: NexusToriiClient.productionSession)) { self.client = client }
     func isQualified(for configuration: NexusNetworkConfiguration) -> Bool {
         configuration.networkId == .taira && configuration.isLive && configuration.satisfiesCurrentTairaContract
     }

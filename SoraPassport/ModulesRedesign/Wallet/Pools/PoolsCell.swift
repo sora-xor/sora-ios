@@ -151,18 +151,29 @@ final class PoolsCell: SoramitsuTableViewCell {
             totalSpinner.trailingAnchor.constraint(equalTo: moneyLabel.trailingAnchor),
             totalSpinner.centerYAnchor.constraint(equalTo: moneyLabel.centerYAnchor),
 
-            containerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            containerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.cardInset),
             containerView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             containerView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             containerView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             
-            fullStackView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 24),
+            fullStackView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: Self.contentInset),
             fullStackView.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
             fullStackView.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
             fullStackView.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 24),
         ])
     }
     
+    /// The card's inset from the cell's sides, and its rows' inset from the card's.
+    private static let cardInset: CGFloat = 16
+    private static let contentInset: CGFloat = 24
+
+    /// The table measures the card for a width before it lays it out: each row is fitted to that width
+    /// first, so the height reported holds a row whose amounts stand under its pair.
+    override func willMeasure(forWidth width: CGFloat) {
+        let rowWidth = width - 2 * (Self.cardInset + Self.contentInset)
+        views?.forEach { $0.fitAmounts(toWidth: rowWidth) }
+    }
+
     private func updateContent(with viewModels: [PoolViewModel]) {
         heightConstraint?.isActive = viewModels.isEmpty || poolsItem?.isHidden == true
         if views == nil {
@@ -207,6 +218,8 @@ final class PoolsCell: SoramitsuTableViewCell {
     /// as a placeholder; a value that arrives later fades in.
     func update(poolView: MainScreenPoolView?, poolModel: PoolViewModel) {
         poolView?.sora.isHidden = !(self.poolsItem?.isExpand ?? false)
+        // A row handed another pool drops what it showed for the one before.
+        poolView?.poolIdentifier = poolModel.identifier
         if let icon = poolModel.baseAssetImage {
             poolView?.firstCurrencyImageView.sora.picture = .logo(image: icon)
         }
@@ -227,10 +240,12 @@ final class PoolsCell: SoramitsuTableViewCell {
         }
         poolView?.titleLabel.sora.loadingPlaceholder.type = .none
 
-        // The pooled amounts are the row's number.
+        // The pooled amounts are the row's number, one per line; the pair keeps its widest piece.
         if !poolModel.subtitle.isEmpty {
-            poolView?.amountUpLabel.sora.text = poolModel.subtitle
+            poolView?.amounts = poolModel.amountLines
+            poolView?.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(poolModel.subtitle)
         }
+        poolView?.keepNameWidth(atLeast: RowNameWidth.ofLongestPart(poolModel.title))
         poolView?.amountUpLabel.sora.loadingPlaceholder.type = .none
 
         // Their dollar value under them. While the price read runs a pool keeps what it shows
@@ -247,6 +262,8 @@ final class PoolsCell: SoramitsuTableViewCell {
         let rewardPictures: [Picture] = poolModel.farmedRewardAssetsImages.map { .logo(image: $0) }
         poolView?.setupFarmedAssetImages(pictures: rewardPictures)
         poolView?.farmedRewardAssetStackView.sora.loadingPlaceholder.type = .none
+        // The pair, the amounts or their value may have changed: beside each other, or the amounts under.
+        poolView?.refitAmounts()
 
         poolView?.isUserInteractionEnabled = !poolModel.title.isEmpty
         

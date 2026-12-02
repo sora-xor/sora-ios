@@ -176,7 +176,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         viewModel.view = assetListController
                 
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         let newNav = SoraNavigationController(rootViewController: assetListController)
         newNav.navigationBar.backgroundColor = .clear
         newNav.addCustomTransitioning()
@@ -217,7 +216,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         viewModel.view = assetListController
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         let navigationController = UINavigationController(rootViewController: assetListController)
         navigationController.modalPresentationStyle = .fullScreen
         
@@ -266,7 +264,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         let navigationController = SoraNavigationController(rootViewController: assetDetailsController)
         navigationController.navigationBar.backgroundColor = .clear
         containerView.add(navigationController)
@@ -300,7 +297,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let assetDetailNavigationController = UINavigationController(rootViewController: assetDetailsController)
         assetDetailNavigationController.navigationBar.backgroundColor = .clear
@@ -319,7 +315,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         }
             
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         let newNav = SoraNavigationController(rootViewController: changeAccountView.controller)
         newNav.navigationBar.backgroundColor = .clear
         newNav.addCustomTransitioning()
@@ -370,7 +365,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller?.present(containerView, animated: true)
@@ -389,29 +383,17 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
         sendPreflight(controller, nil) { [self] in
-            let viewModel = InputAssetAmountViewModel(selectedTokenId: selectedTokenId,
-                                                      selectedAddress: selectedAddress,
-                                                      fiatService: fiatService,
-                                                      assetManager: assetManager,
-                                                      providerFactory: providerFactory,
-                                                      networkFacade: networkFacade,
-                                                      wireframe: InputAssetAmountWireframe(),
-                                                      assetsProvider: assetsProvider,
-                                                      qrEncoder: qrEncoder,
-                                                      sharingFactory: sharingFactory,
-                                                      marketCapService: marketCapService)
-            let inputAmountController = InputAssetAmountViewController(viewModel: viewModel)
-            viewModel.view = inputAmountController
-
-            let navigationController = UINavigationController(rootViewController: inputAmountController)
-            navigationController.navigationBar.backgroundColor = .clear
-            navigationController.addCustomTransitioning()
-
-            let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
-            containerView.add(navigationController)
-
-            controller?.present(containerView, animated: true)
+            let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
+                                          selectedAddress: selectedAddress,
+                                          fiatService: fiatService,
+                                          assetManager: assetManager,
+                                          providerFactory: providerFactory,
+                                          networkFacade: networkFacade,
+                                          assetsProvider: assetsProvider,
+                                          qrEncoder: qrEncoder,
+                                          sharingFactory: sharingFactory,
+                                          marketCapService: marketCapService)
+            Sora2SendForm.present(form, from: controller)
         }
     }
     
@@ -433,7 +415,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller.present(containerView, animated: true)
@@ -456,7 +437,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller.present(containerView, animated: true)
@@ -478,7 +458,6 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller.present(containerView, animated: true)

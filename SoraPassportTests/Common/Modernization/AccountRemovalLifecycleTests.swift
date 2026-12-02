@@ -116,6 +116,15 @@ final class AccountRemovalLifecycleTests: XCTestCase {
         XCTAssertNil(f.settings.anyValue(for: "wallet.watchOnly.\(f.target.address)"))
         XCTAssertTrue(f.settings.bool(for: "wallet.watchOnly.\(f.accounts.items[0].address)") == true)
     }
+    /// Review 2026-11-27 (Fable I-14): the Ethereum address the bridge kept for the removed account goes with it.
+    func testRemovalDeletesTheBridgesCachedEthereumAddressOfThatAccountOnly() async throws {
+        let f = try make(count: 2); let other = f.accounts.items[1].address
+        f.settings.set(value: "0x1", for: HashiBridgeEthereumKeys.cacheKey(for: f.target.address))
+        f.settings.set(value: "0x2", for: HashiBridgeEthereumKeys.cacheKey(for: other))
+        await remove(f, expected: .close)
+        XCTAssertNil(f.settings.anyValue(for: HashiBridgeEthereumKeys.cacheKey(for: f.target.address)))
+        XCTAssertEqual(f.settings.string(for: HashiBridgeEthereumKeys.cacheKey(for: other)), "0x2")
+    }
     func testReadOnlyRemovalPreservesUnprovenKeysAndPIN() async throws {
         let f = try make(); let tag = KeystoreTag.entropyTagForAddress(f.target.address)
         try f.keys.updateKey(Data(repeating: 7, count: 16), with: tag)

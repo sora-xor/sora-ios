@@ -83,7 +83,7 @@ final class EditViewController: SoramitsuViewController, UITableViewDelegate {
     
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        viewModel?.completion?()
+        onceItLeaves { [viewModel] in viewModel?.completion?() }
     }
     
     private func setupView() {

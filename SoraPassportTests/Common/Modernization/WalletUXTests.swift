@@ -482,50 +482,79 @@ final class WalletUXTests: XCTestCase {
     @MainActor
     func testRecipientEditingClearsOnlyPreviousValueValidationAndClearRestoresSearch() {
         let model = StoreContactsPresentation()
-        let controller = ContactsViewController(viewModel: model)
+        let controller = InputAssetAmountViewController(viewModel: StoreAmountPresentation(recipientSearch: model))
         controller.loadViewIfNeeded()
-        let field = controller.field
-        XCTAssertEqual(field.textField.placeholder, R.string.localizable.selectAccountAddress1(preferredLanguages: .currentLocale))
-        XCTAssertEqual(field.textField.autocapitalizationType, .none)
-        XCTAssertEqual(field.textField.autocorrectionType, .no)
-        XCTAssertEqual(field.textField.spellCheckingType, .no)
+        let card = controller.recipientCard, field = card.textField
+        XCTAssertEqual(field.placeholder, R.string.localizable.selectAccountAddress1(preferredLanguages: .currentLocale))
+        XCTAssertEqual(field.autocapitalizationType, .none)
+        XCTAssertEqual(field.autocorrectionType, .no)
+        XCTAssertEqual(field.spellCheckingType, .no)
         controller.show(error: "Synthetic same-account error")
-        XCTAssertEqual(field.sora.state, .fail)
-        field.sora.state = .focused
-        XCTAssertEqual(field.sora.state, .fail, "Focus alone must retain a validation result")
-        field.textField.text = "abc"
-        field.textField.sendActions(for: .editingChanged)
+        XCTAssertEqual(card.errorText, "Synthetic same-account error")
+        field.sendActions(for: .editingDidBegin)
+        XCTAssertNotNil(card.errorText, "Focus alone must retain a validation result")
+        field.text = "abc"
+        field.sendActions(for: .editingChanged)
         XCTAssertEqual(model.searches, ["abc"])
-        XCTAssertNotEqual(field.sora.state, .fail)
-        XCTAssertNil(field.sora.descriptionLabelText)
-        XCTAssertTrue(field.descriptionLabel.isHidden)
-        XCTAssertFalse(field.titleLabel.isHidden)
+        XCTAssertNil(card.errorText)
         controller.show(error: "Synthetic invalid-address error")
-        controller.fieldAction.sendActions(for: .touchUpInside)
+        card.fieldAction.sendActions(for: .touchUpInside)
         XCTAssertEqual(model.searches, ["abc", ""])
-        XCTAssertEqual(field.textField.text, "")
-        XCTAssertTrue(field.titleLabel.isHidden)
-        XCTAssertTrue(field.descriptionLabel.isHidden)
-        XCTAssertNotEqual(field.sora.state, .fail)
-        controller.fieldAction.sendActions(for: .touchUpInside)
+        XCTAssertEqual(field.text, "")
+        XCTAssertNil(card.errorText)
+        card.fieldAction.sendActions(for: .touchUpInside)
         XCTAssertEqual(model.qrRequests, 1)
     }
 
     @MainActor
-    func testSendRecipientPromptSurvivesEmptyAddressAndShowsPublicRecipient() throws {
+    func testSendRecipientFieldSurvivesAnEmptyAddressAndShowsAPublicRecipient() throws {
         let controller = InputAssetAmountViewController(viewModel: StoreAmountPresentation())
         controller.loadViewIfNeeded()
-        let contact = controller.recipientView.contactView
+        let card = controller.recipientCard
         controller.updateRecipientView(with: "")
-        XCTAssertEqual(contact.accountTitle.text, R.string.localizable.selectRecipient(preferredLanguages: .currentLocale))
-        let placeholder = try XCTUnwrap(contact.accountImageView.image?.pngData())
+        XCTAssertTrue(card.chosenView.isHidden)
         let address = try SS58AddressFactory().address(fromAccountId: Data(repeating: 0x42, count: 32), type: SNAddressType(chain: .sora))
         controller.updateRecipientView(with: address)
-        XCTAssertEqual(contact.accountTitle.text, address)
-        XCTAssertNotEqual(try XCTUnwrap(contact.accountImageView.image?.pngData()), placeholder)
+        XCTAssertFalse(card.chosenView.isHidden)
+        XCTAssertEqual(card.chosenView.titleLabel.text, SendAddress.short(address))
+        XCTAssertEqual(card.chosenView.accessibilityLabel, address)
+        XCTAssertNotNil(card.chosenView.avatarView.image)
         controller.updateRecipientView(with: "")
-        XCTAssertEqual(contact.accountTitle.text, R.string.localizable.selectRecipient(preferredLanguages: .currentLocale))
-        XCTAssertEqual(contact.accountImageView.image?.pngData(), placeholder)
+        XCTAssertTrue(card.chosenView.isHidden)
+    }
+
+    /// The button is the form's one action: what is missing is done by tapping it, and what cannot be done
+    /// here cannot be tapped.
+    @MainActor
+    func testSendStepButtonSaysWhatIsMissingAndActsOnlyOnWhatCanBeDone() {
+        let model = StoreAmountPresentation()
+        let controller = InputAssetAmountViewController(viewModel: model)
+        controller.loadViewIfNeeded()
+        for (step, title, acts) in [
+            (SendStep.needsRecipient, R.string.localizable.selectRecipient(preferredLanguages: .currentLocale), true),
+            (.needsAmount, R.string.localizable.commonEnterAmount(preferredLanguages: .currentLocale), true),
+            (.checking, WalletUX.text("Checking…"), false), (.notEnough("VAL"), WalletUX.format("Not enough %@", "VAL"), false),
+            (.balanceUnavailable, WalletUX.balanceUnavailableText, false),
+            (.blocked, R.string.localizable.commonRetry(preferredLanguages: .currentLocale), true),
+            (.ready, R.string.localizable.review(preferredLanguages: .currentLocale), true),
+            (.reviewing, R.string.localizable.review(preferredLanguages: .currentLocale), false)
+        ] {
+            controller.show(step: step)
+            let button = controller.stepButton.button
+            XCTAssertEqual(button.accessibilityLabel, title)
+            XCTAssertEqual(button.isUserInteractionEnabled, acts, title)
+            XCTAssertEqual(controller.stepButton.spinner.isAnimating, step.isBusy)
+        }
+        XCTAssertFalse(controller.recipientCard.isUserInteractionEnabled, "Nothing changes under a review that is being prepared")
+        XCTAssertFalse(controller.assetView.isUserInteractionEnabled)
+        controller.show(step: .ready)
+        XCTAssertTrue(controller.recipientCard.isUserInteractionEnabled)
+        controller.stepButton.onTap?(.ready)
+        XCTAssertEqual(model.reviews, 1)
+        controller.stepButton.onTap?(.blocked)
+        XCTAssertEqual(model.retries, 1)
+        controller.stepButton.onTap?(.notEnough("VAL"))
+        XCTAssertEqual(model.reviews, 1)
     }
 
     @MainActor
@@ -586,6 +615,168 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(rings.phase, .arrived)
         XCTAssertEqual(completions, 1)
         controller.animate(duration: 2) { XCTFail("Duplicate readiness must not navigate twice") }
+    }
+
+    @MainActor
+    func testATracedSceneThatDrawsNothingGivesWayToThePlainOne() async throws {
+        try XCTSkipUnless(SacredTenmonPipeline.shared.isAvailable, "no GPU on this machine")
+        let previousEffects = FxPolicy.reduceEffects
+        let previousScene = SacredTenmonView.isEnabled
+        let previousCheck = SplashViewController.tracedSceneIsDrawing
+        let previousWait = SplashViewController.sceneWait
+        FxPolicy.reduceEffects = false
+        SacredTenmonView.isEnabled = true
+        defer {
+            FxPolicy.reduceEffects = previousEffects
+            SacredTenmonView.isEnabled = previousScene
+            SplashViewController.tracedSceneIsDrawing = previousCheck
+            SplashViewController.sceneWait = previousWait
+        }
+        try XCTSkipUnless(SacredTenmonView.canFly, "this simulator's settings do not draw the traced scene")
+        // The shader is built before the splash asks, so the traced scene is the one chosen.
+        let built = expectation(description: "the launch scene's shader builds")
+        SacredTenmonPipeline.shared.whenReady(within: 90) { _ in built.fulfill() }
+        await fulfillment(of: [built], timeout: 100)
+        try XCTSkipUnless(SacredTenmonPipeline.shared.isReady, "the shader did not build here")
+        SplashViewController.sceneWait = 5
+        SplashViewController.tracedSceneIsDrawing = { _ in false }
+
+        let controller = SplashViewController()
+        let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(controller.flight is SacredTenmonView, "the traced scene starts")
+        try await Task.sleep(nanoseconds: UInt64((SacredTenmonScene.introDuration + 0.4) * 1_000_000_000))
+        let plain = try XCTUnwrap(controller.flight as? SacredRingsView, "the plain scene took its place")
+        XCTAssertEqual(plain.phase, .holding, "with the rings already spread")
+        XCTAssertEqual(plain.frame, controller.view.bounds)
+        XCTAssertEqual(descendants(controller.view).filter { $0 is SacredTenmonView }.count, 0)
+        let finished = expectation(description: "the plain scene carries the mark on")
+        controller.animate(duration: 2) { finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(plain.phase, .arrived)
+    }
+
+    /// A GPU that drew the rings and fails while they wait: before the mark flies off the splash asks
+    /// again, and the plain scene carries it on.
+    @MainActor
+    func testATracedSceneThatStopsDrawingWhileItWaitsGivesWayBeforeTheMarkFliesOff() async throws {
+        try XCTSkipUnless(SacredTenmonPipeline.shared.isAvailable, "no GPU on this machine")
+        let previousEffects = FxPolicy.reduceEffects
+        let previousScene = SacredTenmonView.isEnabled
+        let previousCheck = SplashViewController.tracedSceneIsDrawing
+        let previousWait = SplashViewController.sceneWait
+        FxPolicy.reduceEffects = false
+        SacredTenmonView.isEnabled = true
+        defer {
+            FxPolicy.reduceEffects = previousEffects
+            SacredTenmonView.isEnabled = previousScene
+            SplashViewController.tracedSceneIsDrawing = previousCheck
+            SplashViewController.sceneWait = previousWait
+        }
+        try XCTSkipUnless(SacredTenmonView.canFly, "this simulator's settings do not draw the traced scene")
+        let built = expectation(description: "the launch scene's shader builds")
+        SacredTenmonPipeline.shared.whenReady(within: 90) { _ in built.fulfill() }
+        await fulfillment(of: [built], timeout: 100)
+        try XCTSkipUnless(SacredTenmonPipeline.shared.isReady, "the shader did not build here")
+        SplashViewController.sceneWait = 5
+        SplashViewController.tracedSceneIsDrawing = { _ in true }
+
+        let controller = SplashViewController()
+        let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(nanoseconds: UInt64((SacredTenmonScene.introDuration + 0.7) * 1_000_000_000))
+        let traced = try XCTUnwrap(controller.flight as? SacredTenmonView, "the traced scene waits with the rings spread")
+        XCTAssertEqual(traced.phase, .holding)
+        // From here on the GPU fails every frame.
+        SplashViewController.tracedSceneIsDrawing = { _ in false }
+        let finished = expectation(description: "the plain scene carries the mark on")
+        controller.animate(duration: 2) { finished.fulfill() }
+        let plain = try XCTUnwrap(controller.flight as? SacredRingsView, "the plain scene took its place at once")
+        XCTAssertEqual(plain.phase, .outro, "and the mark flies off from it")
+        XCTAssertEqual(descendants(controller.view).filter { $0 is SacredTenmonView }.count, 0)
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(plain.phase, .arrived)
+    }
+
+    /// The next screen has the first tap while the scene that landed fades over it: a PIN digit or an
+    /// onboarding button pressed during the fade is not swallowed. With motion and with Reduce Motion,
+    /// over a light and over a dark first screen.
+    @MainActor
+    func testTheFirstTapReachesTheNextScreenWhileTheSceneFadesOverIt() async throws {
+        final class Seen {
+            var landed: SacredRingsView?
+            var fading = false
+            var hit: UIView?
+        }
+        final class FirstScreen: UIViewController {
+            let key = UIButton(type: .system)
+            var presses = 0
+            override func viewDidLoad() {
+                super.viewDidLoad()
+                view.backgroundColor = .systemBackground
+                key.frame = view.bounds
+                key.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                key.addAction(UIAction { [weak self] _ in self?.presses += 1 }, for: .touchUpInside)
+                view.addSubview(key)
+            }
+        }
+        let previousEffects = FxPolicy.reduceEffects
+        let previousScene = SacredTenmonView.isEnabled
+        defer {
+            FxPolicy.reduceEffects = previousEffects
+            SacredTenmonView.isEnabled = previousScene
+        }
+        // The plain scene hands over the same way as the traced one and needs no shader.
+        SacredTenmonView.isEnabled = false
+        for reduced in [false, true] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let context = "\(reduced ? "Reduce Motion" : "motion"), \(style == .dark ? "dark" : "light")"
+                FxPolicy.reduceEffects = reduced
+                let controller = SplashViewController()
+                let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = controller
+                window.makeKeyAndVisible()
+                defer { window.isHidden = true }
+                let next = FirstScreen()
+                let finished = expectation(description: "startup hands over, \(context)")
+                let point = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+                let seen = Seen()
+                try await Task.sleep(nanoseconds: 200_000_000)
+                controller.animate(duration: 2) {
+                    window.rootViewController = next
+                    // Right after the hand-over, on the main thread's next turn: the first tap.
+                    DispatchQueue.main.async {
+                        window.layoutIfNeeded()
+                        seen.landed = window.subviews.compactMap { $0 as? SacredRingsView }.first
+                        seen.fading = seen.landed?.layer.animation(forKey: "opacity") != nil
+                        seen.hit = window.hitTest(point, with: nil)
+                        (seen.hit as? UIControl)?.sendActions(for: .touchUpInside)
+                        finished.fulfill()
+                    }
+                }
+                await fulfillment(of: [finished], timeout: 6)
+                // What the scene ended on was still over the new screen, fading.
+                let scene = try XCTUnwrap(seen.landed, context)
+                XCTAssertEqual(scene.phase, .arrived, context)
+                XCTAssertFalse(scene.isUserInteractionEnabled, context)
+                XCTAssertEqual(scene.backgroundColor, Lit.page, "the light launch page fades, whatever is under it, \(context)")
+                XCTAssertTrue(seen.fading, context)
+                // The tap went through it to the key under it.
+                let hit = seen.hit
+                XCTAssertTrue(hit === next.key, "\(hit.map { String(describing: type(of: $0)) } ?? "nothing") took the first tap, \(context)")
+                XCTAssertEqual(next.presses, 1, context)
+                // And it is gone when the fade ends.
+                try await Task.sleep(nanoseconds: UInt64((SacredGeometry.beat(2) + 0.7) * 1_000_000_000))
+                XCTAssertNil(window.subviews.first { $0 is SacredRingsView }, context)
+                XCTAssertTrue(window.hitTest(point, with: nil) === next.key, context)
+            }
+        }
     }
 
     @MainActor
@@ -769,7 +960,6 @@ final class WalletUXTests: XCTestCase {
         let details = AssetDetailsViewController(viewModel: StoreAssetDetailsPresentation())
         let navigation = SoraNavigationController(rootViewController: details)
         let container = BlurViewController()
-        container.modalPresentationStyle = .overFullScreen
         container.add(navigation)
         await withCheckedContinuation { continuation in
             presenter.present(container, animated: false) { continuation.resume() }
@@ -2358,10 +2548,18 @@ final class WalletUXTests: XCTestCase {
         flow.setBusy(false)
     }
     func testAmbiguousSendNeverLooksCompletedOrInvitesResubmission() {
+        // The texts are judged in English, whatever the device speaks.
+        let language = LocalizationManager.shared.selectedLocalization
+        LocalizationManager.shared.selectedLocalization = "en"
+        defer { LocalizationManager.shared.selectedLocalization = language }
         XCTAssertNotEqual(WalletUX.status(.submissionUnknown), WalletUX.status(.committed))
         XCTAssertTrue(WalletUX.statusDetail(.submissionUnknown).contains("do not send it again"))
         XCTAssertTrue(WalletUX.sendError(NexusToriiError.ambiguousSubmission).contains("Activity"))
-        XCTAssertNotEqual(WalletUX.status(.committedPendingReconciliation), WalletUX.status(.committed))
+        // Applied by the node: it only ever becomes committed, so it is shown as done while the read-backs run.
+        XCTAssertEqual(WalletUX.status(.committedPendingReconciliation), WalletUX.status(.committed))
+        XCTAssertEqual(NexusSora2Presentation.status(of: .committedPendingReconciliation), .success)
+        XCTAssertEqual(NexusSora2Presentation.status(of: .submissionUnknown), .pending)
+        XCTAssertEqual(NexusSora2Presentation.status(of: .submitted), .pending)
         XCTAssertTrue(WalletUX.sendOutcomeNeedsChecking(NexusToriiError.ambiguousSubmission))
         XCTAssertTrue(WalletUX.sendOutcomeNeedsChecking(NexusToriiError.confirmationAlreadySubmitted))
         XCTAssertTrue(WalletUX.sendOutcomeNeedsChecking(NexusToriiError.transactionHashMismatch))
@@ -2391,8 +2589,8 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(flow.resultViewModel?.model.note, message)
         XCTAssertEqual(flow.resultViewModel?.model.statusText, WalletUX.status(.submissionUnknown))
         flow.amountViewModel.reviewButtonTapped()
-        flow.showRecipientSearch()
-        XCTAssertNil(flow.recipientViewModel)
+        flow.recipientViewModel.select("another-recipient")
+        XCTAssertEqual(flow.amountViewModel.recipient, "recipient", "A finished send takes no other recipient")
     }
 
     func testDurableAncestorSynchronizationStopsAtContainerBeforeSandboxDeniedParent() throws {
@@ -3265,20 +3463,26 @@ private final class StoreAccessoryDelegate: InputAccessoryViewDelegate {
 }
 
 private final class StoreContactsPresentation: ContactsViewModelProtocol {
-    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+    weak var view: ContactsViewProtocol?
+    var rows: [SendRecipientRow] = []
+    var setupItems: (([SendRecipientRow]) -> Void)?
     var searches: [String] = []
     var qrRequests = 0
-    func viewDidLoad() { setupItems?([]) }
+    func viewDidLoad() { setupItems?(rows) }
     func search(_ pattern: String) { searches.append(pattern) }
     func openQR() { qrRequests += 1 }
 }
 
 private final class StoreAmountPresentation: InputAssetAmountViewModelProtocol {
     var inputedFirstAmount: Decimal = 0
+    let recipientSearch: ContactsViewModelProtocol?
+    var reviews = 0, retries = 0
+    init(recipientSearch: ContactsViewModelProtocol? = nil) { self.recipientSearch = recipientSearch }
+    var reportsSteps: Bool { true }
     func viewDidLoad() {}
     func choiceBaseAssetButtonTapped() {}
-    func reviewButtonTapped() {}
-    func selectAddress() {}
+    func reviewButtonTapped() { reviews += 1 }
+    func retryChecks() { retries += 1 }
     func didSelect(variant: Decimal) {}
 }
 
@@ -3806,8 +4010,9 @@ enum ScreenFit {
             if let field = view as? UITextField, inWindow, frame.width < 44 {
                 note("no room to type", field, frame)
             }
-            // A tall button with a small side inset is a screen's main button; a pill has a wide one.
-            if let button = view as? SoramitsuButton, inWindow, frame.height >= 48,
+            // A tall button with a small side inset is a screen's main button; a pill has a wide one. A button
+            // that takes no touches (the symbol drawn on the token pad, which takes them) is no main button.
+            if let button = view as? SoramitsuButton, inWindow, frame.height >= 48, button.isUserInteractionEnabled,
                let inset = button.sora.horizontalOffset, inset <= LayoutCanvas.pageMargin,
                text(in: button) != nil, frame.width < column * 0.6 {
                 note("main button narrower than its column", button, frame)
@@ -3930,13 +4135,67 @@ final class ScreenFitTests: XCTestCase {
     private static func sendAmount() -> UIViewController {
         let screen = InputAssetAmountViewController(viewModel: StoreAmountPresentation())
         screen.loadViewIfNeeded()
-        screen.updateFirstAsset(symbol: "XOR", image: R.image.wallet.emptyToken())
+        screen.updateFirstAsset(symbol: "XOR", image: R.image.soraLogoBig())
         screen.updateFirstAsset(balance: "799,994.877 ($1,234,567.89)")
         screen.updateFirstAsset(fiatText: "$1,234,567.89")
         screen.updateRecipientView(with: address)
         screen.set(firstAmountText: "123456.123456789")
-        screen.setupButton(isEnabled: true)
+        screen.show(fee: "0.0007 XOR")
+        screen.show(step: .ready)
         return presented(screen)
+    }
+
+    private enum SendForm { case empty, networks, otherNetwork, checking, short }
+
+    private static func sendForm(_ form: SendForm) -> UIViewController {
+        let search = StoreContactsPresentation()
+        let model = StoreAmountPresentation(recipientSearch: search)
+        let screen = InputAssetAmountViewController(viewModel: model)
+        fixtures.append(search)
+        let recents: [SendRecipientRow] = [
+            .choice(SendRecipientChoice(address: address, name: "Savings") {}),
+            .choice(SendRecipientChoice(address: "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm", name: nil) {}),
+            .choice(SendRecipientChoice(address: "cnUVLAjzRsrXrzEiqjxMpBwvb6YgdBy8DKibonvZgtcQY5ZKe", name: nil) {})
+        ]
+        search.rows = form == .otherNetwork
+            ? [.note(SendRecipientNote(text: WalletUX.format("%@ address", "Taira"), actionTitle: WalletUX.format("Send on %@", "Taira")) {})]
+            : recents
+        screen.loadViewIfNeeded()
+        screen.updateFirstAsset(symbol: "XOR", image: R.image.soraLogoBig())
+        screen.updateFirstAsset(balance: form == .checking ? WalletUX.text("Loading…") : "12,345.678 ($1,234.56)")
+        screen.updateFirstAsset(fiatText: "$0")
+        switch form {
+        case .empty:
+            screen.show(step: .needsRecipient)
+        case .networks:
+            screen.show(fee: "0.0007 XOR")
+            screen.show(step: .needsRecipient)
+        case .otherNetwork:
+            screen.recipientCard.setText("testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP")
+            search.setupItems?(search.rows)
+            screen.show(step: .needsRecipient)
+        case .checking:
+            screen.recipientImage = { _ in NexusSora2Presentation.recipientImage }
+            screen.updateRecipientView(with: "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP")
+            screen.show(step: .checking)
+        case .short:
+            screen.updateRecipientView(with: address)
+            screen.set(firstAmountText: "99999")
+            screen.updateFirstAsset(fiatText: R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale))
+            screen.updateFirstAsset(state: .fail, amountColor: .statusError, fiatColor: .statusError)
+            screen.show(step: .notEnough("XOR"))
+        }
+        if form != .empty, form != .short {
+            let taira = WalletNetworkDirectory.current.tag(for: .taira, main: .sora2)?.title
+            screen.networkPills.show([SendNetworkOption(network: .sora2, title: "SORA2", tag: nil),
+                                      SendNetworkOption(network: .taira, title: "Taira", tag: taira)],
+                                     selected: form == .checking ? .taira : .sora2)
+        }
+        return presented(screen)
+    }
+
+    private static func sendReview() -> UIViewController {
+        presented(ConfirmViewController(viewModel: FitSendReviewModel(address: address)))
     }
 
     private static func choice(_ network: NetworkId, balance: String?) -> WalletNetworkChoice {
@@ -4113,9 +4372,14 @@ final class ScreenFitTests: XCTestCase {
             },
             Screen(name: "confirm") { confirm() },
             Screen(name: "token-picker") { presented(ProductListViewController(viewModel: StoreAssetPresentation())) },
-            Screen(name: "recipient") { presented(ContactsViewController(viewModel: StoreContactsPresentation())) },
+            Screen(name: "send-empty") { sendForm(.empty) },
+            Screen(name: "send-networks") { sendForm(.networks) },
+            Screen(name: "send-other-network") { sendForm(.otherNetwork) },
+            Screen(name: "send-checking") { sendForm(.checking) },
+            Screen(name: "send-short") { sendForm(.short) },
+            Screen(name: "send-review") { sendReview() },
             Screen(name: "network-picker") {
-                presented(WalletNetworkPickerViewController(action: .send,
+                presented(WalletNetworkPickerViewController(
                     choices: [choice(.sora2, balance: "0"), choice(.minamoto, balance: nil), choice(.taira, balance: "799,994.877")],
                     onPick: { _ in }))
             },
@@ -4231,6 +4495,28 @@ final class ScreenFitTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
 
+    /// Swap and Send, empty and filled, at every size in both languages: nothing on them is cut or out of
+    /// place, a long balance beside the card's title and Max included ("Balance 12,345,678.123456 ($…)").
+    func testSwapAndSendFitEverySize() throws {
+        var report: [String] = []
+        var checked = 0
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            for device in Self.devices {
+                WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
+                for screen in Self.screens where ["swap", "swap-filled", "send-amount", "send-empty", "send-networks",
+                                                  "send-other-network", "send-checking", "send-short", "send-review"].contains(screen.name) {
+                    let window = show(try screen.make(), size: device.size, insets: device.insets)
+                    ScreenFit.problems(in: window).forEach { report.append("\(screen.name) \(device.name) \(language) — \($0)") }
+                    checked += 1
+                    close(window)
+                }
+            }
+        }
+        XCTAssertEqual(checked, 2 * Self.devices.count * 9)
+        XCTAssertTrue(report.isEmpty, report.joined(separator: "\n"))
+    }
+
     /// Review on Swap and on Send is exactly as wide as the content column, enabled or not, at every size.
     func testReviewFillsItsColumnOnSwapAndSend() throws {
         var checked = 0
@@ -4240,7 +4526,8 @@ final class ScreenFitTests: XCTestCase {
             for device in Self.devices {
                 WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
                 let column = LayoutCanvas.columnWidth(forWidth: device.size.width)
-                for screen in Self.screens where ["swap", "swap-filled", "send-amount"].contains(screen.name) {
+                for screen in Self.screens where ["swap", "swap-filled", "send-amount", "send-empty", "send-networks",
+                                                  "send-other-network", "send-checking", "send-short", "send-review"].contains(screen.name) {
                     let window = show(try screen.make(), size: device.size, insets: device.insets)
                     func buttons(_ view: UIView) -> [SoramitsuButton] {
                         ((view as? SoramitsuButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
@@ -4248,7 +4535,11 @@ final class ScreenFitTests: XCTestCase {
                     func title(_ view: UIView) -> String? {
                         ((view as? UILabel)?.text).flatMap { $0.isEmpty ? nil : $0 } ?? view.subviews.lazy.compactMap(title).first
                     }
-                    let button = try XCTUnwrap(buttons(window).first { $0.bounds.height >= 48 && title($0) == review },
+                    // Send's one button says what is missing until it says Review; its review's says what it sends.
+                    let sends = WalletUX.format("Send %@", "1,250.5 XOR")
+                    let button = try XCTUnwrap(buttons(window).first {
+                        $0.bounds.height >= 48 && ($0.accessibilityIdentifier == "send.step" || [review, sends].contains(title($0)))
+                    },
                                                "\(screen.name) \(device.name) \(language)")
                     let frame = button.convert(button.bounds, to: window)
                     XCTAssertEqual(frame.width, column, accuracy: 0.5, "\(screen.name) \(device.name) \(language)")
@@ -4259,7 +4550,7 @@ final class ScreenFitTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(checked, 2 * Self.devices.count * 3)
+        XCTAssertEqual(checked, 2 * Self.devices.count * 9)
     }
 
     /// The token picker's list and Explore's search results end at the keyboard, not under it: their bottom is
@@ -4439,6 +4730,36 @@ final class ScreenFitTests: XCTestCase {
 
 private final class FitExportPresenter: AccountExportPresenterProtocol {
     func exportWith(password: String) {}
+}
+
+/// A send about to be signed: what, to whom, what it costs and the button that sends it.
+private final class FitSendReviewModel: ConfirmViewModelProtocol {
+    var title: String? { R.string.localizable.confirmSending(preferredLanguages: .currentLocale) }
+    var imageName: String? { nil }
+    var keepsConfirmInReach: Bool { true }
+    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+    var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+    private let address: String
+    init(address: String) { self.address = address }
+    func viewDidLoad() {
+        func detail(_ title: String, _ value: String) -> DetailViewModel {
+            DetailViewModel(title: title, assetAmountText: SoramitsuTextItem(text: value, fontData: FontType.textS, textColor: .fgPrimary, alignment: .right))
+        }
+        let review = SendReviewItem(imageViewModel: FitImage(), symbol: "XOR", amount: "1,250.5", fiat: "$1,234.56", recipient: address, recipientName: "Savings")
+        let details = ConfirmDetailsItem(detailViewModels: [
+            detail(R.string.localizable.networkFee(preferredLanguages: .currentLocale), "0.0007 XOR"),
+            detail(WalletUX.text("Total including fee"), "1,250.5007 XOR")])
+        let button = SoramitsuButtonItem(
+            title: SoramitsuTextItem(text: WalletUX.format("Send %@", "1,250.5 XOR"), fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center), handler: nil)
+        let space = { SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)) }
+        setupItems?([review, space(), details, space(), button])
+    }
+}
+
+private final class FitImage: WalletImageViewModelProtocol {
+    var image: UIImage? { R.image.soraLogoBig() }
+    func loadImage(with completionBlock: @escaping (UIImage?, Error?) -> Void) { completionBlock(image, nil) }
+    func cancel() {}
 }
 
 /// A swap about to be signed: the two amounts, the route's settings and the button that signs.

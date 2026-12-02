@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Cụm mật khẩu ví gốc (Raw seed)";
 "activity.add.liquidity.title" = "Đã thêm vào pool";
 "common.withdraw" = "Rút";
-"swap.want.from" = "Bạn muốn trao đổi từ";
-"swap.want.to" = "Bạn muốn đổi sang";
+"swap.want.from" = "Bạn trả";
+"swap.want.to" = "Bạn nhận";
 "common.supply.liquidity.title" = "Thanh khoản cung cấp";
 "common.not.enough.balance" = "Không đủ số dư";
 "receive.tokens" = "Nhận token";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Đang chuẩn bị XOR thử nghiệm của bạn… %@\nViệc này có thể mất vài phút.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Không thể chuẩn bị XOR thử nghiệm của bạn trên thiết bị này. Hãy thử lại sau.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Cầu HASHI";
+"Bridge" = "Cầu";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Cầu HASHI đang tạm dừng. Giao dịch chuyển mới bị tắt cho đến khi người ký của cầu quay lại.";
+"The bridge can't be checked right now. Try again later." = "Hiện không thể kiểm tra cầu. Hãy thử lại sau.";
+"Transfers already approved can still be received." = "Các giao dịch đã được duyệt vẫn có thể nhận.";
+"Choose a token" = "Chọn token";
+"Your balance: %@" = "Số dư: %@";
+"Recipient" = "Người nhận";
+"To your SORA account" = "Đến tài khoản SORA của bạn";
+"SORA network fee" = "Phí mạng SORA";
+"Ethereum gas" = "Phí gas Ethereum";
+"You receive" = "Bạn nhận";
+"Ethereum account" = "Tài khoản Ethereum";
+"Copied" = "Đã sao chép";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Ví này không có cụm từ khôi phục nên không có tài khoản Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH của bạn có thể không đủ phí gas để nhận trên Ethereum.";
+"Bridge history" = "Lịch sử cầu";
+"Confirm" = "Xác nhận";
+"Confirm transfer" = "Xác nhận chuyển";
+"Sent on SORA" = "Đã gửi trên SORA";
+"Bridge approval" = "Cầu phê duyệt";
+"Receive on Ethereum" = "Nhận trên Ethereum";
+"Received on Ethereum" = "Đã nhận trên Ethereum";
+"Approve token" = "Phê duyệt token";
+"Deposit on Ethereum" = "Nạp trên Ethereum";
+"Waiting for the bridge" = "Đang chờ cầu";
+"Received on SORA" = "Đã nhận trên SORA";
+"Already received" = "Đã nhận rồi";
+"Paused by the bridge" = "Bị cầu tạm dừng";
+"Needs bridge operators" = "Cần nhà vận hành cầu";
+"Speed up" = "Tăng tốc";
+"Failed" = "Thất bại";
+"Something went wrong. Nothing was sent." = "Đã xảy ra lỗi. Chưa có gì được gửi.";
+"This token can't be bridged." = "Token này không thể chuyển qua cầu.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Giao dịch đã duyệt không khớp với giao dịch này. Chưa có gì được gửi.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Số tiền đã duyệt (%1$@) khác số tiền dự kiến (%2$@). Chưa có gì được gửi.";
+"Not enough balance." = "Số dư không đủ.";
+"Not enough ETH for gas." = "Không đủ ETH cho phí gas.";
+"Too many decimal places for this token." = "Quá nhiều chữ số thập phân cho token này.";
+"This amount can't be bridged exactly. Change the amount." = "Không thể chuyển chính xác số tiền này qua cầu. Hãy đổi số tiền.";
+"Enter an amount." = "Nhập số tiền.";
+"Enter a valid Ethereum address." = "Nhập địa chỉ Ethereum hợp lệ.";
+"ETH can only be sent to an ordinary account." = "ETH chỉ có thể gửi đến tài khoản thông thường.";
+"The bridge doesn't hold enough of this token right now." = "Cầu hiện không có đủ token này.";
+"The bridge doesn't accept this token." = "Cầu không chấp nhận token này.";
+"The SORA network would refuse this transfer: %@" = "Mạng SORA sẽ từ chối giao dịch chuyển này: %@";
+"A transaction for this step is still pending." = "Giao dịch cho bước này vẫn đang chờ.";
+"Ethereum would refuse this transaction: %@" = "Ethereum sẽ từ chối giao dịch này: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Giao dịch chuyển không vào khối nào. Không có gì bị tiêu.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Cầu đã đánh dấu giao dịch này thất bại. Hãy kiểm tra số dư SORA.";
+"The Ethereum transaction failed. You can try again." = "Giao dịch Ethereum thất bại. Bạn có thể thử lại.";
+"Replaced by another transaction. You can try again." = "Đã bị thay bằng giao dịch khác. Bạn có thể thử lại.";
+"The approval failed. Nothing was deposited." = "Phê duyệt thất bại. Chưa nạp gì.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Nạp thất bại. Token của bạn vẫn ở trên Ethereum.";
+"Not sent. Nothing left your wallet." = "Chưa gửi. Không có gì rời khỏi ví của bạn.";
+"The SORA network refused the transfer: %@" = "Mạng SORA đã từ chối giao dịch chuyển: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Trạng thái chuyển";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Kết nối Ethereum đang ở sai mạng. Chưa có gì được gửi.";
+"Ethereum can't be reached right now. Try again later." = "Hiện không kết nối được Ethereum. Hãy thử lại sau.";
+"ETH balance" = "Số dư ETH";
+"Confirm on Ethereum" = "Xác nhận trên Ethereum";
+"%@ of %@ confirmations" = "%1$@/%2$@ xác nhận";
+"Submitted" = "Đã gửi";
+"Waiting for confirmations" = "Đang chờ xác nhận";
+"Waiting for signers" = "Đang chờ người ký";
+"Ready to claim" = "Sẵn sàng nhận";
+"Claiming" = "Đang nhận";
+"Claimed" = "Đã nhận";
+"Already claimed" = "Đã nhận trước đó";
+"Approving" = "Đang phê duyệt";
+"Waiting for you" = "Đang chờ bạn";
+"The bridge operators haven't confirmed that the signers are online." = "Nhà vận hành cầu chưa xác nhận người ký đang trực tuyến.";
+"Not enough bridge signers are online." = "Không đủ người ký của cầu đang trực tuyến.";
+"The bridge guardians have stopped the signers." = "Người giám hộ cầu đã dừng người ký.";
+"The SORA network is still restoring the bridge." = "Mạng SORA vẫn đang khôi phục cầu.";
+"The bridge is not active on the SORA network." = "Cầu chưa hoạt động trên mạng SORA.";
+"Earlier transfers are still waiting for signers." = "Các giao dịch chuyển trước vẫn đang chờ người ký.";
+"Not enough XOR for the SORA network fee." = "Không đủ XOR cho phí mạng SORA.";
+"The token approval changed. Continue to approve again." = "Phê duyệt token đã thay đổi. Nhấn “Tiếp tục” để phê duyệt lại.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Cầu đã đạt giới hạn cho token này trong lúc này. Hãy thử số lượng nhỏ hơn hoặc thử lại sau.";
+"This transfer is already in your bridge history." = "Giao dịch chuyển này đã có trong lịch sử cầu của bạn.";
+"The cost went up. Check it and confirm again." = "Chi phí đã tăng. Hãy kiểm tra và xác nhận lại.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "ít hơn %@";
+
+"Switch" = "Hoán đổi";
+"Switch the token you pay with the token you receive" = "Hoán đổi token bạn trả với token bạn nhận";
+"Use the whole balance" = "Dùng toàn bộ số dư";
+"Choose two different tokens" = "Chọn hai token khác nhau";
+"Amount too small" = "Số lượng quá nhỏ";
+"Getting a quote…" = "Đang lấy báo giá…";
+"Network fee unavailable" = "Phí mạng không khả dụng";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Hạn mức token";
+"Allow up to %@" = "Cho phép tối đa %@";
+"Reset to 0 first" = "Đặt lại về 0 trước";
+"Allowance for" = "Cấp quyền cho";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum tạm thời từ chối giao dịch. Ứng dụng vẫn tiếp tục kiểm tra.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Chưa gửi (đang theo dõi)";
+"The cost went up, so the app didn't send it." = "Phí đã tăng nên ứng dụng không gửi giao dịch này.";
+"It's watched until it can no longer enter a block." = "Ứng dụng tiếp tục theo dõi cho đến khi nó không thể vào khối nữa.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Một giao dịch chuyển trước đó chưa được gửi vẫn có thể được xử lý. Hãy thử lại sau vài phút.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Ví này được nhập với mật khẩu trong đường dẫn dẫn xuất. Cầu nối bị tắt với ví này: tài khoản Ethereum của ví sẽ chỉ được bảo vệ bằng cụm từ khôi phục, không phải bằng mật khẩu đó.";
+"Backed up by your recovery phrase only." = "Bản sao lưu chỉ là cụm từ khôi phục của bạn.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Bản sao lưu này không khôi phục tài khoản Ethereum của ví dùng cho cầu nối HASHI. Chỉ cụm từ khôi phục mới làm được.";
+"On hold, not failed. The app sends it when this clears:" = "Đang tạm giữ, không phải thất bại. Ứng dụng sẽ gửi khi điều này được giải quyết:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Cầu nối đã phê duyệt số lượng khác với số lượng giao dịch này dự kiến. Bạn nhận số lượng hiển thị ở đây.";
+"Type the amount with one decimal separator and no thousands separators." = "Nhập số lượng với một dấu thập phân và không có dấu phân cách hàng nghìn.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Tài khoản này có một giao dịch cầu nối HASHI chưa hoàn tất. Xóa tài khoản sẽ xóa khóa dùng để hoàn tất giao dịch đó. Hãy hoàn tất giao dịch trước rồi thử lại. Chưa có gì bị xóa.";

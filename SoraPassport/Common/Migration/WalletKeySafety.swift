@@ -426,57 +426,33 @@ enum LegacyGlobalEntropyScopedBackfill {
             else { continue }
 
             var resolved: Data?
+            // `resolved` owns the entropy. The work that reads it runs in its
+            // own autorelease pool and keeps no alias, so this wipe zeroes the
+            // bytes that were read (`WalletSecretWipe`).
+            defer { WalletSecretWipe.wipe(&resolved) }
             do {
-                resolved = try keystore.fetchEntropyForAddress(
-                    account.address,
-                    activeSnapshot: snapshot,
-                    recoveryGate: recoveryGate
-                )
+                // The lookup proves the entropy with Objective-C objects of its
+                // own; their pool drains before anything else holds the bytes.
+                resolved = try autoreleasepool {
+                    try keystore.fetchEntropyForAddress(
+                        account.address,
+                        activeSnapshot: snapshot,
+                        recoveryGate: recoveryGate
+                    )
+                }
             } catch where LegacySoraIdentityValidator.isAccountIdentityFailure(error) {
                 resolved = nil
             }
-            guard var entropy = resolved, WalletMnemonicWordPolicy.isDerivableEntropy(entropy) else {
+            guard let entropy = resolved, WalletMnemonicWordPolicy.isDerivableEntropy(entropy) else {
                 continue
             }
-            defer { entropy.resetBytes(in: entropy.startIndex ..< entropy.endIndex) }
-            guard var derived = try WalletScopedKeyDerivation.derive(
-                cryptoType: .sr25519, derivationPath: nil, entropy: entropy, rawSeed: nil
-            ) else { continue }
-            defer { derived.wipe() }
-
-            do {
-                try LegacySoraIdentityValidator.validate(
-                    address: account.address,
-                    publicKey: account.publicKeyData,
-                    cryptoType: .sr25519,
-                    networkType: account.networkType,
-                    derivationPath: nil,
-                    entropy: entropy,
-                    rawSeed: derived.seed,
-                    secret: derived.secret,
-                    recoveryGate: recoveryGate
-                )
-            } catch where LegacySoraIdentityValidator.isAccountIdentityFailure(error) {
-                result.conflicts.append(account.address)
-                continue
-            }
-
-            var stopped = false
-            for (tag, value, isSecret) in [
-                (entropyTag, entropy, false), (seedTag, derived.seed, false), (secretTag, derived.secret, true),
-            ] {
-                try recoveryGate.requireAuthorizedLifecycleContinuation()
-                if try WalletScopedKeyWrite.addIfAbsent(
-                    value, tag: tag, isSecret: isSecret, cryptoType: .sr25519, keystore: keystore
-                ) == .differs {
-                    stopped = true
-                    break
-                }
-            }
-            if stopped {
-                result.conflicts.append(account.address)
-            } else {
-                result.completed.append(account.address)
+            switch try autoreleasepool(invoking: {
+                try backfill(account, entropy: entropy, tags: (entropyTag, seedTag, secretTag),
+                             keystore: keystore, recoveryGate: recoveryGate)
+            }) {
+            case .skipped: continue
+            case .conflict: result.conflicts.append(account.address)
+            case .completed: result.completed.append(account.address)
             }
         }
         if !result.completed.isEmpty {
@@ -486,6 +462,51 @@ enum LegacyGlobalEntropyScopedBackfill {
             Logger.shared.warning("Wallet keys: scoped copies skipped for \(result.conflicts.count) account(s)")
         }
         return result
+    }
+
+    private enum Outcome { case skipped, conflict, completed }
+
+    /// Derives the account's sr25519 seed and key from the 1.x entropy, proves
+    /// them and adds the missing items; an item that differs stops it.
+    private static func backfill(
+        _ account: AccountItem,
+        entropy: Data,
+        tags: (entropy: String, seed: String, secret: String),
+        keystore: KeystoreProtocol,
+        recoveryGate: WalletRecoveryCapabilityGate
+    ) throws -> Outcome {
+        guard var derived = try WalletScopedKeyDerivation.derive(
+            cryptoType: .sr25519, derivationPath: nil, entropy: entropy, rawSeed: nil
+        ) else { return .skipped }
+        defer { derived.wipe() }
+
+        do {
+            try LegacySoraIdentityValidator.validate(
+                address: account.address,
+                publicKey: account.publicKeyData,
+                cryptoType: .sr25519,
+                networkType: account.networkType,
+                derivationPath: nil,
+                entropy: entropy,
+                rawSeed: derived.seed,
+                secret: derived.secret,
+                recoveryGate: recoveryGate
+            )
+        } catch where LegacySoraIdentityValidator.isAccountIdentityFailure(error) {
+            return .conflict
+        }
+
+        for (tag, value, isSecret) in [
+            (tags.entropy, entropy, false), (tags.seed, derived.seed, false), (tags.secret, derived.secret, true),
+        ] {
+            try recoveryGate.requireAuthorizedLifecycleContinuation()
+            if try WalletScopedKeyWrite.addIfAbsent(
+                value, tag: tag, isSecret: isSecret, cryptoType: .sr25519, keystore: keystore
+            ) == .differs {
+                return .conflict
+            }
+        }
+        return .completed
     }
 }
 
@@ -1219,5 +1240,66 @@ enum WalletDriveBackupList {
     ) -> Bool {
         guard backedUpAddresses.contains(address) else { return false }
         return (try? keystore.hasScopedSigningMaterial(for: address)) == true
+    }
+}
+
+// MARK: - Secret wipes
+
+/// Zeroes secret bytes held in `Data`.
+///
+/// `Data` is copy-on-write. `resetBytes` zeroes the buffer a value reads
+/// from only when that value is its sole holder and Swift allocated it.
+/// Otherwise it copies the bytes and zeroes the copy, leaving the secret:
+/// - when another value still holds the same buffer (a copy in a struct or
+///   dictionary, the caller of a function that received it, the in-memory
+///   test keystore), and
+/// - up to iOS 26, when the buffer came from Objective-C, as IrohaCrypto
+///   results do, even with no other holder.
+/// So the owner of the bytes wipes them, after every other holder is gone.
+/// A wipe never changes bytes that another Swift value still reads.
+///
+/// From iOS 27 a wipe of a `Data` that alone holds bytes bridged from an
+/// immutable `NSData` zeroes that object's own buffer, which anything else
+/// holding the object reads too (bridges of `NSMutableData` and `CFData`
+/// still zero a copy). Bridged bytes are therefore wiped only by an owner
+/// that outlives every use of the object they came from, and what the app
+/// keeps (Keychain reads, opened envelopes, decoded journals) is in buffers
+/// Swift allocated.
+enum WalletSecretWipe {
+    #if DEBUG || WALLET_TESTING
+    struct Event: Equatable {
+        let count: Int
+        /// The zeros landed on the buffer the value held, not on a copy.
+        let inPlace: Bool
+        /// The value held a non-zero byte, so this wipe erased something.
+        let erased: Bool
+    }
+
+    private static let observerLock = NSLock()
+    private static var installedObserver: ((Event) -> Void)?
+    /// Tests only: told about each wipe of a non-empty value.
+    static var observer: ((Event) -> Void)? {
+        get { observerLock.lock(); defer { observerLock.unlock() }; return installedObserver }
+        set { observerLock.lock(); installedObserver = newValue; observerLock.unlock() }
+    }
+    #endif
+
+    static func wipe(_ data: inout Data) {
+        guard !data.isEmpty else { return }
+        #if DEBUG || WALLET_TESTING
+        let before = data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+        let erased = data.contains { $0 != 0 }
+        #endif
+        data.resetBytes(in: data.startIndex ..< data.endIndex)
+        #if DEBUG || WALLET_TESTING
+        let after = data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+        let notify = observer
+        notify?(Event(count: data.count, inPlace: before == after, erased: erased))
+        #endif
+    }
+
+    static func wipe(_ data: inout Data?) {
+        guard data != nil else { return }
+        wipe(&data!)
     }
 }

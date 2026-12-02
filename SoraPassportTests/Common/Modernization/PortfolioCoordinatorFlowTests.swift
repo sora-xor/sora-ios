@@ -221,6 +221,28 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
     XCTAssertTrue(sheet.options.isEmpty)
     XCTAssertFalse(sheet.note?.isEmpty ?? true)
   }
+  /// Each picker row prices the amount it shows: 20 of 100 XOR transferable at $2 is $40, not $200.
+  func testHoldingPickerPricesTheTransferableAmountItShows() throws {
+    PortfolioFormat.locale = Locale(identifier: "en_US")
+    let token = PortfolioFixtures.token(PortfolioFixtures.xor.id, "XOR", "2", nil)
+    let locked = PortfolioFixtures.holding("A", .sora2, token, "100", transferable: "20")
+    let free = PortfolioFixtures.holding("B", .sora2, token, "50")
+    let snapshot = PortfolioSnapshot(
+      wallets: [PortfolioFixtures.wallet("A", "Alpha", order: 0, selected: true),
+                PortfolioFixtures.wallet("B", "Beta", order: 1)],
+      holdings: [locked, free], networks: [.sora2], swapsAvailable: true,
+      swapDisclaimerAccepted: true, liveNetworks: [.sora2])
+    let f = make(snapshot: snapshot)
+    f.coordinator.quickAction(.move)
+    let sheet = try shown(PortfolioPickerSheet.self, f)
+    XCTAssertEqual(Set(sheet.options.map(\.id)), [locked.id, free.id], "Both holdings can be moved: the picker opens")
+    let partly = try XCTUnwrap(sheet.options.first { $0.id == locked.id })
+    XCTAssertEqual(partly.value, "20 XOR")
+    XCTAssertEqual(partly.detail, "$40.00")
+    let whole = try XCTUnwrap(sheet.options.first { $0.id == free.id })
+    XCTAssertEqual(whole.value, "50 XOR")
+    XCTAssertEqual(whole.detail, "$100.00")
+  }
   func testMoveShowsOnlyOtherWalletsOnTheSameNetwork() throws {
     let f = make()
     f.coordinator.showMove(holdingId: f.source.snapshot.holdings[0].id)
@@ -567,6 +589,31 @@ final class PortfolioDetailActionCoverageTests: XCTestCase {
     }
     private func views<T: UIView>(_ type: T.Type, _ view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, $0) }
+    }
+    /// The page's header shows the token amount over its dollar line; a token without a price, or only
+    /// on a testnet, shows its amount alone: never "Price unavailable" or a dash under it.
+    func testDetailHeaderPutsNoPlaceholderUnderTheAmount() throws {
+        let unpriced = PortfolioFixtures.token("0xaa", "MEME", nil, nil)
+        let cases: [(PortfolioToken, PortfolioNetwork)] = [(unpriced, .sora2), (PortfolioFixtures.xor, .taira)]
+        for (token, network) in cases {
+            let f = Fixture(token: token, network: network)
+            f.snapshot = PortfolioSnapshot(
+                wallets: [PortfolioFixtures.wallet("A", "Alpha", order: 0, selected: true, networks: [.sora2, .taira])],
+                holdings: [PortfolioFixtures.holding("A", network, token, "100")], networks: [.sora2, .taira],
+                swapsAvailable: true, swapDisclaimerAccepted: true, liveNetworks: [.sora2])
+            let amount = try XCTUnwrap(views(UILabel.self, f.controller.view).first { $0.text == f.model.amount },
+                                       "\(token.symbol): the header's amount")
+            // The header: the amount and what stands with it.
+            let header = try XCTUnwrap(amount.superview as? UIStackView)
+            let shown = header.arrangedSubviews.compactMap { $0 as? UILabel }.filter { !$0.isHidden }
+                .compactMap { $0.attributedText?.string ?? $0.text }
+            XCTAssertEqual(shown.first, f.model.amount, "\(token.symbol): \(shown)")
+            XCTAssertFalse(shown.contains { $0.contains(WalletUX.priceUnavailableText) }, "\(token.symbol): \(shown)")
+            XCTAssertFalse(shown.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("—") }, "\(token.symbol): \(shown)")
+            if token.priceUSD == nil {
+                XCTAssertEqual(shown, [f.model.amount], "no price, no change: the amount alone")
+            }
+        }
     }
     func testSelectedHoldingPrimaryActionKeepsItsExactIdentity() throws {
         let f = Fixture(); let button = try XCTUnwrap(views(PortfolioPrimaryButton.self, f.controller.view).first)

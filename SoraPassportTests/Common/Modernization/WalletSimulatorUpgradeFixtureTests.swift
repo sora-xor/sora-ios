@@ -329,9 +329,56 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
         print("SIMULATOR_FIXTURE_PREPARED \(caseName) \(expectedRoute)")
     }
 
+    /// The app PIN is stored as its verifier since the Secure Enclave seal;
+    /// what must still hold is that the same PIN opens it.
+    private func assertStoredPIN(opensWith expected: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let record = try XCTUnwrap(WalletPINRecord.load(keys), file: file, line: line)
+        XCTAssertTrue(try record.matches(expected), file: file, line: line)
+        guard case .verifier = record else {
+            return XCTFail("The PIN is still stored as itself", file: file, line: line)
+        }
+        XCTAssertTrue(KeychainValueSeal.isSealed(try keys.fetchStoredValue(for: KeystoreTag.pincode.rawValue)),
+                      "The PIN record is not sealed", file: file, line: line)
+    }
+
+    /// Destructive steps run only when the runner names them, in the
+    /// installation whose fixture marker and receipt this simulator run wrote.
+    private func requireDestructiveStep(_ name: String) throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SORA_SIMULATOR_DESTRUCTIVE_STEP"] == name else {
+            throw XCTSkip("The destructive step \(name) runs only when the runner names it")
+        }
+        XCTAssertEqual(try String(contentsOf: markerURL, encoding: .utf8), env["SIMULATOR_UDID"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: receiptURL.path), "No fixture receipt")
+    }
+
+    /// What the normal launch did to the items the writer stored in the
+    /// clear: each one is an envelope now, the conversion reported no
+    /// failure, and no wallet secret is left readable in the Keychain.
+    private func sealState() throws -> [String: Any] {
+        let diagnostic = SettingsManager.shared.anyValue(for: WalletSecretSealMigration.diagnosticKey) as? String
+        let covered = try keys.allKeyIdentifiers().filter(WalletSecretSealPolicy.covers)
+        let plain = try covered.filter { !KeychainValueSeal.isSealed(try keys.fetchStoredValue(for: $0)) }
+        XCTAssertEqual(plain, [], "Still stored in the clear")
+        let text = try XCTUnwrap(diagnostic, "The launch recorded no seal conversion")
+        XCTAssertTrue(text.contains("key=usable"), text)
+        XCTAssertTrue(text.contains("failed=0"), text)
+        XCTAssertFalse(text.contains("unreadable"), text)
+        XCTAssertFalse(text.contains("pin=deferred"), text)
+        return ["diagnostic": text, "sealedItems": covered.count, "plainItems": plain.count]
+    }
+
     func testVerifyStateAfterNormalApplicationLaunch() throws {
         var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any])
         XCTAssertEqual(receipt["case"] as? String, caseName)
+        // The normal launch sealed what the writer stored in the clear. This
+        // process reads through the seal the app installs at launch, so the
+        // hashes below are of the opened values: the same key bytes as before.
+        WalletSecretSealPolicy.install()
+        XCTAssertNotNil(KeychainValueSeal.installed)
+        receipt["sealState"] = try sealState()
+        try JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys])
+            .write(to: receiptURL, options: .atomic)
         for path in receipt["plantedHelpers"] as? [String] ?? [] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: path), "Leftover was not swept: \(path)")
         }
@@ -341,6 +388,12 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
             // newly salted binding to the manually supplied app PIN. Wallet
             // secrets must remain byte-identical; prove the new binding below.
             if caseName == "bound-reinstall" && tag.hasSuffix(WalletOwnerPIN.bindingSuffix) { continue }
+            // The launch replaced the stored PIN by its sealed verifier: the
+            // same PIN must open it (cases that change the PIN check it below).
+            if tag == KeystoreTag.pincode.rawValue {
+                if !["two-reinstalls", "preserved-return"].contains(caseName) { try assertStoredPIN(opensWith: pin) }
+                continue
+            }
             XCTAssertEqual(Data(SHA256.hash(data: try keys.fetchKey(for: tag))).map { String(format: "%02x", $0) }.joined(), expected, "Retained fixture changed: \(tag)")
         }
         let expected = try JSONDecoder().decode([AccountItem].self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(receipt["accounts"])))
@@ -355,7 +408,7 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
             let original = try XCTUnwrap(originals.first)
             let imported = try XCTUnwrap(expected.first)
             XCTAssertNotEqual(original.address, imported.address)
-            XCTAssertEqual(try keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data(replacementPIN.utf8))
+            try assertStoredPIN(opensWith: replacementPIN)
             let owner = WalletOwnerPIN(keystore: keys, settings: SettingsManager.shared)
             // UI restoration of B legitimately counts as a failed attempt for
             // A. Authenticate A before intentional negative probes, then leave
@@ -382,7 +435,7 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
             }
         }
         if caseName == "preserved-return" {
-            XCTAssertEqual(try keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data(replacementPIN.utf8))
+            try assertStoredPIN(opensWith: replacementPIN)
             let addresses = Set(expected.map(\.address))
             let owner = WalletOwnerPIN(keystore: keys, settings: SettingsManager.shared)
             XCTAssertEqual(try owner.authorizeRetained(replacementPIN, addresses: addresses).addresses, addresses)
@@ -421,7 +474,7 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
                 }
                 if caseName == "pinless" {
                     // PIN setup ran, as in App Store 3.8.6, and the typed PIN owns the wallet.
-                    XCTAssertEqual(try keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data(pin.utf8))
+                    try assertStoredPIN(opensWith: pin)
                     XCTAssertTrue(try keys.checkKey(for: account.address + WalletOwnerPIN.bindingSuffix))
                 }
                 if receipt["expectedSigning"] as? Bool == true {
@@ -430,6 +483,7 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
                     try LegacySoraIdentityValidator.validateSigningSecret(address: account.address,
                         publicKey: account.publicKeyData, cryptoType: account.cryptoType,
                         networkType: account.networkType, secret: secret, recoveryGate: .shared)
+                    try assertSignsTheVectorChallenge(account)
                     var material = try WalletBackupMaterial.load(for: account, keystore: keys)
                     defer { material.wipe() }
                     if let entropy = try keys.fetchEntropyForAddress(account.address), WalletMnemonicWordPolicy.isDerivableEntropy(entropy) {
@@ -450,6 +504,138 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
             XCTAssertFalse(SettingsManager.shared.walletMigrationRecoveryRequired)
         }
         print("SIMULATOR_FIXTURE_VERIFIED \(caseName): original key bytes, public identity, phrase/signing capability where applicable")
+    }
+
+    /// The app's signer, reading the key through the seal the launch put on
+    /// it, signs the public vector's challenge: for ECDSA (deterministic) the
+    /// historical signature byte for byte; for sr25519 (randomised) and
+    /// ed25519 (3.8.6's signer used another nonce derivation than today's) a
+    /// signature that verifies, as the historical one still does.
+    private func assertSignsTheVectorChallenge(_ account: AccountItem) throws {
+        let all = try vectors() + vectors("ios-386-long-phrases")
+        guard let vector = all.first(where: { $0["address"] as? String == account.address }) else {
+            print("SIMULATOR_FIXTURE_SIGNED skipped \(account.address): not a public vector")
+            return
+        }
+        let challenge = try Data(hex: XCTUnwrap(vector["challengeHex"] as? String))
+        let historical = try Data(hex: XCTUnwrap(vector["signatureHex"] as? String))
+        let gate = WalletRecoveryCapabilityGate(settings: InMemorySettingsManager(), unresolvedMigrationJournal: { false },
+            unresolvedWalletCommitJournal: { false }, credentialRepairPending: { false })
+        let selected = account.replacingSelection(true)
+        let snapshot = WalletNetworkSnapshot(schemaVersion: 1, selectedWalletId: selected.address,
+            wallets: [.init(id: selected.address, displayName: selected.username, existingSoraAddress: selected.address,
+                            secretSource: .mnemonicEntropy)],
+            accounts: [.init(walletId: selected.address, networkId: .sora2, derivationVersion: 0,
+                             publicKey: selected.publicKeyData, address: selected.address)],
+            createdAt: Date(timeIntervalSince1970: 1))
+        let signer = SigningWrapper(keystore: keys, account: selected,
+            lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate), recoveryGate: gate,
+            selectedAccount: { selected }, networkSnapshot: { snapshot }, isWatchOnly: { _ in false })
+        let signature = try signer.sign(challenge)
+        var secret = try XCTUnwrap(keys.fetchSecretKeyForAddress(account.address))
+        defer { secret.resetBytes(in: secret.startIndex..<secret.endIndex) }
+        switch account.cryptoType {
+        case .ecdsa:
+            XCTAssertEqual(signature.rawData(), historical, "Signature changed: \(account.address)")
+        case .ed25519:
+            try Sora2SignatureVerifier.verify(signature: signature, originalData: challenge,
+                                              secretKey: secret, account: account)
+            try Sora2SignatureVerifier.verify(signature: EDSignature(rawData: historical), originalData: challenge,
+                                              secretKey: secret, account: account)
+        case .sr25519:
+            try Sora2SignatureVerifier.verify(signature: signature, originalData: challenge,
+                                              secretKey: secret, account: account)
+            try Sora2SignatureVerifier.verify(signature: SNSignature(rawData: historical), originalData: challenge,
+                                              secretKey: secret, account: account)
+        }
+        print("SIMULATOR_FIXTURE_SIGNED \(account.cryptoType.typeString) \(account.address) " +
+              "same=\(signature.rawData() == historical)")
+    }
+
+    /// Stands in for an iPhone that was erased and restored from its own
+    /// backup: the sealed items and the wrapping key record come back, but the
+    /// Secure Enclave is new and cannot use the record. On a simulator the
+    /// record holds a software key, so its private half is replaced with
+    /// another one: values still seal to the recorded public key, and nothing
+    /// sealed before opens. Only this installation's own record is changed,
+    /// on the disposable simulator the run named.
+    func testMakeTheWrappingKeyUnusableAsAnErasedAndRestoredIPhoneWould() throws {
+        try requireDestructiveStep("enclave-replaced")
+        let store = KeychainWrappingKeyStore()
+        let stored = try XCTUnwrap(store.load(), "No wrapping key: nothing was sealed on this simulator")
+        let record = try SecureEnclaveValueSeal.decode(stored)
+        XCTAssertEqual(record.kind, .software)
+        // Before anything changes: the receipt is this case's, its wallets'
+        // keys are envelopes that open with this installation's key, and the
+        // envelopes are recorded so the check after the launch reads the same ones.
+        var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any])
+        XCTAssertEqual(receipt["case"] as? String, caseName)
+        let accounts = try JSONDecoder().decode([AccountItem].self,
+                                                from: JSONSerialization.data(withJSONObject: XCTUnwrap(receipt["accounts"])))
+        let current = try XCTUnwrap(WalletSecretSealPolicy.makeSeal())
+        XCTAssertNotNil(try current.wrappingKey())
+        for account in accounts where receipt["expectedSigning"] as? Bool == true {
+            let tag = KeystoreTag.secretKeyTagForAddress(account.address)
+            let envelope = try keys.fetchStoredValue(for: tag)
+            XCTAssertTrue(KeychainValueSeal.isSealed(envelope), tag)
+            XCTAssertNoThrow(try KeychainValueSeal.load(envelope, identifier: tag, sealing: current), tag)
+        }
+        let sealed = try keys.allKeyIdentifiers().filter(WalletSecretSealPolicy.covers)
+        XCTAssertFalse(sealed.isEmpty)
+        var recorded: [String: String] = [:]
+        for tag in sealed {
+            let envelope = try keys.fetchStoredValue(for: tag)
+            XCTAssertTrue(KeychainValueSeal.isSealed(envelope), tag)
+            recorded[tag] = Data(SHA256.hash(data: envelope)).map { String(format: "%02x", $0) }.joined()
+        }
+        receipt["enclaveReplacedEnvelopes"] = recorded
+        try JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys])
+            .write(to: receiptURL, options: .atomic)
+        let stranger = WrappingKeyRecord(kind: record.kind, policy: record.policy,
+                                         keyData: P256.KeyAgreement.PrivateKey().rawRepresentation,
+                                         publicKey: record.publicKey)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: KeychainWrappingKeyStore.service,
+                                    kSecAttrAccount as String: KeychainWrappingKeyStore.account]
+        let status = SecItemUpdate(query as CFDictionary,
+                                   [kSecValueData as String: try JSONEncoder().encode(stranger)] as CFDictionary)
+        XCTAssertEqual(status, errSecSuccess)
+        // What the app will find at its next launch.
+        let seal = try XCTUnwrap(WalletSecretSealPolicy.makeSeal())
+        XCTAssertEqual(try seal.keyState(), .unproven)
+        XCTAssertEqual(try keys.allKeyIdentifiers().filter(WalletSecretSealPolicy.covers), sealed)
+        for tag in sealed {
+            let envelope = try keys.fetchStoredValue(for: tag)
+            XCTAssertTrue(KeychainValueSeal.isSealed(envelope), tag)
+            XCTAssertThrowsError(try KeychainValueSeal.load(envelope, identifier: tag, sealing: seal), tag) {
+                XCTAssertTrue($0 is KeystoreSystemError, "\($0)")
+            }
+        }
+        print("SIMULATOR_FIXTURE_ENCLAVE_REPLACED \(sealed.count) sealed items no longer open")
+    }
+
+    /// After the stand-in above and a launch of the app: every envelope
+    /// recorded before the key changed is still stored, byte for byte, and
+    /// still fails as a Keychain error. Nothing was deleted or written back in
+    /// the clear. Reads only.
+    func testEveryEnvelopeIsKeptAfterTheEnclaveChanged() throws {
+        let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any])
+        XCTAssertEqual(receipt["case"] as? String, caseName)
+        let recorded = try XCTUnwrap(receipt["enclaveReplacedEnvelopes"] as? [String: String], "The stand-in did not run")
+        XCTAssertFalse(recorded.isEmpty)
+        let seal = try XCTUnwrap(WalletSecretSealPolicy.makeSeal())
+        XCTAssertEqual(try seal.keyState(), .unproven)
+        for (tag, digest) in recorded.sorted(by: { $0.key < $1.key }) {
+            let envelope = try keys.fetchStoredValue(for: tag)
+            XCTAssertEqual(Data(SHA256.hash(data: envelope)).map { String(format: "%02x", $0) }.joined(), digest, tag)
+            XCTAssertThrowsError(try KeychainValueSeal.load(envelope, identifier: tag, sealing: seal), tag) {
+                XCTAssertTrue($0 is KeystoreSystemError, "\($0)")
+            }
+        }
+        let covered = try keys.allKeyIdentifiers().filter(WalletSecretSealPolicy.covers)
+        let plain = try covered.filter { !KeychainValueSeal.isSealed(try keys.fetchStoredValue(for: $0)) }
+        XCTAssertEqual(plain, [], "Written in the clear after the key changed")
+        print("SIMULATOR_FIXTURE_ENVELOPES_KEPT \(recorded.count) recorded, \(covered.count) covered now, plain \(plain)")
     }
 }
 

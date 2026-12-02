@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "می‌پردازید";
+"swap.want.to" = "دریافت می‌کنید";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "در حال آماده‌سازی XOR آزمایشی شما… %@\nاین کار ممکن است چند دقیقه طول بکشد.";
 "Your test XOR could not be prepared on this device. Please try again later." = "XOR آزمایشی شما در این دستگاه آماده نشد. لطفاً بعداً دوباره تلاش کنید.";
+
+/* HASHI bridge */
+"HASHI bridge" = "پل HASHI";
+"Bridge" = "پل";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "پل HASHI موقتاً متوقف شده است. تا بازگشت امضاکنندگان پل، انتقال جدید ممکن نیست.";
+"The bridge can't be checked right now. Try again later." = "اکنون امکان بررسی پل نیست. بعداً دوباره تلاش کنید.";
+"Transfers already approved can still be received." = "انتقال‌هایی که تأیید شده‌اند همچنان قابل دریافت هستند.";
+"Choose a token" = "انتخاب توکن";
+"Your balance: %@" = "موجودی: %@";
+"Recipient" = "گیرنده";
+"To your SORA account" = "به حساب SORA شما";
+"SORA network fee" = "کارمزد شبکه SORA";
+"Ethereum gas" = "گس Ethereum";
+"You receive" = "دریافت می‌کنید";
+"Ethereum account" = "حساب Ethereum";
+"Copied" = "کپی شد";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "این کیف پول عبارت بازیابی ندارد، بنابراین حساب Ethereum ندارد.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ممکن است ETH شما برای گس دریافت در Ethereum کافی نباشد.";
+"Bridge history" = "تاریخچه پل";
+"Confirm" = "تأیید";
+"Confirm transfer" = "تأیید انتقال";
+"Sent on SORA" = "در SORA ارسال شد";
+"Bridge approval" = "تأیید پل";
+"Receive on Ethereum" = "دریافت در Ethereum";
+"Received on Ethereum" = "در Ethereum دریافت شد";
+"Approve token" = "تأیید توکن";
+"Deposit on Ethereum" = "واریز در Ethereum";
+"Waiting for the bridge" = "در انتظار پل";
+"Received on SORA" = "در SORA دریافت شد";
+"Already received" = "قبلاً دریافت شده";
+"Paused by the bridge" = "توسط پل متوقف شد";
+"Needs bridge operators" = "نیاز به گردانندگان پل";
+"Speed up" = "تسریع";
+"Failed" = "ناموفق";
+"Something went wrong. Nothing was sent." = "مشکلی پیش آمد. چیزی ارسال نشد.";
+"This token can't be bridged." = "این توکن را نمی‌توان از طریق پل منتقل کرد.";
+"The approved transfer doesn't match this one. Nothing was sent." = "انتقال تأییدشده با این انتقال مطابقت ندارد. چیزی ارسال نشد.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "مبلغ تأییدشده (%1$@) با مبلغ مورد انتظار (%2$@) فرق دارد. چیزی ارسال نشد.";
+"Not enough balance." = "موجودی کافی نیست.";
+"Not enough ETH for gas." = "ETH برای گس کافی نیست.";
+"Too many decimal places for this token." = "تعداد ارقام اعشار برای این توکن زیاد است.";
+"This amount can't be bridged exactly. Change the amount." = "این مبلغ را نمی‌توان دقیقاً منتقل کرد. مبلغ را تغییر دهید.";
+"Enter an amount." = "یک مبلغ وارد کنید.";
+"Enter a valid Ethereum address." = "یک نشانی معتبر Ethereum وارد کنید.";
+"ETH can only be sent to an ordinary account." = "ETH فقط به یک حساب عادی قابل ارسال است.";
+"The bridge doesn't hold enough of this token right now." = "پل اکنون به اندازه کافی از این توکن ندارد.";
+"The bridge doesn't accept this token." = "پل این توکن را نمی‌پذیرد.";
+"The SORA network would refuse this transfer: %@" = "شبکه SORA این انتقال را رد می‌کند: %@";
+"A transaction for this step is still pending." = "تراکنش این مرحله هنوز در انتظار است.";
+"Ethereum would refuse this transaction: %@" = "Ethereum این تراکنش را رد می‌کند: %@";
+"The transfer didn't enter a block. Nothing was spent." = "انتقال وارد هیچ بلوکی نشد. چیزی خرج نشد.";
+"The bridge marked this transfer failed. Check your SORA balance." = "پل این انتقال را ناموفق علامت زد. موجودی SORA خود را بررسی کنید.";
+"The Ethereum transaction failed. You can try again." = "تراکنش Ethereum ناموفق بود. می‌توانید دوباره تلاش کنید.";
+"Replaced by another transaction. You can try again." = "با تراکنش دیگری جایگزین شد. می‌توانید دوباره تلاش کنید.";
+"The approval failed. Nothing was deposited." = "تأیید ناموفق بود. چیزی واریز نشد.";
+"The deposit failed. Your tokens stayed on Ethereum." = "واریز ناموفق بود. توکن‌های شما در Ethereum ماندند.";
+"Not sent. Nothing left your wallet." = "ارسال نشد. چیزی از کیف پول شما خارج نشد.";
+"The SORA network refused the transfer: %@" = "شبکه SORA انتقال را رد کرد: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "وضعیت انتقال";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "اتصال Ethereum روی شبکهٔ اشتباه است. چیزی ارسال نشد.";
+"Ethereum can't be reached right now. Try again later." = "اکنون دسترسی به Ethereum ممکن نیست. بعداً دوباره تلاش کنید.";
+"ETH balance" = "موجودی ETH";
+"Confirm on Ethereum" = "تأیید در Ethereum";
+"%@ of %@ confirmations" = "%1$@ از %2$@ تأیید";
+"Submitted" = "ارسال شد";
+"Waiting for confirmations" = "در انتظار تأییدها";
+"Waiting for signers" = "در انتظار امضاکنندگان";
+"Ready to claim" = "آمادهٔ دریافت";
+"Claiming" = "در حال دریافت";
+"Claimed" = "دریافت شد";
+"Already claimed" = "قبلاً دریافت شده بود";
+"Approving" = "در حال تأیید";
+"Waiting for you" = "در انتظار شما";
+"The bridge operators haven't confirmed that the signers are online." = "گردانندگان پل تأیید نکرده‌اند که امضاکنندگان آنلاین هستند.";
+"Not enough bridge signers are online." = "امضاکنندگان آنلاین پل کافی نیستند.";
+"The bridge guardians have stopped the signers." = "نگهبانان پل امضاکنندگان را متوقف کرده‌اند.";
+"The SORA network is still restoring the bridge." = "شبکهٔ SORA هنوز در حال بازیابی پل است.";
+"The bridge is not active on the SORA network." = "پل در شبکهٔ SORA فعال نیست.";
+"Earlier transfers are still waiting for signers." = "انتقال‌های قبلی هنوز در انتظار امضاکنندگان هستند.";
+"Not enough XOR for the SORA network fee." = "XOR برای کارمزد شبکهٔ SORA کافی نیست.";
+"The token approval changed. Continue to approve again." = "تأیید توکن تغییر کرد. برای تأیید دوباره روی «ادامه» بزنید.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "سقف پل برای این توکن فعلاً پر شده است. مبلغ کمتری را امتحان کنید یا بعداً تلاش کنید.";
+"This transfer is already in your bridge history." = "این انتقال از قبل در تاریخچهٔ پل شما هست.";
+"The cost went up. Check it and confirm again." = "هزینه بالا رفت. آن را بررسی کنید و دوباره تأیید کنید.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "کمتر از %@";
+
+"Switch" = "جابه‌جایی";
+"Switch the token you pay with the token you receive" = "توکن پرداختی را با توکن دریافتی جابه‌جا کنید";
+"Use the whole balance" = "استفاده از کل موجودی";
+"Choose two different tokens" = "دو توکن متفاوت انتخاب کنید";
+"Amount too small" = "مقدار خیلی کم است";
+"Getting a quote…" = "در حال دریافت قیمت…";
+"Network fee unavailable" = "هزینه شبکه در دسترس نیست";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "مجوز توکن";
+"Allow up to %@" = "اجازه تا %@";
+"Reset to 0 first" = "ابتدا بازنشانی به 0";
+"Allowance for" = "مجوز برای";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "اتریوم فعلاً آن را رد کرد. برنامه همچنان آن را بررسی می‌کند.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "ارسال نشد (زیر نظر)";
+"The cost went up, so the app didn't send it." = "هزینه بالا رفت، برای همین برنامه آن را ارسال نکرد.";
+"It's watched until it can no longer enter a block." = "تا وقتی دیگر نتواند وارد بلوک شود، زیر نظر می‌ماند.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "یک انتقال قبلی که ارسال نشده هنوز ممکن است انجام شود. چند دقیقه دیگر دوباره امتحان کنید.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "این کیف پول با گذرواژه‌ای در مسیر اشتقاق وارد شده است. پل برای آن خاموش است: حساب Ethereum آن فقط با عبارت بازیابی محافظت می‌شد، نه با آن گذرواژه.";
+"Backed up by your recovery phrase only." = "پشتیبان فقط عبارت بازیابی شماست.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "این پشتیبان حساب Ethereum کیف پول برای پل HASHI را بازیابی نمی‌کند. فقط عبارت بازیابی این کار را می‌کند.";
+"On hold, not failed. The app sends it when this clears:" = "در انتظار است، ناموفق نیست. وقتی این برطرف شود برنامه آن را می‌فرستد:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "پل مقداری متفاوت با آنچه این انتقال انتظار داشت تأیید کرده است. مقدار نمایش‌داده‌شده در اینجا را دریافت می‌کنید.";
+"Type the amount with one decimal separator and no thousands separators." = "مقدار را با یک جداکننده اعشار و بدون جداکننده هزارگان وارد کنید.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "این حساب یک انتقال ناتمام پل HASHI دارد. حذف حساب کلیدی را که آن را تمام می‌کند حذف می‌کند. ابتدا انتقال را تمام کنید، سپس دوباره تلاش کنید. چیزی حذف نشد.";

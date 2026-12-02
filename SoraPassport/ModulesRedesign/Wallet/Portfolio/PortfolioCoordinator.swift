@@ -289,6 +289,7 @@ final class PortfolioCoordinator {
         if holdings.isEmpty {
             sheet.note = emptyNote
         }
+        // Each row shows what can be moved or swapped now, and the dollar value of that same amount.
         sheet.options = holdings.map { holding in
             let wallet = snapshot.wallet(holding.walletId)?.name ?? ""
             return .init(id: holding.id,

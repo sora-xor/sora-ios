@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Masukkan Raw Seed";
 "activity.add.liquidity.title" = "Ditambah ke kolam";
 "common.withdraw" = "Mengeluarkan";
-"swap.want.from" = "Anda mahu bertukar daripada";
-"swap.want.to" = "Anda mahu bertukar kepada";
+"swap.want.from" = "Anda bayar";
+"swap.want.to" = "Anda terima";
 "common.supply.liquidity.title" = "Bekalkan kecairan";
 "common.not.enough.balance" = "Baki tidak mencukupi";
 "receive.tokens" = "Terima token";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Menyediakan XOR ujian anda… %@\nIni mungkin mengambil masa beberapa minit.";
 "Your test XOR could not be prepared on this device. Please try again later." = "XOR ujian anda tidak dapat disediakan pada peranti ini. Cuba lagi nanti.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Jambatan HASHI";
+"Bridge" = "Jambatan";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Jambatan HASHI dijeda. Pemindahan baharu dimatikan sehingga penandatangan jambatan kembali.";
+"The bridge can't be checked right now. Try again later." = "Jambatan tidak dapat disemak sekarang. Cuba lagi kemudian.";
+"Transfers already approved can still be received." = "Pemindahan yang telah diluluskan masih boleh diterima.";
+"Choose a token" = "Pilih token";
+"Your balance: %@" = "Baki: %@";
+"Recipient" = "Penerima";
+"To your SORA account" = "Ke akaun SORA anda";
+"SORA network fee" = "Yuran rangkaian SORA";
+"Ethereum gas" = "Gas Ethereum";
+"You receive" = "Anda terima";
+"Ethereum account" = "Akaun Ethereum";
+"Copied" = "Disalin";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Dompet ini tiada frasa pemulihan, jadi ia tiada akaun Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH anda mungkin tidak mencukupi untuk gas penerimaan di Ethereum.";
+"Bridge history" = "Sejarah jambatan";
+"Confirm" = "Sahkan";
+"Confirm transfer" = "Sahkan pemindahan";
+"Sent on SORA" = "Dihantar di SORA";
+"Bridge approval" = "Kelulusan jambatan";
+"Receive on Ethereum" = "Terima di Ethereum";
+"Received on Ethereum" = "Diterima di Ethereum";
+"Approve token" = "Luluskan token";
+"Deposit on Ethereum" = "Deposit di Ethereum";
+"Waiting for the bridge" = "Menunggu jambatan";
+"Received on SORA" = "Diterima di SORA";
+"Already received" = "Sudah diterima";
+"Paused by the bridge" = "Dijeda oleh jambatan";
+"Needs bridge operators" = "Memerlukan pengendali jambatan";
+"Speed up" = "Percepatkan";
+"Failed" = "Gagal";
+"Something went wrong. Nothing was sent." = "Sesuatu tidak kena. Tiada apa-apa dihantar.";
+"This token can't be bridged." = "Token ini tidak boleh dijambatankan.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Pemindahan yang diluluskan tidak sepadan dengan ini. Tiada apa-apa dihantar.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Jumlah diluluskan (%1$@) berbeza daripada jumlah dijangka (%2$@). Tiada apa-apa dihantar.";
+"Not enough balance." = "Baki tidak mencukupi.";
+"Not enough ETH for gas." = "ETH tidak mencukupi untuk gas.";
+"Too many decimal places for this token." = "Terlalu banyak tempat perpuluhan untuk token ini.";
+"This amount can't be bridged exactly. Change the amount." = "Jumlah ini tidak boleh dijambatankan dengan tepat. Tukar jumlah.";
+"Enter an amount." = "Masukkan jumlah.";
+"Enter a valid Ethereum address." = "Masukkan alamat Ethereum yang sah.";
+"ETH can only be sent to an ordinary account." = "ETH hanya boleh dihantar ke akaun biasa.";
+"The bridge doesn't hold enough of this token right now." = "Jambatan tidak memegang cukup token ini sekarang.";
+"The bridge doesn't accept this token." = "Jambatan tidak menerima token ini.";
+"The SORA network would refuse this transfer: %@" = "Rangkaian SORA akan menolak pemindahan ini: %@";
+"A transaction for this step is still pending." = "Transaksi untuk langkah ini masih belum selesai.";
+"Ethereum would refuse this transaction: %@" = "Ethereum akan menolak transaksi ini: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Pemindahan tidak memasuki blok. Tiada apa-apa dibelanjakan.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Jambatan menandakan pemindahan ini gagal. Semak baki SORA anda.";
+"The Ethereum transaction failed. You can try again." = "Transaksi Ethereum gagal. Anda boleh cuba lagi.";
+"Replaced by another transaction. You can try again." = "Digantikan oleh transaksi lain. Anda boleh cuba lagi.";
+"The approval failed. Nothing was deposited." = "Kelulusan gagal. Tiada apa-apa didepositkan.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Deposit gagal. Token anda kekal di Ethereum.";
+"Not sent. Nothing left your wallet." = "Tidak dihantar. Tiada apa-apa keluar dari dompet anda.";
+"The SORA network refused the transfer: %@" = "Rangkaian SORA menolak pemindahan: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Status pemindahan";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Sambungan Ethereum berada pada rangkaian yang salah. Tiada apa-apa dihantar.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum tidak dapat dicapai sekarang. Cuba lagi kemudian.";
+"ETH balance" = "Baki ETH";
+"Confirm on Ethereum" = "Sahkan di Ethereum";
+"%@ of %@ confirmations" = "%1$@ daripada %2$@ pengesahan";
+"Submitted" = "Dihantar";
+"Waiting for confirmations" = "Menunggu pengesahan";
+"Waiting for signers" = "Menunggu penandatangan";
+"Ready to claim" = "Sedia untuk diterima";
+"Claiming" = "Sedang diterima";
+"Claimed" = "Diterima";
+"Already claimed" = "Sudah diterima sebelum ini";
+"Approving" = "Sedang meluluskan";
+"Waiting for you" = "Menunggu anda";
+"The bridge operators haven't confirmed that the signers are online." = "Pengendali jambatan belum mengesahkan bahawa penandatangan berada dalam talian.";
+"Not enough bridge signers are online." = "Penandatangan jambatan dalam talian tidak mencukupi.";
+"The bridge guardians have stopped the signers." = "Penjaga jambatan telah menghentikan penandatangan.";
+"The SORA network is still restoring the bridge." = "Rangkaian SORA masih memulihkan jambatan.";
+"The bridge is not active on the SORA network." = "Jambatan tidak aktif pada rangkaian SORA.";
+"Earlier transfers are still waiting for signers." = "Pemindahan terdahulu masih menunggu penandatangan.";
+"Not enough XOR for the SORA network fee." = "XOR tidak mencukupi untuk yuran rangkaian SORA.";
+"The token approval changed. Continue to approve again." = "Kelulusan token telah berubah. Ketik “Teruskan” untuk meluluskan semula.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Had jambatan untuk token ini telah dicapai buat masa ini. Cuba jumlah yang lebih kecil atau cuba kemudian.";
+"This transfer is already in your bridge history." = "Pemindahan ini sudah ada dalam sejarah jambatan anda.";
+"The cost went up. Check it and confirm again." = "Kosnya meningkat. Semak dan sahkan semula.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "kurang daripada %@";
+
+"Switch" = "Tukar";
+"Switch the token you pay with the token you receive" = "Tukar token yang anda bayar dengan token yang anda terima";
+"Use the whole balance" = "Gunakan keseluruhan baki";
+"Choose two different tokens" = "Pilih dua token yang berbeza";
+"Amount too small" = "Amaun terlalu kecil";
+"Getting a quote…" = "Mendapatkan sebut harga…";
+"Network fee unavailable" = "Yuran rangkaian tidak tersedia";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Kebenaran token";
+"Allow up to %@" = "Benarkan sehingga %@";
+"Reset to 0 first" = "Set semula kepada 0 dahulu";
+"Allowance for" = "Kebenaran untuk";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum menolaknya buat masa ini. Aplikasi terus menyemaknya.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Tidak dihantar (dipantau)";
+"The cost went up, so the app didn't send it." = "Kosnya meningkat, jadi aplikasi tidak menghantarnya.";
+"It's watched until it can no longer enter a block." = "Pemindahan ini dipantau sehingga ia tidak lagi boleh masuk ke dalam blok.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Pemindahan terdahulu yang tidak dihantar masih boleh diproses. Cuba lagi dalam beberapa minit.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Dompet ini diimport dengan kata laluan dalam laluan terbitannya. Jambatan dimatikan untuknya: akaun Ethereum-nya hanya akan dilindungi oleh frasa pemulihan, bukan oleh kata laluan itu.";
+"Backed up by your recovery phrase only." = "Sandarannya hanya frasa pemulihan anda.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Sandaran ini tidak memulihkan akaun Ethereum dompet untuk jambatan HASHI. Hanya frasa pemulihan yang boleh.";
+"On hold, not failed. The app sends it when this clears:" = "Ditahan, bukan gagal. Aplikasi akan menghantarnya apabila perkara ini selesai:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Jambatan meluluskan jumlah yang berbeza daripada yang dijangka oleh pemindahan ini. Anda menerima jumlah yang ditunjukkan di sini.";
+"Type the amount with one decimal separator and no thousands separators." = "Taip jumlah dengan satu pemisah perpuluhan dan tanpa pemisah ribu.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Akaun ini mempunyai pemindahan jambatan HASHI yang belum selesai. Mengalih keluar akaun akan mengalih keluar kunci yang menyelesaikannya. Selesaikan pemindahan dahulu, kemudian cuba lagi. Tiada apa-apa yang dialih keluar.";

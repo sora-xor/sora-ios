@@ -106,7 +106,7 @@ final class WalletNetworkTagView: UIView {
 }
 
 /// The one question the wallet asks about networks, and only when there is a
-/// real choice: which network to receive or send on. The main network is
+/// real choice: which network to receive on. The main network is
 /// first. Each row shows the network's tag, the XOR balance and the address.
 /// One network of the picker, as the home's Assets card shows a token.
 struct WalletNetworkChoiceRow: Equatable {
@@ -262,11 +262,10 @@ extension WalletNetworkChoicesCell: SoramitsuTableViewCellProtocol {
     }
 }
 
-/// "Send on" / "Receive on": the wallet's networks as SORA2 lists choices,
+/// "Receive on": the wallet's networks as SORA2 lists choices,
 /// rows of the home's asset card over the blurred home.
 @MainActor
 final class WalletNetworkPickerViewController: SoramitsuViewController {
-    private let action: WalletNetworkAction
     private let choices: [WalletNetworkChoice]
     private let onPick: @MainActor (WalletNetworkChoice) -> Void
     private(set) var item: WalletNetworkChoicesItem?
@@ -283,11 +282,9 @@ final class WalletNetworkPickerViewController: SoramitsuViewController {
     }()
 
     init(
-        action: WalletNetworkAction,
         choices: [WalletNetworkChoice],
         onPick: @escaping @MainActor (WalletNetworkChoice) -> Void
     ) {
-        self.action = action
         self.choices = choices
         self.onPick = onPick
         super.init()
@@ -299,12 +296,11 @@ final class WalletNetworkPickerViewController: SoramitsuViewController {
     }
 
     static func present(
-        action: WalletNetworkAction,
         choices: [WalletNetworkChoice],
         from source: UIViewController,
         onPick: @escaping @MainActor (WalletNetworkChoice) -> Void
     ) {
-        let picker = WalletNetworkPickerViewController(action: action, choices: choices, onPick: onPick)
+        let picker = WalletNetworkPickerViewController(choices: choices, onPick: onPick)
         let navigation = UINavigationController(rootViewController: picker)
         navigation.addCustomTransitioning()
         NexusSora2Presentation.present(picker, from: source, navigation: navigation)
@@ -312,7 +308,7 @@ final class WalletNetworkPickerViewController: SoramitsuViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = WalletUX.text(action == .receive ? "Receive on" : "Send on")
+        title = WalletUX.text("Receive on")
         navigationItem.title = title
         addCloseButton()
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
@@ -323,19 +319,10 @@ final class WalletNetworkPickerViewController: SoramitsuViewController {
             tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        tableView.accessibilityIdentifier = action == .receive
-            ? "wallet.network-picker.receive"
-            : "wallet.network-picker.send"
-        let footer: String
-        switch action {
-        case .receive:
-            footer = WalletUX.text("Each network has its own address. Share the address of the network the sender uses.")
-        case .send:
-            footer = WalletUX.text("The recipient needs an address on the network you choose.")
-        }
+        tableView.accessibilityIdentifier = "wallet.network-picker.receive"
         let item = WalletNetworkChoicesItem(
             rows: choices.map(WalletNetworkChoiceRow.init),
-            footer: footer,
+            footer: WalletUX.text("Each network has its own address. Share the address of the network the sender uses."),
             icon: NexusSora2Presentation.xorImage(NexusSora2Presentation.xorAsset))
         item.onPick = { [weak self] row in self?.pick(row.choice) }
         self.item = item

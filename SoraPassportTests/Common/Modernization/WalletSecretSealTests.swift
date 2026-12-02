@@ -272,6 +272,27 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertEqual(try keystore.fetchSecretKeyForAddress(address), secret)
     }
 
+    /// Review 2026-11-27 (I-N): one failure of the Enclave is not remembered for the rest of the run. The value
+    /// written at that moment is stored as before; the next covered write tries again and is sealed.
+    func testAPassingEnclaveFailureDoesNotLeaveLaterValuesUnsealed() throws {
+        let store = InMemoryWrappingKeyStore()
+        var failures = 1
+        let keys = SoftwareWrappingKeys { _, _ in
+            guard failures > 0 else { return }
+            failures -= 1
+            throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed)
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let identifier = KeystoreTag.seedTagForAddress(address)
+        XCTAssertEqual(try seal.storedValue(for: Data([7]), identifier: identifier), Data([7]), "Written as before while it fails")
+        XCTAssertNil(store.record)
+        let sealed = try seal.storedValue(for: Data([8]), identifier: identifier)
+        XCTAssertNotEqual(sealed, Data([8]), "Sealed once the Enclave answers again, in the same run")
+        XCTAssertNotNil(store.record)
+        XCTAssertEqual(try seal.open(sealed, identifier: identifier), Data([8]))
+        if case .usable = try seal.keyState() {} else { XCTFail("Expected a usable key") }
+    }
+
     func testAKeyThatDoesNotOpenItsOwnProbeIsNeverKept() throws {
         let store = InMemoryWrappingKeyStore()
         let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }

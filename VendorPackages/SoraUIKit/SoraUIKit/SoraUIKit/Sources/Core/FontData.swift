@@ -49,6 +49,19 @@ public struct FontData {
         return copy
     }
 
+    /// The same style drawn at `factor` of its size (to the quarter point), its line height with it:
+    /// a long amount made to fit its row (`RowAmountFit`).
+    public func scaled(by factor: CGFloat) -> FontData {
+        guard factor != 1 else { return self }
+        return FontData(fontFamily: fontFamily,
+                        fontSize: (fontSize * factor * 4).rounded() / 4,
+                        fontWeight: fontWeight,
+                        letterSpacing: letterSpacing * factor,
+                        lineHeight: (lineHeight * factor).rounded(),
+                        paragraphSpacing: paragraphSpacing,
+                        features: features)
+    }
+
     var paragraph: NSMutableParagraphStyle {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = max(0, lineHeight - fontSize)

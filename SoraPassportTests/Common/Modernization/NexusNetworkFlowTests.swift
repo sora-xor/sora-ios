@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import IrohaCrypto
 import NexusTransferCodec
 import SoraFoundation
 import SoraKeystore
@@ -114,7 +115,11 @@ import XCTest
     let model = NexusTransactionCoordinator(
       readClient: read, submissionClient: transport, signer: sign, finalityReader: finality,
       pendingStore: pending, settings: settings, networkStore: { store },
-      lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate), recoveryGate: gate)
+      lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate), recoveryGate: gate,
+      tracking: NexusSendTracking(
+        delay: { _ in 0.005 }, lifetime: 0.05, lookAfterAnswer: 0.05, readLimit: 5, checksLimit: 20,
+        now: { ProcessInfo.processInfo.systemUptime },
+        sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }))
     return Fixture(
       model: model, read: read, sign: sign, finality: finality, transport: transport,
       pending: pending,
@@ -124,8 +129,8 @@ import XCTest
         amount: try PIQuantity(amount)),
       selection: NetworkUISelection(account))
   }
-  private func wait(_ condition: () -> Bool) async {
-    for _ in 0..<200 {
+  private func wait(_ attempts: Int = 200, _ condition: () -> Bool) async {
+    for _ in 0..<attempts {
       if condition() { return }
       try? await Task.sleep(nanoseconds: 5_000_000)
     }
@@ -141,10 +146,10 @@ import XCTest
     try XCTUnwrap(findButton(title, view))
   }
   private func texts(_ view: UIView) -> [String] { views(UILabel.self, view).compactMap(\.text) }
-  private func open(_ f: Fixture, auto: Bool = false) throws -> NexusNetworkDetailViewController {
+  private func open(_ f: Fixture) throws -> NexusNetworkDetailViewController {
     let screen = NexusNetworkDetailViewController(
       account: f.account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
-      readClient: f.read, mutationUnavailableReason: nil, opensSendWhenReady: auto,
+      readClient: f.read, mutationUnavailableReason: nil,
       networkStore: { f.store })
     navigation.pushViewController(screen, animated: false)
     screen.loadViewIfNeeded()
@@ -153,25 +158,21 @@ import XCTest
   private func openForm(_ f: Fixture) async throws -> (
     NexusNetworkDetailViewController, NexusSendFlow
   ) {
-    let screen = try open(f, auto: true)
+    let screen = try open(f)
+    await wait { screen.balanceItem?.showsSend == true }
+    screen.balanceItem?.actionHandler?(.send)
     await wait { screen.sendFlow?.isPresented == true }
-    let flow = try XCTUnwrap(screen.sendFlow)
-    // SORA2's send opens Select recipient on top of Enter amount.
-    await wait { flow.recipientViewModel != nil }
-    return (screen, flow)
+    return (screen, try XCTUnwrap(screen.sendFlow))
   }
-  /// Chooses the recipient on Select recipient, types the amount on Enter
-  /// amount and taps Review, as a person does on SORA2's send screens.
+  /// Types the recipient and the amount into the form and taps Review, as a
+  /// person does.
   private func fill(_ flow: NexusSendFlow, receiver: String? = nil, amount: String = "2")
     async throws
   {
     let address = receiver ?? self.receiver
-    let search = try XCTUnwrap(flow.recipientViewModel)
-    search.search(address)
-    let row = try XCTUnwrap(search.items.compactMap { $0 as? ContactCellItem }.first)
-    XCTAssertEqual(row.title, address)
-    row.onTap?()
-    await wait { flow.amountViewModel.recipient == address }
+    // A whole address is the recipient at once: there is no result to tap.
+    flow.recipientViewModel.search(address)
+    XCTAssertEqual(flow.amountViewModel.recipient, address)
     let controller = try XCTUnwrap(flow.amountController)
     controller.assetView.textField.text = amount
     flow.amountViewModel.inputedFirstAmount = Decimal(string: amount) ?? 0
@@ -329,11 +330,281 @@ import XCTest
     await wait { closes > 0 && self.navigation.presentedViewController == nil }
     XCTAssertEqual(closes, 1)
   }
-  func testAutomaticSendPresentsFormAfterQualification() async throws {
+  func testPagesSendOpensTheFormAloneWithItsBalance() async throws {
     let f = try make()
     let (_, flow) = try await openForm(f)
     XCTAssertEqual(flow.amountViewModel.balance, "100")
-    XCTAssertNotNil(flow.amountController)
+    XCTAssertEqual(flow.amountViewModel.step, .needsRecipient)
+    XCTAssertNil(flow.amountController?.presentedViewController, "Nothing is stacked over the form")
+    XCTAssertTrue(flow.amountController?.networkPills.isHidden == true, "The page has chosen the network")
+  }
+  /// Home's Send: the form is there at once and says that it checks; the network's page is on no screen.
+  func testHostedSendShowsTheFormBeforeItsChecksAndKeepsWhatWasTyped() async throws {
+    let f = try make()
+    let page = NexusNetworkDetailViewController(
+      account: f.account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
+      readClient: f.read, mutationUnavailableReason: nil, networkStore: { f.store })
+    var closes = 0
+    let flow = page.hostSend { closes += 1 }
+    navigation.setViewControllers([flow.makeForm()], animated: false)
+    flow.attach(to: navigation)
+    flow.amountController?.loadViewIfNeeded()
+    XCTAssertEqual(flow.amountViewModel.step, .checking)
+    XCTAssertNil(flow.amountViewModel.balance)
+    flow.recipientViewModel.search(receiver)
+    flow.amountController?.assetView.textField.text = "2"
+    flow.amountViewModel.inputedFirstAmount = 2
+    await wait { flow.amountViewModel.step == .ready }
+    XCTAssertEqual(flow.amountViewModel.balance, "100")
+    XCTAssertEqual(flow.amountViewModel.recipient, receiver)
+    XCTAssertNil(page.viewIfLoaded?.window, "The page itself is on no screen")
+    flow.amountViewModel.reviewButtonTapped()
+    await wait { flow.confirmViewModel != nil }
+    try XCTUnwrap(flow.confirmViewModel).confirm()
+    await wait { flow.resultViewModel != nil }
+    XCTAssertEqual(f.transport.requests.count, 1)
+    XCTAssertEqual(closes, 0)
+    var reported = 0
+    page.onClose = { reported += 1 }
+    page.endHostedSend()
+    page.endHostedSend()
+    XCTAssertEqual(reported, 1, "The home hears of it once")
+  }
+  func testHostedSendSaysWhyItCannotSendAndTriesAgain() async throws {
+    let f = try make()
+    f.read.balanceError = NetworkUIFailure.injected
+    let page = NexusNetworkDetailViewController(
+      account: f.account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
+      readClient: f.read, mutationUnavailableReason: nil, networkStore: { f.store })
+    let flow = page.hostSend {}
+    navigation.setViewControllers([flow.makeForm()], animated: false)
+    flow.amountController?.loadViewIfNeeded()
+    flow.recipientViewModel.search(receiver)
+    flow.amountController?.assetView.textField.text = "2"
+    flow.amountViewModel.inputedFirstAmount = 2
+    await wait { flow.amountViewModel.step == .blocked }
+    XCTAssertNotNil(flow.amountViewModel.warning)
+    flow.amountViewModel.reviewButtonTapped()
+    XCTAssertEqual(f.sign.quotes, 0, "Nothing is reviewed on a network that could not be checked")
+    f.read.balanceError = nil
+    flow.amountViewModel.retryChecks()
+    await wait { flow.amountViewModel.step == .ready }
+    XCTAssertNil(flow.amountViewModel.warning)
+    page.endHostedSend()
+  }
+  func testHostedSendClosesWhenTheWalletIsNoLongerTheOneItWasOpenedFor() async throws {
+    let f = try make()
+    let page = NexusNetworkDetailViewController(
+      account: f.account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
+      readClient: f.read, mutationUnavailableReason: nil, networkStore: { f.store })
+    var closes = 0
+    let flow = page.hostSend { closes += 1 }
+    navigation.setViewControllers([flow.makeForm()], animated: false)
+    flow.amountController?.loadViewIfNeeded()
+    await wait { flow.amountViewModel.checks == .ready }
+    SelectedWalletSettings.shared.commitInternalValue(nil)
+    flow.recipientViewModel.search(receiver)
+    flow.amountController?.assetView.textField.text = "2"
+    flow.amountViewModel.inputedFirstAmount = 2
+    flow.amountViewModel.reviewButtonTapped()
+    XCTAssertEqual(closes, 1)
+    XCTAssertEqual(f.sign.quotes, 0)
+    page.endHostedSend()
+  }
+  /// All of the balance and the fee do not fit in the balance: the review takes the fee off.
+  func testMaximumIsReviewedWithTheFeeTakenOffIt() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    flow.amountViewModel.didSelect(variant: 1)
+    XCTAssertEqual(flow.amountViewModel.inputedFirstAmount, 100)
+    flow.amountViewModel.reviewButtonTapped()
+    await wait { flow.confirmViewModel != nil }
+    let review = try XCTUnwrap(flow.confirmViewModel)
+    XCTAssertEqual(review.prepared.request.amount.rawValue, "99")
+    XCTAssertEqual(review.total, "100")
+    XCTAssertEqual(flow.amountViewModel.amountText, "99", "The form shows what will be sent")
+    XCTAssertEqual(f.sign.signs, 0)
+  }
+  func testTypedAmountIsNeverChangedByTheReview() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    flow.amountViewModel.didSelect(variant: 1)
+    flow.amountController?.assetView.textField.text = "100"
+    flow.amountViewModel.inputedFirstAmount = 100
+    flow.amountViewModel.reviewButtonTapped()
+    await wait { flow.amountViewModel.warning != nil }
+    XCTAssertNil(flow.confirmViewModel, "100 was typed, and 100 with its fee is not there")
+  }
+  func testAmountsForTheMaximumAreExact() {
+    XCTAssertEqual(NexusExactDecimal.remainder(of: "100", after: "0.000000001"), "99.999999999")
+    XCTAssertEqual(NexusExactDecimal.remainder(of: "1.50", after: "0.5"), "1")
+    XCTAssertNil(NexusExactDecimal.remainder(of: "1", after: "1"))
+    XCTAssertNil(NexusExactDecimal.remainder(of: "1", after: "2"))
+    XCTAssertEqual(NexusExactDecimal.half(of: "0.000000003"), "0.000000001")
+    XCTAssertEqual(NexusExactDecimal.half(of: "799994.877"), "399997.438")
+    XCTAssertNil(NexusExactDecimal.half(of: "0.000000001"))
+    XCTAssertNil(NexusExactDecimal.half(of: "0"))
+  }
+  func testExactAmountsAreGroupedWithoutLosingADigit() {
+    let us = Locale(identifier: "en_US"), german = Locale(identifier: "de_DE")
+    XCTAssertEqual(SendAmountText.grouped("799994.837900001", locale: us), "799,994.837900001")
+    XCTAssertEqual(SendAmountText.grouped("1234567", locale: us), "1,234,567")
+    XCTAssertEqual(SendAmountText.grouped("999", locale: us), "999")
+    XCTAssertEqual(SendAmountText.grouped("0.000000001", locale: us), "0.000000001")
+    XCTAssertEqual(SendAmountText.grouped("1234.5", locale: german), "1.234,5")
+    XCTAssertEqual(SendAmountText.grouped("Loading…", locale: us), "Loading…", "Only an amount is grouped")
+  }
+  func testAmountAboveTheBalanceIsSaidBeforeTheReview() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    flow.amountViewModel.inputedFirstAmount = 101
+    XCTAssertEqual(flow.amountViewModel.step, .notEnough("XOR"))
+    flow.amountViewModel.inputedFirstAmount = 100
+    XCTAssertEqual(flow.amountViewModel.step, .ready)
+  }
+  func testRecipientRowsAreOnlyWhomThisWalletSentTo() {
+    let model = NexusRecipientSearchViewModel(ownAddress: sender) { _ in false }
+    var chosen: [String] = []
+    model.completion = { chosen.append($0) }
+    model.recents = ["first", sender, "second"]
+    model.viewDidLoad()
+    XCTAssertEqual(model.items.compactMap { $0.choice?.address }, ["first", "second"])
+    model.search("SEC")
+    XCTAssertEqual(model.items.compactMap { $0.choice?.address }, ["second"])
+    model.items.first?.choice?.select()
+    XCTAssertEqual(chosen, ["second"])
+    XCTAssertEqual(model.items.compactMap { $0.choice?.address }, ["first", "second"])
+  }
+  func testOwnAddressIsRefusedInWords() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    flow.amountController?.loadViewIfNeeded()
+    flow.recipientViewModel.search(sender)
+    XCTAssertEqual(flow.amountViewModel.recipient, "")
+    XCTAssertNotNil(flow.amountController?.recipientCard.errorText)
+  }
+  // MARK: The Send card of a wallet with more than one network
+
+  private func sheet(_ f: Fixture, sora2Forms: @escaping () -> Void = {}, preflight: WalletSendSheet.Preflight? = nil)
+    throws -> WalletSendSheet
+  {
+    let sora2 = NetworkAccount(walletId: f.account.walletId, networkId: .sora2, derivationVersion: 0,
+      publicKey: Data(repeating: 7, count: 32), address: f.account.walletId)
+    return WalletSendSheet(
+      networks: [
+        .init(account: sora2, option: SendNetworkOption(network: .sora2, title: "SORA2", tag: nil)),
+        .init(account: f.account, option: SendNetworkOption(network: .taira, title: "Taira", tag: "Testnet")),
+      ],
+      makeSora2Form: {
+        sora2Forms()
+        return InputAssetAmountViewController(viewModel: SheetSora2Model())
+      },
+      makePage: { account in
+        NexusNetworkDetailViewController(
+          account: account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
+          readClient: f.read, mutationUnavailableReason: nil, networkStore: { f.store })
+      },
+      preflight: preflight ?? { _, proceed in proceed() })
+  }
+  func testCardOpensOnItsNetworkWithThePillsAndNothingUnderIt() async throws {
+    let f = try make()
+    let sheet = try sheet(f)
+    sheet.present(on: .taira, from: navigation)
+    let form = try XCTUnwrap(sheet.form)
+    await wait { form.view.window != nil }
+    XCTAssertEqual(form.networkPills.pills.map(\.option.network), [.sora2, .taira])
+    XCTAssertEqual(form.networkPills.selected, .taira)
+    XCTAssertFalse(form.networkPills.isHidden)
+    XCTAssertEqual(sheet.navigation?.viewControllers.count, 1)
+    XCTAssertNil(sheet.page?.viewIfLoaded?.window)
+    await wait { sheet.page?.sendFlow?.amountViewModel.step == .needsRecipient }
+  }
+  func testAnotherPillSwapsTheFormAndKeepsTheAmountNotTheRecipient() async throws {
+    let f = try make()
+    let sheet = try sheet(f)
+    sheet.present(on: .taira, from: navigation)
+    let taira = try XCTUnwrap(sheet.form)
+    await wait { taira.view.window != nil }
+    let page = try XCTUnwrap(sheet.page)
+    page.sendFlow?.recipientViewModel.search(receiver)
+    taira.assetView.textField.text = "2"
+    taira.viewModel.inputedFirstAmount = 2
+    taira.networkPills.pills[0].sendActions(for: .touchUpInside)
+    await wait { sheet.selected == .sora2 }
+    let sora2 = try XCTUnwrap(sheet.form)
+    XCTAssertFalse(sora2 === taira)
+    XCTAssertTrue(sheet.navigation?.topViewController === sora2)
+    XCTAssertNil(sheet.page)
+    XCTAssertNil(page.sendFlow, "The network left behind sends nothing more")
+    XCTAssertEqual(sora2.recipientCard.address, "")
+    sora2.viewModel.inputedFirstAmount = 3
+    sora2.networkPills.pills[1].sendActions(for: .touchUpInside)
+    await wait { sheet.selected == .taira }
+    let again = try XCTUnwrap(sheet.page?.sendFlow)
+    XCTAssertEqual(again.amountViewModel.recipient, "")
+  }
+  func testAnAddressOfTheOtherNetworkTakesTheFormThereOnlyWhenAsked() async throws {
+    let f = try make()
+    let sheet = try sheet(f)
+    sheet.present(on: .taira, from: navigation)
+    let form = try XCTUnwrap(sheet.form)
+    await wait { form.view.window != nil }
+    let search = try XCTUnwrap(sheet.page?.sendFlow?.recipientViewModel)
+    let sora2Address = try SS58AddressFactory().address(
+      fromAccountId: Data(repeating: 2, count: 32), type: SNAddressType(chain: .sora))
+    search.search(sora2Address)
+    let note = try XCTUnwrap(search.items.first?.note)
+    XCTAssertEqual(note.text, "SORA2 address")
+    XCTAssertEqual(note.actionTitle, "Send on SORA2")
+    XCTAssertEqual(sheet.selected, .taira, "One of the networks is real money: it is never chosen by itself")
+    note.action?()
+    await wait { sheet.selected == .sora2 }
+    XCTAssertEqual((sheet.form?.viewModel as? SheetSora2Model)?.search.searches, [sora2Address])
+  }
+  func testSora2FormWaitsForTheKeyCheckAndTheOtherFormStaysMeanwhile() async throws {
+    let f = try make()
+    var made = 0
+    var proceed: (@MainActor () -> Void)?
+    let sheet = try sheet(f, sora2Forms: { made += 1 }, preflight: { _, go in proceed = go })
+    sheet.present(on: .taira, from: navigation)
+    let form = try XCTUnwrap(sheet.form)
+    await wait { form.view.window != nil }
+    form.networkPills.pills[0].sendActions(for: .touchUpInside)
+    XCTAssertEqual(made, 0)
+    XCTAssertEqual(sheet.selected, .taira)
+    proceed?()
+    await wait { sheet.selected == .sora2 }
+    XCTAssertEqual(made, 1)
+    XCTAssertNil(sheet.page)
+  }
+  func testCardLetsEverythingGoWhenItCloses() async throws {
+    let f = try make()
+    weak var released: WalletSendSheet?
+    weak var page: NexusNetworkDetailViewController?
+    do {
+      let sheet = try sheet(f)
+      released = sheet
+      sheet.present(on: .taira, from: navigation)
+      let form = try XCTUnwrap(sheet.form)
+      await wait { form.view.window != nil }
+      page = sheet.page
+      XCTAssertNotNil(page)
+      navigation.dismiss(animated: false)
+    }
+    await wait { released == nil && page == nil }
+  }
+  func testCardStartsOnTheMainNetworkUnlessOnlyTheOtherHoldsXor() {
+    let both: [NetworkId] = [.sora2, .taira]
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [.sora2: 1, .taira: 5]), .sora2)
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [.sora2: 0, .taira: 5]), .taira)
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [.sora2: 0, .taira: 0]), .sora2)
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [:]), .sora2, "Unread is not empty")
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [.sora2: 0]), .sora2)
+    XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: [.taira], balances: [:]), .taira)
+    XCTAssertNil(WalletSendSheet.startingNetwork(main: .sora2, networks: [], balances: [:]))
   }
   func testValidFormProducesExactReviewWithoutSigning() async throws {
     let f = try make()
@@ -343,17 +614,19 @@ import XCTest
     let review = try XCTUnwrap(flow.confirmViewModel)
     XCTAssertEqual(review.total, "3")
     XCTAssertEqual(review.prepared.canonicalReceiver, receiver)
-    XCTAssertTrue(review.items.contains { ($0 as? RecipientAddressItem)?.address == receiver })
+    XCTAssertTrue(review.items.contains { ($0 as? SendReviewItem)?.recipient == receiver })
+    XCTAssertEqual(review.confirmItem?.title.attributedString.string, "Send 2 XOR")
     XCTAssertEqual(f.sign.signs, 0)
   }
   func testInvalidRecipientNeverReachesQuote() async throws {
     let f = try make()
     let (_, flow) = try await openForm(f)
-    let search = try XCTUnwrap(flow.recipientViewModel)
+    let search = flow.recipientViewModel
     search.search("bad")
-    XCTAssertTrue(search.items.compactMap { $0 as? ContactCellItem }.isEmpty,
+    XCTAssertTrue(search.items.compactMap(\.choice).isEmpty,
                   "An address of another network cannot be chosen")
-    XCTAssertTrue(search.items.contains { ($0 as? ContactHeaderCellItem)?.title == "RECIPIENTS NOT FOUND" })
+    XCTAssertEqual(search.items.compactMap(\.note).map(\.isError), [true])
+    XCTAssertEqual(flow.amountViewModel.recipient, "")
     flow.amountViewModel.reviewButtonTapped()
     XCTAssertTrue(flow.amountViewModel.warning?.contains("recipient") == true)
     XCTAssertEqual(f.sign.quotes, 0)
@@ -380,8 +653,71 @@ import XCTest
     XCTAssertEqual(flow.resultViewModel?.model.status, .success)
     XCTAssertEqual(f.sign.signs, 1)
     XCTAssertEqual(f.transport.requests.count, 1)
-    let rows = try await f.pending.all()
+    var rows = try await f.pending.all()
+    for _ in 0..<400 where rows.first?.state != .committed {
+      try await Task.sleep(nanoseconds: 5_000_000)
+      rows = try await f.pending.all()
+    }
     XCTAssertEqual(rows.first?.state, .committed)
+  }
+  /// The screen opens with Confirm, and shows success when the node has applied the transfer: not
+  /// when the read-backs after it are through (2026-11-30).
+  func testSuccessIsShownWhileTheReadBacksStillRun() async throws {
+    let f = try make()
+    f.sign.expiry = nil
+    let (screen, flow) = try await openForm(f)
+    try await fill(flow)
+    await wait { flow.confirmViewModel != nil }
+    var held = true
+    f.finality.onRead = { while held { try? await Task.sleep(nanoseconds: 5_000_000) } }
+    try XCTUnwrap(flow.confirmViewModel).confirm()
+    let status = try XCTUnwrap(flow.statusController, "It opens in the frame Confirm is tapped")
+    await wait { status.step == .succeeded }
+    XCTAssertEqual(status.wordText, SendStatusStep.succeeded.word)
+    XCTAssertEqual(status.content.recipient, receiver)
+    XCTAssertTrue(flow.completed)
+    XCTAssertEqual(flow.resultViewModel?.model.status, .success)
+    XCTAssertEqual(flow.resultViewModel?.model.statusText, WalletUX.status(.committed))
+    XCTAssertFalse(flow.busy)
+    var rows = try await f.pending.all()
+    XCTAssertEqual(rows.first?.state, .committedPendingReconciliation)
+    held = false
+    for _ in 0..<400 where rows.first?.state != .committed {
+      try await Task.sleep(nanoseconds: 5_000_000)
+      rows = try await f.pending.all()
+    }
+    XCTAssertEqual(rows.first?.state, .committed, "The journal's record is closed in the background")
+    XCTAssertEqual(status.step, .succeeded)
+    _ = screen
+  }
+  func testTheCardIsHeldOnlyUntilTheTransferHasLeft() async throws {
+    let f = try make()
+    let (screen, flow) = try await openForm(f)
+    try await fill(flow)
+    await wait { flow.confirmViewModel != nil }
+    var held = true, heldBefore: Bool?
+    f.sign.onSign = { await MainActor.run { heldBefore = flow.statusController?.isModalInPresentation } }
+    f.transport.onSubmit = { while held { try? await Task.sleep(nanoseconds: 5_000_000) } }
+    f.read.kind = "queued"
+    f.read.resolvedFrom = "queue"
+    try XCTUnwrap(flow.confirmViewModel).confirm()
+    let status = try XCTUnwrap(flow.statusController)
+    await wait { status.step.hasLeft }
+    XCTAssertEqual(heldBefore, true)
+    XCTAssertFalse(status.isModalInPresentation)
+    XCTAssertNotNil(status.navigationItem.rightBarButtonItem)
+    XCTAssertFalse(flow.completed)
+    // A refresh of the page does not offer Send again while this one is on its way.
+    XCTAssertFalse(screen.balanceItem?.showsSend ?? true)
+    screen.perform(NSSelectorFromString("refresh"))
+    for _ in 0..<60 { try await Task.sleep(nanoseconds: 5_000_000) }
+    XCTAssertEqual(screen.balanceItem?.balanceText, "100 XOR")
+    XCTAssertFalse(screen.balanceItem?.showsSend ?? true, "Its outcome is not known yet")
+    f.read.kind = "applied"
+    f.read.resolvedFrom = "state"
+    held = false
+    await wait(1_000) { status.step == .succeeded }
+    await wait(1_000) { screen.balanceItem?.showsSend == true }
   }
   func testAmbiguousTransportShowsCheckActivityInsteadOfRetry() async throws {
     let f = try make()
@@ -389,11 +725,14 @@ import XCTest
     try await fill(flow)
     await wait { flow.confirmViewModel != nil }
     f.transport.error = NetworkUIFailure.injected
+    f.read.statusError = NetworkUIFailure.injected
     let review = try XCTUnwrap(flow.confirmViewModel)
     review.confirm()
     await wait { flow.resultViewModel != nil }
     XCTAssertEqual(f.transport.requests.count, 1)
     XCTAssertTrue(flow.resultViewModel?.model.note?.contains("Activity") == true)
+    XCTAssertEqual(flow.statusController?.step.rank, SendStatusStep.unknown(nil).rank)
+    XCTAssertTrue(flow.statusController?.noteText?.contains("Activity") == true)
     XCTAssertTrue(review.isUsed)
     review.confirm()
     flow.amountViewModel.reviewButtonTapped()
@@ -408,6 +747,7 @@ import XCTest
     try XCTUnwrap(flow.confirmViewModel).confirm()
     await wait { flow.confirmViewModel == nil && flow.amountViewModel.warning != nil }
     XCTAssertEqual(flow.amountViewModel.recipient, receiver, "The draft is kept")
+    XCTAssertNil(flow.statusController, "Nothing was sent: there is nothing to follow")
     XCTAssertTrue(f.transport.requests.isEmpty)
     XCTAssertEqual(f.sign.signs, 0)
   }
@@ -418,6 +758,23 @@ import XCTest
     await wait { screen.balanceItem?.balanceText == WalletUX.balanceUnavailableText }
     XCTAssertFalse(screen.balanceItem?.showsSend ?? true)
   }
+}
+private final class SheetSora2Model: InputAssetAmountViewModelProtocol {
+  final class Search: ContactsViewModelProtocol {
+    var setupItems: (([SendRecipientRow]) -> Void)?
+    weak var view: ContactsViewProtocol?
+    var searches: [String] = []
+    func viewDidLoad() {}
+    func search(_ pattern: String) { searches.append(pattern) }
+    func openQR() {}
+  }
+  let search = Search()
+  var recipientSearch: ContactsViewModelProtocol? { search }
+  var inputedFirstAmount: Decimal = 0
+  func viewDidLoad() {}
+  func choiceBaseAssetButtonTapped() {}
+  func reviewButtonTapped() {}
+  func didSelect(variant: Decimal) {}
 }
 @MainActor private final class NetworkUISelection {
   var account: NetworkAccount?
@@ -533,11 +890,13 @@ private final class NetworkUIFinality: NexusFinalityReading {
   var qualified = true, wrongChain = false, reads = 0
   var height: Int64 = 10
   var error: Error?
+  var onRead: (() async -> Void)?
   func isQualified(for configuration: NexusNetworkConfiguration) -> Bool { qualified }
   func finalizedCheckpoint(for configuration: NexusNetworkConfiguration) async throws
     -> NexusFinalityCheckpoint
   {
     reads += 1
+    await onRead?()
     if let error { throw error }
     return NexusFinalityCheckpoint(
       networkId: .taira, chainId: wrongChain ? UUID() : configuration.chainId,

@@ -720,6 +720,9 @@ final class UserStorageMigrator {
         var verifiedBackup = try WalletBackupMaterial.assess(for: account, recoveryGate: gate,
             readEntropy: { sources.entropy }, readSeed: { sources.rawSeed }, readPath: { sources.derivationPath })
         defer { verifiedBackup.wipe() }
+        // `sources.secret` is borrowed: its owner wipes it after this call
+        // (WalletCloudBackupRecoveryService.withDecodedMaterial). Zeroing it
+        // here would only zero a copy (WalletSecretWipe).
         var matchingSecret: Data?
         if let secret = sources.secret {
             do {
@@ -729,7 +732,6 @@ final class UserStorageMigrator {
                 matchingSecret = secret
             } catch where LegacySoraIdentityValidator.isAccountIdentityFailure(error) { }
         }
-        defer { if let count = matchingSecret?.count { matchingSecret?.resetBytes(in: 0..<count) } }
         // Short historical phrases cannot be expanded, but when their stored
         // seed proves the address, retain their original entropy as evidence.
         let shortEntropy = sources.entropy.flatMap {

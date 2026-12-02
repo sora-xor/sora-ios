@@ -127,7 +127,10 @@ final class AccountExportViewController: SoramitsuViewController, ControllerBack
         navigationItem.backButtonTitle = ""
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = R.string.localizable.exportJsonDownloadJson(preferredLanguages: languages)
+        // A JSON backup restores the SORA key only: the wallet's Ethereum account (HASHI bridge) comes from the
+        // recovery phrase, and nothing else brings it back.
         titleLabel.sora.text = R.string.localizable.exportJsonDescription(preferredLanguages: languages)
+            + "\n\n" + HashiBridgeL10n.exportLeavesEthereumOut
 
         view.addSubview(scrollView)
         scrollView.addSubview(containerView)

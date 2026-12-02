@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "Вы хотите поменяться с";
-"swap.want.to" = "Вы хотите поменять на";
+"swap.want.from" = "Вы платите";
+"swap.want.to" = "Вы получаете";
 "common.supply.liquidity.title" = "Добавить ликвидность";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Получить токены";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Подготавливаем тестовые XOR… %@\nЭто может занять несколько минут.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Не удалось подготовить тестовые XOR на этом устройстве. Повторите попытку позже.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Мост HASHI";
+"Bridge" = "Мост";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Мост HASHI приостановлен. Новые переводы недоступны, пока не вернутся подписанты моста.";
+"The bridge can't be checked right now. Try again later." = "Сейчас не удаётся проверить мост. Попробуйте позже.";
+"Transfers already approved can still be received." = "Уже одобренные переводы по-прежнему можно получить.";
+"Choose a token" = "Выберите токен";
+"Your balance: %@" = "Баланс: %@";
+"Recipient" = "Получатель";
+"To your SORA account" = "На ваш аккаунт SORA";
+"SORA network fee" = "Комиссия сети SORA";
+"Ethereum gas" = "Газ Ethereum";
+"You receive" = "Вы получите";
+"Ethereum account" = "Аккаунт Ethereum";
+"Copied" = "Скопировано";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "У этого кошелька нет фразы восстановления, поэтому у него нет аккаунта Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Вашего ETH может не хватить на газ для получения в Ethereum.";
+"Bridge history" = "История моста";
+"Confirm" = "Подтвердить";
+"Confirm transfer" = "Подтвердите перевод";
+"Sent on SORA" = "Отправлено в SORA";
+"Bridge approval" = "Одобрение моста";
+"Receive on Ethereum" = "Получить в Ethereum";
+"Received on Ethereum" = "Получено в Ethereum";
+"Approve token" = "Одобрить токен";
+"Deposit on Ethereum" = "Депозит в Ethereum";
+"Waiting for the bridge" = "Ожидание моста";
+"Received on SORA" = "Получено в SORA";
+"Already received" = "Уже получено";
+"Paused by the bridge" = "Приостановлено мостом";
+"Needs bridge operators" = "Нужны операторы моста";
+"Speed up" = "Ускорить";
+"Failed" = "Ошибка";
+"Something went wrong. Nothing was sent." = "Что-то пошло не так. Ничего не отправлено.";
+"This token can't be bridged." = "Этот токен нельзя перевести через мост.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Одобренный перевод не совпадает с этим. Ничего не отправлено.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Одобренная сумма (%1$@) отличается от ожидаемой (%2$@). Ничего не отправлено.";
+"Not enough balance." = "Недостаточно средств.";
+"Not enough ETH for gas." = "Недостаточно ETH для газа.";
+"Too many decimal places for this token." = "Слишком много знаков после запятой для этого токена.";
+"This amount can't be bridged exactly. Change the amount." = "Эту сумму нельзя перевести точно. Измените сумму.";
+"Enter an amount." = "Введите сумму.";
+"Enter a valid Ethereum address." = "Введите корректный адрес Ethereum.";
+"ETH can only be sent to an ordinary account." = "ETH можно отправить только на обычный аккаунт.";
+"The bridge doesn't hold enough of this token right now." = "Сейчас у моста недостаточно этого токена.";
+"The bridge doesn't accept this token." = "Мост не принимает этот токен.";
+"The SORA network would refuse this transfer: %@" = "Сеть SORA отклонит этот перевод: %@";
+"A transaction for this step is still pending." = "Транзакция для этого шага ещё обрабатывается.";
+"Ethereum would refuse this transaction: %@" = "Ethereum отклонит эту транзакцию: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Перевод не попал в блок. Ничего не потрачено.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Мост отметил этот перевод как неудачный. Проверьте баланс SORA.";
+"The Ethereum transaction failed. You can try again." = "Транзакция Ethereum не прошла. Можно попробовать снова.";
+"Replaced by another transaction. You can try again." = "Заменено другой транзакцией. Можно попробовать снова.";
+"The approval failed. Nothing was deposited." = "Одобрение не прошло. Депозит не сделан.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Депозит не прошёл. Ваши токены остались в Ethereum.";
+"Not sent. Nothing left your wallet." = "Не отправлено. Из кошелька ничего не ушло.";
+"The SORA network refused the transfer: %@" = "Сеть SORA отклонила перевод: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Статус перевода";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Подключение к Ethereum указывает на другую сеть. Ничего не отправлено.";
+"Ethereum can't be reached right now. Try again later." = "Сейчас нет связи с Ethereum. Попробуйте позже.";
+"ETH balance" = "Баланс ETH";
+"Confirm on Ethereum" = "Подтверждение в Ethereum";
+"%@ of %@ confirmations" = "Подтверждений: %1$@ из %2$@";
+"Submitted" = "Отправлено";
+"Waiting for confirmations" = "Ожидание подтверждений";
+"Waiting for signers" = "Ожидание подписантов";
+"Ready to claim" = "Можно получить";
+"Claiming" = "Получение";
+"Claimed" = "Получено";
+"Already claimed" = "Получено ранее";
+"Approving" = "Одобрение";
+"Waiting for you" = "Ждёт вас";
+"The bridge operators haven't confirmed that the signers are online." = "Операторы моста не подтвердили, что подписанты в сети.";
+"Not enough bridge signers are online." = "В сети недостаточно подписантов моста.";
+"The bridge guardians have stopped the signers." = "Хранители моста остановили подписантов.";
+"The SORA network is still restoring the bridge." = "Сеть SORA ещё восстанавливает мост.";
+"The bridge is not active on the SORA network." = "Мост не активен в сети SORA.";
+"Earlier transfers are still waiting for signers." = "Прежние переводы всё ещё ждут подписантов.";
+"Not enough XOR for the SORA network fee." = "Недостаточно XOR для комиссии сети SORA.";
+"The token approval changed. Continue to approve again." = "Одобрение токена изменилось. Нажмите «Продолжить», чтобы одобрить снова.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Лимит моста для этого токена пока исчерпан. Уменьшите сумму или попробуйте позже.";
+"This transfer is already in your bridge history." = "Этот перевод уже есть в истории моста.";
+"The cost went up. Check it and confirm again." = "Стоимость выросла. Проверьте её и подтвердите снова.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "меньше %@";
+
+"Switch" = "Поменять";
+"Switch the token you pay with the token you receive" = "Поменять местами токен, который вы платите, и токен, который получаете";
+"Use the whole balance" = "Использовать весь баланс";
+"Choose two different tokens" = "Выберите два разных токена";
+"Amount too small" = "Слишком маленькая сумма";
+"Getting a quote…" = "Получение курса…";
+"Network fee unavailable" = "Комиссия сети недоступна";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Разрешение на токен";
+"Allow up to %@" = "Разрешить до %@";
+"Reset to 0 first" = "Сначала сбросить до 0";
+"Allowance for" = "Кому разрешено";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum пока отклонил транзакцию. Приложение продолжает её проверять.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Не отправлено (отслеживается)";
+"The cost went up, so the app didn't send it." = "Комиссия выросла, поэтому приложение не отправило перевод.";
+"It's watched until it can no longer enter a block." = "Приложение следит за ним, пока он ещё может попасть в блок.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Более ранний неотправленный перевод ещё может пройти. Повторите попытку через несколько минут.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Этот кошелёк импортирован с паролем в пути деривации. Мост для него отключён: его аккаунт Ethereum был бы защищён только фразой восстановления, а не этим паролем.";
+"Backed up by your recovery phrase only." = "Резервная копия — только ваша фраза восстановления.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Эта резервная копия не восстанавливает аккаунт Ethereum кошелька для моста HASHI. Это делает только фраза восстановления.";
+"On hold, not failed. The app sends it when this clears:" = "Приостановлено, это не ошибка. Приложение отправит, когда это будет устранено:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Мост одобрил сумму, отличную от ожидаемой в этом переводе. Вы получите сумму, показанную здесь.";
+"Type the amount with one decimal separator and no thousands separators." = "Введите сумму с одним десятичным разделителем и без разделителей тысяч.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "У этого аккаунта есть незавершённый перевод через мост HASHI. Удаление аккаунта удалит ключ, который его завершает. Сначала завершите перевод, затем повторите попытку. Ничего не удалено.";

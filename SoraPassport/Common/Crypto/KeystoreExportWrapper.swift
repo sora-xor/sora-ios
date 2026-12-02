@@ -64,7 +64,14 @@ final class KeystoreExportWrapper: KeystoreExportWrapperProtocol {
         // Historical ed25519 JSON stored seed + public key. Only the seed is
         // authoritative; rebuild the redundant half without rewriting Keychain.
         if account.cryptoType == .ed25519 {
-            secretKey = Data(secretKey.prefix(32)) + account.publicKeyData
+            // Built in one buffer with room for both halves, so no
+            // intermediate copy of the seed is left behind; the resolved
+            // bytes are then zeroed (`WalletSecretWipe`).
+            var rebuilt = Data(capacity: 32 + account.publicKeyData.count)
+            rebuilt.append(secretKey.prefix(32))
+            rebuilt.append(account.publicKeyData)
+            swap(&secretKey, &rebuilt)
+            WalletSecretWipe.wipe(&rebuilt)
         }
         let addressType = try ss58Factory.type(fromAddress: account.address)
 

@@ -324,8 +324,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Du betaler";
+"swap.want.to" = "Du mottar";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -783,3 +783,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Forbereder test-XOR-en din … %@\nDette kan ta noen minutter.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Test-XOR-en din kunne ikke forberedes på denne enheten. Prøv igjen senere.";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI-bro";
+"Bridge" = "Bro";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "HASHI-broen er satt på pause. Nye overføringer er av til broens signerere er tilbake.";
+"The bridge can't be checked right now. Try again later." = "Broen kan ikke sjekkes akkurat nå. Prøv igjen senere.";
+"Transfers already approved can still be received." = "Overføringer som allerede er godkjent, kan fortsatt mottas.";
+"Choose a token" = "Velg token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Mottaker";
+"To your SORA account" = "Til SORA-kontoen din";
+"SORA network fee" = "SORA-nettverksgebyr";
+"Ethereum gas" = "Ethereum-gass";
+"You receive" = "Du mottar";
+"Ethereum account" = "Ethereum-konto";
+"Copied" = "Kopiert";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Denne lommeboken har ingen gjenopprettingsfrase, så den har ingen Ethereum-konto.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH-en din dekker kanskje ikke gassen for å motta på Ethereum.";
+"Bridge history" = "Brohistorikk";
+"Confirm" = "Bekreft";
+"Confirm transfer" = "Bekreft overføringen";
+"Sent on SORA" = "Sendt på SORA";
+"Bridge approval" = "Godkjenning fra broen";
+"Receive on Ethereum" = "Motta på Ethereum";
+"Received on Ethereum" = "Mottatt på Ethereum";
+"Approve token" = "Godkjenn token";
+"Deposit on Ethereum" = "Sett inn på Ethereum";
+"Waiting for the bridge" = "Venter på broen";
+"Received on SORA" = "Mottatt på SORA";
+"Already received" = "Allerede mottatt";
+"Paused by the bridge" = "Satt på pause av broen";
+"Needs bridge operators" = "Trenger broens operatører";
+"Speed up" = "Gjør raskere";
+"Failed" = "Mislyktes";
+"Something went wrong. Nothing was sent." = "Noe gikk galt. Ingenting ble sendt.";
+"This token can't be bridged." = "Denne tokenen kan ikke sendes over broen.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Den godkjente overføringen stemmer ikke med denne. Ingenting ble sendt.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Det godkjente beløpet (%1$@) avviker fra forventet beløp (%2$@). Ingenting ble sendt.";
+"Not enough balance." = "Ikke nok saldo.";
+"Not enough ETH for gas." = "Ikke nok ETH til gass.";
+"Too many decimal places for this token." = "For mange desimaler for denne tokenen.";
+"This amount can't be bridged exactly. Change the amount." = "Dette beløpet kan ikke overføres nøyaktig. Endre beløpet.";
+"Enter an amount." = "Skriv inn et beløp.";
+"Enter a valid Ethereum address." = "Skriv inn en gyldig Ethereum-adresse.";
+"ETH can only be sent to an ordinary account." = "ETH kan bare sendes til en vanlig konto.";
+"The bridge doesn't hold enough of this token right now." = "Broen har ikke nok av denne tokenen akkurat nå.";
+"The bridge doesn't accept this token." = "Broen godtar ikke denne tokenen.";
+"The SORA network would refuse this transfer: %@" = "SORA-nettverket ville avvist denne overføringen: %@";
+"A transaction for this step is still pending." = "En transaksjon for dette trinnet venter fortsatt.";
+"Ethereum would refuse this transaction: %@" = "Ethereum ville avvist denne transaksjonen: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Overføringen kom ikke inn i en blokk. Ingenting ble brukt.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Broen markerte denne overføringen som mislykket. Sjekk SORA-saldoen din.";
+"The Ethereum transaction failed. You can try again." = "Ethereum-transaksjonen mislyktes. Du kan prøve igjen.";
+"Replaced by another transaction. You can try again." = "Erstattet av en annen transaksjon. Du kan prøve igjen.";
+"The approval failed. Nothing was deposited." = "Godkjenningen mislyktes. Ingenting ble satt inn.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Innskuddet mislyktes. Tokenene dine ble værende på Ethereum.";
+"Not sent. Nothing left your wallet." = "Ikke sendt. Ingenting forlot lommeboken din.";
+"The SORA network refused the transfer: %@" = "SORA-nettverket avviste overføringen: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Overføringsstatus";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Ethereum-tilkoblingen er på feil nettverk. Ingenting ble sendt.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum kan ikke nås akkurat nå. Prøv igjen senere.";
+"ETH balance" = "ETH-saldo";
+"Confirm on Ethereum" = "Bekreft på Ethereum";
+"%@ of %@ confirmations" = "%1$@ av %2$@ bekreftelser";
+"Submitted" = "Sendt";
+"Waiting for confirmations" = "Venter på bekreftelser";
+"Waiting for signers" = "Venter på signerere";
+"Ready to claim" = "Klar til å mottas";
+"Claiming" = "Mottas";
+"Claimed" = "Mottatt";
+"Already claimed" = "Mottatt tidligere";
+"Approving" = "Godkjenner";
+"Waiting for you" = "Venter på deg";
+"The bridge operators haven't confirmed that the signers are online." = "Broens operatører har ikke bekreftet at signererne er på nett.";
+"Not enough bridge signers are online." = "Ikke nok av broens signerere er på nett.";
+"The bridge guardians have stopped the signers." = "Broens voktere har stoppet signererne.";
+"The SORA network is still restoring the bridge." = "SORA-nettverket gjenoppretter fortsatt broen.";
+"The bridge is not active on the SORA network." = "Broen er ikke aktiv på SORA-nettverket.";
+"Earlier transfers are still waiting for signers." = "Tidligere overføringer venter fortsatt på signerere.";
+"Not enough XOR for the SORA network fee." = "Ikke nok XOR til SORA-nettverksgebyret.";
+"The token approval changed. Continue to approve again." = "Tokengodkjenningen er endret. Trykk på «Fortsett» for å godkjenne på nytt.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Broens grense for denne tokenen er nådd foreløpig. Prøv et mindre beløp eller prøv senere.";
+"This transfer is already in your bridge history." = "Denne overføringen er allerede i brohistorikken din.";
+"The cost went up. Check it and confirm again." = "Kostnaden har økt. Sjekk den og bekreft på nytt.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "mindre enn %@";
+
+"Switch" = "Bytt";
+"Switch the token you pay with the token you receive" = "Bytt om tokenet du betaler med og tokenet du mottar";
+"Use the whole balance" = "Bruk hele saldoen";
+"Choose two different tokens" = "Velg to forskjellige tokener";
+"Amount too small" = "Beløpet er for lite";
+"Getting a quote…" = "Henter pristilbud…";
+"Network fee unavailable" = "Nettverksgebyr utilgjengelig";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Tokentillatelse";
+"Allow up to %@" = "Tillat opptil %@";
+"Reset to 0 first" = "Nullstill til 0 først";
+"Allowance for" = "Tillatelse for";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum avviste den foreløpig. Appen fortsetter å sjekke den.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Ikke sendt (overvåkes)";
+"The cost went up, so the app didn't send it." = "Kostnaden gikk opp, så appen sendte den ikke.";
+"It's watched until it can no longer enter a block." = "Den overvåkes til den ikke lenger kan komme inn i en blokk.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "En tidligere overføring som ikke ble sendt, kan fortsatt gå gjennom. Prøv igjen om noen minutter.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Denne lommeboken ble importert med et passord i avledningsstien. Broen er av for den: Ethereum-kontoen ville bare vært beskyttet av gjenopprettingsfrasen, ikke av det passordet.";
+"Backed up by your recovery phrase only." = "Sikkerhetskopien er bare gjenopprettingsfrasen din.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Denne sikkerhetskopien gjenoppretter ikke lommebokens Ethereum-konto for HASHI-broen. Det gjør bare gjenopprettingsfrasen.";
+"On hold, not failed. The app sends it when this clears:" = "På vent, ikke mislykket. Appen sender den når dette er løst:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Broen godkjente et annet beløp enn denne overføringen forventet. Du mottar beløpet som vises her.";
+"Type the amount with one decimal separator and no thousands separators." = "Skriv beløpet med ett desimaltegn og uten tusenskilletegn.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Denne kontoen har en HASHI-brooverføring som ikke er fullført. Å fjerne kontoen ville fjerne nøkkelen som fullfører den. Fullfør overføringen først, og prøv igjen. Ingenting ble fjernet.";

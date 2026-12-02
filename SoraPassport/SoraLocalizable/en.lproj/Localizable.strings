@@ -322,8 +322,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "From";
-"swap.want.to" = "To";
+"swap.want.from" = "You pay";
+"swap.want.to" = "You receive";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -913,9 +913,12 @@
 "Coming soon" = "Coming soon";
 "Testnet" = "Testnet";
 "Receive on" = "Receive on";
-"Send on" = "Send on";
+"Send on %@" = "Send on %@";
+"Send %@" = "Send %@";
+"%@ address" = "%@ address";
+"Not enough %@" = "Not enough %@";
+"Checking…" = "Checking…";
 "Each network has its own address. Share the address of the network the sender uses." = "Share the address for the sender's network.";
-"The recipient needs an address on the network you choose." = "Choose the recipient's network.";
 "Sending on %@ starts when the network launches." = "Sending on %@ starts when the network launches.";
 "Sending on %@ is paused right now." = "Sending on %@ is paused right now.";
 "Address ready" = "Address ready";
@@ -1032,7 +1035,6 @@
 "Move needs a second wallet." = "Move needs a second wallet.";
 
 "Clear search" = "Clear search";
-"No recent recipients" = "No recent recipients";
 "QR unavailable" = "QR unavailable";
 "Search unavailable" = "Search unavailable";
 
@@ -1063,3 +1065,130 @@
 "Open this site?" = "Open this site?";
 "The market's creator chose this link, not SORA." = "The market's creator chose this link, not SORA.";
 "Open" = "Open";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI bridge";
+"Bridge" = "Bridge";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "The HASHI bridge is paused. New transfers are off until the bridge signers are back.";
+"The bridge can't be checked right now. Try again later." = "The bridge can't be checked right now. Try again later.";
+"Transfers already approved can still be received." = "Transfers already approved can still be received.";
+"Choose a token" = "Choose a token";
+"Your balance: %@" = "Your balance: %@";
+"Recipient" = "Recipient";
+"To your SORA account" = "To your SORA account";
+"SORA network fee" = "SORA network fee";
+"Ethereum gas" = "Ethereum gas";
+"You receive" = "You receive";
+"Ethereum account" = "Ethereum account";
+"Copied" = "Copied";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "This wallet has no recovery phrase, so it has no Ethereum account.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Your ETH may not cover the gas to receive on Ethereum.";
+"Bridge history" = "Bridge history";
+"Confirm" = "Confirm";
+"Confirm transfer" = "Confirm transfer";
+"Sent on SORA" = "Sent on SORA";
+"Bridge approval" = "Bridge approval";
+"Receive on Ethereum" = "Receive on Ethereum";
+"Received on Ethereum" = "Received on Ethereum";
+"Approve token" = "Approve token";
+"Deposit on Ethereum" = "Deposit on Ethereum";
+"Waiting for the bridge" = "Waiting for the bridge";
+"Received on SORA" = "Received on SORA";
+"Already received" = "Already received";
+"Paused by the bridge" = "Paused by the bridge";
+"Needs bridge operators" = "Needs bridge operators";
+"Speed up" = "Speed up";
+"Failed" = "Failed";
+"Something went wrong. Nothing was sent." = "Something went wrong. Nothing was sent.";
+"This token can't be bridged." = "This token can't be bridged.";
+"The approved transfer doesn't match this one. Nothing was sent." = "The approved transfer doesn't match this one. Nothing was sent.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "The approved amount (%@) differs from the expected amount (%@). Nothing was sent.";
+"Not enough balance." = "Not enough balance.";
+"Not enough ETH for gas." = "Not enough ETH for gas.";
+"Too many decimal places for this token." = "Too many decimal places for this token.";
+"This amount can't be bridged exactly. Change the amount." = "This amount can't be bridged exactly. Change the amount.";
+"Enter an amount." = "Enter an amount.";
+"Enter a valid Ethereum address." = "Enter a valid Ethereum address.";
+"ETH can only be sent to an ordinary account." = "ETH can only be sent to an ordinary account.";
+"The bridge doesn't hold enough of this token right now." = "The bridge doesn't hold enough of this token right now.";
+"The bridge doesn't accept this token." = "The bridge doesn't accept this token.";
+"The SORA network would refuse this transfer: %@" = "The SORA network would refuse this transfer: %@";
+"A transaction for this step is still pending." = "A transaction for this step is still pending.";
+"Ethereum would refuse this transaction: %@" = "Ethereum would refuse this transaction: %@";
+"The transfer didn't enter a block. Nothing was spent." = "The transfer didn't enter a block. Nothing was spent.";
+"The bridge marked this transfer failed. Check your SORA balance." = "The bridge marked this transfer failed. Check your SORA balance.";
+"The Ethereum transaction failed. You can try again." = "The Ethereum transaction failed. You can try again.";
+"Replaced by another transaction. You can try again." = "Replaced by another transaction. You can try again.";
+"The approval failed. Nothing was deposited." = "The approval failed. Nothing was deposited.";
+"The deposit failed. Your tokens stayed on Ethereum." = "The deposit failed. Your tokens stayed on Ethereum.";
+"Not sent. Nothing left your wallet." = "Not sent. Nothing left your wallet.";
+"The SORA network refused the transfer: %@" = "The SORA network refused the transfer: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Transfer status";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "The Ethereum connection is on the wrong network. Nothing was sent.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum can't be reached right now. Try again later.";
+"ETH balance" = "ETH balance";
+"Confirm on Ethereum" = "Confirm on Ethereum";
+"%@ of %@ confirmations" = "%@ of %@ confirmations";
+"Submitted" = "Submitted";
+"Waiting for confirmations" = "Waiting for confirmations";
+"Waiting for signers" = "Waiting for signers";
+"Ready to claim" = "Ready to claim";
+"Claiming" = "Claiming";
+"Claimed" = "Claimed";
+"Already claimed" = "Already claimed";
+"Approving" = "Approving";
+"Waiting for you" = "Waiting for you";
+"The bridge operators haven't confirmed that the signers are online." = "The bridge operators haven't confirmed that the signers are online.";
+"Not enough bridge signers are online." = "Not enough bridge signers are online.";
+"The bridge guardians have stopped the signers." = "The bridge guardians have stopped the signers.";
+"The SORA network is still restoring the bridge." = "The SORA network is still restoring the bridge.";
+"The bridge is not active on the SORA network." = "The bridge is not active on the SORA network.";
+"Earlier transfers are still waiting for signers." = "Earlier transfers are still waiting for signers.";
+"Not enough XOR for the SORA network fee." = "Not enough XOR for the SORA network fee.";
+"The token approval changed. Continue to approve again." = "The token approval changed. Continue to approve again.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "The bridge's limit for this token is reached for now. Try a smaller amount or try later.";
+"This transfer is already in your bridge history." = "This transfer is already in your bridge history.";
+"The cost went up. Check it and confirm again." = "The cost went up. Check it and confirm again.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "less than %@";
+
+"Switch" = "Switch";
+"Switch the token you pay with the token you receive" = "Switch the token you pay with the token you receive";
+"Use the whole balance" = "Use the whole balance";
+"Choose two different tokens" = "Choose two different tokens";
+"Amount too small" = "Amount too small";
+"Getting a quote…" = "Getting a quote…";
+"Network fee unavailable" = "Network fee unavailable";
+
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Token allowance";
+"Allow up to %@" = "Allow up to %@";
+"Reset to 0 first" = "Reset to 0 first";
+"Allowance for" = "Allowance for";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum refused it for now. The app keeps checking it.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Not sent (watched)";
+"The cost went up, so the app didn't send it." = "The cost went up, so the app didn't send it.";
+"It's watched until it can no longer enter a block." = "It's watched until it can no longer enter a block.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "An earlier transfer that wasn't sent could still go through. Try again in a few minutes.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password.";
+"Backed up by your recovery phrase only." = "Backed up by your recovery phrase only.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does.";
+"On hold, not failed. The app sends it when this clears:" = "On hold, not failed. The app sends it when this clears:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "The bridge approved a different amount than this transfer expected. You receive the amount shown here.";
+"Type the amount with one decimal separator and no thousands separators." = "Type the amount with one decimal separator and no thousands separators.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed.";
+"send.status.preparing" = "Preparing";
+"send.status.signing" = "Signing";
+"send.status.confirming" = "Confirming";
+"send.status.checking" = "Still checking";
+"send.status.details" = "Details";
+"%@ s" = "%@ s";

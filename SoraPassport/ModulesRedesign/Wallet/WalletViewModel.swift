@@ -93,6 +93,9 @@ final class RedesignWalletViewModel {
     private var networkBalances: [String: NetworkRowBalance] = [:]
     private var networkRowsTask: Task<Void, Never>?
     private let nexusReadClient: NexusToriiReading
+    /// Whether a send can start on a network now, and the check of the account's keys before SORA2's Send opens.
+    var canSend: @MainActor (NetworkId) -> Bool = { WalletNetworkAccounts.canSend(on: $0) }
+    var sendPreflight: WalletAccountCapability.SendPreflight = WalletAccountCapability.liveSendPreflight
     private let selectedNetworkAccounts: @MainActor () -> [NetworkAccount]
     
     init(wireframe: RedesignWalletWireframeProtocol?,
@@ -387,16 +390,70 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                                 completion: completion)
     }
     
+    /// Opens Send at once. A wallet that can send on more than one network gets them as pills in the form;
+    /// it starts on `network`, or on the main one.
     @MainActor
-    func sendFromWallet() {
-        startNetworkAction(.send) { [weak self] in
-            self?.showSora2Send()
+    func sendFromWallet(on network: NetworkId? = nil) {
+        let networks = sendNetworks()
+        guard networks.count > 1 || (networks.count == 1 && networks[0].account.networkId != .sora2),
+              let source = view?.controller else {
+            showSora2Send()
+            return
         }
+        let ids = networks.map(\.account.networkId)
+        let main = WalletNetworkDirectory.current.mainNetwork(walletNetworks: Set(ids))
+        let starting = network.flatMap { ids.contains($0) ? $0 : nil }
+            ?? WalletSendSheet.startingNetwork(main: main, networks: ids, balances: xorBalances(for: networks.map(\.account)))
+        guard let starting else { return }
+        let sheet = WalletSendSheet(
+            networks: networks,
+            makeSora2Form: { [self] in
+                Sora2SendForm.make(selectedTokenId: nil, selectedAddress: nil, fiatService: fiatService,
+                                   assetManager: assetManager, providerFactory: providerFactory,
+                                   networkFacade: networkFacade, assetsProvider: assetsProvider,
+                                   qrEncoder: qrEncoder, sharingFactory: sharingFactory,
+                                   marketCapService: marketCapService)
+            },
+            makePage: { [weak self] account in self?.makeNetworkPage(account: account) },
+            preflight: { [sendPreflight] controller, proceed in sendPreflight(controller, nil, proceed) })
+        sheet.present(on: starting, from: source)
+    }
+
+    /// The networks a send can start on now, the main one first. One that is not live yet is not offered.
+    @MainActor
+    private func sendNetworks() -> [WalletSendSheet.Network] {
+        let accounts = selectedNetworkAccounts()
+        let sendable = Set(accounts.map(\.networkId).filter { canSend($0) })
+        return WalletNetworkChoices.make(action: .send, accounts: accounts, balances: [:], canSend: { sendable.contains($0) })
+            .filter { $0.isAvailable && $0.network.isLive }
+            .map { choice in
+                let tag = choice.tag == .testnet ? choice.tag?.title : nil
+                return WalletSendSheet.Network(account: choice.account,
+                                               option: SendNetworkOption(network: choice.account.networkId,
+                                                                         title: choice.network.name, tag: tag))
+            }
+    }
+
+    /// The XOR the wallet is known to hold on each network; a network not read yet is not in it.
+    @MainActor
+    private func xorBalances(for accounts: [NetworkAccount]) -> [NetworkId: Decimal] {
+        var balances: [NetworkId: Decimal] = [:]
+        let xor = WalletAssetId.xor.rawValue
+        if !assetsProvider.unavailableBalanceAssetIds(among: [xor]).contains(xor),
+           let value = assetsProvider.getBalances(with: [xor]).first(where: { $0.identifier == xor })?.balance.decimalValue {
+            balances[.sora2] = value
+        }
+        for account in accounts {
+            if case let .loaded(quantity) = networkBalances[account.id] {
+                balances[account.networkId] = Decimal(string: quantity, locale: Locale(identifier: "en_US_POSIX"))
+            }
+        }
+        return balances
     }
 
     @MainActor
     func receive(showSora2Receive: @escaping () -> Void) {
-        startNetworkAction(.receive, sora2: showSora2Receive)
+        startReceive(sora2: showSora2Receive)
     }
 
     @MainActor
@@ -408,10 +465,10 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                             sharingFactory: sharingFactory, marketCapService: marketCapService)
     }
 
-    /// Send and Receive ask which network only when there is a real choice;
-    /// otherwise they open SORA2's flow exactly as before.
+    /// Receive asks which network only when there is a real choice; otherwise it
+    /// opens SORA2's flow exactly as before.
     @MainActor
-    private func startNetworkAction(_ action: WalletNetworkAction, sora2: @escaping () -> Void) {
+    private func startReceive(sora2: @escaping () -> Void) {
         let accounts = selectedNetworkAccounts()
         guard
             accounts.contains(where: { $0.networkId == .sora2 }),
@@ -421,33 +478,40 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
             sora2()
             return
         }
-        let sendable = Set(accounts.map(\.networkId).filter { WalletNetworkAccounts.canSend(on: $0) })
         let choices = WalletNetworkChoices.make(
-            action: action,
+            action: .receive,
             accounts: accounts,
             balances: networkBalanceTexts(for: accounts),
-            canSend: { sendable.contains($0) }
+            canSend: { _ in false }
         )
         let open: @MainActor (WalletNetworkChoice) -> Void = { [weak self] choice in
             if choice.account.networkId == .sora2 {
                 sora2()
-            } else if action == .receive {
-                self?.openNetworkReceive(account: choice.account)
             } else {
-                self?.openNetwork(account: choice.account, startSend: true)
+                self?.openNetworkReceive(account: choice.account)
             }
         }
         if let only = WalletNetworkChoices.onlyChoice(choices) {
             open(only)
             return
         }
-        WalletNetworkPickerViewController.present(action: action, choices: choices, from: source, onPick: open)
+        WalletNetworkPickerViewController.present(choices: choices, from: source, onPick: open)
     }
 
     /// XOR on a network other than SORA2: its balance, receive address,
     /// history and, where the network allows it, Send.
     @MainActor
-    func openNetwork(account: NetworkAccount, startSend: Bool = false) {
+    func openNetwork(account: NetworkAccount) {
+        guard let presenter = view?.controller, let detail = makeNetworkPage(account: account) else {
+            return
+        }
+        // Opened as SORA2 opens XOR's asset details.
+        NexusSora2Presentation.present(detail, from: presenter)
+    }
+
+    /// The network's page, for an account of the selected wallet on a network that is on.
+    @MainActor
+    private func makeNetworkPage(account: NetworkAccount) -> NexusNetworkDetailViewController? {
         let settings = SettingsManager.shared
         guard
             settings.nexusEnabled,
@@ -458,10 +522,9 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                 tairaEnabled: settings.isTairaEnabled,
                 tairaAdmitted: NexusNetworkAdmissionPolicy.current.isTairaAdmitted
             ),
-            let configuration = NexusNetworkConfiguration.configuration(for: account.networkId),
-            let presenter = view?.controller
+            let configuration = NexusNetworkConfiguration.configuration(for: account.networkId)
         else {
-            return
+            return nil
         }
         let runtime = NexusTransactionRuntime.shared
         let detail = NexusNetworkDetailViewController(
@@ -472,12 +535,10 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
             mutationUnavailableReason: runtime.initializationFailed
                 ? NexusPortfolioPresentationPolicy.journalUnavailableMessage
                 : nil,
-            opensSendWhenReady: startSend,
             xorAsset: assetManager.assetInfo(for: WalletAssetId.xor.rawValue)
         )
         detail.onClose = { [weak self] () -> Void in self?.networkPageDidClose() }
-        // Opened as SORA2 opens XOR's asset details.
-        NexusSora2Presentation.present(detail, from: presenter)
+        return detail
     }
 
     /// A network page opens over this screen, so closing it is no

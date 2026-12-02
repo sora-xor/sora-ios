@@ -31,17 +31,24 @@ open class SoramitsuTableViewCell: UITableViewCell, Atom {
         set { super.frame = readableFrame(for: newValue) }
     }
 
+    /// The row is about to be measured for `width`, the width it will be drawn at. A row whose
+    /// arrangement depends on its width (amounts beside a name, or under it) arranges itself here, so
+    /// the height the table gets is the arranged row's.
+    open func willMeasure(forWidth width: CGFloat) {}
+
     /// A self-sizing row is measured at the width it will be drawn at, not the table's.
     open override func systemLayoutSizeFitting(_ targetSize: CGSize,
                                                withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
                                                verticalFittingPriority: UILayoutPriority) -> CGSize {
         let inset = spansFullWidth ? 0 : LayoutCanvas.readableInset(forWidth: targetSize.width)
         guard inset > 0 else {
+            willMeasure(forWidth: targetSize.width)
             return super.systemLayoutSizeFitting(targetSize,
                                                  withHorizontalFittingPriority: horizontalFittingPriority,
                                                  verticalFittingPriority: verticalFittingPriority)
         }
         let narrowed = CGSize(width: targetSize.width - inset * 2, height: targetSize.height)
+        willMeasure(forWidth: narrowed.width)
         var size = super.systemLayoutSizeFitting(narrowed,
                                                  withHorizontalFittingPriority: horizontalFittingPriority,
                                                  verticalFittingPriority: verticalFittingPriority)

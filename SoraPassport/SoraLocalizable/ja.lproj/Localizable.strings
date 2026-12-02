@@ -73,7 +73,7 @@
 "logout.dialog.body" = "このアクションを行うと、このデバイスからアカウントが削除されます。続行する前に、パスフレーズのバックアップを取ったことを必ず確認してください";
 "personal.info.username.v1" = "アカウント名";
 "common.done" = "終了";
-"common.send" = "送る";
+"common.send" = "送信";
 "common.receive" = "受け取る";
 "status.success" = "成功";
 "transaction.hash" = "外部ハッシュ";
@@ -299,7 +299,7 @@
 "common.search.pools" = "プールを検索";
 "discovery.polkaswap.pools" = "Polkaswapのプール";
 "recent.recipients" = "最近の受信者";
-"recipient.address" = "受信者アドレス";
+"recipient.address" = "送金先アドレス";
 "activity.bond.title" = "ボンド";
 "activity.unbond.title" = "ボンド解除";
 "activity.pool.title" = "プール";
@@ -322,8 +322,8 @@
 "onboarding.enter.seed" = "シードの入力";
 "activity.add.liquidity.title" = "プールに追加されました";
 "common.withdraw" = "引き上げる";
-"swap.want.from" = "スワップ元";
-"swap.want.to" = "スワップ先";
+"swap.want.from" = "支払う";
+"swap.want.to" = "受け取る";
 "common.supply.liquidity.title" = "供給流動性";
 "common.not.enough.balance" = "残高不足";
 "receive.tokens" = "トークンを受け取る";
@@ -785,9 +785,12 @@
 "Coming soon" = "近日公開";
 "Testnet" = "テストネット";
 "Receive on" = "受信するネットワーク";
-"Send on" = "送信するネットワーク";
+"Send on %@" = "%@で送信";
+"Send %@" = "%@を送信";
+"%@ address" = "%@のアドレスです";
+"Not enough %@" = "%@が足りません";
+"Checking…" = "確認中…";
 "Each network has its own address. Share the address of the network the sender uses." = "送信者のネットワークのアドレスを共有してください。";
-"The recipient needs an address on the network you choose." = "受取人のネットワークを選んでください。";
 "Sending on %@ starts when the network launches." = "%@ での送信は、ネットワークの開始後に利用できます。";
 "Sending on %@ is paused right now." = "%@ での送信は現在一時停止中です。";
 "Address ready" = "アドレス準備済み";
@@ -932,7 +935,6 @@
 "Move needs a second wallet." = "移動には2つ目のウォレットが必要です。";
 
 "Clear search" = "検索をクリア";
-"No recent recipients" = "最近の送金先はありません";
 "QR unavailable" = "QRコードを表示できません";
 "Search unavailable" = "検索できません";
 
@@ -963,3 +965,140 @@
 "Open this site?" = "このサイトを開きますか？";
 "The market's creator chose this link, not SORA." = "このリンクはSORAではなく、マーケットの作成者が設定したものです。";
 "Open" = "開く";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHIブリッジ";
+"Bridge" = "ブリッジ";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "HASHIブリッジは一時停止中です。ブリッジの署名者が戻るまで新しい送金はできません。";
+"The bridge can't be checked right now. Try again later." = "今はブリッジの状態を確認できません。後でもう一度お試しください。";
+"Transfers already approved can still be received." = "承認済みの送金は引き続き受け取れます。";
+"Choose a token" = "トークンを選択";
+"Your balance: %@" = "残高: %@";
+"Recipient" = "受取人";
+"To your SORA account" = "あなたのSORAアカウントへ";
+"SORA network fee" = "SORAネットワーク手数料";
+"Ethereum gas" = "Ethereumガス代";
+"You receive" = "受取額";
+"Ethereum account" = "Ethereumアカウント";
+"Copied" = "コピーしました";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "このウォレットにはリカバリーフレーズがないため、Ethereumアカウントがありません。";
+"Your ETH may not cover the gas to receive on Ethereum." = "Ethereumで受け取るためのガス代がETHで足りない可能性があります。";
+"Bridge history" = "ブリッジ履歴";
+"Confirm" = "確認";
+"Confirm transfer" = "送金を確認";
+"Sent on SORA" = "SORAで送信済み";
+"Bridge approval" = "ブリッジの承認";
+"Receive on Ethereum" = "Ethereumで受け取る";
+"Received on Ethereum" = "Ethereumで受け取り済み";
+"Approve token" = "トークンを承認";
+"Deposit on Ethereum" = "Ethereumで入金";
+"Waiting for the bridge" = "ブリッジを待っています";
+"Received on SORA" = "SORAで受け取り済み";
+"Already received" = "受け取り済み";
+"Paused by the bridge" = "ブリッジにより一時停止中";
+"Needs bridge operators" = "ブリッジ運営者の対応が必要";
+"Speed up" = "高速化";
+"Failed" = "失敗";
+"Something went wrong. Nothing was sent." = "問題が発生しました。何も送信されていません。";
+"This token can't be bridged." = "このトークンはブリッジできません。";
+"The approved transfer doesn't match this one. Nothing was sent." = "承認された送金がこの送金と一致しません。何も送信されていません。";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "承認額（%1$@）が予定額（%2$@）と異なります。何も送信されていません。";
+"Not enough balance." = "残高が足りません。";
+"Not enough ETH for gas." = "ガス代のETHが足りません。";
+"Too many decimal places for this token." = "このトークンには小数点以下の桁数が多すぎます。";
+"This amount can't be bridged exactly. Change the amount." = "この金額は正確にブリッジできません。金額を変更してください。";
+"Enter an amount." = "金額を入力してください。";
+"Enter a valid Ethereum address." = "有効なEthereumアドレスを入力してください。";
+"ETH can only be sent to an ordinary account." = "ETHは通常のアカウントにのみ送れます。";
+"The bridge doesn't hold enough of this token right now." = "ブリッジに現在このトークンが十分にありません。";
+"The bridge doesn't accept this token." = "ブリッジはこのトークンを受け付けていません。";
+"The SORA network would refuse this transfer: %@" = "SORAネットワークはこの送金を拒否します: %@";
+"A transaction for this step is still pending." = "この手順の取引はまだ処理中です。";
+"Ethereum would refuse this transaction: %@" = "Ethereumはこの取引を拒否します: %@";
+"The transfer didn't enter a block. Nothing was spent." = "送金はブロックに入りませんでした。何も使われていません。";
+"The bridge marked this transfer failed. Check your SORA balance." = "ブリッジはこの送金を失敗としました。SORAの残高を確認してください。";
+"The Ethereum transaction failed. You can try again." = "Ethereumの取引が失敗しました。もう一度お試しいただけます。";
+"Replaced by another transaction. You can try again." = "別の取引に置き換えられました。もう一度お試しいただけます。";
+"The approval failed. Nothing was deposited." = "承認に失敗しました。入金はされていません。";
+"The deposit failed. Your tokens stayed on Ethereum." = "入金に失敗しました。トークンはEthereumに残っています。";
+"Not sent. Nothing left your wallet." = "送信されていません。ウォレットから何も出ていません。";
+"The SORA network refused the transfer: %@" = "SORAネットワークが送金を拒否しました: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "送金の状況";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Ethereumの接続先が別のネットワークです。何も送信されていません。";
+"Ethereum can't be reached right now. Try again later." = "今はEthereumに接続できません。後でもう一度お試しください。";
+"ETH balance" = "ETH残高";
+"Confirm on Ethereum" = "Ethereumの取引を確認";
+"%@ of %@ confirmations" = "ブロック確認 %1$@/%2$@";
+"Submitted" = "送信済み";
+"Waiting for confirmations" = "ブロック確認を待っています";
+"Waiting for signers" = "署名者を待っています";
+"Ready to claim" = "受け取り可能";
+"Claiming" = "受け取り処理中";
+"Claimed" = "受け取り完了";
+"Already claimed" = "すでに受け取り済み";
+"Approving" = "承認中";
+"Waiting for you" = "あなたの操作待ち";
+"The bridge operators haven't confirmed that the signers are online." = "ブリッジ運営者は、署名者が稼働していることをまだ確認していません。";
+"Not enough bridge signers are online." = "稼働中のブリッジ署名者が足りません。";
+"The bridge guardians have stopped the signers." = "ブリッジのガーディアンが署名者を停止しています。";
+"The SORA network is still restoring the bridge." = "SORAネットワークはまだブリッジを復旧中です。";
+"The bridge is not active on the SORA network." = "SORAネットワークでブリッジが有効になっていません。";
+"Earlier transfers are still waiting for signers." = "以前の送金がまだ署名者を待っています。";
+"Not enough XOR for the SORA network fee." = "SORAネットワーク手数料のXORが足りません。";
+"The token approval changed. Continue to approve again." = "トークンの承認が変わりました。「続ける」をタップしてもう一度承認してください。";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "現在、このトークンはブリッジの上限に達しています。金額を減らすか、後でお試しください。";
+"This transfer is already in your bridge history." = "この送金はすでにブリッジ履歴にあります。";
+"The cost went up. Check it and confirm again." = "必要な手数料が増えました。内容を確認して、もう一度確定してください。";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "%@未満";
+
+"Switch" = "入れ替え";
+"Switch the token you pay with the token you receive" = "支払うトークンと受け取るトークンを入れ替えます";
+"Use the whole balance" = "残高をすべて使う";
+"Choose two different tokens" = "異なるトークンを2つ選んでください";
+"Amount too small" = "金額が小さすぎます";
+"Getting a quote…" = "見積もりを取得中…";
+"Network fee unavailable" = "ネットワーク手数料を取得できません";
+
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "トークンの承認額";
+"Allow up to %@" = "最大 %@ まで許可";
+"Reset to 0 first" = "まず 0 にリセット";
+"Allowance for" = "許可する相手";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum に一時的に拒否されました。アプリが引き続き確認します。";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "未送信（確認中）";
+"The cost went up, so the app didn't send it." = "必要な手数料が増えたため、アプリは送信していません。";
+"It's watched until it can no longer enter a block." = "ブロックに取り込まれる可能性がなくなるまで、引き続き確認します。";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "送信していない以前の送金が、まだ処理される可能性があります。数分後にもう一度お試しください。";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "このウォレットは、派生パスにパスワードを付けてインポートされています。そのEthereumアカウントはそのパスワードでは守られず、リカバリーフレーズだけで守られることになるため、このウォレットではブリッジを利用できません。";
+"Backed up by your recovery phrase only." = "バックアップはリカバリーフレーズのみです。";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "このバックアップでは、HASHIブリッジで使うウォレットのEthereumアカウントは復元できません。復元できるのはリカバリーフレーズだけです。";
+"On hold, not failed. The app sends it when this clears:" = "保留中です（失敗ではありません）。次の状態が解消されると、アプリが送信します：";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "ブリッジが承認した数量は、この送金で想定していた数量と異なります。受け取るのは、ここに表示されている数量です。";
+"Type the amount with one decimal separator and no thousands separators." = "数量は、小数点を1つだけ使い、桁区切りなしで入力してください。";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "このアカウントには、完了していないHASHIブリッジの送金があります。アカウントを削除すると、その送金を完了するための鍵も削除されます。先に送金を完了してから、もう一度お試しください。何も削除されていません。";
+"send.status.preparing" = "準備中";
+"send.status.signing" = "署名中";
+"send.status.confirming" = "確認中";
+"send.status.checking" = "まだ確認しています";
+"send.status.details" = "詳細";
+"%@ s" = "%@秒";
+"Sending" = "送信中";
+"Not sent" = "送信されませんでした";
+"Expired" = "期限切れ";
+"Checking send status" = "送信状況を確認中";
+"Completed" = "完了";
+"Your transfer is complete." = "送金が完了しました。";
+"Your wallet is checking this transfer. Follow its progress in Activity; do not send it again." = "この送金を確認しています。「アクティビティ」で状況を確認し、もう一度送らないでください。";
+"The network rejected this transfer. Check Activity for details before trying again." = "ネットワークがこの送金を拒否しました。もう一度試す前に「アクティビティ」で詳細を確認してください。";
+"This transfer expired. Check Activity before reviewing a new send." = "この送金は期限切れになりました。新しく送る前に「アクティビティ」を確認してください。";
+"The send may already be processing. Check Activity before starting another transfer." = "送金はすでに処理中の可能性があります。別の送金を始める前に「アクティビティ」を確認してください。";

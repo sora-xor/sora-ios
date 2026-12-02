@@ -37,6 +37,11 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private let flightHost = UIView()
     /// How long the traced scene's shader may take to build before the plain scene goes instead.
     static var sceneWait: TimeInterval = 0.6
+    /// Whether the traced scene is reaching the screen: the GPU has finished a frame without an error
+    /// and did not fail the last one. A phone whose GPU builds the shader but then hands out no frame,
+    /// or fails them, would show the bare page or a stuck picture, so it is asked when the rings should
+    /// be lying spread and again before the mark flies off.
+    static var tracedSceneIsDrawing: (SacredTenmonView) -> Bool = { $0.isReachingTheScreen }
     /// The launch page: the light page whatever theme is stored, the same as the launch screen before it.
     static let page = SoramitsuThemeType.light.palette.color(.bgPage)
 
@@ -143,6 +148,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private func introCompleted() {
         guard animationPhase == .intro else { return }
         animationPhase = .holding
+        replaceTracedSceneIfItIsNotDrawing()
         if startupCompletion != nil {
             finishAnimationIfReady()
         } else {
@@ -153,6 +159,15 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         }
     }
     
+    /// A traced scene that is not reaching the screen gives way to the plain one, already spread and
+    /// at rest: the same picture, in plain layers.
+    private func replaceTracedSceneIfItIsNotDrawing() {
+        guard let traced = flight as? SacredTenmonView, !Self.tracedSceneIsDrawing(traced) else { return }
+        let plain = plainScene()
+        install(plain)
+        plain.rest()
+    }
+
     private func setupHierarchy() {
         view.addSubview(flightHost)
         view.addSubview(containerView)
@@ -213,6 +228,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private func finishAnimationIfReady() {
         guard animationPhase == .holding, startupCompletion != nil, !isWaitingForStorage else { return }
         animationPhase = .outro
+        // The GPU may have failed while the rings waited: the mark then flies off from the plain scene.
+        replaceTracedSceneIfItIsNotDrawing()
         if showsMotion, let flight {
             flight.playOutro { [weak self] in
                 self?.animationCompleted()

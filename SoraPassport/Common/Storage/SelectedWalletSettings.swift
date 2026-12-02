@@ -1689,6 +1689,8 @@ final class WalletCloudBackupRecoveryService {
             if let decoded = try? Data(hexStringSSF: seedString), [32, 64].contains(decoded.count) {
                 // This seed and the phrase entropy are independently proved by
                 // the migrator, so either can survive a stale sibling source.
+                // A short phrase's mini seed is replaced: zero it first.
+                WalletSecretWipe.wipe(&seed)
                 seed = decoded
             } else { firstSourceError = firstSourceError ?? WalletCloudBackupRecoveryError.invalidBackup }
         }
@@ -1724,9 +1726,12 @@ final class WalletCloudBackupRecoveryService {
               info.cryptoType.stringValue == account.cryptoType.typeString.lowercased(),
               definition.address == nil || definition.address == account.address,
               definition.encoding.content == ["pkcs8", account.cryptoType.typeString.lowercased()],
-              let encoded = Data(base64Encoded: definition.encoded) else {
+              var encoded = Data(base64Encoded: definition.encoded) else {
             throw WalletCloudBackupRecoveryError.invalidBackup
         }
+        // An unencrypted export's `pkcs` below is `encoded` itself; wiping
+        // the owner zeroes the key once that copy is gone (WalletSecretWipe).
+        defer { WalletSecretWipe.wipe(&encoded) }
         var pkcs: Data
         if definition.encoding.type.isEmpty {
             pkcs = encoded
@@ -1735,7 +1740,9 @@ final class WalletCloudBackupRecoveryService {
                 throw WalletCloudBackupRecoveryError.unsupportedBackup
             }
             let params = try checkedScrypt(encoded)
-            var key = try IRScryptKeyDeriviation().deriveKey(from: Data(password.utf8),
+            var passwordBytes = Data(password.utf8)
+            defer { WalletSecretWipe.wipe(&passwordBytes) }
+            var key = try IRScryptKeyDeriviation().deriveKey(from: passwordBytes,
                 salt: params.salt, scryptN: UInt(params.scryptN), scryptP: UInt(params.scryptP),
                 scryptR: UInt(params.scryptR), length: 32)
             defer { key.resetBytes(in: key.startIndex..<key.endIndex) }
@@ -1760,6 +1767,8 @@ final class WalletCloudBackupRecoveryService {
         }
         if account.cryptoType == .sr25519 {
             var scalar = Array(pkcs[header.count..<header.count + 32])
+            // The secret scalar: zeroed once checked.
+            defer { for index in scalar.indices { scalar[index] = 0 } }
             guard scalar[0] & 7 == 0 else { throw WalletCloudBackupRecoveryError.invalidBackup }
             for index in 0..<31 { scalar[index] = (scalar[index] >> 3) | (scalar[index + 1] << 5) }
             scalar[31] >>= 3

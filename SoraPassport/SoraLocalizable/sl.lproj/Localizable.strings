@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Plačate";
+"swap.want.to" = "Prejmete";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Pripravljanje vašega testnega XOR … %@\nTo lahko traja nekaj minut.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Vašega testnega XOR v tej napravi ni bilo mogoče pripraviti. Poskusi znova pozneje.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Most HASHI";
+"Bridge" = "Most";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Most HASHI je začasno ustavljen. Novi prenosi so izklopljeni, dokler se podpisniki mostu ne vrnejo.";
+"The bridge can't be checked right now. Try again later." = "Mostu trenutno ni mogoče preveriti. Poskusite znova pozneje.";
+"Transfers already approved can still be received." = "Že odobrene prenose lahko še vedno prejmete.";
+"Choose a token" = "Izberite žeton";
+"Your balance: %@" = "Stanje: %@";
+"Recipient" = "Prejemnik";
+"To your SORA account" = "Na vaš račun SORA";
+"SORA network fee" = "Pristojbina omrežja SORA";
+"Ethereum gas" = "Gas Ethereum";
+"You receive" = "Prejmete";
+"Ethereum account" = "Račun Ethereum";
+"Copied" = "Kopirano";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Ta denarnica nima obnovitvene fraze, zato nima računa Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Vaš ETH morda ne bo pokril gasa za prejem na Ethereumu.";
+"Bridge history" = "Zgodovina mostu";
+"Confirm" = "Potrdi";
+"Confirm transfer" = "Potrdite prenos";
+"Sent on SORA" = "Poslano na SORA";
+"Bridge approval" = "Odobritev mostu";
+"Receive on Ethereum" = "Prejmi na Ethereumu";
+"Received on Ethereum" = "Prejeto na Ethereumu";
+"Approve token" = "Odobri žeton";
+"Deposit on Ethereum" = "Polog na Ethereumu";
+"Waiting for the bridge" = "Čakanje na most";
+"Received on SORA" = "Prejeto na SORA";
+"Already received" = "Že prejeto";
+"Paused by the bridge" = "Most je ustavil";
+"Needs bridge operators" = "Potrebni so upravljavci mostu";
+"Speed up" = "Pospeši";
+"Failed" = "Neuspešno";
+"Something went wrong. Nothing was sent." = "Nekaj je šlo narobe. Nič ni bilo poslano.";
+"This token can't be bridged." = "Tega žetona ni mogoče prenesti čez most.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Odobreni prenos se ne ujema s tem. Nič ni bilo poslano.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Odobreni znesek (%1$@) se razlikuje od pričakovanega (%2$@). Nič ni bilo poslano.";
+"Not enough balance." = "Premalo sredstev.";
+"Not enough ETH for gas." = "Premalo ETH za gas.";
+"Too many decimal places for this token." = "Preveč decimalnih mest za ta žeton.";
+"This amount can't be bridged exactly. Change the amount." = "Tega zneska ni mogoče natančno prenesti. Spremenite znesek.";
+"Enter an amount." = "Vnesite znesek.";
+"Enter a valid Ethereum address." = "Vnesite veljaven naslov Ethereum.";
+"ETH can only be sent to an ordinary account." = "ETH je mogoče poslati le na običajen račun.";
+"The bridge doesn't hold enough of this token right now." = "Most trenutno nima dovolj tega žetona.";
+"The bridge doesn't accept this token." = "Most ne sprejema tega žetona.";
+"The SORA network would refuse this transfer: %@" = "Omrežje SORA bi zavrnilo ta prenos: %@";
+"A transaction for this step is still pending." = "Transakcija za ta korak še čaka.";
+"Ethereum would refuse this transaction: %@" = "Ethereum bi zavrnil to transakcijo: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Prenos ni prišel v blok. Nič ni bilo porabljeno.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Most je ta prenos označil kot neuspešen. Preverite stanje SORA.";
+"The Ethereum transaction failed. You can try again." = "Transakcija na Ethereumu ni uspela. Lahko poskusite znova.";
+"Replaced by another transaction. You can try again." = "Zamenjano z drugo transakcijo. Lahko poskusite znova.";
+"The approval failed. Nothing was deposited." = "Odobritev ni uspela. Nič ni bilo položeno.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Polog ni uspel. Vaši žetoni so ostali na Ethereumu.";
+"Not sent. Nothing left your wallet." = "Ni poslano. Nič ni zapustilo vaše denarnice.";
+"The SORA network refused the transfer: %@" = "Omrežje SORA je zavrnilo prenos: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Stanje prenosa";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Povezava z Ethereumom je v napačnem omrežju. Nič ni bilo poslano.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum trenutno ni dosegljiv. Poskusite znova pozneje.";
+"ETH balance" = "Stanje ETH";
+"Confirm on Ethereum" = "Potrdi na Ethereumu";
+"%@ of %@ confirmations" = "Potrditve: %1$@ od %2$@";
+"Submitted" = "Poslano";
+"Waiting for confirmations" = "Čakanje na potrditve";
+"Waiting for signers" = "Čakanje na podpisnike";
+"Ready to claim" = "Pripravljeno za prejem";
+"Claiming" = "Prejemanje";
+"Claimed" = "Prejeto";
+"Already claimed" = "Prejeto že prej";
+"Approving" = "Odobravanje";
+"Waiting for you" = "Čaka na vas";
+"The bridge operators haven't confirmed that the signers are online." = "Upravljavci mostu niso potrdili, da so podpisniki na spletu.";
+"Not enough bridge signers are online." = "Na spletu ni dovolj podpisnikov mostu.";
+"The bridge guardians have stopped the signers." = "Varuhi mostu so ustavili podpisnike.";
+"The SORA network is still restoring the bridge." = "Omrežje SORA še obnavlja most.";
+"The bridge is not active on the SORA network." = "Most v omrežju SORA ni aktiven.";
+"Earlier transfers are still waiting for signers." = "Prejšnji prenosi še čakajo na podpisnike.";
+"Not enough XOR for the SORA network fee." = "Premalo XOR za pristojbino omrežja SORA.";
+"The token approval changed. Continue to approve again." = "Odobritev žetona se je spremenila. Tapnite »Nadaljuj« za ponovno odobritev.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Omejitev mostu za ta žeton je za zdaj dosežena. Poskusite manjši znesek ali pozneje.";
+"This transfer is already in your bridge history." = "Ta prenos je že v zgodovini mostu.";
+"The cost went up. Check it and confirm again." = "Strošek se je povečal. Preverite ga in znova potrdite.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "manj kot %@";
+
+"Switch" = "Zamenjaj";
+"Switch the token you pay with the token you receive" = "Zamenjaj žeton, ki ga plačate, z žetonom, ki ga prejmete";
+"Use the whole balance" = "Uporabi celotno stanje";
+"Choose two different tokens" = "Izberite dva različna žetona";
+"Amount too small" = "Znesek je premajhen";
+"Getting a quote…" = "Pridobivanje ponudbe…";
+"Network fee unavailable" = "Provizija za omrežje ni na voljo";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Dovoljenje za žeton";
+"Allow up to %@" = "Dovoli do %@";
+"Reset to 0 first" = "Najprej ponastavi na 0";
+"Allowance for" = "Komu je dovoljeno";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum jo je za zdaj zavrnil. Aplikacija jo še naprej preverja.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Ni poslano (spremljano)";
+"The cost went up, so the app didn't send it." = "Strošek se je zvišal, zato ga aplikacija ni poslala.";
+"It's watched until it can no longer enter a block." = "Spremlja se, dokler ne more več priti v blok.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Prejšnji neposlani prenos bi se še lahko izvedel. Poskusite znova čez nekaj minut.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Ta denarnica je bila uvožena z geslom v poti izpeljave. Most je zanjo izklopljen: njen račun Ethereum bi ščitila samo obnovitvena fraza, ne pa to geslo.";
+"Backed up by your recovery phrase only." = "Varnostna kopija je samo vaša obnovitvena fraza.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Ta varnostna kopija ne obnovi računa Ethereum denarnice za most HASHI. To stori samo obnovitvena fraza.";
+"On hold, not failed. The app sends it when this clears:" = "Na čakanju, ni spodletelo. Aplikacija bo poslala, ko se to uredi:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Most je odobril drugačen znesek, kot ga je pričakoval ta prenos. Prejmete znesek, prikazan tukaj.";
+"Type the amount with one decimal separator and no thousands separators." = "Vnesite znesek z enim decimalnim ločilom in brez ločil tisočic.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Ta račun ima nedokončan prenos prek mostu HASHI. Odstranitev računa bi odstranila ključ, ki ga dokonča. Najprej dokončajte prenos, nato poskusite znova. Nič ni bilo odstranjeno.";

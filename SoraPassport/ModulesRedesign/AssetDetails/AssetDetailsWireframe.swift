@@ -32,11 +32,17 @@ protocol AssetDetailsWireframeProtocol {
     func showReceive()
     
     func showSend()
+
+    func showBridge()
     
     func showFrozenBalance(frozenDetailViewModels: [BalanceDetailViewModel])
 
     func showPoolDetails(poolInfo: PoolInfo,
                          poolsService: PoolsServiceInputProtocol)
+}
+
+extension AssetDetailsWireframeProtocol {
+    func showBridge() {}
 }
 
 final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
@@ -115,7 +121,6 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         viewModel.isNeedCloseButton = true
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overCurrentContext
         
         let activityController = ActivityViewController(viewModel: viewModel)
         activityController.localizationManager = LocalizationManager.shared
@@ -152,7 +157,6 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         viewModel.view = assetDetailsController
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(assetDetailsController)
         
         controller?.present(containerView, animated: true)
@@ -170,31 +174,29 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         controller?.present(swapController, animated: true)
     }
     
+    @MainActor func showBridge() {
+        guard let bridge = HashiBridgeFactory.makeViewController(initialAssetId: assetInfo.assetId, assetManager: assetManager) else { return }
+        let navigationController = UINavigationController(rootViewController: bridge)
+        navigationController.navigationBar.backgroundColor = .clear
+        navigationController.addCustomTransitioning()
+        let containerView = BlurViewController()
+        containerView.add(navigationController)
+        controller?.present(containerView, animated: true)
+    }
+
     @MainActor func showSend() {
         sendPreflight(controller, address) { [self] in
-            let viewModel = InputAssetAmountViewModel(selectedTokenId: assetInfo.assetId,
-                                                      selectedAddress: nil,
-                                                      fiatService: fiatService,
-                                                      assetManager: assetManager,
-                                                      providerFactory: providerFactory,
-                                                      networkFacade: networkFacade,
-                                                      wireframe: InputAssetAmountWireframe(),
-                                                      assetsProvider: assetsProvider,
-                                                      qrEncoder: qrEncoder,
-                                                      sharingFactory: sharingFactory,
-                                                      marketCapService: marketCapService)
-            let inputAmountController = InputAssetAmountViewController(viewModel: viewModel)
-            viewModel.view = inputAmountController
-
-            let navigationController = UINavigationController(rootViewController: inputAmountController)
-            navigationController.navigationBar.backgroundColor = .clear
-            navigationController.addCustomTransitioning()
-
-            let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
-            containerView.add(navigationController)
-
-            controller?.present(containerView, animated: true)
+            let form = Sora2SendForm.make(selectedTokenId: assetInfo.assetId,
+                                          selectedAddress: nil,
+                                          fiatService: fiatService,
+                                          assetManager: assetManager,
+                                          providerFactory: providerFactory,
+                                          networkFacade: networkFacade,
+                                          assetsProvider: assetsProvider,
+                                          qrEncoder: qrEncoder,
+                                          sharingFactory: sharingFactory,
+                                          marketCapService: marketCapService)
+            Sora2SendForm.present(form, from: controller)
         }
     }
     
@@ -217,7 +219,6 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller?.present(containerView, animated: true)
@@ -227,7 +228,7 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         let receiveController = BalanceDetailsViewController(viewModels: frozenDetailViewModels)
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
+        containerView.fittedHeight = { [weak receiveController] in receiveController?.fittedHeight(width: $0) ?? 0 }
         containerView.add(receiveController)
         
         controller?.present(containerView, animated: true)
@@ -251,7 +252,6 @@ final class AssetDetailsWireframe: AssetDetailsWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let assetDetailNavigationController = UINavigationController(rootViewController: assetDetailsController)
         assetDetailNavigationController.navigationBar.backgroundColor = .clear

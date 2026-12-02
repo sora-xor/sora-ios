@@ -149,6 +149,7 @@ final class FriendsViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        guard !isLeavingWithItsCard else { return }
         navigationController?.navigationBar.prefersLargeTitles = true
     }
 }

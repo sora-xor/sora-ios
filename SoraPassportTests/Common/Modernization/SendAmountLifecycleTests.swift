@@ -22,12 +22,12 @@ final class SendAmountLifecycleTests: XCTestCase {
     }
     override func tearDown() { SelectedWalletSettings.shared.commitInternalValue(previous); super.tearDown() }
     private struct Fixture { let model: InputAssetAmountViewModel; let view: SendAmountView; let balances: SendAmountBalances; let fiat: SendAmountFiat; let route: SendAmountRoutes; let fee: SendAmountFee }
-    private func make(asset: String? = nil, values: [String: Decimal]? = nil) -> Fixture {
+    private func make(asset: String? = nil, values: [String: Decimal]? = nil, to: String?? = .none, estimate: Decimal? = nil) -> Fixture {
         let provider = SendAmountBalances(values: values ?? [xor: 10, val: 10]); let fiat = SendAmountFiat(); let routes = SendAmountRoutes(); let network = WalletNetworkOperationFactoryProtocolMock(); let fee = SendAmountFee()
         network.transferFeeClosure = { try await fee.estimate($0) }
-        let model = InputAssetAmountViewModel(selectedTokenId: asset ?? xor, selectedAddress: recipient, fiatService: fiat, assetManager: SendAmountAssets(),
+        let model = InputAssetAmountViewModel(selectedTokenId: asset ?? xor, selectedAddress: to ?? recipient, fiatService: fiat, assetManager: SendAmountAssets(),
             providerFactory: BalanceProviderFactory(accountId: "", cacheFacade: CoreDataCacheFacade.shared, networkOperationFactory: network, identifierFactory: SingleProviderIdentifierFactory()),
-            networkFacade: network, wireframe: routes, assetsProvider: provider, qrEncoder: SendAmountCoder(), sharingFactory: SendAmountShare(), marketCapService: SendAmountMarket())
+            networkFacade: network, wireframe: routes, assetsProvider: provider, qrEncoder: SendAmountCoder(), sharingFactory: SendAmountShare(), marketCapService: SendAmountMarket(), feeEstimate: estimate.map { fee in { fee } })
         let view = SendAmountView(); model.view = view; model.viewDidLoad(); return Fixture(model: model, view: view, balances: provider, fiat: fiat, route: routes, fee: fee)
     }
     private func pause() async { try? await Task.sleep(nanoseconds: 35_000_000) }
@@ -127,16 +127,21 @@ private final class SendAmountView: UIViewController, InputAssetAmountViewProtoc
     var controller: UIViewController { self }; var enabled = false; var balance = ""; var amount = ""; var symbol = ""; var recipient = ""; var alerts: [UIViewController] = []; var focuses = 0
     func updateFirstAsset(balance: String) { self.balance = balance }; func updateFirstAsset(symbol: String, image: UIImage?) { self.symbol = symbol }; func updateFirstAsset(fiatText: String) {}
     func updateRecipientView(with address: String) { recipient = address }; func updateFirstAsset(state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor) {}
-    func set(firstAmountText: String) { amount = firstAmountText }; func setupButton(isEnabled: Bool) { enabled = isEnabled }; func focusFirstField() { focuses += 1 }; func updateWarinignView(model: WarningViewModel) {}
+    func set(firstAmountText: String) { amount = firstAmountText }; func setupButton(isEnabled: Bool) { enabled = isEnabled }; func focusFirstField() { focuses += 1 }; var steps: [SendStep] = []; var fees: [String?] = []; func show(step: SendStep) { steps.append(step) }; func show(fee: String?) { fees.append(fee) }; func updateWarinignView(model: WarningViewModel) {}
     override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) { alerts.append(viewControllerToPresent); completion?() }
 }
 private final class SendAmountRoutes: InputAssetAmountWireframeProtocol {
     var confirmations: [(String, String, Decimal, Decimal)] = []
-    var assetChoices = [String](), addressAsset: String?
+    var assetChoices = [String](), addressAsset: String?, names = [String?]()
+    let search = SendAmountSearch()
     var chooseAsset: ((String) -> Void)?, chooseAddress: ((ScanQRResult) -> Void)?
     func showChoiceBaseAsset(on controller: UIViewController?, assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol, assetViewModelFactory: AssetViewModelFactory, assetsProvider: AssetProviderProtocol?, assetIds: [String], marketCapService: MarketCapServiceProtocol, completion: @escaping (String) -> Void) { assetChoices = assetIds; chooseAsset = completion }
-    func showSelectAddress(on controller: UIViewController?, assetId: String, dataProvider: SingleValueProvider<[SearchData]>, walletService: WalletServiceProtocol, networkFacade: WalletNetworkOperationFactoryProtocol, assetManager: AssetManagerProtocol, qrEncoder: WalletQREncoderProtocol, sharingFactory: AccountShareFactoryProtocol, assetsProvider: AssetProviderProtocol?, providerFactory: BalanceProviderFactory, feeProvider: FeeProviderProtocol, marketCapService: MarketCapServiceProtocol, completion: ((ScanQRResult) -> Void)?) { addressAsset = assetId; chooseAddress = completion }
-    func showConfirmSendingAsset(on controller: UINavigationController?, assetId: String, walletService: WalletServiceProtocol, assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol, recipientAddress: String, firstAssetAmount: Decimal, fee: Decimal, assetsProvider: AssetProviderProtocol?) { confirmations.append((assetId, recipientAddress, firstAssetAmount, fee)) }
+    func makeRecipientSearch(assetId: String, dataProvider: SingleValueProvider<[SearchData]>, walletService: WalletServiceProtocol, networkFacade: WalletNetworkOperationFactoryProtocol, assetManager: AssetManagerProtocol, qrEncoder: WalletQREncoderProtocol, sharingFactory: AccountShareFactoryProtocol, assetsProvider: AssetProviderProtocol?, providerFactory: BalanceProviderFactory, feeProvider: FeeProviderProtocol, marketCapService: MarketCapServiceProtocol, completion: @escaping (ScanQRResult) -> Void) -> ContactsViewModelProtocol? { addressAsset = assetId; chooseAddress = completion; return search }
+    func showConfirmSendingAsset(on controller: UINavigationController?, assetId: String, walletService: WalletServiceProtocol, assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol, recipientAddress: String, recipientName: String?, firstAssetAmount: Decimal, fee: Decimal, assetsProvider: AssetProviderProtocol?) { confirmations.append((assetId, recipientAddress, firstAssetAmount, fee)); names.append(recipientName) }
+}
+private final class SendAmountSearch: ContactsViewModelProtocol {
+    var setupItems: (([SendRecipientRow]) -> Void)?; weak var view: ContactsViewProtocol?; var names: [String: String] = [:]
+    func viewDidLoad() {}; func search(_ pattern: String) {}; func openQR() {}; func name(for address: String) -> String? { names[address] }
 }
 private actor SendAmountFiat: FiatServiceProtocol { func getFiat() async -> [PIExactFiatData] { [] } }
 private final class SendAmountBalances: AssetProviderProtocol {
@@ -167,18 +172,18 @@ extension SendAmountLifecycleTests {
         XCTAssertNil(f.route.chooseAsset); XCTAssertTrue(f.route.assetChoices.isEmpty)
     }
     func testAddressPickerUsesTheCurrentAssetAndReturnsTheExactSelectedRecipient() {
-        let f = make(asset: val); f.model.selectAddress()
+        let f = make(asset: val); XCTAssertNotNil(f.model.recipientSearch)
         XCTAssertEqual(f.route.addressAsset, val); f.route.chooseAddress?(.init(firstName: sender, receiverInfo: nil))
         XCTAssertEqual(f.model.selectedAddress, sender); XCTAssertEqual(f.view.recipient, sender); XCTAssertEqual(f.view.focuses, 1)
     }
     func testInvoiceSelectionAlsoChangesTheRequestedAsset() async {
-        let f = make(); f.model.selectAddress()
+        let f = make(); XCTAssertNotNil(f.model.recipientSearch)
         f.route.chooseAddress?(.init(firstName: recipient, receiverInfo: .init(accountId: recipient, assetId: val, amount: nil, details: nil)))
         await pause(); XCTAssertEqual(f.model.firstAssetId, val); XCTAssertEqual(f.view.symbol, "VAL"); XCTAssertEqual(f.view.focuses, 1)
     }
     func testClearingRecipientImmediatelyDisablesReview() {
         let f = make(); f.model.inputedFirstAmount = 2; XCTAssertTrue(f.view.enabled)
-        f.model.selectedAddress = nil; XCTAssertEqual(f.view.recipient, ""); XCTAssertFalse(f.view.enabled)
+        f.model.clearRecipient(); XCTAssertNil(f.model.selectedAddress); XCTAssertEqual(f.view.recipient, ""); XCTAssertFalse(f.view.enabled)
         f.model.reviewButtonTapped(); XCTAssertTrue(f.fee.requests.isEmpty)
     }
     func testUnknownTokenCannotReuseAnotherTokensMetadataForReview() async {
@@ -219,5 +224,43 @@ extension SendAmountLifecycleTests {
     func testFeeLargerThanAvailableXorCannotApproveANonFeeAssetSend() async {
         let f = make(asset: val, values: [xor: Decimal(string: "0.5")!, val: 10]); f.model.inputedFirstAmount = 2
         f.model.reviewButtonTapped(); await wait { !f.view.alerts.isEmpty }; XCTAssertTrue(f.route.confirmations.isEmpty)
+    }
+    func testFormWithoutARecipientOpensByItselfAndAsksForOne() async {
+        let f = make(to: .some(nil)); await pause()
+        XCTAssertEqual(f.view.steps.last, .needsRecipient); XCTAssertTrue(f.view.alerts.isEmpty, "Nothing is stacked over the form"); XCTAssertEqual(f.view.recipient, "")
+        f.route.chooseAddress?(.init(firstName: sender, receiverInfo: nil)); XCTAssertNil(f.route.chooseAddress, "The recipients are read only once the form asks for them")
+        XCTAssertNotNil(f.model.recipientSearch); f.route.chooseAddress?(.init(firstName: sender, receiverInfo: nil))
+        XCTAssertEqual(f.view.steps.last, .needsAmount); XCTAssertEqual(f.view.focuses, 1)
+    }
+    func testButtonSaysTheNextMissingThingInOrder() async {
+        let f = make(to: .some(nil)); await pause(); f.model.inputedFirstAmount = 2; XCTAssertEqual(f.view.steps.last, .needsRecipient)
+        f.model.selectedAddress = recipient; XCTAssertEqual(f.view.steps.last, .ready)
+        f.model.inputedFirstAmount = 0; XCTAssertEqual(f.view.steps.last, .needsAmount)
+        f.model.inputedFirstAmount = 11; XCTAssertEqual(f.view.steps.last, .notEnough("XOR"))
+        f.balances.values.removeValue(forKey: xor); f.model.processBalance(data: []); await pause(); XCTAssertEqual(f.view.steps.last, .balanceUnavailable)
+    }
+    func testButtonNamesTheTokenThatIsShort() async {
+        let f = make(asset: val, values: [xor: 10, val: 1]); f.model.inputedFirstAmount = 2; XCTAssertEqual(f.view.steps.last, .notEnough("VAL"))
+    }
+    func testReviewShowsThatItIsWorkingAndKeepsTheFormAsItWas() async {
+        let f = make(); f.fee.hold = true; f.model.inputedFirstAmount = 2; f.model.reviewButtonTapped(); await wait { f.fee.pending.count == 1 }
+        XCTAssertEqual(f.view.steps.last, .reviewing)
+        XCTAssertNotNil(f.model.recipientSearch); f.model.clearRecipient(); f.route.chooseAddress?(.init(firstName: sender, receiverInfo: nil))
+        XCTAssertEqual(f.model.selectedAddress, recipient, "Nothing changes under a review that is being prepared")
+        f.fee.completeAll(); await wait { f.route.confirmations.count == 1 }; await pause(); XCTAssertEqual(f.view.steps.last, .ready)
+    }
+    func testPaymentRequestAlsoFillsItsAmount() async {
+        let f = make(); XCTAssertNotNil(f.model.recipientSearch); let amount = AmountDecimal(string: "3.25")
+        f.route.chooseAddress?(.init(firstName: sender, receiverInfo: .init(accountId: sender, assetId: val, amount: amount, details: nil)))
+        XCTAssertEqual(f.model.firstAssetId, val); XCTAssertEqual(f.model.inputedFirstAmount, Decimal(string: "3.25")); XCTAssertEqual(f.view.steps.last, .ready); XCTAssertEqual(f.view.focuses, 0)
+    }
+    func testFeeEstimateIsShownButNeverCheckedAgainst() async {
+        let f = make(values: [xor: 10], estimate: 100); await wait { f.view.fees.contains("100 XOR") }
+        f.model.inputedFirstAmount = 10; XCTAssertEqual(f.view.steps.last, .ready, "Only the exact fee of the review decides")
+    }
+    func testUnknownFeeShowsNoFee() async { let f = make(estimate: 0); await pause(); XCTAssertFalse(f.view.fees.contains { $0 != nil }) }
+    func testReviewNamesTheUsersOwnAccount() async {
+        let f = make(); f.route.search.names = [recipient: "Savings"]; XCTAssertNotNil(f.model.recipientSearch); f.model.inputedFirstAmount = 2
+        f.model.reviewButtonTapped(); await wait { f.route.confirmations.count == 1 }; XCTAssertEqual(f.route.names, ["Savings"])
     }
 }

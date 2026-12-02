@@ -25,6 +25,7 @@ enum TransferableActionType {
     case send
     case receive
     case swap
+    case bridge
     case frozenDetails
 }
 
@@ -38,6 +39,13 @@ final class TransferableCell: SoramitsuTableViewCell {
             // The cell is reused: what an earlier item published is not
             // for this one.
             cancellables.removeAll()
+            item.bridgeable
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] bridgeable in
+                    self?.bridgeButton.sora.isHidden = !bridgeable
+                    self?.actionsStackView.spacing = bridgeable ? 8 : 20
+                }
+                .store(in: &cancellables)
             item.service.$balanceUnavailable
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
@@ -242,6 +250,20 @@ final class TransferableCell: SoramitsuTableViewCell {
         return view
     }()
 
+    /// HASHI bridge: shown once the asset is known to be registered on the bridge.
+    private lazy var bridgeButton: AssetActionView = {
+        let view = AssetActionView()
+        view.titleLabel.sora.text = HashiBridgeL10n.bridgeAction
+        view.button.sora.leftImage = HashiBridgeGlyph.image()
+        view.button.sora.horizontalOffset = 16
+        view.accessibilityIdentifier = "assetDetails.bridge"
+        view.sora.isHidden = true
+        view.sora.addHandler(for: .touchUpInside) { [weak self] in
+            self?.transferableItem?.actionHandler?(.bridge)
+        }
+        return view
+    }()
+
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         setupView()
@@ -253,7 +275,7 @@ final class TransferableCell: SoramitsuTableViewCell {
 
     private func setupView() {
         contentView.addSubview(containerView)
-        actionsStackView.addArrangedSubviews(sendButton, receiveButton, swapButton)
+        actionsStackView.addArrangedSubviews(sendButton, receiveButton, swapButton, bridgeButton)
         transferableContainerView.addSubviews(transferableLabel, balanceLabel, fiatLabel)
         frozenContainerView.addSubviews(frozenTitleLabel, logoImageView, frozenAmountLabel, frozenFiatAmountLabel)
         containerView.addArrangedSubviews(transferableContainerView, frozenContainerView, separatorView, actionsStackView)
@@ -316,11 +338,12 @@ final class TransferableCell: SoramitsuTableViewCell {
     }
     
     private func update(balance: Decimal?, symbol: String) {
-        let text = NumberFormatter.cryptoAssets.stringFromDecimal(balance ?? Decimal(0)) ?? ""
+        let text = NumberFormatter.cryptoAssets.holdingAmountString(balance ?? Decimal(0))
         let balanceText = text + " " + symbol
         let balanceTextReversed = symbol + " " + text
 
         balanceLabel.sora.text = localizationManager.isRightToLeft ? balanceTextReversed : balanceText
+        balanceLabel.accessibilityLabel = AmountThreshold.spoken(balanceLabel.sora.text ?? "")
         balanceLabel.sora.alignment = localizationManager.isRightToLeft ? .left : .right
         fiatLabel.sora.alignment = localizationManager.isRightToLeft ? .left : .right
     }
@@ -389,6 +412,7 @@ private extension TransferableCell {
     /// the small line; the amount's place stays empty.
     func showBalanceUnavailable() {
         balanceLabel.sora.text = ""
+        balanceLabel.accessibilityLabel = nil
         fiatLabel.sora.text = WalletUX.balanceUnavailableText
         sendButton.sora.isHidden = true
         frozenContainerView.sora.isHidden = true

@@ -36,9 +36,11 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// Phrase and raw seed re-recorded 2026-11-23 without their clipboard Copy buttons.
     /// Home and launch re-recorded 2026-11-24: token amounts over their dollar values on the home's rows,
     /// and the launch scene of rings.
+    /// Home re-recorded 2026-11-27 with its wallets read two and a half hours before the test ("Live · 2h"):
+    /// only the freshness chip differs from the frames a390c348 and the combined build drew that day.
     static let recorded: [String: String] = [
-        "home-375x667": "a9cc7f5313cb026b940ab9aeeb8f1894c15c8ec618f9ef36d34b5d0f88bfb107",
-        "home-402x874": "41393592594dbd888850fbae521066960b10d610d3791a29d499496141a144b0",
+        "home-375x667": "18f1c100619ce5f9294b186f0a950cad816e2716af5e96091212dff2a0562192",
+        "home-402x874": "cba4c0b29ccd53e05842f466a5d85db7b57e17134a74110ffc8c0f71e1737f70",
         "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
         "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",
@@ -49,8 +51,8 @@ final class ClassicPhoneLayoutTests: XCTestCase {
         "pin-entry-402x874": "860169971f1584365427b7a30117dfcfc1b1d5fdb20e864f78154ed87675a848",
         "pin-unlock-key-375x667": "84cc4bf050efaabd62c462c0840ae7809e5352a996f4c4eb4914e5348fa69d7e",
         "pin-unlock-key-402x874": "860169971f1584365427b7a30117dfcfc1b1d5fdb20e864f78154ed87675a848",
-        "raw-seed-375x667": "b2e76813cf065e8655ed0f02ccfa04b05028f06e749653d21cb55040d91b6d6b",
-        "raw-seed-402x874": "deaabad6e639decb735db85245da3e8529844b41faac8a76973ed65eb601d1f3",
+        "raw-seed-375x667": "5498c7848808d7b163af5c92f971bb3d1bfa49a16a3cd00e9ca8625103a1ebad",
+        "raw-seed-402x874": "32563cc621332b63037e2529322a72f5d135863fb0d4cdfc2a0270227bdc3366",
     ]
 
     private var windows: [UIWindow] = []
@@ -143,10 +145,21 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     // The home's capture host is only in debug test builds, like the capture tests that own it.
     #if DEBUG
     func testWalletHomeKeepsItsFrames() {
+        // The freshness chip says how old the numbers are ("Live · 2h"). Read at the fixture's 1970 time it
+        // counted the days since then, so its width, and the pin with it, changed from one day to the next.
+        let fixture = PortfolioFixtures.snapshot()
+        let readAt = Date().addingTimeInterval(-2.5 * 3_600)
+        let snapshot = PortfolioSnapshot(
+            wallets: fixture.wallets.map {
+                PortfolioWallet(id: $0.id, name: $0.name, isSelected: $0.isSelected, order: $0.order, networks: $0.networks,
+                                addresses: $0.addresses, freshness: .live(readAt))
+            },
+            holdings: fixture.holdings, networks: fixture.networks, swapsAvailable: fixture.swapsAvailable,
+            swapDisclaimerAccepted: fixture.swapDisclaimerAccepted, liveNetworks: fixture.liveNetworks)
         for phone in Self.phones {
             let defaults = UserDefaults(suiteName: "classic.phone.layout")!
             defaults.removePersistentDomain(forName: "classic.phone.layout")
-            let home = PortfolioHome(dataSource: PortfolioFakeSource(PortfolioFixtures.snapshot()),
+            let home = PortfolioHome(dataSource: PortfolioFakeSource(snapshot),
                                      preferences: PortfolioPreferences(defaults: defaults))
             let controller = PortfolioCaptureHomeController(home: home, variant: .full)
             let window = show(controller, phone)

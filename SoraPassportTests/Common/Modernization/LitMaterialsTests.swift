@@ -12,6 +12,38 @@ final class LitMaterialsTests: XCTestCase {
         view.layer.sublayers?.compactMap { $0 as? LitPlateLayer } ?? []
     }
 
+    // MARK: The launch scene knows whether it reaches the screen
+
+    /// A frame the GPU was handed is not yet a frame on screen: only one it finished without an error
+    /// counts, and a failure after good frames is noticed as well.
+    func testTheTracedSceneCountsOnlyFramesTheGPUFinished() {
+        let scene = SacredTenmonView()
+        XCTAssertEqual(scene.framesCompleted, 0)
+        XCTAssertFalse(scene.isReachingTheScreen, "nothing drawn yet")
+        scene.frameFinished(withoutError: false, gpuSeconds: 0)
+        XCTAssertEqual(scene.framesCompleted, 0, "a failed frame is not a drawn one")
+        XCTAssertFalse(scene.isReachingTheScreen)
+        scene.frameFinished(withoutError: true, gpuSeconds: 0.004)
+        scene.frameFinished(withoutError: true, gpuSeconds: 0.004)
+        XCTAssertEqual(scene.framesCompleted, 2)
+        XCTAssertTrue(scene.isReachingTheScreen)
+        scene.frameFinished(withoutError: false, gpuSeconds: 0)
+        XCTAssertEqual(scene.framesCompleted, 2)
+        XCTAssertFalse(scene.isReachingTheScreen, "the GPU failed after it had drawn")
+        scene.frameFinished(withoutError: true, gpuSeconds: 0.004)
+        XCTAssertTrue(scene.isReachingTheScreen, "and recovered")
+        XCTAssertTrue(SplashViewController.tracedSceneIsDrawing(scene), "the splash asks exactly this")
+        // Frames that cannot even be handed to the GPU (no drawable, no command buffer): one or two can
+        // be a hiccup; three in a row and the scene is not reaching the screen, however well it drew.
+        for _ in 1..<SacredTenmonView.unsentFramesBeforeFailing { scene.frameNotSent() }
+        XCTAssertTrue(scene.isReachingTheScreen, "a hiccup")
+        scene.frameNotSent()
+        XCTAssertFalse(scene.isReachingTheScreen, "the layer stopped giving frames")
+        XCTAssertFalse(SplashViewController.tracedSceneIsDrawing(scene))
+        scene.frameFinished(withoutError: true, gpuSeconds: 0.004)
+        XCTAssertTrue(scene.isReachingTheScreen, "a finished frame again")
+    }
+
     // MARK: Which surfaces stand on a plate
 
     func testRoundedUnclippedSurfaceStandsOnAPlateInsteadOfAShadow() throws {

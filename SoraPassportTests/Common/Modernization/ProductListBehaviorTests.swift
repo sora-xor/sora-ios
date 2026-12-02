@@ -5,9 +5,109 @@ import RobinHood
 import SoraFoundation
 import SoraUIKit
 import SSFUtils
+import CoreText
 import UIKit
 import XCTest
 @testable import SoraPassport
+
+/// `label` shows its whole text, never "…": every line fits its width at the smallest scale it may
+/// shrink to, a wrapping label's lines fit its height, and no word is broken.
+@MainActor
+func assertLabelShowsAllItsText(_ label: UILabel, _ context: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    let font: UIFont = label.font
+    let text = label.attributedText ?? NSAttributedString(string: label.text ?? "", attributes: [.font: font])
+    guard text.length > 0, !text.string.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+    XCTAssertGreaterThan(label.bounds.width, 0, "\(text.string) \(context)", file: file, line: line)
+    let scale = label.adjustsFontSizeToFitWidth ? label.minimumScaleFactor : 1
+    let attributes = text.attributes(at: 0, effectiveRange: nil)
+    func width(_ piece: String) -> CGFloat {
+        drawnWidth(NSAttributedString(string: piece, attributes: attributes).size().width * scale, in: label)
+    }
+    let style = attributes[.paragraphStyle] as? NSParagraphStyle
+    // A kit label's paragraph style decides: truncating keeps each line whole. A plain multi-line label
+    // wraps between words. Lines broken by hand are measured one by one.
+    let truncatingParagraph = label is SoramitsuLabel && (style?.lineBreakMode ?? .byTruncatingTail) != .byWordWrapping
+    let wraps = label.numberOfLines != 1 && !text.string.contains("\n") && !truncatingParagraph
+    // A number wider than its row on purpose runs on from line to line (character wrapping, no line limit):
+    // all of it is shown when the label is as tall as its wrapped lines.
+    let breaksInsideWords = label.numberOfLines == 0
+        && (label.lineBreakMode == .byCharWrapping || style?.lineBreakMode == .byCharWrapping)
+    if breaksInsideWords {
+        let measuring = NSMutableAttributedString(attributedString: text)
+        let wrapping = NSMutableParagraphStyle()
+        wrapping.lineBreakMode = .byCharWrapping
+        measuring.addAttribute(.paragraphStyle, value: wrapping, range: NSRange(location: 0, length: measuring.length))
+        let needed = ceil(measuring.boundingRect(with: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
+        XCTAssertLessThanOrEqual(needed, label.bounds.height + 1,
+                                 "\(text.string) wraps past \(label.bounds.height) pt \(context)", file: file, line: line)
+        return
+    }
+    if wraps {
+        func height(at factor: CGFloat) -> CGFloat {
+            let measuring = NSMutableAttributedString(attributedString: text)
+            let wrapping = NSMutableParagraphStyle()
+            wrapping.lineBreakMode = .byWordWrapping
+            measuring.addAttribute(.paragraphStyle, value: wrapping, range: NSRange(location: 0, length: measuring.length))
+            measuring.enumerateAttribute(.font, in: NSRange(location: 0, length: measuring.length)) { value, range, _ in
+                let current = (value as? UIFont) ?? font
+                measuring.addAttribute(.font, value: current.withSize(current.pointSize * factor), range: range)
+            }
+            return ceil(measuring.boundingRect(with: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude),
+                                               options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
+        }
+        XCTAssertTrue(height(at: 1) <= label.bounds.height + 1 || height(at: scale) <= label.bounds.height + 1,
+                      "\(text.string) wraps past \(label.bounds.height) pt \(context)", file: file, line: line)
+        for word in text.string.components(separatedBy: .whitespacesAndNewlines) where !word.isEmpty {
+            XCTAssertLessThanOrEqual(width(word), label.bounds.width + 0.01, "\(word) is broken \(context)", file: file, line: line)
+        }
+    } else {
+        let lines = text.string.components(separatedBy: "\n")
+        if label.numberOfLines > 0 {
+            XCTAssertLessThanOrEqual(lines.count, label.numberOfLines, "\(text.string) \(context)", file: file, line: line)
+        }
+        for piece in lines {
+            XCTAssertLessThanOrEqual(width(piece), label.bounds.width + 0.01,
+                                     "\(piece) is cut in \(label.bounds.width) pt \(context)", file: file, line: line)
+        }
+    }
+}
+
+/// The width a label takes for text `width` points wide: rounded up to whole pixels, as UIKit sizes a
+/// label, not to whole points (a label 95.33 points wide holds text 95.2 points wide).
+@MainActor
+func drawnWidth(_ width: CGFloat, in label: UILabel) -> CGFloat {
+    let pixels = label.window?.screen.scale ?? label.traitCollection.displayScale
+    let scale = pixels > 0 ? pixels : UIScreen.main.scale
+    return ceil(width * scale - 0.001) / scale
+}
+
+/// `label` draws every line of its text whole at the size it is set in: none is wider than the label,
+/// so nothing is left to the label's own shrinking, and nothing is cut.
+@MainActor
+func assertLabelDrawsItsLinesAtItsOwnSize(_ label: UILabel, _ context: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    guard let text = label.attributedText, text.length > 0 else { return XCTFail("no text \(context)", file: file, line: line) }
+    let attributes = text.attributes(at: 0, effectiveRange: nil)
+    let lines = text.string.components(separatedBy: "\n")
+    if label.numberOfLines > 0 {
+        XCTAssertLessThanOrEqual(lines.count, label.numberOfLines, "\(text.string) \(context)", file: file, line: line)
+    }
+    for piece in lines {
+        let width = drawnWidth(NSAttributedString(string: piece, attributes: attributes).size().width, in: label)
+        XCTAssertLessThanOrEqual(width, label.bounds.width + 0.01,
+                                 "\(piece) needs \(width) pt, has \(label.bounds.width) pt \(context)", file: file, line: line)
+    }
+    let font: UIFont = (attributes[.font] as? UIFont) ?? label.font
+    XCTAssertGreaterThanOrEqual(label.bounds.height + 1, CGFloat(lines.count) * font.lineHeight,
+                                "\(lines.count) lines in \(label.bounds.height) pt \(context)", file: file, line: line)
+}
+
+/// The paragraph alignment `label` draws its text with.
+@MainActor
+func drawnAlignment(of label: UILabel) -> NSTextAlignment? {
+    guard let text = label.attributedText, text.length > 0 else { return nil }
+    return (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment
+}
 
 @MainActor
 final class ProductListBehaviorTests: XCTestCase {
@@ -284,7 +384,7 @@ final class ProductListBehaviorTests: XCTestCase {
         let cell = PoolListCell(style: .default, reuseIdentifier: nil)
         cell.set(item: poolRow("one", "XOR-VAL"), context: nil); cell.set(item: poolRow("two", "XOR-PSWAP"), context: nil)
         let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
-        XCTAssertEqual(view.titleLabel.text, "XOR-PSWAP"); XCTAssertEqual(view.amountUpLabel.text, "1 XOR - 2 VAL")
+        XCTAssertEqual(view.titleLabel.text, "XOR-PSWAP"); XCTAssertEqual(view.amountUpLabel.text, "1 XOR\n2 VAL")
         XCTAssertEqual(view.amountDownLabel.attributedText?.string, "$3")
         XCTAssertTrue(view.subtitleLabel.isHidden, "the amounts are not repeated under the pair")
     }
@@ -325,6 +425,377 @@ final class ProductListBehaviorTests: XCTestCase {
         XCTAssertEqual(zero.bottom?.attributedString.string, "$0", "a priced holding worth nothing still says so")
         let price = AssetListCell.numbers(of: model(amount: "", fiat: "$0.02", delta: -2), isRightToLeft: false)
         XCTAssertEqual(price.top, "$0.02"); XCTAssertEqual(price.bottom?.attributedString.string, "-2%")
+    }
+    private func assetRow(amount: String, subtitle: String = "VAL", fiat: String = "$2", mode: WalletViewMode) -> AssetListItem {
+        let asset = manager.assets[1]
+        return AssetListItem(assetInfo: asset,
+            assetViewModel: AssetViewModel(identifier: asset.identifier, title: asset.name, subtitle: subtitle,
+                                           amountText: amount, fiatText: fiat, mode: mode, isFavorite: asset.visible),
+            balance: 12)
+    }
+    /// Editing hides the right-hand column: the amount moves under the name, and back when editing ends.
+    func testAssetRowKeepsItsAmountInSightWhileEditing() throws {
+        let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: assetRow(amount: "12 VAL", mode: .edit), context: nil)
+        let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
+        XCTAssertTrue(view.amountStackView.isHidden)
+        XCTAssertEqual(view.subtitleLabel.text, "12 VAL")
+        XCTAssertFalse(view.subtitleLabel.isHidden)
+        cell.set(item: assetRow(amount: "12 VAL", mode: .view), context: nil)
+        XCTAssertFalse(view.amountStackView.isHidden)
+        XCTAssertEqual(view.subtitleLabel.text, "VAL")
+        XCTAssertEqual(view.amountUpLabel.text, "12 VAL")
+    }
+    func testEditingSubtitleKeepsTheRowsNote() {
+        let note = "VAL · " + AssetBlacklist.hiddenNote
+        func model(_ subtitle: String, _ mode: WalletViewMode, amount: String = "12 VAL") -> AssetViewModel {
+            AssetViewModel(identifier: "id", title: "Validator", subtitle: subtitle, amountText: amount, fiatText: "", mode: mode)
+        }
+        XCTAssertEqual(AssetListCell.subtitle(of: model(note, .edit), symbol: "VAL"), "12 VAL · " + AssetBlacklist.hiddenNote)
+        XCTAssertEqual(AssetListCell.subtitle(of: model(note, .view), symbol: "VAL"), note)
+        XCTAssertEqual(AssetListCell.subtitle(of: model(WalletUX.balanceUnavailableText, .edit, amount: ""), symbol: "VAL"),
+                       WalletUX.balanceUnavailableText, "no amount, nothing moves")
+    }
+    func testPoolRowKeepsItsAmountsInSightWhileEditing() throws {
+        func row(_ mode: WalletViewMode) -> PoolListItem {
+            PoolListItem(poolInfo: PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, poolId: "one", accountId: ""),
+                poolViewModel: PoolViewModel(identifier: "one", title: "XOR-VAL", subtitle: "1 XOR - 2 VAL", fiatText: "$3", mode: mode))
+        }
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: row(.edit), context: nil)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        XCTAssertEqual(view.amountUpLabel.superview?.isHidden, true)
+        XCTAssertEqual(view.subtitleLabel.text, "1 XOR\n2 VAL", "One pooled amount per line, as out of editing")
+        XCTAssertEqual(view.subtitleLabel.accessibilityLabel, "1 XOR - 2 VAL")
+        XCTAssertFalse(view.subtitleLabel.isHidden)
+        cell.set(item: row(.view), context: nil)
+        XCTAssertEqual(view.amountUpLabel.superview?.isHidden, false)
+        XCTAssertTrue(view.subtitleLabel.isHidden)
+        XCTAssertEqual(view.amountUpLabel.text, "1 XOR\n2 VAL", "One pooled amount per line")
+    }
+    /// The whole text of `label` fits its bounds at its smallest allowed scale: it is never cut with "…".
+    private func assertNotTruncated(_ label: UILabel, file: StaticString = #filePath, line: UInt = #line) {
+        assertLabelShowsAllItsText(label, file: file, line: line)
+    }
+    func testALongAssetAmountIsNeverCutAndTheNameKeepsItsSymbol() throws {
+        let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: assetRow(amount: "123,456,789.123456 PSWAP", subtitle: "VAL", mode: .view), context: nil)
+        cell.frame = CGRect(x: 0, y: 0, width: 375, height: 64); cell.layoutIfNeeded()
+        let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
+        assertNotTruncated(view.amountUpLabel)
+        XCTAssertGreaterThanOrEqual(view.infoStackView.bounds.width + 0.5, RowNameWidth.of("VAL"))
+    }
+    func testLongPooledAmountsAreNeverCutAndThePairStaysWhole() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: PoolListItem(poolInfo: PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, poolId: "one", accountId: ""),
+            poolViewModel: PoolViewModel(identifier: "one", title: "XOR-PSWAP", subtitle: "123,456,789.123456 PSWAP", fiatText: "$3")), context: nil)
+        // The amount does not fit beside the pair at 375 points: it stands under it and the row grows.
+        layOut(cell, width: 375, category: .large)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        assertNotTruncated(view.amountUpLabel)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel)
+        XCTAssertGreaterThanOrEqual(view.titleLabel.bounds.width + 0.5, RowNameWidth.of("XOR-PSWAP"), "the pair is whole on one line")
+        assertNotTruncated(view.titleLabel)
+    }
+    /// The cell as a table lays it out: at `width`, as tall as it asks to be, at `category`.
+    private func layOut(_ cell: UITableViewCell, width: CGFloat, category: UIContentSizeCategory) {
+        if #available(iOS 17.0, *) { cell.traitOverrides.preferredContentSizeCategory = category }
+        cell.frame = CGRect(x: 0, y: 0, width: width, height: 200)
+        cell.layoutIfNeeded()
+        let height = cell.contentView.systemLayoutSizeFitting(
+            CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel).height
+        cell.frame = CGRect(x: 0, y: 0, width: width, height: max(44, ceil(height)))
+        cell.layoutIfNeeded()
+    }
+    /// The cell as a table sizes one it has never laid out: measured for `width` first, laid out after.
+    private func measureThenLayOut(_ cell: UITableViewCell, width: CGFloat) {
+        let height = cell.systemLayoutSizeFitting(
+            CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel).height
+        cell.frame = CGRect(x: 0, y: 0, width: width, height: ceil(height))
+        cell.layoutIfNeeded()
+    }
+    private let sizes: [(CGFloat, UIContentSizeCategory)] = [
+        (320, .large), (375, .large), (320, .accessibilityExtraLarge), (375, .accessibilityExtraLarge),
+        (320, .accessibilityExtraExtraExtraLarge)
+    ]
+    private func longPool(_ mode: WalletViewMode = .view, title: String = "XOR-PSWAP",
+                          amounts: String = "123,456.123456 XOR - 9,876,543.21 PSWAP",
+                          fiat: String = "$1,234,567.89") -> PoolListItem {
+        PoolListItem(poolInfo: PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.pswap.rawValue, poolId: "one", accountId: ""),
+                     poolViewModel: PoolViewModel(identifier: "one", title: title, subtitle: amounts, fiatText: fiat, mode: mode))
+    }
+    /// `labels` stand one under the other, in order, all inside `view`.
+    private func assertStacked(_ labels: [UILabel], in view: UIView, _ context: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let frames = labels.map { $0.convert($0.bounds, to: view) }
+        for (upper, lower) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(upper.maxY, lower.minY + 0.5, context, file: file, line: line)
+        }
+        for frame in frames {
+            XCTAssertTrue(view.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) in \(view.bounds) \(context)", file: file, line: line)
+        }
+    }
+    /// Two long amounts on a narrow phone stand under the pair, each on its line at the size the row
+    /// chose, the pair whole on one line above them and their value under them. The table's
+    /// measurement of a row it has not laid out yet already holds all of it.
+    func testLongPooledAmountsStandUnderThePairOnANarrowPhone() throws {
+        // At 320 points two six-figure amounts; at 375 one of nine figures: neither fits beside the pair.
+        let rows: [(CGFloat, String, String)] = [
+            (320, "123,456.123456 XOR - 9,876,543.21 PSWAP", "123,456.123456 XOR\n9,876,543.21 PSWAP"),
+            (375, "123,456.123456 XOR - 123,456,789.123 PSWAP", "123,456.123456 XOR\n123,456,789.123 PSWAP")
+        ]
+        for (width, pooled, lines) in rows {
+            let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+            cell.set(item: longPool(amounts: pooled), context: nil)
+            measureThenLayOut(cell, width: width)
+            let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+            let context = "\(Int(width)) pt"
+            XCTAssertEqual(view.amountFit.placement, .under, context)
+            XCTAssertEqual(view.amountFit.scale, 1, "under the pair the amounts have the room for their full size, \(context)")
+            XCTAssertEqual(view.amountUpLabel.text, lines, context)
+            assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel, context)
+            assertLabelDrawsItsLinesAtItsOwnSize(view.titleLabel, context)
+            XCTAssertLessThan(view.titleLabel.bounds.height, 2 * view.titleLabel.font.lineHeight, "the pair is on one line, \(context)")
+            assertLabelDrawsItsLinesAtItsOwnSize(view.amountDownLabel, context)
+            assertStacked([view.titleLabel, view.amountUpLabel, view.amountDownLabel], in: view, context)
+            let title = view.titleLabel.convert(view.titleLabel.bounds, to: view)
+            let amounts = view.amountUpLabel.convert(view.amountUpLabel.bounds, to: view)
+            XCTAssertEqual(amounts.minX, title.minX, accuracy: 0.5, "the amounts start where the pair does, \(context)")
+            XCTAssertEqual(drawnAlignment(of: view.amountUpLabel), drawnAlignment(of: view.titleLabel), context)
+            XCTAssertFalse(view.hasAmbiguousLayout, context)
+            XCTAssertEqual(view.bounds.height, cell.contentView.bounds.height, accuracy: 0.5, "the row is as tall as it was measured, \(context)")
+        }
+    }
+    /// Short amounts stay at the trailing edge beside the pair, at full size, also at 320 points.
+    func testShortPooledAmountsStayBesideThePair() throws {
+        for width in [CGFloat(320), 375, 430] {
+            let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+            cell.set(item: longPool(title: "XOR-VAL", amounts: "1.5 XOR - 2.25 VAL", fiat: "$30"), context: nil)
+            measureThenLayOut(cell, width: width)
+            let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+            let context = "\(Int(width)) pt"
+            XCTAssertEqual(view.amountFit, RowAmountFit(placement: .beside, scale: 1, text: "1.5 XOR\n2.25 VAL"), context)
+            assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel, context)
+            assertLabelDrawsItsLinesAtItsOwnSize(view.titleLabel, context)
+            let title = view.titleLabel.convert(view.titleLabel.bounds, to: view)
+            let amounts = view.amountUpLabel.convert(view.amountUpLabel.bounds, to: view)
+            XCTAssertGreaterThanOrEqual(amounts.minX, title.maxX + 7.5, context)
+            XCTAssertEqual(amounts.maxX, view.bounds.maxX, accuracy: 0.5, "at the trailing edge, \(context)")
+            XCTAssertEqual(drawnAlignment(of: view.amountUpLabel), .right, context)
+            assertStacked([view.amountUpLabel, view.amountDownLabel], in: view, context)
+            // Two lines of amounts do not squeeze their value line out of the row.
+            assertLabelDrawsItsLinesAtItsOwnSize(view.amountDownLabel, context)
+            XCTAssertGreaterThanOrEqual(view.bounds.height + 0.5, view.amountUpLabel.bounds.height + 4 + view.amountDownLabel.bounds.height + 16, context)
+        }
+    }
+    /// Beside the pair long amounts get smaller first, never below 13 points (still larger than the
+    /// value line under them); the pair is not wrapped or cut to make room.
+    func testPooledAmountsGetSmallerBesideThePairBeforeTheyMoveUnderIt() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: longPool(amounts: "12,345.678 XOR - 9,876,543.21 PSWAP", fiat: "$1,234.56"), context: nil)
+        measureThenLayOut(cell, width: 375)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        XCTAssertEqual(view.amountFit.placement, .beside)
+        XCTAssertLessThan(view.amountFit.scale, 1)
+        XCTAssertGreaterThanOrEqual(view.amountFit.scale, RowAmountFit.besideScale)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.titleLabel)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.amountDownLabel)
+        assertStacked([view.amountUpLabel, view.amountDownLabel], in: view, "375 pt")
+        XCTAssertLessThan(view.titleLabel.bounds.height, 2 * view.titleLabel.font.lineHeight)
+        let drawn: UIFont = try XCTUnwrap(view.amountUpLabel.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        let value: UIFont = try XCTUnwrap(view.amountDownLabel.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        XCTAssertGreaterThan(drawn.pointSize, value.pointSize, "the amounts stay the larger line")
+    }
+    /// A row that is bound again to shorter amounts, or to another width, moves its amounts back.
+    func testAPoolRowFitsItsAmountsAgainWhenTheyOrTheWidthChange() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: longPool(), context: nil)
+        measureThenLayOut(cell, width: 320)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        XCTAssertEqual(view.amountFit.placement, .under)
+        cell.set(item: longPool(amounts: "1 XOR - 2 PSWAP", fiat: "$3"), context: nil)
+        measureThenLayOut(cell, width: 320)
+        XCTAssertEqual(view.amountFit, RowAmountFit(placement: .beside, scale: 1, text: "1 XOR\n2 PSWAP"))
+        XCTAssertEqual(view.amountUpLabel.text, "1 XOR\n2 PSWAP")
+        cell.set(item: longPool(), context: nil)
+        measureThenLayOut(cell, width: 320)
+        XCTAssertEqual(view.amountFit.placement, .under)
+        measureThenLayOut(cell, width: 834)
+        XCTAssertEqual(view.amountFit, RowAmountFit(placement: .beside, scale: 1, text: "123,456.123456 XOR\n9,876,543.21 PSWAP"))
+        assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel)
+        cell.set(item: longPool(.edit), context: nil)
+        measureThenLayOut(cell, width: 320)
+        XCTAssertEqual(view.amountFit.placement, .beside, "editing has no amount column to place")
+        XCTAssertEqual(view.amountUpLabel.superview?.isHidden, true)
+        XCTAssertEqual(view.subtitleLabel.text, "123,456.123456 XOR\n9,876,543.21 PSWAP")
+        assertLabelDrawsItsLinesAtItsOwnSize(view.subtitleLabel)
+    }
+    /// The fit itself: beside at full size, beside smaller, under, and a line of its own for the
+    /// symbol when even the row's whole width is too narrow for an amount.
+    func testRowAmountFitChoosesWhereAndHowLargeTheAmountsAreDrawn() {
+        let font = FontType.amountM
+        let amounts = "123,456.123 XOR\n9,876,543.21 PSWAP"
+        let natural = RowAmountFit.width(of: amounts, font: font)
+        XCTAssertEqual(natural, RowAmountFit.width(of: "9,876,543.21 PSWAP", font: font), "the widest line counts")
+        func fit(row: CGFloat, name: CGFloat = 96, value: CGFloat = 40) -> RowAmountFit {
+            RowAmountFit.fit(amounts: amounts, font: font, value: value, name: name, row: row, spacing: 8)
+        }
+        XCTAssertEqual(fit(row: 96 + 8 + natural), RowAmountFit(placement: .beside, scale: 1, text: amounts))
+        let smaller = fit(row: 96 + 8 + natural - 10)
+        XCTAssertEqual(smaller.placement, .beside)
+        XCTAssertLessThan(smaller.scale, 1)
+        XCTAssertGreaterThanOrEqual(smaller.scale, RowAmountFit.besideScale)
+        XCTAssertLessThanOrEqual(RowAmountFit.width(of: amounts, font: font, scale: smaller.scale), natural - 10 + 0.5)
+        let floor = RowAmountFit.width(of: amounts, font: font, scale: RowAmountFit.besideScale)
+        XCTAssertEqual(fit(row: 96 + 8 + floor).placement, .beside, "down to 13 points")
+        XCTAssertEqual(FontType.amountM.scaled(by: RowAmountFit.smallestScale).font.pointSize, 13, "never below 13 points")
+        XCTAssertEqual(fit(row: 96 + 8 + floor - 2), RowAmountFit(placement: .under, scale: 1, text: amounts),
+                       "past it the amounts go under the pair, at full size when the row holds them")
+        XCTAssertEqual(fit(row: 96 + 8 + natural, value: natural + 20).placement, .under, "a value line too wide beside the pair")
+        let narrow = fit(row: natural - 20)
+        XCTAssertEqual(narrow.placement, .under)
+        XCTAssertLessThan(narrow.scale, 1)
+        XCTAssertLessThanOrEqual(RowAmountFit.width(of: amounts, font: font, scale: narrow.scale), natural - 20 + 0.5)
+        let tiny = fit(row: RowAmountFit.width(of: amounts, font: font, scale: RowAmountFit.smallestScale) - 4)
+        XCTAssertEqual(tiny.placement, .under)
+        XCTAssertEqual(tiny.text, "123,456.123\nXOR\n9,876,543.21\nPSWAP", "each symbol on its own line as the last resort")
+        XCTAssertEqual(RowAmountFit.symbolsOnTheirOwnLines("XOR \u{2066}<0.001\u{2069}\n5 VAL"), "XOR\n\u{2066}<0.001\u{2069}\n5\nVAL")
+        // The symbol is split off at its own end: a number grouped with spaces stays whole.
+        XCTAssertEqual(RowAmountFit.symbolsOnTheirOwnLines("XOR 1 234 567,5"), "XOR\n1 234 567,5")
+        XCTAssertEqual(RowAmountFit.symbolsOnTheirOwnLines("1 234 567,5 XOR"), "1 234 567,5\nXOR")
+        // Under the pair the amounts get no smaller than beside it: the dollar line stays the smaller one.
+        let squeezed = fit(row: RowAmountFit.width(of: amounts, font: font, scale: RowAmountFit.smallestScale) - 1)
+        XCTAssertGreaterThanOrEqual(squeezed.scale, RowAmountFit.smallestScale)
+        XCTAssertGreaterThan(FontType.amountM.scaled(by: squeezed.scale).font.pointSize, FontType.textBoldXS.font.pointSize)
+        XCTAssertFalse(tiny.breaksInsideNumbers)
+        XCTAssertEqual(RowAmountFit.fit(amounts: "", font: font, value: 40, name: 96, row: 200, spacing: 8),
+                       RowAmountFit(placement: .beside, scale: 1, text: ""))
+        // A number of dozens of digits is wider than a narrow row even alone at the smallest size: its
+        // line runs on to the next instead of being cut.
+        let huge = RowAmountFit.fit(amounts: "340,282,366,920,938,463,463,374,607,431,768,211,455 XOR", font: font,
+                                    value: 0, name: 96, row: 150, spacing: 8)
+        XCTAssertEqual(huge, RowAmountFit(placement: .under, scale: RowAmountFit.smallestScale,
+                                          text: "340,282,366,920,938,463,463,374,607,431,768,211,455\nXOR", breaksInsideNumbers: true))
+    }
+    /// Such a number in a row: the label breaks inside it and grows; every digit is drawn.
+    func testANumberWiderThanTheRowRunsOnToTheNextLine() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: longPool(amounts: "340,282,366,920,938,463,463,374,607,431,768,211,455 XOR - 2 PSWAP", fiat: ""), context: nil)
+        measureThenLayOut(cell, width: 320)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        XCTAssertTrue(view.amountFit.breaksInsideNumbers)
+        let label = view.amountUpLabel
+        let text = try XCTUnwrap(label.attributedText)
+        XCTAssertEqual((text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.lineBreakMode, .byCharWrapping)
+        XCTAssertEqual(label.numberOfLines, 0)
+        let needed = ceil(text.boundingRect(with: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude),
+                                            options: [.usesLineFragmentOrigin], context: nil).height)
+        XCTAssertGreaterThanOrEqual(label.bounds.height + 1, needed, "the label is as tall as its wrapped digits")
+        XCTAssertGreaterThan(label.bounds.height, 4.5 * label.font.lineHeight, "five lines or more: the number, XOR, 2, PSWAP")
+        XCTAssertTrue(view.bounds.insetBy(dx: -0.5, dy: -0.5).contains(label.convert(label.bounds, to: view)))
+    }
+    /// A change of palette redraws a row; the dollar value under its amounts stays.
+    func testAPaletteChangeKeepsTheValueLineUnderTheAmounts() throws {
+        let poolCell = PoolListCell(style: .default, reuseIdentifier: nil)
+        poolCell.set(item: poolRow("one", "XOR-VAL"), context: nil)
+        let pool = try XCTUnwrap(descendants(PoolView.self, in: poolCell).first)
+        pool.sora.styleDidChange(options: [.palette])
+        XCTAssertFalse(pool.amountDownLabel.isHidden)
+        XCTAssertEqual(pool.amountDownLabel.attributedText?.string, "$3")
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR\n2 VAL")
+        let assetCell = AssetListCell(style: .default, reuseIdentifier: nil)
+        assetCell.set(item: assetRow(amount: "12 VAL", mode: .view), context: nil)
+        let asset = try XCTUnwrap(descendants(AssetView.self, in: assetCell).first)
+        asset.sora.styleDidChange(options: [.palette])
+        XCTAssertFalse(asset.amountDownLabel.isHidden)
+        XCTAssertEqual(asset.amountDownLabel.attributedText?.string, "$2")
+        XCTAssertEqual(asset.amountUpLabel.text, "12 VAL")
+    }
+    /// A row with no price yet keeps its value line through a change of palette: the price that arrives
+    /// after it is shown, not left hidden.
+    func testAPaletteChangeBeforeThePriceArrivesKeepsTheValueLineShowing() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: longPool(title: "XOR-VAL", amounts: "1 XOR - 2 VAL", fiat: ""), context: nil)
+        let pool = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        pool.sora.styleDidChange(options: [.palette])
+        cell.set(item: longPool(title: "XOR-VAL", amounts: "1 XOR - 2 VAL", fiat: "$3"), context: nil)
+        XCTAssertFalse(pool.amountDownLabel.isHidden)
+        XCTAssertEqual(pool.amountDownLabel.attributedText?.string, "$3")
+        let assetCell = AssetListCell(style: .default, reuseIdentifier: nil)
+        assetCell.set(item: assetRow(amount: "12 VAL", fiat: "", mode: .view), context: nil)
+        let asset = try XCTUnwrap(descendants(AssetView.self, in: assetCell).first)
+        asset.sora.styleDidChange(options: [.palette])
+        assetCell.set(item: assetRow(amount: "12 VAL", mode: .view), context: nil)
+        XCTAssertFalse(asset.amountDownLabel.isHidden)
+        XCTAssertEqual(asset.amountDownLabel.attributedText?.string, "$2")
+    }
+    /// Showing the favourite button takes 56 points of the row: the amounts are fitted again.
+    func testAPoolRowFitsItsAmountsAgainWhenTheFavouriteButtonTakesItsShare() throws {
+        let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+        // Beside the pair with 6 points to spare at 375: not with the button shown.
+        cell.set(item: longPool(amounts: "12,345.678 XOR - 9,876,543.21 PSWAP", fiat: "$1,234.56"), context: nil)
+        measureThenLayOut(cell, width: 375)
+        let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+        XCTAssertEqual(view.amountFit.placement, .beside)
+        view.sora.mode = .selection
+        XCTAssertFalse(view.favoriteButton.isHidden)
+        measureThenLayOut(cell, width: 375)
+        XCTAssertEqual(view.amountFit.placement, .under)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel)
+        assertLabelDrawsItsLinesAtItsOwnSize(view.titleLabel)
+        view.sora.mode = .view
+        measureThenLayOut(cell, width: 375)
+        XCTAssertEqual(view.amountFit.placement, .beside)
+    }
+    /// A real two-amount pool at 320 and 375 points and at a large accessibility size, browsing and
+    /// editing: nothing is cut and the layout is never ambiguous.
+    func testATwoAmountPoolRowFitsAtEveryWidthAndTextSize() throws {
+        for (width, category) in sizes {
+            for mode in [WalletViewMode.view, .edit] {
+                let cell = PoolListCell(style: .default, reuseIdentifier: nil)
+                cell.set(item: PoolListItem(poolInfo: PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.pswap.rawValue, poolId: "one", accountId: ""),
+                    poolViewModel: PoolViewModel(identifier: "one", title: "XOR-PSWAP", subtitle: "123,456.123456 XOR - 9,876,543.21 PSWAP",
+                                                 fiatText: "$1,234,567.89", mode: mode)), context: nil)
+                layOut(cell, width: width, category: category)
+                let view = try XCTUnwrap(descendants(PoolView.self, in: cell).first)
+                let context = "\(Int(width)) pt, \(category.rawValue), \(mode)"
+                XCTAssertFalse(view.hasAmbiguousLayout, context)
+                assertLabelShowsAllItsText(view.titleLabel, context)
+                if mode == .edit {
+                    XCTAssertEqual(view.subtitleLabel.text, "123,456.123456 XOR\n9,876,543.21 PSWAP", context)
+                    assertLabelShowsAllItsText(view.subtitleLabel, context)
+                    assertLabelDrawsItsLinesAtItsOwnSize(view.subtitleLabel, context)
+                    assertStacked([view.titleLabel, view.subtitleLabel], in: view, context)
+                } else {
+                    XCTAssertEqual(view.amountUpLabel.text, "123,456.123456 XOR\n9,876,543.21 PSWAP", context)
+                    assertLabelShowsAllItsText(view.amountUpLabel, context)
+                    assertLabelDrawsItsLinesAtItsOwnSize(view.amountUpLabel, context)
+                    assertLabelShowsAllItsText(view.amountDownLabel, context)
+                    assertStacked([view.amountUpLabel, view.amountDownLabel], in: view, context)
+                }
+                assertLabelDrawsItsLinesAtItsOwnSize(view.titleLabel, context)
+            }
+        }
+    }
+    func testALongAssetRowFitsAtEveryWidthAndTextSize() throws {
+        for (width, category) in sizes {
+            for mode in [WalletViewMode.view, .edit] {
+                let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+                cell.set(item: assetRow(amount: "123,456,789.123456 PSWAP", subtitle: "VAL", mode: mode), context: nil)
+                layOut(cell, width: width, category: category)
+                let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
+                let context = "\(Int(width)) pt, \(category.rawValue), \(mode)"
+                XCTAssertFalse(view.hasAmbiguousLayout, context)
+                if mode == .edit {
+                    assertLabelShowsAllItsText(view.subtitleLabel, context)
+                } else {
+                    assertLabelShowsAllItsText(view.amountUpLabel, context)
+                }
+            }
+        }
     }
     /// `top` is above `bottom` and drawn larger.
     private func assertLabel(_ top: SoramitsuLabel, isOver bottom: SoramitsuLabel, in view: UIView,
@@ -696,6 +1167,168 @@ final class AssetFactoryFiatBoundaryTests: XCTestCase {
         XCTAssertNil(catalogOnly.createAssetViewModel(with: balance("1", id: absent.identifier), fiatData: [], mode: .view))
     }
 
+    /// A positive balance below the list's smallest step (0.001) reads "<0.001 XOR", never "0 XOR".
+    func testABalanceBelowTheSmallestStepIsNotWrittenAsZero() throws {
+        func amount(_ raw: String) throws -> String {
+            try XCTUnwrap(factory.createAssetViewModel(with: balance(raw), fiatData: [], mode: .view)).amountText
+        }
+        XCTAssertEqual(try amount("0"), "0 XOR", "Zero stays zero")
+        XCTAssertEqual(try amount("0.0009999"), AmountThreshold.written(step: "0.001") + " XOR")
+        XCTAssertEqual(try amount("0.000000000000000001"), AmountThreshold.written(step: "0.001") + " XOR")
+        XCTAssertEqual(try amount("0.001"), "0.001 XOR", "Exactly the step is written as it is")
+        XCTAssertEqual(NumberFormatter.holdingAmounts.smallestAmountStep, Decimal(string: "0.001"))
+        XCTAssertEqual(NumberFormatter.cryptoAssets.holdingAmountString(Decimal(string: "0.000000001")!),
+                       AmountThreshold.written(step: "0.00000001"))
+        XCTAssertEqual(NumberFormatter.cryptoAssets.holdingAmountString(0), "0")
+    }
+
+    /// The dollar line follows the amount: a value below one cent reads "<$0.01", never "$0" under an amount
+    /// that is held. Nothing held is still "$0".
+    func testAValueBelowOneCentIsNotWrittenAsZeroDollars() throws {
+        func value(_ raw: String) throws -> String {
+            try XCTUnwrap(factory.createAssetViewModel(with: balance(raw), fiatData: price("1.1"), mode: .view)).fiatText
+        }
+        XCTAssertEqual(try value("0.0004"), "<$0.01")
+        XCTAssertEqual(try value("0"), "$0")
+        XCTAssertEqual(try value("2"), "$2.2")
+
+        let poolAssets = PoolLoadingAssets()
+        let pools = PoolViewModelFactory(walletAssets: poolAssets.assets, assetManager: poolAssets, fiatService: nil)
+        let prices = try [WalletAssetId.xor.rawValue, WalletAssetId.val.rawValue].map {
+            PIExactFiatData(id: $0, priceUsd: try PIQuantity("1.1"))
+        }
+        func pool(_ base: String, _ target: String) throws -> PoolViewModel {
+            try XCTUnwrap(pools.createPoolViewModel(
+                with: PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue,
+                               poolId: "dust", accountId: "", baseAssetPooledByAccount: Decimal(string: base),
+                               targetAssetPooledByAccount: Decimal(string: target)),
+                fiatData: prices, mode: .view))
+        }
+        let dust = try pool("0.0004", "0.0002")
+        XCTAssertEqual(dust.subtitle, AmountThreshold.written(step: "0.001") + " XOR - "
+            + AmountThreshold.written(step: "0.001") + " VAL")
+        XCTAssertEqual(dust.fiatText, "<$0.01")
+        XCTAssertEqual(try pool("0", "0").fiatText, "$0")
+        XCTAssertEqual(try pool("1", "1").fiatText, "$2.2")
+    }
+
+    /// Below one cent by value, in every language's digits: Persian writes zero as "۰", still a value below a cent.
+    func testAValueBelowOneCentReadsSoInPersianDigitsToo() {
+        LocalizationManager.shared.selectedLocalization = "fa"
+        XCTAssertEqual(Decimal(string: "0.00044")!.priceText(), "<$0.01")
+        XCTAssertEqual(Decimal(0).priceText(), "$0")
+        XCTAssertNotEqual(Decimal(string: "2.5")!.priceText(), "<$0.01")
+    }
+
+    /// The balance beside an amount field (swap, send, request, pools) follows the same rule, with its value.
+    func testABalanceBesideAnAmountFieldIsNeverZeroWhileSomethingIsHeld() {
+        let tiny = Decimal(string: "0.0004")!
+        XCTAssertEqual(WalletUX.heldBalanceText(0, price: 2), "0 ($0)", "Zero stays zero")
+        XCTAssertEqual(WalletUX.heldBalanceText(0, price: nil), "0")
+        XCTAssertEqual(WalletUX.heldBalanceText(tiny, price: Decimal(string: "1.1")),
+                       AmountThreshold.written(step: "0.001") + " (<$0.01)")
+        XCTAssertEqual(WalletUX.heldBalanceText(tiny, price: nil), AmountThreshold.written(step: "0.001"))
+        XCTAssertEqual(WalletUX.heldBalanceText(Decimal(string: "0.468")!, price: Decimal(string: "1.1")), "0.468 ($0.51)")
+        XCTAssertEqual(WalletUX.heldBalanceText(Decimal(string: "12.3456")!, price: nil), "12.345", "cut, not rounded up")
+    }
+
+    /// German writes the amount and the threshold with its own separators, the same way on one row.
+    func testAHoldingAmountUsesTheLanguagesSeparators() throws {
+        LocalizationManager.shared.selectedLocalization = "de-DE"
+        func amount(_ raw: String) throws -> String {
+            try XCTUnwrap(factory.createAssetViewModel(with: balance(raw), fiatData: [], mode: .view)).amountText
+        }
+        XCTAssertEqual(try amount("1234.5"), "1.234,5 XOR")
+        XCTAssertEqual(try amount("0.0005"), AmountThreshold.written(step: "0,001") + " XOR")
+    }
+
+    /// Arabic puts the symbol first; the threshold stays one left-to-right isolate after it.
+    func testARightToLeftThresholdKeepsItsOrder() throws {
+        LocalizationManager.shared.selectedLocalization = "ar"
+        let row = try XCTUnwrap(factory.createAssetViewModel(with: balance("0.0005"), fiatData: [], mode: .view))
+        let step = try XCTUnwrap(NumberFormatter.holdingAmounts.stringFromDecimal(Decimal(string: "0.001")!))
+        XCTAssertEqual(row.amountText, "XOR " + AmountThreshold.written(step: step))
+    }
+
+    /// As drawn: in an Arabic row the sign stands directly in front of its number, the open side of
+    /// "<" towards the number, whichever way the line itself runs. Without the isolate a right-to-left
+    /// line would turn the sign round.
+    func testARightToLeftThresholdIsDrawnWithItsSignInFrontOfItsNumber() throws {
+        let font: UIFont = FontType.amountM.font
+        /// The characters of `text` from left to right as Core Text draws them, and the glyph drawn for "<".
+        func drawn(_ text: String, _ direction: NSWritingDirection) -> (visual: String, sign: CGGlyph?) {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.baseWritingDirection = direction
+            let attributed = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: paragraph])
+            let line = CTLineCreateWithAttributedString(attributed)
+            let characters = Array(text.utf16)
+            var placed: [(x: CGFloat, character: UInt16, glyph: CGGlyph)] = []
+            for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                var indices = [CFIndex](repeating: 0, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+                CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+                CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+                for index in 0..<count where indices[index] < characters.count {
+                    placed.append((positions[index].x, characters[indices[index]], glyphs[index]))
+                }
+            }
+            placed.sort { $0.x < $1.x }
+            let visible = placed.filter { !(0x2066...0x2069).contains($0.character) }
+            return (String(utf16CodeUnits: visible.map(\.character), count: visible.count),
+                    visible.first { $0.character == 0x3C }?.glyph)
+        }
+        let plain = try XCTUnwrap(drawn("<0.001", .leftToRight).sign, "the sign as an ordinary left-to-right line draws it")
+        LocalizationManager.shared.selectedLocalization = "ar"
+        let row = try XCTUnwrap(factory.createAssetViewModel(with: balance("0.0005"), fiatData: [], mode: .view))
+        let step = try XCTUnwrap(NumberFormatter.holdingAmounts.stringFromDecimal(Decimal(string: "0.001")!))
+        for direction in [NSWritingDirection.natural, .rightToLeft, .leftToRight] {
+            let line = drawn(row.amountText, direction)
+            XCTAssertTrue(line.visual.contains("<" + step), "\(line.visual), direction \(direction.rawValue)")
+            XCTAssertEqual(line.sign, plain, "the sign is not turned round, direction \(direction.rawValue)")
+            XCTAssertTrue(line.visual.contains("XOR"), line.visual)
+        }
+        // Two pooled amounts in a right-to-left row, each with its own isolate.
+        let pooled = "VAL \(AmountThreshold.written(step: step)) - XOR \(AmountThreshold.written(step: step))"
+        for direction in [NSWritingDirection.natural, .rightToLeft] {
+            let line = drawn(pooled, direction)
+            XCTAssertEqual(line.visual.components(separatedBy: "<" + step).count, 3, "\(line.visual), direction \(direction.rawValue)")
+            XCTAssertEqual(line.sign, plain)
+        }
+        // What the isolate prevents: after an Arabic word the bare sign belongs to the right-to-left
+        // run, so it is turned round or leaves the front of its number.
+        let bare = drawn("رصيد <" + step, .rightToLeft)
+        XCTAssertFalse(bare.visual.contains("<" + step) && bare.sign == plain, bare.visual)
+        let isolated = drawn("رصيد " + AmountThreshold.written(step: step), .rightToLeft)
+        XCTAssertTrue(isolated.visual.contains("<" + step), isolated.visual)
+        XCTAssertEqual(isolated.sign, plain)
+    }
+
+    /// VoiceOver hears "less than" on an asset row and a pool row, never the sign.
+    func testRowsSpeakTheThresholdInWords() throws {
+        let asset = assets.assets[0]
+        let tiny = AmountThreshold.written(step: "0.001") + " XOR"
+        let item = AssetListItem(assetInfo: asset,
+            assetViewModel: AssetViewModel(identifier: asset.identifier, title: asset.name, subtitle: asset.symbol,
+                                           amountText: tiny, fiatText: ""), balance: 0)
+        let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: item, context: nil)
+        let view = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? AssetView }.first)
+        XCTAssertEqual(view.amountUpLabel.accessibilityLabel, "less than 0.001 XOR")
+        let pool = PoolListCell(style: .default, reuseIdentifier: nil)
+        pool.set(item: PoolListItem(poolInfo: PoolInfo(baseAssetId: "a", targetAssetId: "b", poolId: "p", accountId: ""),
+            poolViewModel: PoolViewModel(identifier: "p", title: "XOR-VAL", subtitle: tiny + " - 2 VAL", fiatText: "")), context: nil)
+        let poolView = try XCTUnwrap(pool.contentView.subviews.compactMap { $0 as? PoolView }.first)
+        XCTAssertEqual(poolView.amountUpLabel.accessibilityLabel, "less than 0.001 XOR - 2 VAL")
+        // A pool of two tiny amounts: both are said in words, neither as the sign.
+        let both = AmountThreshold.written(step: "0.001") + " XOR - " + AmountThreshold.written(step: "0.01") + " VAL"
+        XCTAssertEqual(AmountThreshold.spoken(both), "less than 0.001 XOR - less than 0.01 VAL")
+        XCTAssertEqual(AmountThreshold.spoken("2 XOR"), "2 XOR")
+        XCTAssertEqual(AmountThreshold.spoken("VAL " + AmountThreshold.written(step: "0,001")), "VAL less than 0,001")
+    }
+
     func testBalanceDisplayRoundsDownWithoutChangingItsFiatValue() throws {
         let row = try XCTUnwrap(factory.createAssetViewModel(with: balance("1.2349"),
             fiatData: price("100"), mode: .view))
@@ -733,7 +1366,8 @@ final class AssetFactoryFiatBoundaryTests: XCTestCase {
         LocalizationManager.shared.selectedLocalization = "ar"
         XCTAssertTrue(LocalizationManager.shared.isRightToLeft)
         let row = try XCTUnwrap(factory.createAssetViewModel(with: balance("2"), fiatData: [], mode: .view))
-        XCTAssertTrue(row.subtitle.hasPrefix("XOR "))
-        XCTAssertFalse(row.subtitle.hasSuffix(" XOR"))
+        XCTAssertTrue(row.amountText.hasPrefix("XOR "))
+        XCTAssertFalse(row.amountText.hasSuffix(" XOR"))
+        XCTAssertEqual(row.subtitle, "XOR", "the symbol under the name")
     }
 }

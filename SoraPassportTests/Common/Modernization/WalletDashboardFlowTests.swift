@@ -292,7 +292,7 @@ extension WalletDashboardFlowTests {
         PortfolioWalletRouter(wallet: f.model).showSora2Send(from: f.view, assetId: WalletAssetId.val.rawValue,
             recipient: owner.address, amount: amount)
         let container = try XCTUnwrap(f.view.presentations.last as? BlurViewController)
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let nav = try XCTUnwrap(container.children.first as? UINavigationController)
         return try XCTUnwrap(nav.viewControllers.first as? InputAssetAmountViewController)
     }
@@ -597,6 +597,65 @@ extension WalletDashboardFlowTests {
         fixture.model.sendFromWallet()
         XCTAssertEqual(fixture.route.calls, ["showSend"])
         XCTAssertTrue(fixture.view.presentations.isEmpty)
+    }
+    private func card(_ f: Fixture) throws -> (UINavigationController, InputAssetAmountViewController) {
+        let container = try XCTUnwrap(f.view.presentations.last as? BlurViewController)
+        let navigation = try XCTUnwrap(container.children.first as? UINavigationController)
+        return (navigation, try XCTUnwrap(navigation.viewControllers.first as? InputAssetAmountViewController))
+    }
+    private func sendFixture(_ accounts: [NetworkAccount], reader: NexusToriiReading? = nil) -> Fixture {
+        let fixture = make(networkAccounts: { accounts }, reader: reader)
+        fixture.model.canSend = { $0 != .minamoto }
+        fixture.model.sendPreflight = { _, _, proceed in proceed() }
+        return fixture
+    }
+    /// Send used to ask for a network first, then open Taira's page and wait on it, then the form, then the
+    /// recipient over the form.
+    func testSendOpensItsFormAtOnceWithTheNetworksAsPills() throws {
+        let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.minamoto), try networkAccount(.taira)])
+        load(fixture)
+        fixture.model.sendFromWallet()
+        XCTAssertEqual(fixture.view.presentations.count, 1)
+        let (navigation, form) = try card(fixture)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
+        form.loadViewIfNeeded()
+        XCTAssertEqual(form.networkPills.options.map(\.network), [.sora2, .taira], "A network that is not live yet is not offered")
+        XCTAssertEqual(form.networkPills.options.map { $0.tag != nil }, [false, true], "The testnet says so")
+        XCTAssertEqual(form.networkPills.selected, .sora2)
+        XCTAssertTrue(form.viewModel is InputAssetAmountViewModel)
+        XCTAssertTrue(fixture.route.calls.isEmpty)
+    }
+    func testSendStartsOnTheOtherNetworkWhenOnlyThatOneHoldsXor() async throws {
+        let previousTaira = SettingsManager.shared.isTairaEnabled
+        SettingsManager.shared.nexusEnabled = true; SettingsManager.shared.isTairaEnabled = true
+        defer { SettingsManager.shared.isTairaEnabled = previousTaira }
+        let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.taira)])
+        (fixture.model.assetsProvider as? DashboardBalances)?.balances = [BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0))]
+        load(fixture)
+        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        fixture.model.sendFromWallet()
+        let (_, form) = try card(fixture)
+        XCTAssertEqual(form.networkPills.selected, .taira)
+        XCTAssertTrue(form.viewModel is NexusInputAmountViewModel)
+    }
+    func testSendOnANamedNetworkStartsThere() throws {
+        let previousTaira = SettingsManager.shared.isTairaEnabled
+        SettingsManager.shared.nexusEnabled = true; SettingsManager.shared.isTairaEnabled = true
+        defer { SettingsManager.shared.isTairaEnabled = previousTaira }
+        let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.taira)])
+        load(fixture)
+        fixture.model.sendFromWallet(on: .taira)
+        XCTAssertEqual(try card(fixture).1.networkPills.selected, .taira)
+    }
+    func testSendOnSora2WaitsForTheKeysBeforeAnythingOpens() throws {
+        let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.taira)])
+        load(fixture)
+        var proceed: (@MainActor () -> Void)?
+        fixture.model.sendPreflight = { _, _, go in proceed = go }
+        fixture.model.sendFromWallet()
+        XCTAssertTrue(fixture.view.presentations.isEmpty)
+        proceed?()
+        XCTAssertEqual(fixture.view.presentations.count, 1)
     }
 }
 

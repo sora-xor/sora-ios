@@ -64,7 +64,7 @@ final class LivePortfolioReadFlowTests: XCTestCase {
         await settled(fixture)
     }
 
-    func testSavedReadsRoundTripExactlyAndAreDueAReadAfterLoading() throws { let defaults = UserDefaults(suiteName:UUID().uuidString)!; let date = Date(timeIntervalSince1970:1_000), xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue; let exact = try XCTUnwrap(Decimal(string:"1.234567890123456789")); PortfolioReadStore(defaults:defaults).save(reads:["w":PortfolioWalletReadState(sora2:[xor:PortfolioRawBalance(free:exact,reserved:2,frozen:3),val:.zero],nexus:[.taira:7],lastRead:date,lastAttempt:date,failed:[.sora2])],prices:PortfolioPriceSource(usd:[xor:exact],change:[xor:-1.5],asOf:date,readAt:date)); let loaded = try XCTUnwrap(PortfolioReadStore(defaults:defaults).load()); let read = try XCTUnwrap(loaded.reads["w"]); XCTAssertEqual(read.sora2?[xor],PortfolioRawBalance(free:exact,reserved:2,frozen:3)); XCTAssertNil(read.sora2?[val],"Zero balances are not kept"); XCTAssertEqual(read.nexus,[.taira:7]); XCTAssertEqual(read.lastRead,date); XCTAssertNil(read.lastAttempt); XCTAssertEqual(read.failed,[]); XCTAssertEqual(loaded.prices,PortfolioPriceSource(usd:[xor:exact],change:[xor:-1.5],asOf:date,readAt:date)) }
+    func testSavedReadsRoundTripExactlyAndAreDueAReadAfterLoading() throws { let defaults = UserDefaults(suiteName:UUID().uuidString)!; let date = Date(timeIntervalSince1970:1_000), xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue; let exact = try XCTUnwrap(Decimal(string:"1.234567890123456789")); PortfolioReadStore(defaults:defaults).save(reads:["w":PortfolioWalletReadState(sora2:[xor:PortfolioRawBalance(free:exact,reserved:2,frozen:3),val:.zero],nexus:[.taira:7],lastRead:date,lastAttempt:date,failed:[.sora2])],prices:PortfolioPriceSource(usd:[xor:exact],change:[xor:-1.5],asOf:date,readAt:date)); let loaded = try XCTUnwrap(PortfolioReadStore(defaults:defaults).load()); let read = try XCTUnwrap(loaded.reads["w"]); XCTAssertEqual(read.sora2?[xor],PortfolioRawBalance(free:exact,reserved:2,frozen:3)); XCTAssertNil(read.sora2?[val],"Zero balances are not kept"); XCTAssertEqual(read.nexus,[.taira:7]); XCTAssertEqual(read.lastRead,date); XCTAssertNil(read.lastAttempt); XCTAssertEqual(read.failed,[.sora2],"Review 2026-11-27 (I-P): the networks the last attempt could not read are kept with the figures"); XCTAssertEqual(PortfolioFreshnessPolicy.freshness(lastRead:read.lastRead,failedNetworks:read.failed,now:date.addingTimeInterval(30)),.partial(date,unreachable:[.sora2]),"A relaunch within two minutes of the last good read does not call them Live"); XCTAssertEqual(loaded.prices,PortfolioPriceSource(usd:[xor:exact],change:[xor:-1.5],asOf:date,readAt:date)) }
     func testUnreadableSavedReadsStartEmpty() { let defaults = UserDefaults(suiteName:UUID().uuidString)!; defaults.set(Data("nonsense".utf8),forKey:PortfolioReadStore.key); XCTAssertNil(PortfolioReadStore(defaults:defaults).load()); XCTAssertTrue(PortfolioReadCache(store:PortfolioReadStore(defaults:defaults)).reads.isEmpty) }
     func testAnEmptyPriceAnswerKeepsSavedPricesAndSaysHowOld() async throws { let f = make(); let read = Date(timeIntervalSince1970:1_000); f.cache.prices = PortfolioPriceSource(usd:[f.xor:2],readAt:read); f.subject.start(); await settled(f); XCTAssertEqual(f.subject.snapshot.holdings.first?.token.priceUSD,2); XCTAssertEqual(f.subject.snapshot.pricesAsOf,read) }
     func testFreshPricesClearTheAgeNote() async throws { let f = make(); f.cache.prices = PortfolioPriceSource(usd:[f.xor:2],asOf:Date(timeIntervalSince1970:1_000),readAt:Date(timeIntervalSince1970:1_000)); f.prices.info = PriceInfo(fiatData:[PIExactFiatData(id:f.xor,priceUsd:try PIQuantity("3"))],marketCapInfo:[]); f.subject.start(); await settled(f); XCTAssertEqual(f.subject.snapshot.holdings.first?.token.priceUSD,3); XCTAssertNil(f.subject.snapshot.pricesAsOf); XCTAssertNotNil(f.cache.prices.readAt) }
@@ -509,6 +509,396 @@ final class PortfolioReadStoreTests: XCTestCase {
     }
 }
 
+/// A launch shows the wallets the last run listed, with their saved balances, before account storage
+/// answers; the wallet network store decides which of them still exist.
+extension LivePortfolioReadFlowTests {
+    private func savedLaunch(roster: [String], reads: [String: Decimal], stored: [String]?,
+                             lastRead: Date = Date(timeIntervalSinceNow: -3600), alsoHeld: [String: Decimal] = [:],
+                             visibleAssetIds: [String]? = nil, orderedAssetIds: [String]? = nil)
+        -> (f: LiveReadFixture, subject: LivePortfolioDataSource) {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let xor = WalletAssetId.xor.rawValue
+        let wallets = roster.enumerated().map { index, id in
+            PortfolioWalletSource(id: id, name: "Name \(id)", order: index, isSelected: false,
+                                  visibleAssetIds: visibleAssetIds, orderedAssetIds: orderedAssetIds, addresses: [:])
+        }
+        PortfolioReadStore(defaults: defaults).save(
+            reads: reads.mapValues { amount in
+                PortfolioWalletReadState(sora2: alsoHeld.mapValues { PortfolioRawBalance(free: $0, reserved: 0, frozen: 0) }
+                                            .merging([xor: PortfolioRawBalance(free: amount, reserved: 0, frozen: 0)]) { $1 },
+                                         lastRead: lastRead)
+            },
+            prices: PortfolioPriceSource(), wallets: wallets)
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        let accounts = stored.map { ids in
+            ids.map { NetworkAccount(walletId: $0, networkId: .sora2, derivationVersion: 1, publicKey: Data(), address: $0) }
+        }
+        let subject = LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: f.nexus,
+                                              accountRepository: AnyDataProviderRepository(f.repository), cache: f.cache,
+                                              priceService: f.prices, readDeadline: f.deadline,
+                                              networkAccounts: { if let accounts { return accounts }; throw LiveReadError.offline })
+        f.subject = subject // stopped and released by tearDown with the fixture
+        return (f, subject)
+    }
+
+    func testALaunchShowsTheSavedWalletsAndBalancesBeforeAccountStorageAnswers() async {
+        let read = Date(timeIntervalSinceNow: -3600)
+        let (f, subject) = savedLaunch(roster: ["wallet-a", "wallet-b"], reads: ["wallet-a": 5, "wallet-b": 2],
+                                       stored: ["wallet-a", "wallet-b"], lastRead: read)
+        // Nothing has been asked of account storage yet.
+        XCTAssertEqual(f.repository.fetches, 0)
+        XCTAssertEqual(subject.snapshot.wallets.map(\.id), ["wallet-a", "wallet-b"])
+        XCTAssertEqual(subject.snapshot.wallets.map(\.isSelected), [true, false])
+        XCTAssertEqual(subject.snapshot.wallets.map(\.name), ["Name wallet-a", "Name wallet-b"])
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: subject.snapshot.holdings.map { ($0.walletId, $0.amount) }),
+                       ["wallet-a": 5, "wallet-b": 2])
+        XCTAssertTrue(subject.snapshot.isLoading, "saved balances are not this launch's reads")
+        XCTAssertEqual(subject.snapshot.wallets.first?.freshness, .saved(read))
+        // Account storage then replaces the list, and the reads replace the saved balances.
+        f.repository.accounts = [LiveReadFixture.account("wallet-a"), LiveReadFixture.account("wallet-b", order: 1)]
+        subject.start()
+        for _ in 0..<250 where subject.snapshot.isLoading || f.prices.calls.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(subject.snapshot.isLoading)
+        XCTAssertEqual(subject.snapshot.wallets.map(\.name), ["wallet-a", "wallet-b"])
+        XCTAssertEqual(subject.snapshot.holdings.map(\.amount), [10, 10])
+    }
+
+    func testAWalletNoLongerInTheNetworkStoreIsLeftOutOfTheFirstFrame() {
+        let (_, subject) = savedLaunch(roster: ["wallet-a", "wallet-b"], reads: ["wallet-a": 5, "wallet-b": 2],
+                                       stored: ["wallet-a"])
+        XCTAssertEqual(subject.snapshot.wallets.map(\.id), ["wallet-a"])
+        XCTAssertEqual(subject.snapshot.holdings.map(\.walletId), ["wallet-a"])
+    }
+
+    func testTheFirstFrameNeedsEveryStoredWalletAndKeepsTheSavedOrder() {
+        // A wallet added since the list was saved: a total without it would be too low.
+        let (_, partial) = savedLaunch(roster: ["wallet-a"], reads: ["wallet-a": 5], stored: ["wallet-a", "wallet-b"])
+        XCTAssertTrue(partial.snapshot.wallets.isEmpty)
+        XCTAssertTrue(partial.snapshot.holdings.isEmpty)
+        XCTAssertTrue(partial.snapshot.isLoading)
+        // The selected wallet (wallet-a) need not come first.
+        let (_, whole) = savedLaunch(roster: ["wallet-b", "wallet-a"], reads: ["wallet-a": 5, "wallet-b": 2],
+                                     stored: ["wallet-a", "wallet-b"])
+        XCTAssertEqual(whole.snapshot.wallets.map(\.id), ["wallet-b", "wallet-a"])
+        XCTAssertEqual(whole.snapshot.wallets.map(\.isSelected), [false, true])
+    }
+
+    func testATokenHiddenInTheAssetListStaysHiddenInTheFirstFrame() {
+        let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+        let other = "0x00a1b2c3d4e5f60000000000000000000000000000000000000000000000beef"
+        let (f, subject) = savedLaunch(roster: ["wallet-a"], reads: ["wallet-a": 5], stored: ["wallet-a"],
+                                       alsoHeld: [val: 3], visibleAssetIds: [xor, other], orderedAssetIds: [xor, other, val])
+        // Only the app's default tokens of the lists are saved (an account's lists name every token).
+        XCTAssertEqual(f.cache.savedWallets.first?.orderedAssetIds, [xor, val])
+        XCTAssertEqual(f.cache.savedWallets.first?.visibleAssetIds, [xor])
+        let shown = Dictionary(uniqueKeysWithValues: subject.snapshot.holdings.map { ($0.token.id, $0.isHidden) })
+        XCTAssertEqual(shown, [xor: false, val: true])
+    }
+
+    func testOnlyTheDefaultTokensOfAnAssetListAreSaved() {
+        let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+        XCTAssertNil(PortfolioReadStore.defaultTokens(nil))
+        XCTAssertEqual(PortfolioReadStore.defaultTokens([]), [])
+        XCTAssertEqual(PortfolioReadStore.defaultTokens(["0xabc", val, "0xdef", xor]), [val, xor])
+        XCTAssertEqual(PortfolioReadStore.defaultTokens(["0xabc"]), ["0xabc"], "a list that was not empty stays so")
+    }
+
+    func testASaveBeforeAccountStorageAnswersKeepsTheSavedList() {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let listed = ["wallet-a", "wallet-b"].enumerated().map { index, id in
+            PortfolioWalletSource(id: id, name: id, order: index, isSelected: false, visibleAssetIds: nil,
+                                  orderedAssetIds: nil, addresses: [:])
+        }
+        PortfolioReadStore(defaults: defaults).save(reads: [:], prices: PortfolioPriceSource(), wallets: listed)
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        XCTAssertEqual(cache.savedWallets.map(\.id), ["wallet-a", "wallet-b"])
+        // Prices answer first: that save knows no list of this run.
+        cache.prices.readAt = Date()
+        cache.save()
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-a", "wallet-b"])
+        // Account storage's list replaces it.
+        cache.wallets = [listed[1]]
+        cache.save()
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-b"])
+    }
+
+    func testASavedListWithoutTheSelectedWalletIsNotShown() {
+        // Forget all, then another wallet imported: the list belongs to wallets that are gone.
+        let (_, gone) = savedLaunch(roster: ["wallet-b", "wallet-c"], reads: ["wallet-b": 2],
+                                       stored: ["wallet-a", "wallet-b", "wallet-c"])
+        XCTAssertTrue(gone.snapshot.wallets.isEmpty)
+        XCTAssertTrue(gone.snapshot.holdings.isEmpty)
+        XCTAssertTrue(gone.snapshot.isLoading)
+        // The selected wallet is listed but no longer stored.
+        let (_, unstored) = savedLaunch(roster: ["wallet-a", "wallet-b"], reads: ["wallet-a": 5], stored: ["wallet-b"])
+        XCTAssertTrue(unstored.snapshot.wallets.isEmpty)
+    }
+
+    func testAnUnreadableNetworkStoreLeavesTheFirstFrameToAccountStorage() async {
+        let (f, subject) = savedLaunch(roster: ["wallet-a"], reads: ["wallet-a": 5], stored: nil)
+        XCTAssertTrue(subject.snapshot.wallets.isEmpty)
+        XCTAssertTrue(subject.snapshot.isLoading)
+        f.reader.held = true
+        subject.start()
+        for _ in 0..<250 where subject.snapshot.holdings.first?.amount != 5 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(subject.snapshot.holdings.first?.amount, 5, "account storage shows the saved balance, as before")
+        XCTAssertTrue(subject.snapshot.isLoading)
+    }
+
+    func testTheAccountListIsSavedForTheNextLaunchAndKeptBySavesWithoutOne() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        f.repository.accounts = [LiveReadFixture.account("wallet-b", order: 2), LiveReadFixture.account("wallet-a", order: 1)]
+        f.subject.start()
+        await settled(f)
+        let saved = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load())
+        XCTAssertEqual(saved.wallets.map(\.id), ["wallet-a", "wallet-b"])
+        XCTAssertEqual(saved.wallets.map(\.order), [0, 1])
+        XCTAssertEqual(saved.wallets.map(\.isSelected), [false, false], "the selection is this launch's")
+        XCTAssertEqual(saved.wallets.first?.visibleAssetIds, [])
+        // A save that knows no list (account storage not read yet in that run) keeps the saved one.
+        let store = PortfolioReadStore(defaults: defaults)
+        _ = store.load()
+        store.save(reads: [:], prices: PortfolioPriceSource())
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-a", "wallet-b"])
+    }
+
+    func testSavedReadsFromEarlierBuildsWithoutAListStillLoad() throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let earlier = #"{"wallets":{"w":{"sora2":{"x":["1","0","0"]},"nexus":{}}},"usd":{},"change":{}}"#
+        defaults.set(Data(earlier.utf8), forKey: PortfolioReadStore.key)
+        let loaded = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load())
+        XCTAssertEqual(loaded.reads["w"]?.sora2?["x"]?.free, 1)
+        XCTAssertTrue(loaded.wallets.isEmpty)
+    }
+}
+/// Forgetting the last wallet removes everything the app saved. Nothing this process still holds of the
+/// forgotten wallets is written back, shown again, or shown beside the wallet set up next.
+extension LivePortfolioReadFlowTests {
+    /// A source built on saved settings of its own, and what forgetting the last wallet does to them.
+    /// `read`: it has read its wallets and saved them before the test goes on.
+    private func source(also others: [String] = [], read: Bool = true) async
+        -> (f: LiveReadFixture, defaults: UserDefaults, forgetAll: () -> Void) {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        f.repository.accounts += others.enumerated().map { LiveReadFixture.account($1, order: Int16($0 + 1)) }
+        if read {
+            f.subject.start()
+            await settled(f)
+            XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-a"] + others)
+        } else {
+            _ = f.subject
+        }
+        return (f, defaults, { defaults.removePersistentDomain(forName: suite) })
+    }
+
+    private func nothingIsSaved(_ defaults: UserDefaults, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key), "the forgotten wallets' names and balances stay removed",
+                     file: file, line: line)
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.markKey), file: file, line: line)
+    }
+
+    func testABalanceReadUnderWayWhenTheLastWalletIsForgottenSavesAndShowsNothing() async {
+        let (f, defaults, forgetAll) = await source()
+        f.reader.value = .success([f.xor: PortfolioRawBalance(free: 77, reserved: 0, frozen: 0)])
+        f.reader.held = true
+        f.subject.refreshAll()
+        await wait { f.reader.calls.count == 2 }
+        let passes = f.subject.finishedPasses
+        var shownAfter = [PortfolioSnapshot]()
+        f.subject.onChange = { shownAfter.append($0) }
+        forgetAll()
+        f.reader.release()
+        await wait { f.subject.finishedPasses > passes }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        nothingIsSaved(defaults)
+        XCTAssertTrue(shownAfter.isEmpty, "the answer that came after the forgetting is not shown")
+        XCTAssertTrue(f.cache.wallets.isEmpty)
+        XCTAssertTrue(f.cache.reads.isEmpty)
+        XCTAssertEqual(f.cache.forgotten, 1)
+    }
+
+    func testAPriceReadUnderWayWhenTheLastWalletIsForgottenSavesNothing() async throws {
+        let (f, defaults, forgetAll) = await source()
+        f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2"))], marketCapInfo: [])
+        f.prices.held = true
+        f.subject.refreshAll()
+        await wait { f.prices.waiting == 1 && !f.subject.isReading }
+        forgetAll()
+        f.prices.release()
+        await wait { f.prices.answered == 2 }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        nothingIsSaved(defaults)
+        XCTAssertTrue(f.cache.reads.isEmpty)
+        XCTAssertNil(f.cache.prices.usd[f.xor])
+    }
+
+    func testAnAccountListAnsweringAfterTheLastWalletIsForgottenIsNeitherSavedNorRead() async {
+        let (f, defaults, forgetAll) = await source()
+        let passes = f.subject.finishedPasses
+        // Account storage has read the list, and answers after the wallet is forgotten.
+        let answer = f.repository.holdAnswers()
+        defer { answer.signal() }
+        f.subject.refreshAll()
+        await wait { f.repository.fetches == 2 }
+        forgetAll()
+        answer.signal()
+        await wait { f.subject.finishedPasses > passes }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        nothingIsSaved(defaults)
+        XCTAssertEqual(f.reader.calls.count, 1, "the forgotten wallet is not read again")
+        XCTAssertTrue(f.cache.wallets.isEmpty)
+    }
+
+    func testAWalletForgottenBeforeItsFirstAccountListAnswersIsNotSaved() async {
+        // Nothing was ever saved for this wallet: its first list is still on its way.
+        let (f, defaults, forgetAll) = await source(read: false)
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+        let answer = f.repository.holdAnswers()
+        defer { answer.signal() }
+        f.subject.start()
+        await wait { f.repository.fetches == 1 }
+        forgetAll()
+        answer.signal()
+        await wait { f.subject.finishedPasses == 1 }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        nothingIsSaved(defaults)
+        XCTAssertTrue(f.reader.calls.isEmpty)
+        XCTAssertTrue(f.subject.snapshot.wallets.isEmpty)
+    }
+
+    func testAWalletSetUpAfterForgettingAllShowsAndSavesNothingOfTheForgottenOnes() async {
+        let (f, defaults, forgetAll) = await source(also: ["wallet-b"])
+        XCTAssertEqual(f.cache.wallets.map(\.id), ["wallet-a", "wallet-b"])
+        f.subject.stop()
+        forgetAll()
+        // The same phrase is imported again: wallet-a is selected, wallet-b is gone.
+        f.repository.accounts = [LiveReadFixture.account("wallet-a")]
+        let next = nextSource(f)
+        defer { next.stop() }
+        XCTAssertTrue(next.snapshot.wallets.isEmpty, "nothing held in memory of the forgotten wallets is shown")
+        XCTAssertTrue(next.snapshot.holdings.isEmpty)
+        XCTAssertTrue(next.snapshot.isLoading)
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+        next.start()
+        for _ in 0..<250 where next.snapshot.isLoading { try? await Task.sleep(nanoseconds: 10_000_000) }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(next.snapshot.wallets.map(\.id), ["wallet-a"])
+        let saved = PortfolioReadStore(defaults: defaults).load()
+        XCTAssertEqual(saved?.wallets.map(\.id), ["wallet-a"], "the wallet set up next is saved as usual")
+        XCTAssertEqual(saved?.reads.keys.sorted(), ["wallet-a"])
+        // The data source of the forgotten wallets, were it still alive, reads, shows and saves nothing more.
+        let calls = f.reader.calls.count, passes = f.subject.finishedPasses
+        var shown = 0
+        f.subject.onChange = { _ in shown += 1 }
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses > passes }
+        XCTAssertEqual(f.reader.calls.count, calls)
+        XCTAssertEqual(shown, 0)
+        XCTAssertEqual(f.cache.wallets.map(\.id), ["wallet-a"])
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-a"])
+    }
+
+    func testALatePriceOfForgottenWalletsDoesNotReplaceTheNextWalletsPrices() async throws {
+        let (f, defaults, forgetAll) = await source()
+        f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2"))], marketCapInfo: [])
+        f.prices.held = true
+        f.subject.refreshAll()
+        await wait { f.prices.waiting == 1 && !f.subject.isReading }
+        f.subject.stop()
+        forgetAll()
+        // The next wallet is set up and reads its own price while the old answer is still out.
+        let fresh = LiveReadPrices()
+        fresh.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3"))], marketCapInfo: [])
+        let next = nextSource(f, prices: fresh)
+        defer { next.stop() }
+        next.start()
+        for _ in 0..<250 where next.snapshot.holdings.first?.token.priceUSD != 3 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(next.snapshot.holdings.first?.token.priceUSD, 3)
+        f.prices.release()
+        await wait { f.prices.answered == 2 }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(f.cache.prices.usd[f.xor], 3, "the forgotten wallets' late price is dropped")
+        XCTAssertEqual(next.snapshot.holdings.first?.token.priceUSD, 3)
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.prices.usd[f.xor], 3)
+    }
+
+    /// The data source of the wallet set up next, on the same shared cache.
+    private func nextSource(_ f: LiveReadFixture, prices: PriceInfoServiceProtocol? = nil) -> LivePortfolioDataSource {
+        let stored = [NetworkAccount(walletId: "wallet-a", networkId: .sora2, derivationVersion: 1, publicKey: Data(),
+                                     address: "wallet-a")]
+        return LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: f.nexus,
+                                       accountRepository: AnyDataProviderRepository(f.repository), cache: f.cache,
+                                       priceService: prices ?? f.prices, readDeadline: f.deadline,
+                                       networkAccounts: { stored })
+    }
+
+    func testTheCacheDropsForgottenWalletsAndThenSavesTheNextOnes() {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        func listed(_ id: String) -> PortfolioWalletSource {
+            PortfolioWalletSource(id: id, name: id, order: 0, isSelected: false, visibleAssetIds: nil,
+                                  orderedAssetIds: nil, addresses: [:])
+        }
+        let balance = PortfolioWalletReadState(sora2: [WalletAssetId.xor.rawValue: PortfolioRawBalance(free: 5, reserved: 0, frozen: 0)],
+                                               lastRead: Date())
+        // A first run has saved nothing: that is not a forgotten wallet.
+        let first = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        XCTAssertEqual(first.adopt(), 0)
+        first.wallets = [listed("wallet-a")]
+        first.reads = ["wallet-a": balance]
+        first.save()
+        XCTAssertFalse(first.dropIfForgotten())
+        // The next launch loads it; an update from a build that saved no mark is no forgetting either.
+        defaults.removeObject(forKey: PortfolioReadStore.markKey)
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        XCTAssertEqual(cache.adopt(), 0)
+        XCTAssertEqual(cache.savedWallets.map(\.id), ["wallet-a"])
+        XCTAssertNotNil(defaults.object(forKey: PortfolioReadStore.markKey))
+        // Then the last wallet is forgotten.
+        defaults.removePersistentDomain(forName: suite)
+        cache.prices.readAt = Date()
+        cache.save()
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+        XCTAssertEqual(cache.forgotten, 1)
+        XCTAssertTrue(cache.savedWallets.isEmpty)
+        XCTAssertTrue(cache.reads.isEmpty)
+        XCTAssertNil(cache.prices.readAt)
+        // The wallet set up next is saved as usual, and is not taken for a forgotten one.
+        XCTAssertEqual(cache.adopt(), 1)
+        cache.wallets = [listed("wallet-b")]
+        cache.reads = ["wallet-b": balance]
+        cache.save()
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.map(\.id), ["wallet-b"])
+        XCTAssertEqual(cache.forgotten, 1)
+        XCTAssertEqual(cache.wallets.map(\.id), ["wallet-b"])
+    }
+
+    func testAWriteThatRacesTheForgettingIsTakenBack() {
+        // The wallet is forgotten off the main thread: here, between a save's check and its write.
+        let suite = UUID().uuidString
+        let defaults = ForgottenWhileWriting(suiteName: suite)!
+        let store = PortfolioReadStore(defaults: defaults)
+        store.watchForRemoval()
+        defaults.beforeWriting = { defaults.removePersistentDomain(forName: suite) }
+        store.save(reads: ["wallet-a": PortfolioWalletReadState(lastRead: Date())], prices: PortfolioPriceSource())
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+        XCTAssertTrue(store.wasRemoved)
+    }
+}
+
+/// Defaults in which everything saved is removed just before a given write lands.
+private final class ForgottenWhileWriting: UserDefaults {
+    var beforeWriting: (() -> Void)?
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == PortfolioReadStore.key, let wipe = beforeWriting {
+            beforeWriting = nil
+            wipe()
+        }
+        super.set(value, forKey: defaultName)
+    }
+}
 private enum LiveReadError: Error { case offline }
 @MainActor
 private final class LiveReadFixture {
@@ -531,14 +921,19 @@ private final class LiveReadRepository: DataProviderRepositoryProtocol {
     var fetchDependency: Operation?
     func fetchAllOperation(with options: RepositoryFetchOptions) -> BaseOperation<[AccountItem]> {
         fetches += 1
-        let failure = self.failure, accounts = self.accounts
+        let failure = self.failure, accounts = self.accounts, held = self.held
         let operation = ClosureOperation<[AccountItem]> { [weak self] in
+            held?.wait()
+            held?.signal()
             if let failure { self?.countThrown(); throw failure }
             return accounts
         }
         if let fetchDependency { operation.addDependency(fetchDependency) }
         return operation
     }
+    private var held: DispatchSemaphore?
+    /// The reads asked for from now on have their answer (fixed when asked) but give it only after `signal()`.
+    func holdAnswers()->DispatchSemaphore { let gate = DispatchSemaphore(value:0); held = gate; return gate }
     func fetchOperation(by ids:@escaping()throws->[String],options:RepositoryFetchOptions)->BaseOperation<[AccountItem]>{ ClosureOperation{[]} }
     func fetchOperation(by id:@escaping()throws->String,options:RepositoryFetchOptions)->BaseOperation<AccountItem?>{ ClosureOperation{nil} }
     func fetchOperation(by request:RepositorySliceRequest,options:RepositoryFetchOptions)->BaseOperation<[AccountItem]>{ClosureOperation{[]}}
@@ -577,7 +972,12 @@ private final class LiveReadPrices: PriceInfoServiceProtocol {
     private let lock = NSLock()
     private var pending = [CheckedContinuation<Void,Never>]()
     var calls = [[String]](), info = PriceInfo(fiatData:[],marketCapInfo:[]), held = false
-    func getPriceInfo(for ids:[String]) async->PriceInfo { calls.append(ids); let answer = info; if held { await withCheckedContinuation { (continuation:CheckedContinuation<Void,Never>) in hold(continuation) } }; return answer }
+    func getPriceInfo(for ids:[String]) async->PriceInfo { calls.append(ids); let answer = info; if held { await withCheckedContinuation { (continuation:CheckedContinuation<Void,Never>) in hold(continuation) } }; countAnswered(); return answer }
+    private var answeredCount = 0
+    /// Price reads being held, and price reads that have answered.
+    var waiting:Int { lock.lock(); defer { lock.unlock() }; return pending.count }
+    var answered:Int { lock.lock(); defer { lock.unlock() }; return answeredCount }
+    private func countAnswered(){ lock.lock(); answeredCount += 1; lock.unlock() }
     private func hold(_ continuation:CheckedContinuation<Void,Never>){ lock.lock(); pending.append(continuation); lock.unlock() }
     func release(){ lock.lock(); let waiting = pending; pending = []; lock.unlock(); waiting.forEach { $0.resume() } }
 }

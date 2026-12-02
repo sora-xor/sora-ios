@@ -114,8 +114,9 @@ public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
     /// Tests turn the scene off to time the splash on the plain scene.
     public static var isEnabled = true
     /// Whether this device and its settings fly the scene: a GPU, and the full motion tier.
+    /// The motion policy is asked first, so a phone that will not draw it never opens the GPU for it.
     public static var canFly: Bool {
-        isEnabled && SacredTenmonPipeline.shared.isAvailable && FxPolicy.current.litMotion
+        isEnabled && FxPolicy.current.litMotion && SacredTenmonPipeline.shared.isAvailable
     }
 
     public enum Phase: Equatable {
@@ -150,17 +151,58 @@ public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
     private var drawsOnce = false
     private var threadRunning = false
     private var drawn = 0
+    private var completed = 0
+    private var lastFrameFailed = false
+    /// Frames in a row that could not even be handed to the GPU (no drawable, no command buffer).
+    private var unsentFrames = 0
+    /// That many in a row (about three seconds when the layer has no drawable to give) and the scene is
+    /// not reaching the screen, however well it drew before.
+    static let unsentFramesBeforeFailing = 3
     private var slowFrames = 0
     // Main thread only.
     private var pixelsPerPoint: CGFloat = min(UIScreen.main.scale, 2) * 0.75
     private var clock = 0
     private var laidOutSize: CGSize?
 
-    /// Frames drawn so far.
+    /// Frames handed to the GPU so far.
     public var framesDrawn: Int {
         lock.lock()
         defer { lock.unlock() }
         return drawn
+    }
+
+    /// Frames the GPU has finished without an error: what has really reached the screen.
+    public var framesCompleted: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return completed
+    }
+
+    /// Whether the scene is reaching the screen: the GPU has finished a frame, it did not fail the last
+    /// one it was given, and frames are still being handed to it. A GPU that drew at first and fails
+    /// later, or a layer that stops giving drawables, is noticed too, so the splash can ask again before
+    /// the mark flies off.
+    public var isReachingTheScreen: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return completed > 0 && !lastFrameFailed
+    }
+
+    /// A frame could not be handed to the GPU. Called from the drawing thread.
+    func frameNotSent() {
+        lock.lock()
+        unsentFrames += 1
+        if unsentFrames >= Self.unsentFramesBeforeFailing { lastFrameFailed = true }
+        lock.unlock()
+    }
+
+    /// A frame came back from the GPU, finished or failed. Called from the command buffer's handler.
+    func frameFinished(withoutError: Bool, gpuSeconds: CFTimeInterval) {
+        lock.lock()
+        if withoutError { completed += 1 }
+        lastFrameFailed = !withoutError
+        lock.unlock()
+        if withoutError { note(gpuSeconds: gpuSeconds) }
     }
 
     public override init(frame: CGRect) {
@@ -175,7 +217,6 @@ public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
         renderLayer.isOpaque = true
         layer.addSublayer(renderLayer)
         SacredTenmonPipeline.shared.prepare()
-        LitLightRig.shared.add(self)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(pause), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -202,10 +243,16 @@ public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
         if phase == .holding { redrawIfResting() }
     }
 
+    /// The tilt is read only while the scene is on screen: a scene that was made but never shown
+    /// (its shader came too late) starts no sensor.
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil else { return }
         let rig = LitLightRig.shared
+        guard window != nil else {
+            rig.remove(self)
+            return
+        }
+        rig.add(self)
         lock.lock()
         tilt = SIMD2(Float(rig.x), Float(rig.y))
         lock.unlock()
@@ -419,24 +466,32 @@ public final class SacredTenmonView: UIView, SacredFlight, LitLightListener {
         lock.unlock()
 
         var uniforms = scene.uniforms(part, progress: progress, clock: seconds, waited: waited, tilt: held)
-        guard let drawable = renderLayer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return true }
+        guard let drawable = renderLayer.nextDrawable(), let buffer = queue.makeCommandBuffer() else {
+            frameNotSent()
+            return true
+        }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return true }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else {
+            frameNotSent()
+            return true
+        }
         encoder.setRenderPipelineState(state)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SacredTenmonUniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         buffer.addCompletedHandler { [weak self] finished in
-            self?.note(gpuSeconds: finished.gpuEndTime - finished.gpuStartTime)
+            self?.frameFinished(withoutError: finished.status == .completed && finished.error == nil,
+                                gpuSeconds: finished.gpuEndTime - finished.gpuStartTime)
         }
         buffer.present(drawable)
         buffer.commit()
 
         lock.lock()
         drawn += 1
+        unsentFrames = 0
         if once, drawsOnce {
             wantsFrames = false
             threadRunning = false

@@ -323,7 +323,6 @@ final class LiquidityWireframe: LiquidityWireframeProtocol {
         let assetListController = ProductListViewController(viewModel: viewModel)
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: assetListController)
         navigationController.navigationBar.backgroundColor = .clear

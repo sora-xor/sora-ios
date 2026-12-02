@@ -61,8 +61,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             protectLegacyAccountExports(application)
             // Not for a launch in the background: nobody is about to look at the hero.
             if application.applicationState != .background {
-                // The launch scene first: the splash flies it within the half second.
-                SacredTenmonPipeline.shared.prepare()
+                // The launch scene's shader first, on a phone that will draw it (not one reducing
+                // motion or effects, saving power or running hot): the splash plays it within the
+                // half second.
+                if SacredTenmonView.canFly, !FxPolicy.reduceEffects {
+                    SacredTenmonPipeline.shared.prepare()
+                }
                 LitHeroView.preload()
             }
         }

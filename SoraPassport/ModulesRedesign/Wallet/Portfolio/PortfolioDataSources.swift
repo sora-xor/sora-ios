@@ -215,6 +215,9 @@ private enum PortfolioReadEncoding {
 /// them after. Public chain data only (addresses, balances, prices), never anything from the keys.
 final class PortfolioReadStore {
     static let key = "portfolio.reads.v1"
+    /// A mark saved beside the reads once a data source watches for it. Forgetting the last wallet
+    /// removes everything the app saved, the mark too: its absence then says the reads were removed.
+    static let markKey = "portfolio.reads.kept"
 
     private struct Saved: Codable, Equatable {
         struct Wallet: Codable, Equatable {
@@ -222,6 +225,20 @@ final class PortfolioReadStore {
             var sora2: [String: [String]]?
             var nexus: [String: String]
             var lastRead: Date?
+            /// The networks the latest attempt could not read (absent in what earlier builds saved). Kept
+            /// with the figures: a relaunch shows them as they stood ("Partial"), and only a read that
+            /// succeeds in the new run makes them "Live" again.
+            var failed: [String]?
+        }
+
+        /// One wallet as the last account storage read listed it. Public data only: its SORA2
+        /// address, the name the user gave it and, of its asset list, the app's default tokens
+        /// (`defaultTokens`).
+        struct Listed: Codable, Equatable {
+            var id: String
+            var name: String
+            var visibleAssetIds: [String]?
+            var orderedAssetIds: [String]?
         }
 
         var wallets: [String: Wallet]
@@ -229,16 +246,21 @@ final class PortfolioReadStore {
         var change: [String: String]
         var asOf: Date?
         var readAt: Date?
+        /// The wallets in their order (absent in what earlier builds saved). A launch shows their
+        /// saved balances before account storage answers (`LivePortfolioDataSource.firstFrameWallets`).
+        var roster: [Listed]?
     }
 
     private let defaults: UserDefaults
     private var lastSaved: Saved?
+    private var isWatching = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    func load() -> (reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource)? {
+    func load() -> (reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource,
+                    wallets: [PortfolioWalletSource])? {
         guard let data = defaults.data(forKey: Self.key),
               let json = PortfolioReadEncoding.json(from: data),
               let saved = try? JSONDecoder().decode(Saved.self, from: json) else {
@@ -260,6 +282,7 @@ final class PortfolioReadStore {
                 state.nexus[network] = value
             }
             state.lastRead = wallet.lastRead
+            state.failed = (wallet.failed ?? []).compactMap { PortfolioNetwork(rawValue: $0) }
             reads[id] = state
         }
         var prices = PortfolioPriceSource()
@@ -267,22 +290,39 @@ final class PortfolioReadStore {
         prices.change = saved.change.compactMapValues { Decimal(string: $0) }
         prices.asOf = saved.asOf
         prices.readAt = saved.readAt
-        return (reads, prices)
+        // No addresses on other networks and no selection: the data source takes both from the
+        // wallet network store and the selected account of this launch.
+        let wallets = (saved.roster ?? []).enumerated().map { index, listed in
+            PortfolioWalletSource(id: listed.id, name: listed.name, order: index, isSelected: false,
+                                  visibleAssetIds: listed.visibleAssetIds, orderedAssetIds: listed.orderedAssetIds,
+                                  addresses: [:])
+        }
+        return (reads, prices, wallets)
     }
 
-    func save(reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource) {
+    /// `wallets` is the list account storage gave in this run, or nil to keep the one saved before.
+    func save(reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource,
+              wallets listed: [PortfolioWalletSource]? = nil) {
         let wallets = reads.mapValues { state in
             Saved.Wallet(
                 sora2: state.sora2?.filter { $0.value.total > 0 }.mapValues { balance in
                     ["\(balance.free)", "\(balance.reserved)", "\(balance.frozen)"]
                 },
                 nexus: Dictionary(uniqueKeysWithValues: state.nexus.map { ($0.key.rawValue, "\($0.value)") }),
-                lastRead: state.lastRead
+                lastRead: state.lastRead,
+                failed: state.failed.isEmpty ? nil : state.failed.map(\.rawValue)
             )
         }
+        let roster = listed.map { list in
+            list.sorted { $0.order < $1.order }.map {
+                Saved.Listed(id: $0.id, name: $0.name, visibleAssetIds: Self.defaultTokens($0.visibleAssetIds),
+                             orderedAssetIds: Self.defaultTokens($0.orderedAssetIds))
+            }
+        } ?? lastSaved?.roster
         let saved = Saved(wallets: wallets, usd: prices.usd.mapValues { "\($0)" },
-                          change: prices.change.mapValues { "\($0)" }, asOf: prices.asOf, readAt: prices.readAt)
-        guard saved != lastSaved else { return }
+                          change: prices.change.mapValues { "\($0)" }, asOf: prices.asOf, readAt: prices.readAt,
+                          roster: roster)
+        guard !wasRemoved, saved != lastSaved else { return }
         guard let json = try? JSONEncoder().encode(saved), let data = PortfolioReadEncoding.store(json) else {
             // A previous, smaller snapshot may still contain a wallet the user has removed.
             defaults.removeObject(forKey: Self.key)
@@ -290,7 +330,38 @@ final class PortfolioReadStore {
             return
         }
         defaults.set(data, forKey: Self.key)
+        // The last wallet is forgotten off the main thread. Forgotten while this was written: the
+        // mark is gone, and what was just written goes too.
+        guard !wasRemoved else {
+            defaults.removeObject(forKey: Self.key)
+            return
+        }
         lastSaved = saved
+    }
+
+    /// From here on, everything the app saved being removed is noticed (`wasRemoved`).
+    func watchForRemoval() {
+        if defaults.object(forKey: Self.markKey) == nil { defaults.set(true, forKey: Self.markKey) }
+        isWatching = true
+    }
+
+    /// Everything the app saved was removed since `watchForRemoval`: the last wallet was forgotten.
+    var wasRemoved: Bool { isWatching && defaults.object(forKey: Self.markKey) == nil }
+
+    /// After the saved reads were removed: nothing saved before is carried into the next save.
+    func forget() {
+        lastSaved = nil
+        isWatching = false
+    }
+
+    /// Of an asset list, what `PortfolioSnapshotBuilder.isVisible` reads: the app's default tokens,
+    /// in order. An account's lists name every token of the catalog (about 20 KB a wallet), and the
+    /// reads are saved after every pass. A list naming none of them is kept as it is, so a list
+    /// that was not empty never becomes empty.
+    static func defaultTokens(_ ids: [String]?) -> [String]? {
+        guard let ids else { return nil }
+        let kept = ids.filter { WalletAssetId(rawValue: $0) != nil }
+        return kept.isEmpty ? ids : kept
     }
 }
 
@@ -298,9 +369,21 @@ final class PortfolioReadStore {
 /// numbers should not blink back to OFFLINE. The shared cache also keeps them across launches.
 final class PortfolioReadCache {
     static let shared = PortfolioReadCache(store: PortfolioReadStore(), preferences: PortfolioPreferences())
-    var wallets: [PortfolioWalletSource] = []
+    /// The wallets account storage listed in this process. Empty until it has answered once.
+    var wallets: [PortfolioWalletSource] = [] {
+        didSet { walletsAreRead = true }
+    }
+    /// `wallets` came from account storage in this process (not only from the store).
+    private(set) var walletsAreRead = false
+    /// The wallets as the last run listed them, from the store: they stand in for the first frame of
+    /// a launch only, until account storage answers.
+    private(set) var savedWallets: [PortfolioWalletSource] = []
     var reads: [String: PortfolioWalletReadState] = [:]
     var prices = PortfolioPriceSource()
+    /// How many times everything saved was found removed from the device (the last wallet was
+    /// forgotten). A data source built before the latest of them reads wallets that are gone
+    /// (`LivePortfolioDataSource.isCurrent`).
+    private(set) var forgotten = 0
     private let store: PortfolioReadStore?
     private let preferences: PortfolioPreferences?
     private var lastPreferenceInventory: Set<String>?
@@ -311,6 +394,7 @@ final class PortfolioReadCache {
         if let saved = store?.load() {
             reads = saved.reads
             prices = saved.prices
+            savedWallets = saved.wallets
         }
     }
 
@@ -332,12 +416,39 @@ final class PortfolioReadCache {
         }
         if reads.keys.contains(where: { !ids.contains($0) }) {
             reads = reads.filter { ids.contains($0.key) }
-            save()
         }
+        save()
     }
 
     func save() {
-        store?.save(reads: reads, prices: prices)
+        // What is held of forgotten wallets is dropped, never written back.
+        guard !dropIfForgotten() else { return }
+        store?.save(reads: reads, prices: prices, wallets: walletsAreRead ? wallets : nil)
+    }
+
+    /// A data source is built on this cache: what is held of forgotten wallets is dropped first, and
+    /// their being forgotten is noticed from here on. Returns the count the data source keeps.
+    func adopt() -> Int {
+        dropIfForgotten()
+        store?.watchForRemoval()
+        return forgotten
+    }
+
+    /// Forgetting the last wallet removes everything the app saved, but not what this process
+    /// holds: the forgotten wallets, their names and balances. They are dropped here, so none of
+    /// them is shown beside, or saved again for, the wallet set up next. True when they were.
+    @discardableResult
+    func dropIfForgotten() -> Bool {
+        guard let store, store.wasRemoved else { return false }
+        store.forget()
+        lastPreferenceInventory = nil
+        forgotten += 1
+        wallets = []
+        walletsAreRead = false
+        savedWallets = []
+        reads = [:]
+        prices = PortfolioPriceSource()
+        return true
     }
 }
 
@@ -369,6 +480,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     private let nexusReader: PortfolioNexusBalanceReading
     private let accountRepository: AnyDataProviderRepository<AccountItem>
     private let cache: PortfolioReadCache
+    /// The cache's count of forgotten wallet sets when this data source was built.
+    private let builtAfter: Int
     private let priceService: PriceInfoServiceProtocol
     private let readDeadline: TimeInterval
     /// Every wallet's accounts on the other networks, as stored.
@@ -389,7 +502,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     private var selectedDirty = false
     /// Until every wallet has been tried once, the snapshot says it is loading, so the hero shows
     /// neither the empty state nor OFFLINE for a wallet not read yet. Saved balances show meanwhile.
-    private var firstPassDone: Bool
+    private var firstPassDone = false
     /// Passes that have run to their end (tests wait for this instead of for time).
     private(set) var finishedPasses = 0
     /// The Polkaswap token blacklist: a blacklisted holding is hidden like one the user turned
@@ -413,6 +526,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         self.nexusReader = nexusReader
         self.accountRepository = accountRepository
         self.cache = cache
+        // The last wallet was forgotten in this process: what the cache held was that wallet's.
+        builtAfter = cache.adopt()
         self.priceService = priceService
         self.readDeadline = readDeadline
         // A shared cache can outlive Forget all / import, or an account switch. Only reuse its
@@ -425,8 +540,14 @@ final class LivePortfolioDataSource: PortfolioDataSource {
                                       visibleAssetIds: wallet.visibleAssetIds,
                                       orderedAssetIds: wallet.orderedAssetIds, addresses: wallet.addresses)
             }
+            firstPassDone = !wallets.isEmpty && !cache.reads.isEmpty
+        } else {
+            // A launch: the wallets the last run listed show their saved balances now, instead of
+            // after account storage answers (1 to 10 s after the PIN on a busy phone). Still loading.
+            wallets = Self.firstFrameWallets(saved: cache.savedWallets, selected: selected,
+                                             stored: { try networkAccounts() }, shown: shownNetworks)
+            firstPassDone = false
         }
-        firstPassDone = !wallets.isEmpty && !cache.reads.isEmpty
         EventCenter.shared.add(observer: self, dispatchIn: .main)
         blacklistObserver = NotificationCenter.default.addObserver(
             forName: AssetBlacklistStore.didChange,
@@ -521,11 +642,25 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     /// A pass is under way (tests wait for this instead of for time).
     var isReading: Bool { refreshTask != nil }
 
+    /// False once the last wallet was forgotten after this data source was built. Its wallets are
+    /// gone: a read of them that was still under way puts nothing into the shared cache, saves
+    /// nothing on the device and shows nothing more.
+    private var isCurrent: Bool {
+        cache.dropIfForgotten()
+        return cache.forgotten == builtAfter
+    }
+
+    /// Saves the reads for the next launch, unless they are those of forgotten wallets.
+    private func save() {
+        guard isCurrent else { return }
+        cache.save()
+    }
+
     private func performRefresh(force: Bool) async {
         defer { finishedPasses += 1 }
         let request = cache.beginInventoryRead()
         let accounts = try? await fetchAccounts()
-        guard request == cache.inventoryRequest else { return }
+        guard isCurrent, request == cache.inventoryRequest else { return }
         guard let accounts else {
             // A failed repository read says nothing about whether stored wallets were deleted.
             // Keep the last snapshot until an authoritative account list is available. A launch
@@ -538,7 +673,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         publish()
         let assets = self.assets
         guard !assets.isEmpty else {
-            cache.save()
+            save()
             publish()
             return
         }
@@ -581,7 +716,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             // first pass is not over, and the next one starts at once (or at the next appearance).
             pendingRefresh = true
         }
-        cache.save()
+        save()
         publish()
         scheduleRetryAfterFailures()
         // A token this pass found held that the price read did not ask about.
@@ -605,7 +740,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         priceTask = Task { @MainActor [weak self] in
             await self?.loadPrices(ids: ids)
             guard let self, !Task.isCancelled else { return }
-            self.cache.save()
+            self.save()
             self.publish()
             self.priceTask = nil
             if let next = self.pendingPriceIds {
@@ -621,7 +756,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
                       coverage: Set<String>) async {
         // A wallet removed while this read waited for its turn (here or in a newer tab, which
         // keeps the shared list) is not read, nor put back.
-        guard cache.wallets.contains(where: { $0.id == wallet.id }) else { return }
+        guard isCurrent, cache.wallets.contains(where: { $0.id == wallet.id }) else { return }
         let readRevision = selectedBalanceRevision
         let sora2Reader = self.sora2Reader, nexusReader = self.nexusReader, deadline = readDeadline
         let networks = liveNetworks.subtracting([.sora2]).sorted(by: { $0.rank() < $1.rank() })
@@ -696,7 +831,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     /// older answer never replaces a newer one.
     private func record(wallet id: String, attempt: Date, network: PortfolioNetwork, succeeded: Bool,
                         _ update: (inout PortfolioWalletReadState) -> Void) {
-        guard wallets.contains(where: { $0.id == id }),
+        guard isCurrent, wallets.contains(where: { $0.id == id }),
               var state = cache.reads[id], state.lastAttempt == attempt else { return }
         update(&state)
         var failed = state.failed.filter { $0 != network }
@@ -704,6 +839,47 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         state.failed = failed.sorted { $0.rank() < $1.rank() }
         cache.reads[id] = state
         publish()
+    }
+
+    /// The first frame's wallets at a launch: those the last run listed (`PortfolioReadStore`) that the
+    /// wallet network store still holds, with their addresses from that store. Nothing when the selected
+    /// wallet is not among them (another wallet was imported since, or nothing was saved yet), when the
+    /// store holds a wallet the list lacks (a total without it would be too low), or when the store
+    /// cannot be read: the frame then waits for account storage, as before. Account storage replaces
+    /// this list as soon as it answers.
+    static func firstFrameWallets(saved: [PortfolioWalletSource], selected: String?,
+                                  stored: () throws -> [NetworkAccount],
+                                  shown: [PortfolioNetwork]) -> [PortfolioWalletSource] {
+        guard let selected, saved.contains(where: { $0.id == selected }),
+              let accounts = try? stored() else { return [] }
+        let held = Set(accounts.map(\.walletId))
+        guard held.contains(selected), held.isSubset(of: Set(saved.map(\.id))) else { return [] }
+        let listed = saved.filter { held.contains($0.id) }
+        return walletSources(listed.map { ($0.id, $0.name, $0.visibleAssetIds, $0.orderedAssetIds) },
+                             selected: selected, stored: accounts, shown: shown).wallets
+    }
+
+    /// The wallets in order, each with its accounts on the networks shown other than SORA2.
+    private static func walletSources(
+        _ listed: [(id: String, name: String, visibleAssetIds: [String]?, orderedAssetIds: [String]?)],
+        selected: String?, stored: [NetworkAccount], shown: [PortfolioNetwork]
+    ) -> (wallets: [PortfolioWalletSource], byWallet: [String: [PortfolioNetwork: NetworkAccount]]) {
+        var byWallet: [String: [PortfolioNetwork: NetworkAccount]] = [:]
+        let wallets = listed.enumerated().map { index, wallet in
+            var addresses: [PortfolioNetwork: String] = [:]
+            for networkAccount in stored where networkAccount.walletId == wallet.id {
+                let network = PortfolioNetwork(networkAccount.networkId)
+                guard network != .sora2, shown.contains(network) else { continue }
+                addresses[network] = networkAccount.address
+                byWallet[wallet.id, default: [:]][network] = networkAccount
+            }
+            return PortfolioWalletSource(id: wallet.id, name: wallet.name, order: index,
+                                         isSelected: wallet.id == selected,
+                                         visibleAssetIds: wallet.visibleAssetIds,
+                                         orderedAssetIds: wallet.orderedAssetIds,
+                                         addresses: addresses)
+        }
+        return (wallets, byWallet)
     }
 
     private func fetchAccounts() async throws -> [AccountItem] {
@@ -723,22 +899,12 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     private func loadWallets(_ accounts: [AccountItem]) {
         let selected = SelectedWalletSettings.shared.currentAccount?.address
         let stored = (try? storedNetworkAccounts()) ?? []
-        let shown = shownNetworks
-        var byWallet: [String: [PortfolioNetwork: NetworkAccount]] = [:]
-        wallets = accounts.sorted { $0.order < $1.order }.enumerated().map { index, account in
-            var addresses: [PortfolioNetwork: String] = [:]
-            for networkAccount in stored where networkAccount.walletId == account.address {
-                let network = PortfolioNetwork(networkAccount.networkId)
-                guard network != .sora2, shown.contains(network) else { continue }
-                addresses[network] = networkAccount.address
-                byWallet[account.address, default: [:]][network] = networkAccount
-            }
-            return PortfolioWalletSource(id: account.address, name: account.username, order: index,
-                                         isSelected: account.address == selected,
-                                         visibleAssetIds: account.settings.visibleAssetIds,
-                                         orderedAssetIds: account.settings.orderedAssetIds,
-                                         addresses: addresses)
+        let listed = accounts.sorted { $0.order < $1.order }.map {
+            (id: $0.address, name: $0.username, visibleAssetIds: $0.settings.visibleAssetIds,
+             orderedAssetIds: $0.settings.orderedAssetIds)
         }
+        let byWallet: [String: [PortfolioNetwork: NetworkAccount]]
+        (wallets, byWallet) = Self.walletSources(listed, selected: selected, stored: stored, shown: shownNetworks)
         networkAccounts = byWallet
         cache.updateWallets(wallets)
     }
@@ -757,6 +923,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         let info = try? await PortfolioReadDeadline.run(seconds: readDeadline) {
             await priceService.getPriceInfo(for: ids)
         }
+        guard isCurrent else { return }
         var prices = cache.prices
         if let info, !info.fiatData.isEmpty {
             // FiatService returns the complete catalog snapshot. A missing or unpriced asset
@@ -776,6 +943,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     }
 
     private func publish() {
+        guard isCurrent else { return }
         var next = PortfolioSnapshotBuilder.build(
             PortfolioSnapshotBuilder.Sources(wallets: wallets, assets: assets, reads: cache.reads, prices: cache.prices),
             settings: PortfolioSnapshotBuilder.Settings(networks: shownNetworks, liveNetworks: liveNetworks,

@@ -274,7 +274,6 @@ final class MainTabBarViewFactory: MainTabBarViewFactoryProtocol {
         viewModel.view = disclamerView
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(disclamerView)
         
         return containerView

@@ -15,6 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Combine
 import Foundation
 import SoraUIKit
 
@@ -25,6 +26,8 @@ final class TransferableItem: NSObject {
     var fiat: String
     var balance: Amount
     var actionHandler: ((TransferableActionType) -> Void)?
+    /// True once the asset is known to be registered on the HASHI bridge.
+    let bridgeable = CurrentValueSubject<Bool, Never>(false)
     var frozenAmount: Amount?
     var frozenFiatAmount: String?
     var balanceData: BalanceData

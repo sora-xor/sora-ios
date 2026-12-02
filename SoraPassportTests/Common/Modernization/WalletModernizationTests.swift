@@ -2967,7 +2967,8 @@ final class WalletModernizationTests: XCTestCase {
                     "body_base64": .string(body.base64EncodedString()),
                     "hash": .string(hash),
                     "status_accept": .string("application/json"),
-                    "timeout_ms": .number("120000")
+                    "timeout_ms": .number("120000"),
+                    "poll_interval_ms": .number("100")
                 ])
             ])
         )
@@ -18141,6 +18142,10 @@ final class WalletModernizationTests: XCTestCase {
                   "timeout_ms": {
                     "maximum": 600000,
                     "minimum": 1,
+                    "type": "integer"
+                  },
+                  "poll_interval_ms": {
+                    "minimum": 50,
                     "type": "integer"
                   }
                 },

@@ -127,7 +127,7 @@ final class ChangeAccountViewController: SoramitsuViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         
-        presenter?.endUpdating()
+        onceItLeaves { [presenter] in presenter?.endUpdating() }
     }
     
     private func setupView() {

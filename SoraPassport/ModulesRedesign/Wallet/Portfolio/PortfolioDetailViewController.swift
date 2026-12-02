@@ -206,16 +206,20 @@ final class PortfolioDetailViewController: UIViewController {
         nameLabel.isHidden = model.name.caseInsensitiveCompare(model.symbol) == .orderedSame
         amountLabel.text = model.amount
         amountLabel.textColor = tokens.textPrimary
-        let summary = NSMutableAttributedString(string: model.value, attributes: [.foregroundColor: tokens.textSecondary])
-        if let change = model.change {
-            summary.append(NSAttributedString(string: "   " + change, attributes: [
-                .foregroundColor: model.direction == .down ? tokens.error : tokens.success
-            ]))
+        // The small line under the amount: its dollar value, change and share. Never "Price unavailable"
+        // or the testnet dash under what the user holds: without a dollar value that part is left out,
+        // and with nothing left the line is not shown.
+        let summary = NSMutableAttributedString()
+        func add(_ part: String, _ color: UIColor) {
+            guard !part.isEmpty else { return }
+            summary.append(NSAttributedString(string: (summary.length > 0 ? "   " : "") + part,
+                                              attributes: [.foregroundColor: color]))
         }
-        if !model.share.isEmpty {
-            summary.append(NSAttributedString(string: "   " + model.share, attributes: [.foregroundColor: tokens.textSecondary]))
-        }
+        add(PortfolioPresenter.fiatLine(model.value), tokens.textSecondary)
+        add(model.change ?? "", model.direction == .down ? tokens.error : tokens.success)
+        add(model.share, tokens.textSecondary)
         summaryLabel.attributedText = summary
+        summaryLabel.isHidden = summary.length == 0
         sectionTitle.textColor = tokens.textPrimary
         countsLabel.setEyebrow(model.counts, color: tokens.textSecondary)
         navigationItem.title = scrollView.contentOffset.y > 220 ? PortfolioStrings.format("%@ · where it lives", model.symbol) : nil
@@ -614,7 +618,7 @@ final class PortfolioBreakdownView: UIView {
         line.spacing = 10
         line.alignment = .center
         line.isAccessibilityElement = true
-        line.accessibilityLabel = "\(title), \(value)"
+        line.accessibilityLabel = "\(title), \(AmountThreshold.spoken(value))"
         return line
     }
 }

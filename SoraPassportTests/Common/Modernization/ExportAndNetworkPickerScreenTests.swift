@@ -70,7 +70,7 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     }
     func testNetworkPickerRendersEveryAddressBalanceAndNetworkTag() throws {
         let choices = [choice(.sora2), choice(.minamoto), choice(.taira)]
-        let view = WalletNetworkPickerViewController(action: .receive, choices: choices, onPick: { _ in XCTFail("No selection") }); view.loadViewIfNeeded()
+        let view = WalletNetworkPickerViewController(choices: choices, onPick: { _ in XCTFail("No selection") }); view.loadViewIfNeeded()
         let rows = try XCTUnwrap(view.item?.rows); XCTAssertEqual(rows.count, 3)
         for (row, expected) in zip(rows, choices) {
             XCTAssertEqual(row.title, expected.network.name); XCTAssertTrue(row.subtitle.contains("0123456789…OPQRSTUV"))
@@ -84,21 +84,19 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     }
     func testUnavailableNetworkCannotBeSelectedAndHasDisabledAccessibility() throws {
         var selections = 0; let choices = [choice(.taira, available: false)]
-        let view = WalletNetworkPickerViewController(action: .send, choices: choices, onPick: { _ in selections += 1 }); view.loadViewIfNeeded()
+        let view = WalletNetworkPickerViewController(choices: choices, onPick: { _ in selections += 1 }); view.loadViewIfNeeded()
         let row = try XCTUnwrap(view.item?.rows.first)
         XCTAssertFalse(row.isAvailable); XCTAssertTrue(row.subtitle.contains("Read only"))
         view.pick(choices[0]); view.item?.onPick?(row); XCTAssertEqual(selections, 0)
     }
-    func testReceiveAndSendPickerExplainTheCorrectAddressDirection() {
-        for action in [WalletNetworkAction.receive, .send] {
-            let view = WalletNetworkPickerViewController(action: action, choices: [], onPick: { _ in XCTFail("No selection") }); view.loadViewIfNeeded()
-            XCTAssertEqual(view.tableView.accessibilityIdentifier, action == .receive ? "wallet.network-picker.receive" : "wallet.network-picker.send")
-            XCTAssertEqual(view.title, WalletUX.text(action == .receive ? "Receive on" : "Send on")); XCTAssertNotNil(view.navigationItem.rightBarButtonItem)
-            XCTAssertFalse((view.item?.footer ?? "").isEmpty); XCTAssertEqual(view.item?.rows.count, 0)
-        }
+    func testReceivePickerExplainsTheAddressDirection() {
+        let view = WalletNetworkPickerViewController(choices: [], onPick: { _ in XCTFail("No selection") }); view.loadViewIfNeeded()
+        XCTAssertEqual(view.tableView.accessibilityIdentifier, "wallet.network-picker.receive")
+        XCTAssertEqual(view.title, WalletUX.text("Receive on")); XCTAssertNotNil(view.navigationItem.rightBarButtonItem)
+        XCTAssertFalse((view.item?.footer ?? "").isEmpty); XCTAssertEqual(view.item?.rows.count, 0)
     }
     func testUnknownBalanceIsOmittedWithoutInventingAZero() throws {
-        let view = WalletNetworkPickerViewController(action: .receive, choices: [choice(.sora2, balance: nil)], onPick: { _ in }); view.loadViewIfNeeded()
+        let view = WalletNetworkPickerViewController(choices: [choice(.sora2, balance: nil)], onPick: { _ in }); view.loadViewIfNeeded()
         let row = try XCTUnwrap(view.item?.rows.first)
         XCTAssertEqual(row.subtitle, "0123456789…OPQRSTUV"); XCTAssertTrue(row.isAvailable)
     }

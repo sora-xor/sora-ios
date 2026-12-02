@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Ön fizet";
+"swap.want.to" = "Ön kap";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "A teszt XOR előkészítése… %@\nEz néhány percig is eltarthat.";
 "Your test XOR could not be prepared on this device. Please try again later." = "A teszt XOR-t nem sikerült előkészíteni ezen az eszközön. Próbáld újra később.";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI híd";
+"Bridge" = "Híd";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "A HASHI híd szünetel. Új átutalás nem indítható, amíg a híd aláírói vissza nem térnek.";
+"The bridge can't be checked right now. Try again later." = "A híd most nem ellenőrizhető. Próbáld újra később.";
+"Transfers already approved can still be received." = "A már jóváhagyott átutalások továbbra is fogadhatók.";
+"Choose a token" = "Token kiválasztása";
+"Your balance: %@" = "Egyenleg: %@";
+"Recipient" = "Címzett";
+"To your SORA account" = "A SORA-fiókodra";
+"SORA network fee" = "SORA hálózati díj";
+"Ethereum gas" = "Ethereum gas";
+"You receive" = "Ennyit kapsz";
+"Ethereum account" = "Ethereum-fiók";
+"Copied" = "Másolva";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Ennek a tárcának nincs helyreállítási kifejezése, ezért Ethereum-fiókja sincs.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Lehet, hogy az ETH-d nem fedezi az Ethereumon való fogadás gas díját.";
+"Bridge history" = "Híd előzményei";
+"Confirm" = "Megerősítés";
+"Confirm transfer" = "Átutalás megerősítése";
+"Sent on SORA" = "Elküldve a SORA-n";
+"Bridge approval" = "Híd jóváhagyása";
+"Receive on Ethereum" = "Fogadás az Ethereumon";
+"Received on Ethereum" = "Megérkezett az Ethereumra";
+"Approve token" = "Token jóváhagyása";
+"Deposit on Ethereum" = "Befizetés az Ethereumon";
+"Waiting for the bridge" = "Várakozás a hídra";
+"Received on SORA" = "Megérkezett a SORA-ra";
+"Already received" = "Már megérkezett";
+"Paused by the bridge" = "A híd szüneteltette";
+"Needs bridge operators" = "A híd üzemeltetőire van szükség";
+"Speed up" = "Gyorsítás";
+"Failed" = "Sikertelen";
+"Something went wrong. Nothing was sent." = "Valami hiba történt. Semmi sem lett elküldve.";
+"This token can't be bridged." = "Ez a token nem küldhető át a hídon.";
+"The approved transfer doesn't match this one. Nothing was sent." = "A jóváhagyott átutalás nem egyezik ezzel. Semmi sem lett elküldve.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "A jóváhagyott összeg (%1$@) eltér a várt összegtől (%2$@). Semmi sem lett elküldve.";
+"Not enough balance." = "Nincs elég egyenleg.";
+"Not enough ETH for gas." = "Nincs elég ETH a gas díjra.";
+"Too many decimal places for this token." = "Túl sok tizedesjegy ehhez a tokenhez.";
+"This amount can't be bridged exactly. Change the amount." = "Ez az összeg nem vihető át pontosan. Módosítsd az összeget.";
+"Enter an amount." = "Adj meg egy összeget.";
+"Enter a valid Ethereum address." = "Adj meg egy érvényes Ethereum-címet.";
+"ETH can only be sent to an ordinary account." = "ETH csak hagyományos fiókba küldhető.";
+"The bridge doesn't hold enough of this token right now." = "A hídon most nincs elég ebből a tokenből.";
+"The bridge doesn't accept this token." = "A híd nem fogadja el ezt a tokent.";
+"The SORA network would refuse this transfer: %@" = "A SORA hálózat elutasítaná ezt az átutalást: %@";
+"A transaction for this step is still pending." = "Ennek a lépésnek a tranzakciója még függőben van.";
+"Ethereum would refuse this transaction: %@" = "Az Ethereum elutasítaná ezt a tranzakciót: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Az átutalás nem került blokkba. Semmi sem lett elköltve.";
+"The bridge marked this transfer failed. Check your SORA balance." = "A híd sikertelennek jelölte ezt az átutalást. Ellenőrizd a SORA-egyenleged.";
+"The Ethereum transaction failed. You can try again." = "Az Ethereum-tranzakció sikertelen. Újra megpróbálhatod.";
+"Replaced by another transaction. You can try again." = "Egy másik tranzakció váltotta fel. Újra megpróbálhatod.";
+"The approval failed. Nothing was deposited." = "A jóváhagyás sikertelen. Semmi sem lett befizetve.";
+"The deposit failed. Your tokens stayed on Ethereum." = "A befizetés sikertelen. A tokenjeid az Ethereumon maradtak.";
+"Not sent. Nothing left your wallet." = "Nincs elküldve. Semmi sem hagyta el a tárcádat.";
+"The SORA network refused the transfer: %@" = "A SORA hálózat elutasította az átutalást: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Átutalás állapota";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Az Ethereum-kapcsolat rossz hálózaton van. Semmi sem lett elküldve.";
+"Ethereum can't be reached right now. Try again later." = "Az Ethereum most nem érhető el. Próbáld újra később.";
+"ETH balance" = "ETH egyenleg";
+"Confirm on Ethereum" = "Megerősítés az Ethereumon";
+"%@ of %@ confirmations" = "%1$@ / %2$@ megerősítés";
+"Submitted" = "Elküldve";
+"Waiting for confirmations" = "Várakozás megerősítésekre";
+"Waiting for signers" = "Várakozás az aláírókra";
+"Ready to claim" = "Fogadásra kész";
+"Claiming" = "Fogadás folyamatban";
+"Claimed" = "Megérkezett";
+"Already claimed" = "Korábban megérkezett";
+"Approving" = "Jóváhagyás folyamatban";
+"Waiting for you" = "Rád vár";
+"The bridge operators haven't confirmed that the signers are online." = "A híd üzemeltetői nem erősítették meg, hogy az aláírók elérhetők.";
+"Not enough bridge signers are online." = "Nincs elég elérhető aláíró a hídon.";
+"The bridge guardians have stopped the signers." = "A híd őrei leállították az aláírókat.";
+"The SORA network is still restoring the bridge." = "A SORA hálózat még helyreállítja a hidat.";
+"The bridge is not active on the SORA network." = "A híd nem aktív a SORA hálózaton.";
+"Earlier transfers are still waiting for signers." = "Korábbi átutalások még az aláírókra várnak.";
+"Not enough XOR for the SORA network fee." = "Nincs elég XOR a SORA hálózati díjra.";
+"The token approval changed. Continue to approve again." = "A token jóváhagyása megváltozott. Koppints a(z) „Folytatás” gombra az újbóli jóváhagyáshoz.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "A híd erre a tokenre vonatkozó korlátja egyelőre betelt. Próbálj kisebb összeget, vagy próbáld később.";
+"This transfer is already in your bridge history." = "Ez az átutalás már szerepel a híd előzményeiben.";
+"The cost went up. Check it and confirm again." = "A költség megnőtt. Ellenőrizd, és erősítsd meg újra.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "kevesebb mint %@";
+
+"Switch" = "Csere";
+"Switch the token you pay with the token you receive" = "A fizetett és a kapott token felcserélése";
+"Use the whole balance" = "A teljes egyenleg használata";
+"Choose two different tokens" = "Válasszon két különböző tokent";
+"Amount too small" = "Az összeg túl kicsi";
+"Getting a quote…" = "Árajánlat lekérése…";
+"Network fee unavailable" = "A hálózati díj nem érhető el";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Token-engedély";
+"Allow up to %@" = "Legfeljebb %@ engedélyezése";
+"Reset to 0 first" = "Előbb visszaállítás 0-ra";
+"Allowance for" = "Kinek szól az engedély";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Az Ethereum egyelőre elutasította. Az alkalmazás tovább ellenőrzi.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Nincs elküldve (figyelve)";
+"The cost went up, so the app didn't send it." = "A költség megnőtt, ezért az alkalmazás nem küldte el.";
+"It's watched until it can no longer enter a block." = "Addig figyeljük, amíg már nem kerülhet blokkba.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Egy korábbi, el nem küldött átutalás még teljesülhet. Próbáld újra néhány perc múlva.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Ezt a tárcát jelszóval a származtatási útvonalában importálták. A híd ki van kapcsolva hozzá: az Ethereum-fiókját csak a helyreállítási kifejezés védené, az a jelszó nem.";
+"Backed up by your recovery phrase only." = "A biztonsági mentés csak a helyreállítási kifejezés.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Ez a biztonsági mentés nem állítja vissza a tárca HASHI hídhoz tartozó Ethereum-fiókját. Erre csak a helyreállítási kifejezés képes.";
+"On hold, not failed. The app sends it when this clears:" = "Várakozik, nem hiúsult meg. Az alkalmazás elküldi, amint ez megszűnik:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "A híd más összeget hagyott jóvá, mint amire ez az átutalás számított. Az itt látható összeget kapja meg.";
+"Type the amount with one decimal separator and no thousands separators." = "Az összeget egy tizedesjellel és ezres elválasztók nélkül írja be.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Ennek a fióknak van egy befejezetlen HASHI híd átutalása. A fiók eltávolítása azt a kulcsot is eltávolítaná, amely befejezi. Előbb fejezze be az átutalást, majd próbálja újra. Semmi sem lett eltávolítva.";

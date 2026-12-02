@@ -147,7 +147,10 @@ final class AccountExportRawSeedViewController: SoramitsuViewController, Control
         navigationItem.backButtonTitle = ""
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = R.string.localizable.commonRawSeed(preferredLanguages: languages)
+        // A raw seed restores the SORA key only: the wallet's Ethereum account (HASHI bridge) comes from the
+        // recovery phrase, and nothing else brings it back.
         titleLabel.sora.text = R.string.localizable.mnemonicText(preferredLanguages: languages)
+            + "\n\n" + HashiBridgeL10n.exportLeavesEthereumOut
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)

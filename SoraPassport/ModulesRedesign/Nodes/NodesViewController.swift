@@ -71,6 +71,7 @@ final class NodesViewController: SoramitsuViewController, AlertPresentable {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        guard !isLeavingWithItsCard else { return }
         navigationController?.navigationBar.prefersLargeTitles = true
     }
 }

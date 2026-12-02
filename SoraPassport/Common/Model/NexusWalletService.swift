@@ -1255,6 +1255,7 @@ enum NexusTairaMCPToolContract {
                     "hash": .scalar("string"),
                     "status_accept": .scalar("string"),
                     "timeout_ms": .scalar("integer"),
+                    "poll_interval_ms": .scalar("integer"),
                 ]
             }
         }
@@ -2468,6 +2469,9 @@ enum NexusToriiSubmissionResult: Equatable {
 enum NexusTairaTransactionSubmissionContract {
     static let toolName = "iroha.transactions.submit_and_wait"
     static let timeoutMilliseconds: UInt64 = 120_000
+    /// How often the node looks for the result while it holds the call. Its
+    /// default of 500 ms added up to half a second to a block that takes 0.2 s.
+    static let pollIntervalMilliseconds: UInt64 = 100
     static let requestTimeoutInterval: TimeInterval = 135
 
     static func request(
@@ -2502,7 +2506,8 @@ enum NexusTairaTransactionSubmissionContract {
                 "body_base64": .string(signedNorito.base64EncodedString()),
                 "hash": .string(hash),
                 "status_accept": .string("application/json"),
-                "timeout_ms": .number(String(timeoutMilliseconds))
+                "timeout_ms": .number(String(timeoutMilliseconds)),
+                "poll_interval_ms": .number(String(pollIntervalMilliseconds))
             ])
         ])
     }
@@ -2757,6 +2762,50 @@ struct NexusPipelineStatus: Decodable, Equatable {
         }
     }
 
+    /// How a send ended, as far as this one answer shows it. Only what the
+    /// node resolved from chain state ends a send: a cached observation can be
+    /// stale (a cached `Expired` of 2026-11-09 belonged to a transaction that
+    /// was in a block), and `Committed` is not yet applied.
+    enum Ending: Equatable {
+        case applied(blockHeight: Int64)
+        case rejected
+        case expired
+    }
+
+    /// The answer is about this transaction, for the whole network.
+    func isOf(transaction expectedHash: String) -> Bool {
+        guard
+            scope == "global",
+            let expected = NexusTransactionHash.normalized(expectedHash)
+        else {
+            return false
+        }
+        return NexusTransactionHash.normalized(hash) == expected
+    }
+
+    func ending(ofTransaction expectedHash: String) -> Ending? {
+        guard isOf(transaction: expectedHash), resolvedFrom == "state" else {
+            return nil
+        }
+        switch status.kind.lowercased() {
+        case "applied":
+            guard
+                let height = status.blockHeight,
+                height > 0,
+                status.rejectionReason == nil
+            else {
+                return nil
+            }
+            return .applied(blockHeight: height)
+        case "rejected":
+            return .rejected
+        case "expired":
+            return .expired
+        default:
+            return nil
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case hash
         case status
@@ -2781,19 +2830,29 @@ private final class NexusRedirectRejectingDelegate: NSObject,
     }
 }
 
-/// Taira's `server/discover` lets a client reuse a discovery for its `ttlMs`
-/// (30 s on 2026-11-08, cache scope private). Before this cache every Taira
-/// read repeated `server/discover` and the full tool listing (160 tools, about
-/// 2 s) ahead of its own call, so each read cost three round trips. A tool is
-/// reused only after a complete validation of its advertised schema, and only
-/// within the lifetime the server granted, never longer than 30 s.
+/// The Taira tool schemas this process has checked, for the lifetime
+/// `server/discover` grants (30 s on 2026-11-08, cache scope private).
+///
+/// The server lists every tool it has in one answer (626 KB on 2026-11-30, up
+/// to 1.4 s), and a send uses five of them. They used to be checked one at a
+/// time, each with its own copy of that list, and all of them again after
+/// 30 s: most of what a send waited for. Now one listing checks every tool the
+/// wallet calls, and what was checked is kept under the listing's
+/// `toolsetVersion`, a digest of all tool descriptors. When the lifetime is
+/// over, `server/discover` (800 B) is read again: the same version renews the
+/// check, any other version lists and checks the tools anew. A tool is used
+/// only after a complete validation of its advertised schema.
 final class NexusTairaToolDiscoveryCache: @unchecked Sendable {
     static let shared = NexusTairaToolDiscoveryCache()
     static let maximumLifetime: TimeInterval = 30
 
     private let lock = NSLock()
-    private var validUntil: [NexusTairaMCPToolContract.Tool: Date] = [:]
+    private var version: String?
+    private var validated = Set<NexusTairaMCPToolContract.Tool>()
+    private var validUntil = Date.distantPast
     private let now: () -> Date
+    /// Reads made together share one discovery.
+    let queue = NexusTairaDiscoveryQueue()
 
     init(now: @escaping () -> Date = Date.init) {
         self.now = now
@@ -2802,26 +2861,131 @@ final class NexusTairaToolDiscoveryCache: @unchecked Sendable {
     func isValidated(_ tool: NexusTairaMCPToolContract.Tool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let expiry = validUntil[tool] else { return false }
-        return now() < expiry
+        return validated.contains(tool) && now() < validUntil
     }
 
+    /// `tools` were found complete in a listing of `version`.
     func recordValidated(
-        _ tool: NexusTairaMCPToolContract.Tool,
+        _ tools: Set<NexusTairaMCPToolContract.Tool>,
+        version: String,
         lifetime: TimeInterval
     ) {
         guard lifetime > 0 else { return }
         lock.lock()
         defer { lock.unlock() }
-        validUntil[tool] = now().addingTimeInterval(
+        if self.version != version {
+            self.version = version
+            validated.removeAll()
+        }
+        validated.formUnion(tools)
+        validUntil = now().addingTimeInterval(
             min(lifetime, Self.maximumLifetime)
         )
+    }
+
+    /// The server still has `version`: what was checked under it holds for
+    /// another lifetime. False if this tool has not been checked under it.
+    func renew(
+        _ tool: NexusTairaMCPToolContract.Tool,
+        version: String,
+        lifetime: TimeInterval
+    ) -> Bool {
+        guard lifetime > 0 else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard self.version == version, validated.contains(tool) else {
+            return false
+        }
+        validUntil = now().addingTimeInterval(
+            min(lifetime, Self.maximumLifetime)
+        )
+        return true
     }
 
     func removeAll() {
         lock.lock()
         defer { lock.unlock() }
-        validUntil.removeAll()
+        version = nil
+        validated.removeAll()
+        validUntil = .distantPast
+    }
+}
+
+/// Lets reads made together share one discovery. A discovery that fails fails
+/// for all who waited on it, unless it failed over a tool they did not ask
+/// for. Whoever is cancelled stops waiting at once and starts nothing; the
+/// discovery goes on for the others.
+actor NexusTairaDiscoveryQueue {
+    private var isRunning = false
+    private var generation = 0
+    private var lastResult: Result<Void, Error> = .success(())
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    func run(
+        unless isDone: @Sendable () -> Bool,
+        _ discovery: @escaping @Sendable () async throws -> Void
+    ) async throws {
+        while true {
+            try Task.checkCancellation()
+            if isDone() { return }
+            let isMine = !isRunning
+            if isMine {
+                start(discovery)
+            }
+            do {
+                try await outcome(of: generation)
+                // A discovery without a lifetime keeps nothing: it counts for
+                // the read it was made for.
+                if isMine { return }
+            } catch NexusToriiError.mcpContractMismatch where !isMine {
+                continue
+            }
+        }
+    }
+
+    private func start(_ discovery: @escaping @Sendable () async throws -> Void) {
+        isRunning = true
+        generation += 1
+        Task {
+            let result: Result<Void, Error>
+            do {
+                try await discovery()
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            finish(result)
+        }
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        isRunning = false
+        lastResult = result
+        let waiting = waiters.values
+        waiters = [:]
+        waiting.forEach { $0.resume(with: result) }
+    }
+
+    private func outcome(of started: Int) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if !isRunning || generation != started {
+                    continuation.resume(with: lastResult)
+                } else {
+                    waiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.abandon(id) }
+        }
+    }
+
+    private func abandon(_ id: UUID) {
+        waiters.removeValue(forKey: id)?
+            .resume(throwing: CancellationError())
     }
 }
 
@@ -3085,18 +3249,29 @@ final class NexusToriiClient {
         if let session {
             self.session = session
         } else {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 20
-            configuration.timeoutIntervalForResource = 130
-            configuration.waitsForConnectivity = true
-            configuration.httpMaximumConnectionsPerHost = 2
-            self.session = URLSession(
-                configuration: configuration,
-                delegate: NexusRedirectRejectingDelegate.shared,
-                delegateQueue: nil
-            )
+            self.session = Self.productionSession
         }
     }
+
+    /// One pool of kept-alive connections for every production client, so a
+    /// submission goes out on a connection the reads before it already
+    /// opened: a new one costs three round trips. Enough of them that a
+    /// submission waiting for its answer never holds up the status reads
+    /// beside it.
+    static let productionSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 130
+        configuration.waitsForConnectivity = true
+        configuration.httpMaximumConnectionsPerHost = 6
+        return URLSession(
+            configuration: configuration,
+            delegate: NexusRedirectRejectingDelegate.shared,
+            delegateQueue: nil
+        )
+    }()
 
     private func decodeResponse<Value: Decodable>(
         _ type: Value.Type,
@@ -3506,9 +3681,28 @@ final class NexusToriiClient {
         else {
             throw NexusToriiError.invalidRoute
         }
-        if discoveryCache?.isValidated(tool) == true {
+        guard let discoveryCache else {
+            try await discoverTairaTools(tool, configuration: configuration)
             return
         }
+        if discoveryCache.isValidated(tool) {
+            return
+        }
+        try await discoveryCache.queue.run(
+            unless: { discoveryCache.isValidated(tool) },
+            { [self] in
+                try await discoverTairaTools(
+                    tool,
+                    configuration: configuration
+                )
+            }
+        )
+    }
+
+    private func discoverTairaTools(
+        _ tool: NexusTairaMCPToolContract.Tool,
+        configuration: NexusNetworkConfiguration
+    ) async throws {
         let initialize = try await mcp(
             NexusTairaMCPToolContract.initializeRequest(
                 id: "taira-tools-initialize"
@@ -3524,9 +3718,17 @@ final class NexusToriiClient {
         let discoveryLifetime = NexusTairaMCPToolContract.discoveryLifetime(
             initialize: initializeResult
         )
+        if discoveryCache?.renew(
+            tool,
+            version: version,
+            lifetime: discoveryLifetime
+        ) == true {
+            return
+        }
         var cursor: String?
         var seenCursors = Set<String>()
         var advertisedNames = Set<String>()
+        var found = Set<NexusTairaMCPToolContract.Tool>()
         for pageIndex in 1 ... 32 {
             let listing = try await mcp(
                 NexusTairaMCPToolContract.discoveryRequest(
@@ -3549,8 +3751,29 @@ final class NexusToriiClient {
                 throw NexusToriiError.mcpContractMismatch
             }
             advertisedNames.formUnion(page.advertisedNames)
+            // The other tools of the same page, each judged on its own: one
+            // that does not fit is refused when it is needed, and takes
+            // nothing from the others.
+            if discoveryCache != nil {
+                for other in NexusTairaMCPToolContract.Tool.allCases
+                    where other != tool &&
+                        page.advertisedNames.contains(other.rawValue) {
+                    if let checked = try? NexusTairaMCPToolContract
+                        .validateToolPage(
+                            result,
+                            tools: [other],
+                            expectedToolsetVersion: version
+                        ) {
+                        found.formUnion(checked.matched)
+                    }
+                }
+            }
             if page.matched.contains(tool) {
-                discoveryCache?.recordValidated(tool, lifetime: discoveryLifetime)
+                discoveryCache?.recordValidated(
+                    found.union([tool]),
+                    version: version,
+                    lifetime: discoveryLifetime
+                )
                 return
             }
             guard let nextCursor = page.nextCursor else {
@@ -3562,6 +3785,24 @@ final class NexusToriiClient {
             cursor = nextCursor
         }
         throw NexusToriiError.mcpContractMismatch
+    }
+
+    /// The tools a handed-over transaction is submitted and followed with.
+    func prepareToSubmit(
+        configuration: NexusNetworkConfiguration
+    ) async throws {
+        guard configuration.networkId == .taira else { return }
+        try await ensureTairaTool(.submitAndWait, configuration: configuration)
+        try await ensureTairaTool(
+            .transactionStatus,
+            configuration: configuration
+        )
+    }
+
+    /// Opens the connection and checks the tools a send will call, so that
+    /// none of that is left to wait for once it is confirmed.
+    func warmUp(configuration: NexusNetworkConfiguration) async {
+        try? await prepareToSubmit(configuration: configuration)
     }
 
     private func validateAccountHistoryMCPContract(
@@ -3896,6 +4137,9 @@ final class NexusToriiClient {
 /// submission in a disjoint protocol prevents a status/history recovery path
 /// from compiling a transaction POST through its client dependency.
 protocol NexusToriiReading {
+    /// Gets ready for a send's reads. Nothing depends on it having run.
+    func warmUp(configuration: NexusNetworkConfiguration) async
+
     func xorAssetDefinition(
         configuration: NexusNetworkConfiguration
     ) async throws -> NexusAssetDefinition
@@ -3953,6 +4197,8 @@ protocol NexusToriiReading {
 }
 
 extension NexusToriiReading {
+    func warmUp(configuration: NexusNetworkConfiguration) async {}
+
     /// Readers without a narrowed lookup answer from the full proof.
     func hasAuthoritativeCommittedTransaction(
         account: String,
@@ -3986,6 +4232,10 @@ extension NexusToriiReading {
 }
 
 protocol NexusToriiSubmitting {
+    /// Checks that a submission could go out, before anything is signed: what
+    /// fails here has not sent a byte.
+    func prepareToSubmit(configuration: NexusNetworkConfiguration) async throws
+
     func submit(
         signedNorito: Data,
         idempotencyKey: UUID,
@@ -3994,11 +4244,19 @@ protocol NexusToriiSubmitting {
     ) async throws -> NexusToriiSubmissionResult
 }
 
+extension NexusToriiSubmitting {
+    func prepareToSubmit(configuration: NexusNetworkConfiguration) async throws {}
+}
+
 final class NexusToriiReadClient: NexusToriiReading {
     private let transport: NexusToriiClient
 
     init(transport: NexusToriiClient = NexusToriiClient()) {
         self.transport = transport
+    }
+
+    func warmUp(configuration: NexusNetworkConfiguration) async {
+        await transport.warmUp(configuration: configuration)
     }
 
     func xorAssetDefinition(
@@ -4111,6 +4369,12 @@ final class NexusToriiSubmissionClient: NexusToriiSubmitting {
 
     init(transport: NexusToriiClient = NexusToriiClient()) {
         self.transport = transport
+    }
+
+    func prepareToSubmit(
+        configuration: NexusNetworkConfiguration
+    ) async throws {
+        try await transport.prepareToSubmit(configuration: configuration)
     }
 
     func submit(
@@ -5133,6 +5397,7 @@ actor NexusTransactionCoordinator {
     private let networkStore: () throws -> WalletNetworkStore
     private let lifecycleCoordinator: WalletLifecycleCoordinator
     private let recoveryGate: WalletRecoveryCapabilityGate
+    private let tracking: NexusSendTracking
     private var activeSubmissionIds = Set<UUID>()
 
     init(
@@ -5146,7 +5411,8 @@ actor NexusTransactionCoordinator {
         featureClient: PIIndexerClient = PIIndexerClient(),
         networkStore: @escaping () throws -> WalletNetworkStore = { try WalletNetworkStore() },
         lifecycleCoordinator: WalletLifecycleCoordinator = .shared,
-        recoveryGate: WalletRecoveryCapabilityGate = .shared
+        recoveryGate: WalletRecoveryCapabilityGate = .shared,
+        tracking: NexusSendTracking = .standard
     ) {
         self.readClient = readClient
         self.submissionClient = submissionClient
@@ -5158,6 +5424,21 @@ actor NexusTransactionCoordinator {
         self.networkStore = networkStore
         self.lifecycleCoordinator = lifecycleCoordinator
         self.recoveryGate = recoveryGate
+        self.tracking = tracking
+    }
+
+    /// Gets the connection and the tool check ready while the send is still
+    /// being filled in.
+    func warmUp(networkId: NetworkId) async {
+        guard
+            let configuration = NexusNetworkConfiguration.configuration(
+                for: networkId
+            ),
+            configuration.isLive
+        else {
+            return
+        }
+        await readClient.warmUp(configuration: configuration)
     }
 
     func balance(
@@ -5268,35 +5549,29 @@ actor NexusTransactionCoordinator {
         else {
             throw PIIndexerError.invalidQuantity
         }
-        let xorDefinition = try await readClient.xorAssetDefinition(
-            configuration: configuration
-        )
-        let quote = try await signer.quoteTransfer(
-            request,
-            assetDefinitionID: xorDefinition.id,
-            configuration: configuration
+        let evidence = try await readEvidence(
+            for: request,
+            account: selected,
+            configuration: configuration,
+            changedDefinition: .invalidResponse
         )
         try validate(
-            quote: quote,
+            quote: evidence.quote,
             for: request,
             configuration: configuration,
-            assetDefinitionID: xorDefinition.id
+            assetDefinitionID: evidence.assetDefinitionID
         )
         try await validateExpiry(
-            quote: quote,
+            quote: evidence.quote,
             configuration: configuration
         )
+        let available = try evidence.available.get()
         guard
-            let fee = NexusExactDecimal(quote.fee.rawValue),
+            let fee = NexusExactDecimal(evidence.quote.fee.rawValue),
             fee.unscaled >= 0
         else {
             throw PIIndexerError.invalidQuantity
         }
-        let available = try await balance(
-            account: selected,
-            configuration: configuration,
-            assetDefinitionID: xorDefinition.id
-        )
         guard
             let availableAmount = NexusExactDecimal(available.rawValue),
             availableAmount >= amount + fee
@@ -5308,19 +5583,133 @@ actor NexusTransactionCoordinator {
         return NexusPreparedTransfer(
             request: request,
             canonicalReceiver: request.receiver,
-            assetDefinitionID: xorDefinition.id,
+            assetDefinitionID: evidence.assetDefinitionID,
             availableBalance: available,
-            quote: quote
+            quote: evidence.quote
         )
+    }
+
+    /// What a send is checked against. The balance is judged last, after the
+    /// definition and the quote.
+    private struct SendEvidence: Sendable {
+        let assetDefinitionID: String
+        let quote: NexusTransferFeeQuote
+        let available: Result<PIQuantity, Error>
+    }
+
+    /// Reads what a send is checked against. On Taira the asset is pinned in
+    /// the signer and bound by the signed payload, so the three reads need
+    /// nothing from each other and go out together, and with them the check
+    /// of the tool the transaction will be handed to. Nothing has been signed
+    /// yet: a network that does not answer in time gives the draft back.
+    private func readEvidence(
+        for request: NexusTransferRequest,
+        account: NetworkAccount,
+        configuration: NexusNetworkConfiguration,
+        expectedDefinitionID: String? = nil,
+        changedDefinition: NexusToriiError
+    ) async throws -> SendEvidence {
+        try await tracking.withDeadline(NexusToriiError.deploymentUnavailable) {
+            try await self.readEvidenceUnbounded(
+                for: request,
+                account: account,
+                configuration: configuration,
+                expectedDefinitionID: expectedDefinitionID,
+                changedDefinition: changedDefinition
+            )
+        }
+    }
+
+    private func readEvidenceUnbounded(
+        for request: NexusTransferRequest,
+        account: NetworkAccount,
+        configuration: NexusNetworkConfiguration,
+        expectedDefinitionID: String?,
+        changedDefinition: NexusToriiError
+    ) async throws -> SendEvidence {
+        guard configuration.networkId == .taira else {
+            let definition = try await readClient.xorAssetDefinition(
+                configuration: configuration
+            )
+            if let expectedDefinitionID, definition.id != expectedDefinitionID {
+                throw changedDefinition
+            }
+            let quote = try await signer.quoteTransfer(
+                request,
+                assetDefinitionID: definition.id,
+                configuration: configuration
+            )
+            return SendEvidence(
+                assetDefinitionID: definition.id,
+                quote: quote,
+                available: await balanceResult(
+                    account: account,
+                    configuration: configuration,
+                    assetDefinitionID: definition.id
+                )
+            )
+        }
+        let pinned = NexusAssetDefinitionIdentity.tairaXorDefinitionID
+        async let definitionRead = readClient.xorAssetDefinition(
+            configuration: configuration
+        )
+        async let quoteRead = signer.quoteTransfer(
+            request,
+            assetDefinitionID: pinned,
+            configuration: configuration
+        )
+        async let balanceRead = balanceResult(
+            account: account,
+            configuration: configuration,
+            assetDefinitionID: pinned
+        )
+        async let submissionCheck: Void = submissionClient
+            .prepareToSubmit(configuration: configuration)
+        let definition = try await definitionRead
+        guard
+            definition.id == pinned,
+            expectedDefinitionID.map({ $0 == pinned }) ?? true
+        else {
+            throw changedDefinition
+        }
+        let quote = try await quoteRead
+        try await submissionCheck
+        return SendEvidence(
+            assetDefinitionID: pinned,
+            quote: quote,
+            available: await balanceRead
+        )
+    }
+
+    private func balanceResult(
+        account: NetworkAccount,
+        configuration: NexusNetworkConfiguration,
+        assetDefinitionID: String
+    ) async -> Result<PIQuantity, Error> {
+        do {
+            return .success(try await balance(
+                account: account,
+                configuration: configuration,
+                assetDefinitionID: assetDefinitionID
+            ))
+        } catch {
+            return .failure(error)
+        }
     }
 
     /// Revalidates the displayed quote, selected wallet, feature flags and
     /// balance immediately before signing, then submits the resulting bytes at
     /// most once. A changed quote is intentionally returned as a failure so
     /// the user must review the new fee.
+    ///
+    /// `progress` hears how far it has come, in order, and above all the
+    /// moment the node has applied it. The return value comes later: it waits
+    /// for the read-backs that close the journal's record, which no screen
+    /// has to wait for.
     func send(
         _ prepared: NexusPreparedTransfer,
-        selectedAccount: @MainActor @escaping () -> NetworkAccount?
+        selectedAccount: @MainActor @escaping () -> NetworkAccount?,
+        progress: @escaping @Sendable (NexusSendStep) -> Void = { _ in }
     ) async throws -> NexusPendingTransaction {
         guard prepared.reserveSubmission() else {
             throw NexusToriiError.confirmationAlreadySubmitted
@@ -5342,32 +5731,29 @@ actor NexusTransactionCoordinator {
             configuration: configuration
         )
 
-        let freshDefinition = try await readClient.xorAssetDefinition(
-            configuration: configuration
-        )
         guard
-            freshDefinition.id == prepared.assetDefinitionID,
-            freshDefinition.id == prepared.quote.assetDefinitionId
+            prepared.assetDefinitionID == prepared.quote.assetDefinitionId
         else {
             throw NexusToriiError.quoteChanged
         }
-        let freshQuote = try await signer.quoteTransfer(
-            request,
-            assetDefinitionID: freshDefinition.id,
-            configuration: configuration
+        let evidence = try await readEvidence(
+            for: request,
+            account: selected,
+            configuration: configuration,
+            expectedDefinitionID: prepared.assetDefinitionID,
+            changedDefinition: .quoteChanged
         )
+        let freshQuote = evidence.quote
         try validate(
             quote: freshQuote,
             for: request,
             configuration: configuration,
-            assetDefinitionID: freshDefinition.id
+            assetDefinitionID: evidence.assetDefinitionID
         )
         guard
             freshQuote.quoteIdentity == prepared.quote.quoteIdentity,
             freshQuote.fee == prepared.quote.fee,
-            freshQuote.validUntilBlock == prepared.quote.validUntilBlock,
-            let amount = NexusExactDecimal(request.amount.rawValue),
-            let fee = NexusExactDecimal(freshQuote.fee.rawValue)
+            freshQuote.validUntilBlock == prepared.quote.validUntilBlock
         else {
             throw NexusToriiError.quoteChanged
         }
@@ -5375,17 +5761,20 @@ actor NexusTransactionCoordinator {
             quote: freshQuote,
             configuration: configuration
         )
-        let available = try await balance(
-            account: selected,
-            configuration: configuration,
-            assetDefinitionID: freshDefinition.id
-        )
+        let available = try evidence.available.get()
+        guard
+            let amount = NexusExactDecimal(request.amount.rawValue),
+            let fee = NexusExactDecimal(freshQuote.fee.rawValue)
+        else {
+            throw NexusToriiError.quoteChanged
+        }
         guard
             let availableAmount = NexusExactDecimal(available.rawValue),
             availableAmount >= amount + fee
         else {
             throw NexusToriiError.insufficientBalance
         }
+        progress(.signing)
 
         var pending = NexusPendingTransaction(
             id: UUID(),
@@ -5400,7 +5789,7 @@ actor NexusTransactionCoordinator {
             signingNetworkId: request.networkId == .taira ? TairaClient.networkLiteral : nil,
             sender: request.sender,
             receiver: request.receiver,
-            assetDefinitionID: freshDefinition.id,
+            assetDefinitionID: evidence.assetDefinitionID,
             amount: request.amount,
             fee: freshQuote.fee,
             createdAt: Date(),
@@ -5454,14 +5843,11 @@ actor NexusTransactionCoordinator {
 
         var acquiredTransportLease: WalletLifecycleLease?
         do {
-            guard
-                let lifecycleLease =
-                    try lifecycleCoordinator
-                        .tryAcquireForMutableWalletAccess()
-            else {
-                throw WalletNetworkMigrationError
-                    .lifecycleMutationBusy
-            }
+            // Waits its turn: the lease is only ever held for moments, and
+            // another send's read-backs may have been handed it between
+            // signing and here.
+            let lifecycleLease = try await lifecycleCoordinator
+                .acquireForMutableWalletAccessAsync()
             acquiredTransportLease = lifecycleLease
             try Task.checkCancellation()
             try await pendingStore.requireCurrentChainMutationAdmission()
@@ -5470,14 +5856,10 @@ actor NexusTransactionCoordinator {
                 quote: freshQuote,
                 configuration: configuration
             )
-            let transportDefinition = try await readClient.xorAssetDefinition(
+            try await requireUnchangedDefinition(
+                pending.assetDefinitionID,
                 configuration: configuration
             )
-            guard
-                transportDefinition.id == pending.assetDefinitionID
-            else {
-                throw NexusToriiError.quoteChanged
-            }
             guard
                 let immediatelySelected = await selectedAccount(),
                 immediatelySelected == selected,
@@ -5524,41 +5906,128 @@ actor NexusTransactionCoordinator {
 
         let immutableSignedPayload = signed.payload
         let immutableIdempotencyKey = pending.idempotencyKey
+        let submissionClient = submissionClient
+        let readClient = readClient
+        var submissionError: Error?
         prepared.markTransportStarted()
-        do {
-            async let submittedResult = submissionClient.submit(
-                signedNorito: immutableSignedPayload,
-                idempotencyKey: immutableIdempotencyKey,
-                expectedHash: expectedHash,
-                configuration: configuration
-            )
-            // The transport task now owns the immutable signed request. Do
-            // not stall account switching/deletion while Torii responds.
-            transportLease.release()
-            let result = try await submittedResult
-            let appliedHeight = try result.validate(
-                expectedHash: expectedHash,
-                configuration: configuration
-            )
-            pending.state = configuration.networkId == .taira ?
-                .committedPendingReconciliation : .submitted
-            pending.terminalBlockHeight = appliedHeight
-            pending.updatedAt = Date()
-            pending = try await pendingStore.put(pending)
-        } catch {
-            // A timeout/disconnect after bytes left the device is ambiguous.
-            // Persist it and require status reconciliation; never auto-submit.
-            pending.state = .submissionUnknown
-            pending.updatedAt = Date()
-            pending.errorClass = String(describing: type(of: error))
-            pending = try await pendingStore.put(pending)
-            if pending.state.isTerminal {
-                return pending
+        // The follower's submission owns the immutable signed request from
+        // here on. Account switching and deletion do not wait for Torii.
+        let outcome = await NexusSendFollower(
+            expectedHash: expectedHash,
+            tracking: tracking,
+            readsStatus: request.networkId == .taira
+        ).follow(
+            submission: {
+                defer { transportLease.release() }
+                async let submitted = submissionClient.submit(
+                    signedNorito: immutableSignedPayload,
+                    idempotencyKey: immutableIdempotencyKey,
+                    expectedHash: expectedHash,
+                    configuration: configuration
+                )
+                transportLease.release()
+                progress(.sending)
+                return try await submitted.validate(
+                    expectedHash: expectedHash,
+                    configuration: configuration
+                )
+            },
+            status: {
+                try await readClient.status(
+                    hash: expectedHash,
+                    configuration: configuration
+                )
+            },
+            report: { report in
+                switch report {
+                case .received:
+                    progress(.received)
+                case let .submissionFailed(error):
+                    // What became of the bytes is unknown from here, and a
+                    // process that ends now must find it so in the journal.
+                    submissionError = error
+                    pending.state = .submissionUnknown
+                    pending.updatedAt = max(Date(), pending.updatedAt)
+                    pending.errorClass = String(describing: type(of: error))
+                    if let kept = try? await pendingStore.put(pending) {
+                        pending = kept
+                    }
+                    progress(.checking)
+                }
             }
-            throw Self.unconfirmedSubmissionError(error)
-        }
+        )
+        return try await conclude(
+            pending,
+            outcome: outcome,
+            submissionError: submissionError,
+            progress: progress
+        )
+    }
 
+    /// Journals how a handed-over send ended, says so, and then sees its
+    /// record through.
+    private func conclude(
+        _ handedOver: NexusPendingTransaction,
+        outcome: NexusSendFollower.Outcome,
+        submissionError: Error?,
+        progress: @Sendable (NexusSendStep) -> Void
+    ) async throws -> NexusPendingTransaction {
+        var pending = handedOver
+        switch outcome {
+        case let .applied(height):
+            pending.state = .committedPendingReconciliation
+            pending.terminalBlockHeight = height
+            pending.errorClass = nil
+        case .handedOver:
+            pending.state = .submitted
+        case .rejected:
+            pending.state = .rejected
+        case .expired:
+            pending.state = .expired
+        case .unanswered:
+            // Ambiguous: only a status reconciliation may resolve it. It is
+            // never submitted again.
+            pending.state = .submissionUnknown
+        }
+        // A clock that stepped back must not make this look like an older row
+        // than the one it replaces.
+        pending.updatedAt = max(Date(), pending.updatedAt)
+        pending = try await pendingStore.put(pending)
+        switch outcome {
+        case .applied:
+            progress(.applied(pending))
+        case .unanswered where !pending.state.isTerminal:
+            // A classified Torii error as it is, anything else as ambiguous.
+            throw submissionError as? NexusToriiError ?? .ambiguousSubmission
+        case .unanswered, .rejected, .expired:
+            return pending
+        case .handedOver:
+            break
+        }
         return await reconcileUntilTerminal(pending)
+    }
+
+    /// Taira's asset definition is pinned in the signer and bound by the
+    /// signed payload, so reading it again proves nothing about what is sent.
+    private func requireUnchangedDefinition(
+        _ assetDefinitionID: String?,
+        configuration: NexusNetworkConfiguration
+    ) async throws {
+        guard configuration.networkId != .taira else {
+            guard
+                assetDefinitionID ==
+                    NexusAssetDefinitionIdentity.tairaXorDefinitionID
+            else {
+                throw NexusToriiError.quoteChanged
+            }
+            return
+        }
+        let definition = try await readClient.xorAssetDefinition(
+            configuration: configuration
+        )
+        guard definition.id == assetDefinitionID else {
+            throw NexusToriiError.quoteChanged
+        }
     }
 
     /// The checks a send repeats once the selected account and network are
@@ -5609,15 +6078,6 @@ actor NexusTransactionCoordinator {
         }
     }
 
-    /// What a submission without a confirmed result reports: a classified
-    /// Torii error as it is, anything else as an ambiguous submission.
-    private static func unconfirmedSubmissionError(_ error: Error) -> Error {
-        if let classified = error as? NexusToriiError {
-            return classified
-        }
-        return NexusToriiError.ambiguousSubmission
-    }
-
     /// Holds the same process-wide lifecycle lease as account import,
     /// switching, and explicit removal from the last authoritative checks
     /// through signing and durable hash journaling. Transport then reacquires
@@ -5642,49 +6102,26 @@ actor NexusTransactionCoordinator {
         try Task.checkCancellation()
         try await pendingStore.requireCurrentChainMutationAdmission()
 
-        let finalDefinition = try await readClient.xorAssetDefinition(
-            configuration: configuration
-        )
         guard
-            finalDefinition.id == freshQuote.assetDefinitionId,
-            originalPending.assetDefinitionID == finalDefinition.id
+            freshQuote.assetDefinitionId == originalPending.assetDefinitionID
         else {
             throw NexusToriiError.quoteChanged
         }
-        let finalQuote = try await signer.quoteTransfer(
-            request,
-            assetDefinitionID: finalDefinition.id,
-            configuration: configuration
-        )
-        try validate(
-            quote: finalQuote,
-            for: request,
-            configuration: configuration,
-            assetDefinitionID: finalDefinition.id
-        )
-        guard
-            finalQuote.quoteIdentity == freshQuote.quoteIdentity,
-            finalQuote.fee == freshQuote.fee,
-            finalQuote.validUntilBlock == freshQuote.validUntilBlock
-        else {
-            throw NexusToriiError.quoteChanged
-        }
-        try await validateExpiry(
-            quote: finalQuote,
-            configuration: configuration
-        )
-        let finalAvailable = try await balance(
-            account: selected,
-            configuration: configuration,
-            assetDefinitionID: finalDefinition.id
-        )
-        guard
-            let finalAvailableAmount = NexusExactDecimal(
-                finalAvailable.rawValue
-            ),
-            finalAvailableAmount >= amount + fee
-        else {
-            throw NexusToriiError.insufficientBalance
+        let finalQuote: NexusTransferFeeQuote
+        if configuration.networkId == .taira {
+            // The quote, the balance and the definition were read a moment
+            // ago, and nothing this lease excludes can change them. What is
+            // signed is exactly the reviewed quote: the signer compares it,
+            // and refuses a draft that is no longer fresh.
+            finalQuote = freshQuote
+        } else {
+            finalQuote = try await rereadQuote(
+                request: request,
+                selected: selected,
+                configuration: configuration,
+                freshQuote: freshQuote,
+                required: amount + fee
+            )
         }
         try await validateLiveFeatureFlags(for: request.networkId)
         guard
@@ -5710,12 +6147,10 @@ actor NexusTransactionCoordinator {
         // the live PI refresh with one last synchronous snapshot check at the
         // actual signer boundary so a concurrent emergency refresh cannot
         // leave stale authority in use.
-        let signingDefinition = try await readClient.xorAssetDefinition(
+        try await requireUnchangedDefinition(
+            finalQuote.assetDefinitionId,
             configuration: configuration
         )
-        guard signingDefinition.id == finalDefinition.id else {
-            throw NexusToriiError.quoteChanged
-        }
         guard
             let signingAccount = await selectedAccount(),
             signingAccount == selected
@@ -5738,19 +6173,17 @@ actor NexusTransactionCoordinator {
         try await pendingStore.requireCurrentChainMutationAdmission()
         var signed = try await signer.signTransfer(
             request,
-            assetDefinitionID: finalDefinition.id,
+            assetDefinitionID: finalQuote.assetDefinitionId,
             quote: finalQuote,
             configuration: configuration
         )
         do {
             try await pendingStore.requireCurrentChainMutationAdmission()
             try await validateLiveFeatureFlags(for: request.networkId)
-            let postSignDefinition = try await readClient.xorAssetDefinition(
+            try await requireUnchangedDefinition(
+                finalQuote.assetDefinitionId,
                 configuration: configuration
             )
-            guard postSignDefinition.id == finalDefinition.id else {
-                throw NexusToriiError.quoteChanged
-            }
             guard
                 let revalidated = await selectedAccount(),
                 revalidated == selected,
@@ -5781,6 +6214,57 @@ actor NexusTransactionCoordinator {
             )
             throw error
         }
+    }
+
+    /// Reads definition, quote and balance once more under the lifecycle
+    /// lease, for a network whose asset is found by its alias.
+    private func rereadQuote(
+        request: NexusTransferRequest,
+        selected: NetworkAccount,
+        configuration: NexusNetworkConfiguration,
+        freshQuote: NexusTransferFeeQuote,
+        required: NexusExactDecimal
+    ) async throws -> NexusTransferFeeQuote {
+        let definition = try await readClient.xorAssetDefinition(
+            configuration: configuration
+        )
+        guard definition.id == freshQuote.assetDefinitionId else {
+            throw NexusToriiError.quoteChanged
+        }
+        let quote = try await signer.quoteTransfer(
+            request,
+            assetDefinitionID: definition.id,
+            configuration: configuration
+        )
+        try validate(
+            quote: quote,
+            for: request,
+            configuration: configuration,
+            assetDefinitionID: definition.id
+        )
+        guard
+            quote.quoteIdentity == freshQuote.quoteIdentity,
+            quote.fee == freshQuote.fee,
+            quote.validUntilBlock == freshQuote.validUntilBlock
+        else {
+            throw NexusToriiError.quoteChanged
+        }
+        try await validateExpiry(
+            quote: quote,
+            configuration: configuration
+        )
+        let available = try await balance(
+            account: selected,
+            configuration: configuration,
+            assetDefinitionID: definition.id
+        )
+        guard
+            let availableAmount = NexusExactDecimal(available.rawValue),
+            availableAmount >= required
+        else {
+            throw NexusToriiError.insufficientBalance
+        }
+        return quote
     }
 
     private func verifyActiveWalletIdentity(
@@ -6044,23 +6528,13 @@ actor NexusTransactionCoordinator {
                     return transaction
                 }
             }
-            let lifecycleLease = await lifecycleCoordinator
-                .acquireAsync()
-            defer { lifecycleLease.release() }
-            do {
-                try recoveryGate
-                    .requireAuthorizedLifecycleContinuation()
-            } catch {
-                return transaction
-            }
+            // The lease excludes account changes while the sender's account
+            // is looked up and while the result is written. It is not held
+            // while the network answers: those reads change nothing here, and
+            // held across them it refused the owner's next signature, for
+            // seconds after a send was shown to have succeeded.
             guard
-                let store = try? networkStore(),
-                let snapshot = try? store.load(),
-                let account = snapshot.accounts.first(where: {
-                    $0.walletId == transaction.walletId &&
-                        $0.networkId == transaction.networkId &&
-                        $0.address == transaction.sender
-                }),
+                let account = await senderAccount(of: transaction),
                 let expectedAmount = NexusExactDecimal(
                     transaction.amount.rawValue
                 )
@@ -6113,8 +6587,11 @@ actor NexusTransactionCoordinator {
                 ) else {
                     return transaction
                 }
-                transaction.state = .committed
-                transaction.historyReconciledAt = Date()
+                return try await recordCommitted(
+                    transaction,
+                    account: account,
+                    blockHeight: status.status.blockHeight
+                )
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -6131,6 +6608,53 @@ actor NexusTransactionCoordinator {
         }
         transaction.terminalBlockHeight = status.status.blockHeight
         transaction.updatedAt = Date()
+        transaction.errorClass = nil
+        return try await pendingStore.put(transaction)
+    }
+
+    /// The account that sent a transaction, as the store has it now.
+    private func senderAccount(
+        of transaction: NexusPendingTransaction
+    ) async -> NetworkAccount? {
+        let lifecycleLease = await lifecycleCoordinator.acquireAsync()
+        defer { lifecycleLease.release() }
+        return currentSenderAccount(of: transaction)
+    }
+
+    private func currentSenderAccount(
+        of transaction: NexusPendingTransaction
+    ) -> NetworkAccount? {
+        guard
+            (try? recoveryGate.requireAuthorizedLifecycleContinuation()) != nil,
+            let store = try? networkStore(),
+            let snapshot = try? store.load()
+        else {
+            return nil
+        }
+        return snapshot.accounts.first(where: {
+            $0.walletId == transaction.walletId &&
+                $0.networkId == transaction.networkId &&
+                $0.address == transaction.sender
+        })
+    }
+
+    /// Closes a proven transaction's record, if its account is still there.
+    private func recordCommitted(
+        _ proven: NexusPendingTransaction,
+        account: NetworkAccount,
+        blockHeight: Int64?
+    ) async throws -> NexusPendingTransaction {
+        let lifecycleLease = await lifecycleCoordinator.acquireAsync()
+        defer { lifecycleLease.release() }
+        guard currentSenderAccount(of: proven) == account else {
+            return proven
+        }
+        var transaction = proven
+        let now = max(Date(), transaction.updatedAt)
+        transaction.state = .committed
+        transaction.historyReconciledAt = now
+        transaction.terminalBlockHeight = blockHeight
+        transaction.updatedAt = now
         transaction.errorClass = nil
         return try await pendingStore.put(transaction)
     }

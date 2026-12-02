@@ -45,15 +45,16 @@ extension PoolViewModelFactory {
         guard let rewardAssetInfo = assetManager.assetInfo(for: WalletAssetId.pswap.rawValue) else { return nil }
         
         let isRTL = LocalizationManager.shared.isRightToLeft
-        let baseBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(pool.baseAssetPooledByAccount ?? Decimal(0)) ?? ""
-        let targetBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(pool.targetAssetPooledByAccount ?? Decimal(0)) ?? ""
+        let baseBalance = NumberFormatter.holdingAmounts.holdingAmountString(pool.baseAssetPooledByAccount ?? Decimal(0))
+        let targetBalance = NumberFormatter.holdingAmounts.holdingAmountString(pool.targetAssetPooledByAccount ?? Decimal(0))
         
         var fiatText = ""
         if let firstPriceUsd = fiatData.first(where: { $0.id == baseAsset.identifier })?.priceUsd?.decimalValue,
            let secondPriceUsd = fiatData.first(where: { $0.id == targetAsset.identifier })?.priceUsd?.decimalValue {
             
             let fiatDecimal = (pool.baseAssetPooledByAccount ?? Decimal(0)) * firstPriceUsd + (pool.targetAssetPooledByAccount ?? Decimal(0)) * secondPriceUsd
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
+            // A positive value below one cent reads "<$0.01", never a "$0" under amounts that are held.
+            fiatText = fiatDecimal.priceText()
         }
         
         let title = isRTL ? "\(targetAsset.symbol)-\(baseAsset.symbol)" : "\(baseAsset.symbol)-\(targetAsset.symbol)"

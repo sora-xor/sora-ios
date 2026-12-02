@@ -26,11 +26,14 @@ protocol ConfirmViewModelProtocol {
     var imageName: String? { get }
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
     var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
+    /// The last row is the button that sends, and it stays in reach below the others.
+    var keepsConfirmInReach: Bool { get }
     func viewDidLoad()
     func viewWillDisappear()
 }
 
 extension ConfirmViewModelProtocol {
+    var keepsConfirmInReach: Bool { false }
     func viewWillDisappear() {}
 }
 

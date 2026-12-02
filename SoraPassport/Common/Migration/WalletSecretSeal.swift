@@ -63,9 +63,14 @@ enum WalletSecretSealPolicy {
     /// as true: a new key is made only when it surely orphans nothing.
     static func hasSealedValues(in keystore: KeystoreProtocol & KeystoreStoredValueAccess) -> Bool {
         do {
-            return try keystore.allKeyIdentifiers().filter(covers).contains {
-                KeychainValueSeal.isSealed(try keystore.fetchStoredValue(for: $0))
+            for identifier in try keystore.allKeyIdentifiers().filter(covers) {
+                // Before the first conversion this is the secret itself: zeroed
+                // once its header is checked (`WalletSecretWipe`).
+                var stored = try keystore.fetchStoredValue(for: identifier)
+                defer { WalletSecretWipe.wipe(&stored) }
+                if KeychainValueSeal.isSealed(stored) { return true }
             }
+            return false
         } catch {
             return true
         }
@@ -86,7 +91,7 @@ enum WalletPINRecord: Equatable {
 
     static func load(_ keystore: KeystoreProtocol) throws -> WalletPINRecord? {
         guard var bytes = try keystore.loadIfKeyExists(KeystoreTag.pincode.rawValue) else { return nil }
-        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        defer { WalletSecretWipe.wipe(&bytes) }
         return try decode(bytes)
     }
 
@@ -104,7 +109,7 @@ enum WalletPINRecord: Equatable {
     /// The PIN pad's length for a value read from `pincode`; 0 when none or unreadable.
     static func digits(ofStored secret: SecretDataRepresentable?) -> Int {
         guard var bytes = secret?.asSecretData() else { return 0 }
-        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        defer { WalletSecretWipe.wipe(&bytes) }
         return (try? decode(bytes))?.digits ?? 0
     }
 
@@ -120,7 +125,7 @@ enum WalletPINRecord: Equatable {
         switch self {
         case let .legacy(stored):
             var entered = Data(pin.utf8), saved = Data(stored.utf8)
-            defer { entered.resetBytes(in: 0..<entered.count); saved.resetBytes(in: 0..<saved.count) }
+            defer { WalletSecretWipe.wipe(&entered); WalletSecretWipe.wipe(&saved) }
             return LegacySoraIdentityValidator.constantTimeEqual(entered, saved)
         case let .verifier(verifier):
             return try verifier.matches(pin)
@@ -292,17 +297,23 @@ enum WalletSecretSealMigration {
         seal: SecureEnclaveValueSeal
     ) -> ItemResult {
         do {
+            // The value as stored: the secret itself until it is sealed. This
+            // is its only holder once the work below is done and the
+            // Objective-C objects the Keychain calls made are released, so
+            // the wipe zeroes the bytes that were read (`WalletSecretWipe`).
             var plain = try keystore.fetchStoredValue(for: identifier)
-            defer { plain.resetBytes(in: 0..<plain.count) }
-            if KeychainValueSeal.isSealed(plain) {
-                guard var opened = try? seal.open(plain, identifier: identifier) else { return .unreadable }
-                opened.resetBytes(in: 0..<opened.count)
-                return .alreadySealed
+            defer { WalletSecretWipe.wipe(&plain) }
+            return try autoreleasepool { () throws -> ItemResult in
+                if KeychainValueSeal.isSealed(plain) {
+                    guard var opened = try? seal.open(plain, identifier: identifier) else { return .unreadable }
+                    WalletSecretWipe.wipe(&opened)
+                    return .alreadySealed
+                }
+                let envelope = try seal.storedValue(for: plain, identifier: identifier)
+                guard KeychainValueSeal.isSealed(envelope) else { return .failed }
+                return replaceVerified(identifier, current: plain, with: envelope, plain: plain,
+                                       keystore: keystore, seal: seal) ? .sealed : .failed
             }
-            let envelope = try seal.storedValue(for: plain, identifier: identifier)
-            guard KeychainValueSeal.isSealed(envelope) else { return .failed }
-            return replaceVerified(identifier, current: plain, with: envelope, plain: plain,
-                                   keystore: keystore, seal: seal) ? .sealed : .failed
         } catch {
             return .failed
         }
@@ -320,30 +331,35 @@ enum WalletSecretSealMigration {
         seal: SecureEnclaveValueSeal
     ) -> Bool {
         guard var opened = try? seal.open(envelope, identifier: identifier) else { return false }
-        defer { opened.resetBytes(in: 0..<opened.count) }
+        defer { WalletSecretWipe.wipe(&opened) }
         guard LegacySoraIdentityValidator.constantTimeEqual(opened, plain) else { return false }
         return KeychainValueSeal.withWriteLock {
             guard var stored = try? keystore.fetchStoredValue(for: identifier) else { return false }
-            defer { stored.resetBytes(in: 0..<stored.count) }
+            defer { WalletSecretWipe.wipe(&stored) }
             guard LegacySoraIdentityValidator.constantTimeEqual(stored, current) else { return false }
             do {
                 try keystore.replaceStoredValue(envelope, for: identifier)
             } catch {
-                // One Security update: it either happened or it did not.
-                if (try? keystore.fetchStoredValue(for: identifier)) == envelope,
-                   (try? seal.open(envelope, identifier: identifier)).map({
-                       LegacySoraIdentityValidator.constantTimeEqual($0, plain) }) == true {
-                    return true
+                // One Security update: it either happened or it did not. If it
+                // did not, the read is the plain value: zeroed after the check.
+                var after = try? keystore.fetchStoredValue(for: identifier)
+                defer { WalletSecretWipe.wipe(&after) }
+                if after == envelope,
+                   var reopened = try? seal.open(envelope, identifier: identifier) {
+                    defer { WalletSecretWipe.wipe(&reopened) }
+                    if LegacySoraIdentityValidator.constantTimeEqual(reopened, plain) { return true }
                 }
                 try? keystore.replaceStoredValue(current, for: identifier)
                 return false
             }
-            let rawMatches = (try? keystore.fetchStoredValue(for: identifier)) == envelope
-            guard rawMatches, var readBack = try? keystore.fetchKey(for: identifier) else {
+            // After an update that did not take, this read is the plain value.
+            var raw = try? keystore.fetchStoredValue(for: identifier)
+            defer { WalletSecretWipe.wipe(&raw) }
+            guard raw == envelope, var readBack = try? keystore.fetchKey(for: identifier) else {
                 try? keystore.replaceStoredValue(current, for: identifier)
                 return false
             }
-            defer { readBack.resetBytes(in: 0..<readBack.count) }
+            defer { WalletSecretWipe.wipe(&readBack) }
             guard LegacySoraIdentityValidator.constantTimeEqual(readBack, plain) else {
                 try? keystore.replaceStoredValue(current, for: identifier)
                 return false
@@ -365,11 +381,14 @@ enum WalletSecretSealMigration {
     ) throws -> Bool {
         guard try keystore.checkKey(for: KeystoreTag.pincode.rawValue) else { return false }
         var stored = try keystore.fetchStoredValue(for: KeystoreTag.pincode.rawValue)
-        defer { stored.resetBytes(in: 0..<stored.count) }
-        var plain = try KeychainValueSeal.isSealed(stored)
-            ? seal.open(stored, identifier: KeystoreTag.pincode.rawValue) : stored
-        defer { plain.resetBytes(in: 0..<plain.count) }
-        guard case let .legacy(pin) = try WalletPINRecord.decode(plain) else { return false }
+        defer { WalletSecretWipe.wipe(&stored) }
+        // Only a sealed record has a second, opened copy. An unsealed one is
+        // `stored` itself: an alias of it here would turn its wipe into a
+        // wipe of a copy.
+        var opened: Data? = try KeychainValueSeal.isSealed(stored)
+            ? seal.open(stored, identifier: KeystoreTag.pincode.rawValue) : nil
+        defer { WalletSecretWipe.wipe(&opened) }
+        guard case let .legacy(pin) = try WalletPINRecord.decode(opened ?? stored) else { return false }
         guard try !keystore.checkKey(for: WalletOwnerPIN.rotationTag),
               try !keystore.checkKey(for: WalletCredentialRepair.pendingTag),
               [4, 6].contains(pin.utf8.count), pin.utf8.allSatisfy({ (48...57).contains($0) }) else {
@@ -379,7 +398,7 @@ enum WalletSecretSealMigration {
         var verifier = try WalletPINVerifier(pin: pin)
         verifier.recordOwnership(of: try WalletOwnerPIN.bindingsOpened(by: pin, keystore: keystore))
         var json = try JSONEncoder().encode(verifier)
-        defer { json.resetBytes(in: 0..<json.count) }
+        defer { WalletSecretWipe.wipe(&json) }
         guard try WalletPINRecord.decode(json) == .verifier(verifier), try verifier.matches(pin) else {
             throw WalletOwnerPIN.Failure.invalidRecord
         }

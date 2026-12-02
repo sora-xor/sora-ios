@@ -450,3 +450,114 @@ private final class SubmissionFlowAssets: AssetManagerProtocol {
   func visibleCount() -> UInt { UInt(assets.count) }
   func setup(for accountSettings: SelectedWalletSettings) {}
 }
+
+/// What a SORA2 transfer's last screen hears from the chain.
+@MainActor
+final class Sora2SendStatusTests: XCTestCase {
+  private final class Events: EventCenterProtocol {
+    var observers: [ObjectIdentifier] = []
+    func notify(with event: EventProtocol) {}
+    func notify(with event: EventProtocol, completionOnMain: @escaping () -> Void) {}
+    func add(observer: EventVisitorProtocol, dispatchIn queue: DispatchQueue?) { observers.append(ObjectIdentifier(observer)) }
+    func remove(observer: EventVisitorProtocol) { observers.removeAll { $0 == ObjectIdentifier(observer) } }
+  }
+  private let sentHash = "0x" + String(repeating: "ab", count: 32)
+  private func included(_ byte: UInt8, success: Bool = true) -> WalletNewTransactionInserted {
+    .init(items: [TransactionSubscriptionResult(
+      processingResult: ExtrinsicProcessingResult(
+        extrinsic: Extrinsic(signature: nil, call: .dictionaryValue([:])),
+        callPath: CallCodingPath(moduleName: "Assets", callName: "transfer"), fee: nil, peerId: nil, isSuccess: success),
+      extrinsicHash: Data(repeating: byte, count: 32), blockNumber: 10, txIndex: 1)])
+  }
+  private func settle() async { try? await Task.sleep(nanoseconds: 60_000_000) }
+  func testTransferFoundInABlockSucceedsOnceAndForGood() async {
+    var steps: [SendStatusStep] = []
+    let tracker = Sora2SendTracker(hash: sentHash.uppercased().replacingOccurrences(of: "0X", with: "0x"), eventCenter: Events(),
+                                   journalOutcome: { _ in .failed }) { steps.append($0) }
+    tracker.processNewTransaction(event: included(0xab))
+    await settle()
+    XCTAssertEqual(steps, [.succeeded])
+    tracker.processPendingSubmissionsResolved(event: .init())
+    await settle()
+    XCTAssertEqual(steps, [.succeeded], "A later pass cannot undo it")
+  }
+  func testAnotherTransfersBlockSaysNothing() async {
+    var steps: [SendStatusStep] = []
+    let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in nil }) { steps.append($0) }
+    tracker.processNewTransaction(event: included(0xcd))
+    tracker.processPendingSubmissionsResolved(event: .init())
+    await settle()
+    XCTAssertTrue(steps.isEmpty)
+  }
+  func testTransferThatFailedInItsBlockIsNotCalledSent() async {
+    var steps: [SendStatusStep] = []
+    let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in nil }) { steps.append($0) }
+    tracker.processNewTransaction(event: included(0xab, success: false))
+    await settle()
+    XCTAssertEqual(steps, [.rejected(SubmittedTransaction.Outcome.failed.explanation)])
+  }
+  func testJournalAnswersEveryOutcome() async {
+    for (outcome, expected) in [
+      (SubmittedTransaction.Outcome.succeeded, [SendStatusStep.succeeded]),
+      (.failed, [.rejected(SubmittedTransaction.Outcome.failed.explanation)]),
+      (.notIncluded, [.expired(SubmittedTransaction.Outcome.notIncluded.explanation)]),
+      (.pending, []),
+    ] {
+      var steps: [SendStatusStep] = []
+      let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in outcome }) { steps.append($0) }
+      tracker.processPendingSubmissionsResolved(event: .init())
+      await settle()
+      XCTAssertEqual(steps, expected, "\(outcome)")
+    }
+  }
+  func testSilenceIsUnknownAndALateAnswerStillCounts() async {
+    var steps: [SendStatusStep] = []
+    let tracker = Sora2SendTracker(hash: sentHash, patience: 0.02, eventCenter: Events(), journalOutcome: { _ in nil }) { steps.append($0) }
+    await settle()
+    XCTAssertEqual(steps, [.unknown(WalletUX.statusDetail(.submissionUnknown))])
+    tracker.processNewTransaction(event: included(0xab))
+    await settle()
+    XCTAssertEqual(steps.last, .succeeded)
+  }
+  func testTrackerStopsListeningWhenItsScreenGoes() async {
+    let events = Events()
+    var steps: [SendStatusStep] = []
+    var tracker: Sora2SendTracker? = Sora2SendTracker(hash: sentHash, patience: 0.02, eventCenter: events, journalOutcome: { _ in nil }) { steps.append($0) }
+    XCTAssertEqual(events.observers.count, 1)
+    weak var released = tracker
+    tracker = nil
+    XCTAssertNil(released)
+    await settle()
+    XCTAssertTrue(steps.isEmpty)
+    XCTAssertTrue(events.observers.isEmpty)
+  }
+  private func status(_ status: TransactionBase.Status, hash: String, uncertain: Bool = false) -> (UINavigationController, SendStatusViewController?) {
+    let review = UIViewController()
+    let navigation = UINavigationController(rootViewController: UIViewController())
+    navigation.pushViewController(review, animated: false)
+    let model = TransferTransaction(
+      base: TransactionBase(txHash: hash, blockHash: "", fee: Amount(value: 1), status: status, timestamp: "1700000000"),
+      amount: Amount(value: 5), peer: "recipient", transferType: .outcoming, tokenId: WalletAssetId.xor.rawValue)
+    ConfirmWireframe().showSendStatus(
+      Sora2SendStatus(amount: "5 XOR", tokenImage: nil, recipient: "recipient", transactionHash: hash, status: status, isUncertain: uncertain),
+      on: review, details: model, assetManager: SubmissionFlowAssets(), completion: nil)
+    return (navigation, navigation.viewControllers.first as? SendStatusViewController)
+  }
+  func testStatusTakesThePlaceOfTheFormAndTheReview() throws {
+    let (navigation, screen) = status(.pending, hash: sentHash)
+    let shown = try XCTUnwrap(screen)
+    XCTAssertEqual(navigation.viewControllers.count, 1, "There is nothing to go back to")
+    XCTAssertEqual(shown.step, .received)
+    XCTAssertEqual(shown.content.amount, "5 XOR")
+    XCTAssertNotNil(shown.onDetails)
+  }
+  func testUncertainTransferIsBeingCheckedAndNeverCalledSent() throws {
+    let shown = try XCTUnwrap(status(.pending, hash: sentHash, uncertain: true).1)
+    XCTAssertEqual(shown.step, .checking(WalletUX.statusDetail(.submissionUnknown)))
+  }
+  func testFailedTransferWithoutAHashOffersNoDetails() throws {
+    let shown = try XCTUnwrap(status(.failed, hash: "").1)
+    XCTAssertEqual(shown.step, .rejected(nil))
+    XCTAssertNil(shown.onDetails)
+  }
+}

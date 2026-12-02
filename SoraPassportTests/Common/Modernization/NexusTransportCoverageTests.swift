@@ -172,7 +172,85 @@ final class NexusTransportCoverageTests: XCTestCase {
         XCTAssertEqual(NexusTransportFixture.requests.map(\.method), ["server/discover", "tools/list", "tools/call", "tools/call"])
         now = now.addingTimeInterval(31)
         _ = try await reader.xorAssetDefinition(configuration: configuration)
-        XCTAssertEqual(Array(NexusTransportFixture.requests.map(\.method).suffix(3)), ["server/discover", "tools/list", "tools/call"])
+        // The version names the same tools: they are not listed again.
+        XCTAssertEqual(Array(NexusTransportFixture.requests.map(\.method).suffix(3)), ["tools/call", "server/discover", "tools/call"])
+    }
+    private func granted(_ version: String, lifetime: Int = 30000) -> [String: Any] {
+        ["supportedVersions": ["2026-07-28"], "ttlMs": lifetime,
+         "capabilities": ["extensions": ["org.hyperledger.iroha/tools": ["toolsetVersion": version]]]]
+    }
+    /// The server's tool list is 626 KB: a send used to fetch it once per tool.
+    func testOneListingChecksEveryToolASendUses() async throws {
+        transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache())
+        reader = NexusToriiReadClient(transport: transport)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "f", count: 64))
+        answer(["id": asset])
+        _ = try await reader.xorAssetDefinition(configuration: configuration)
+        answer(["items": [], "total": 0, "next_cursor": NSNull()])
+        _ = try await assets()
+        answer(["hash": txHash, "scope": "global", "resolved_from": "state", "status": ["kind": "Applied", "block_height": 42]])
+        _ = try await reader.status(hash: txHash, configuration: configuration)
+        NexusTransportFixture.configure(result: appliedSubmission())
+        _ = try await submit()
+        XCTAssertEqual(NexusTransportFixture.requests.map(\.method),
+                       ["server/discover", "tools/list", "tools/call", "tools/call", "tools/call", "tools/call"])
+    }
+    func testAnotherToolsetVersionIsListedAndCheckedAgain() async throws {
+        var now = Date(timeIntervalSince1970: 1_000)
+        transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache(now: { now }))
+        reader = NexusToriiReadClient(transport: transport)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "f", count: 64))
+        answer(["id": asset])
+        _ = try await reader.xorAssetDefinition(configuration: configuration)
+        now = now.addingTimeInterval(31)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "e", count: 63) + "1")
+        // The fixture still lists version f: a listing of another version than was named is refused.
+        await failure { try await self.reader.xorAssetDefinition(configuration: self.configuration) }
+        XCTAssertEqual(Array(NexusTransportFixture.requests.map(\.method).suffix(2)), ["server/discover", "tools/list"])
+    }
+    func testAToolThatDoesNotFitIsRefusedAndTakesNothingFromTheOthers() async throws {
+        transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache())
+        reader = NexusToriiReadClient(transport: transport)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "f", count: 64))
+        NexusTransportFixture.discoveryPages = [["tools": NexusTransportFixture.descriptors.map { tool -> [String: Any] in
+            guard tool["name"] as? String == "iroha.transactions.status" else { return tool }
+            var broken = tool
+            broken["inputSchema"] = ["type": "object", "properties": [:], "required": []] as [String: Any]
+            return broken
+        }]]
+        answer(["id": asset])
+        _ = try await reader.xorAssetDefinition(configuration: configuration)
+        NexusTransportFixture.configure(result: appliedSubmission())
+        _ = try await submit()
+        await failure { try await self.reader.status(hash: self.txHash, configuration: self.configuration) }
+        XCTAssertFalse(NexusTransportFixture.requests.contains { $0.tool == "iroha.transactions.status" })
+    }
+    func testReadsMadeTogetherShareOneDiscovery() async throws {
+        transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache())
+        reader = NexusToriiReadClient(transport: transport)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "f", count: 64))
+        answer(["id": asset])
+        let reader = self.reader!, configuration = self.configuration
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 { group.addTask { _ = try await reader.xorAssetDefinition(configuration: configuration) } }
+            try await group.waitForAll()
+        }
+        let methods = NexusTransportFixture.requests.map(\.method)
+        XCTAssertEqual(methods.filter { $0 == "server/discover" }.count, 1)
+        XCTAssertEqual(methods.filter { $0 == "tools/list" }.count, 1)
+        XCTAssertEqual(methods.filter { $0 == "tools/call" }.count, 4)
+    }
+    func testWarmingUpChecksTheToolsAndCallsNone() async throws {
+        transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache())
+        reader = NexusToriiReadClient(transport: transport)
+        NexusTransportFixture.discoveryResult = granted(String(repeating: "f", count: 64))
+        await reader.warmUp(configuration: configuration)
+        XCTAssertEqual(NexusTransportFixture.requests.map(\.method), ["server/discover", "tools/list"])
+        answer(["id": asset])
+        _ = try await reader.xorAssetDefinition(configuration: configuration)
+        XCTAssertEqual(NexusTransportFixture.requests.map(\.method), ["server/discover", "tools/list", "tools/call"])
+        await reader.warmUp(configuration: .minamoto)
+        XCTAssertEqual(NexusTransportFixture.requests.count, 3)
     }
     func testTairaDiscoveryWithoutALifetimeIsRepeated() async throws {
         transport = NexusToriiClient(session: session, discoveryCache: NexusTairaToolDiscoveryCache())
@@ -312,6 +390,7 @@ final class NexusTransportCoverageTests: XCTestCase {
         XCTAssertEqual(request.arguments?["hash"] as? String, txHash)
         XCTAssertEqual(request.arguments?["status_accept"] as? String, "application/json")
         XCTAssertEqual(request.arguments?["timeout_ms"] as? Int, 120000)
+        XCTAssertEqual(request.arguments?["poll_interval_ms"] as? Int, 100)
         XCTAssertEqual(request.timeout, 135)
     }
     func testSubmitRejectsMissingBytesOrMalformedHashBeforeCallingTheTool() async {
@@ -395,7 +474,7 @@ private final class NexusTransportFixture: URLProtocol {
         func path(_ key: String) -> [String: Any] { ["type": "object", "properties": [key: scalar("string")], "required": [key]] }
         let schemas: [(String, [String: Any])] = [
             ("iroha.health", [:]),
-            ("iroha.transactions.submit_and_wait", ["body_base64": scalar("string"), "hash": scalar("string"), "status_accept": scalar("string"), "timeout_ms": scalar("integer")]),
+            ("iroha.transactions.submit_and_wait", ["body_base64": scalar("string"), "hash": scalar("string"), "status_accept": scalar("string"), "timeout_ms": scalar("integer"), "poll_interval_ms": scalar("integer")]),
             ("iroha.assets.definitions.get", ["path": path("definition_id"), "accept": scalar("string")]),
             ("iroha.accounts.assets", ["path": path("account_id"), "filter": scalar("string"), "limit": scalar("integer"), "include_total": scalar("boolean"), "accept": scalar("string")]),
             ("iroha.transactions.status", ["query": path("hash"), "accept": scalar("string")]),

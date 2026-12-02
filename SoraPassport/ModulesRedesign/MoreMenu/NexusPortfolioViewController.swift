@@ -685,6 +685,10 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     private var sendEntry = SendEntry()
     private var sendAvailabilityMessage: String? = WalletUX.text("Checking the network and pending transfers before enabling Send.")
     private(set) var sendFlow: NexusSendFlow?
+    /// A confirmed send whose end is not known yet, and the flow it runs in.
+    private var isSending = false
+    private var warmTask: Task<Void, Never>?
+    private var sendingFlow: NexusSendFlow?
     private var loadTask: Task<Void, Never>?
     private var historyPageTask: Task<Void, Never>?
     private var historyCursor = NexusHistoryCursor()
@@ -697,10 +701,15 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     private var faucetRetryAfter: Date?
     private let faucetService: TairaFaucetServing
     private let appEventService = AppEventService()
-    /// Opened from the wallet's Send: show the send form once the checks
-    /// below have made sending safe. Used once; a later refresh never
-    /// reopens it.
-    private var opensSendWhenReady: Bool
+    /// Set while a Send card shows this network. The page itself is then on
+    /// no screen: it runs the checks, the review and the send for the card,
+    /// and closes the card when the wallet or the network is no longer the one
+    /// it was opened for.
+    private var closeHostedSend: (() -> Void)?
+    /// This page never was on a screen: what it reads, only the home shows.
+    private var wasHosted = false
+    /// The checks below have not come to an answer yet.
+    private var isCheckingSend = true
     /// Told when this screen closes. The wallet home below it stays in the
     /// window and gets no `viewWillAppear`, so this is how it hears that a
     /// send or a faucet claim made here may have changed the balance.
@@ -732,7 +741,6 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         coordinator: NexusTransactionCoordinator?,
         readClient: NexusToriiReading,
         mutationUnavailableReason: String?,
-        opensSendWhenReady: Bool = false,
         faucetService: TairaFaucetServing = TairaFaucetService.shared,
         xorAsset: AssetInfo? = NexusSora2Presentation.xorAsset,
         networkStore: @escaping () throws -> WalletNetworkStore = { try WalletNetworkStore() }
@@ -743,7 +751,6 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         self.readClient = readClient
         self.networkStore = networkStore
         self.mutationUnavailableReason = mutationUnavailableReason
-        self.opensSendWhenReady = opensSendWhenReady
         self.faucetService = faucetService
         self.xorAsset = xorAsset
         self.xorImage = NexusSora2Presentation.xorImage(xorAsset)
@@ -835,9 +842,9 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if isMovingFromParent || isBeingDismissed ||
-            navigationController?.isBeingDismissed == true ||
-            navigationController?.parent?.isBeingDismissed == true {
+        guard isMovingFromParent || isLeavingWithItsCard else { return }
+        // Strongly held until the card is gone: nothing else has to keep this screen for its last word.
+        onceItLeaves { [self] in
             faucetTask?.cancel()
             // The screen may sleep now, even if the request takes a moment to stop.
             faucetClock?.cancel()
@@ -857,6 +864,10 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
 
     /// Pops a pushed detail, or closes the SORA2-style modal it is the root of.
     private func closeStaleScreen() {
+        if let closeHostedSend {
+            closeHostedSend()
+            return
+        }
         if presentedViewController != nil { dismiss(animated: false) }
         if let navigation = navigationController, navigation.viewControllers.first === self {
             (navigation.parent ?? navigation).dismiss(animated: false)
@@ -872,7 +883,9 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         historyCursor = NexusHistoryCursor()
         historyAssetDefinitionID = nil
         historyPageError = nil
+        isCheckingSend = true
         setMutationReady(false)
+        updateHostedSend()
         if !configuration.isLive {
             balance = .notLive
             history = []
@@ -880,6 +893,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             sendAvailabilityMessage = WalletUX.text("Your production address is ready to copy or share. Balances, activity, and transfers will be available when the SORA Nexus production network launches.")
             refreshControl.endRefreshing()
             render()
+            isCheckingSend = false
+            updateHostedSend()
             return
         }
         // The balance and Send come first. Until 2026-11-08 this screen drew
@@ -1080,6 +1095,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             history = items
             historyAssetDefinitionID = assetDefinitionID
             historyLoadError = nil
+            updateRecentRecipients()
         } catch {
             if Self.isOwnCancellation(error) {
                 return
@@ -1094,6 +1110,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     }
 
     private func applyMutationReadiness(currentXorIdentityVerified: Bool) {
+        isCheckingSend = false
+        defer { updateHostedSend() }
         setMutationReady(
             NexusPortfolioPresentationPolicy.mutationIsReady(
                 mutationCoordinatorAvailable: coordinator != nil,
@@ -1147,20 +1165,62 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
 
     private func setMutationReady(_ ready: Bool) {
         mutationReady = ready
-        sendEntry.isEnabled = ready
+        sendEntry.isEnabled = ready && !isSending
         renderBalance()
-        guard ready, opensSendWhenReady, isViewLoaded, view.window != nil, presentedViewController == nil else {
-            return
-        }
-        opensSendWhenReady = false
-        // The checks can finish while this screen is still being presented.
-        if let transition = transitionCoordinator ?? navigationController?.transitionCoordinator {
-            transition.animate(alongsideTransition: nil) { [weak self] _ in
-                self?.send()
-            }
+    }
+
+    // MARK: A Send card without this page
+
+    /// Starts this network's Send for a card that shows the form at once: the checks of this page run
+    /// behind the form, which says so until they have an answer. `close` is called when the card must go.
+    func hostSend(close: @escaping () -> Void) -> NexusSendFlow {
+        closeHostedSend = close
+        wasHosted = true
+        loadViewIfNeeded()
+        let flow = makeSendFlow(balance: nil)
+        flow.amountViewModel.onRetryChecks = { [weak self] in self?.reload() }
+        sendFlow = flow
+        guard reloadContextIsCurrent() else { return flow }
+        reload()
+        prepareForSending(flow)
+        return flow
+    }
+
+    /// The card has gone, or shows another network now.
+    func endHostedSend() {
+        guard closeHostedSend != nil else { return }
+        closeHostedSend = nil
+        loadTask?.cancel()
+        warmTask?.cancel()
+        sendFlow = nil
+        onClose?()
+    }
+
+    private func updateHostedSend() {
+        // A send that arrived after its card was pulled away: the home hears of the new balance.
+        if wasHosted, closeHostedSend == nil, !isCheckingSend { onClose?() }
+        guard closeHostedSend != nil, let sendFlow, !sendFlow.completed else { return }
+        let form = sendFlow.amountViewModel
+        if isCheckingSend {
+            form.set(checks: .checking, balance: nil)
+        } else if mutationReady, let balanceQuantity {
+            form.set(checks: .ready, balance: balanceQuantity)
         } else {
-            send()
+            form.set(checks: .blocked(sendAvailabilityMessage ?? WalletUX.balanceUnavailableText), balance: balanceQuantity)
         }
+    }
+
+    /// Who this wallet sent to on this network, newest first. Senders of what it received are not offered:
+    /// an address made to look like a known one would be a tap away.
+    private func updateRecentRecipients() {
+        guard let sendFlow else { return }
+        var recents: [String] = []
+        let sent = pendingRows.filter { $0.kind == .currentXor }.map(\.transaction.receiver)
+            + history.filter { $0.sender == account.address }.map(\.receiver)
+        for receiver in sent where receiver != account.address && !recents.contains(receiver) {
+            recents.append(receiver)
+        }
+        sendFlow.recipientViewModel.recents = recents
     }
 
     private var network: WalletNetworkInfo {
@@ -1628,7 +1688,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         guard networkActionContextIsCurrent() else {
             return
         }
-        guard mutationReady, coordinator != nil else {
+        guard mutationReady, !isSending, coordinator != nil else {
             return
         }
         guard SettingsManager.shared.nexusSendsEnabled(for: configuration.networkId) else {
@@ -1638,9 +1698,23 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             )
             return
         }
+        let flow = makeSendFlow(balance: balanceQuantity ?? "0")
+        sendFlow = flow
+        updateRecentRecipients()
+        flow.present(from: self)
+        prepareForSending(flow)
+    }
+
+    /// The connection, the tool check and the status scene get ready while the form is filled in.
+    private func prepareForSending(_ flow: NexusSendFlow) {
+        SacredSendPipeline.shared.prepare()
+        keepWarm(for: flow)
+    }
+
+    private func makeSendFlow(balance: String?) -> NexusSendFlow {
         let flow = NexusSendFlow(
             network: networkLabel,
-            balance: balanceQuantity ?? "0",
+            balance: balance,
             configuration: configuration,
             ownAddress: account.address,
             xorAsset: xorAsset
@@ -1648,7 +1722,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         flow.onReview = { [weak self] receiver, amount in self?.reviewSend(receiver: receiver, amount: amount) }
         flow.onConfirm = { [weak self] prepared in self?.performSend(prepared) }
         flow.onActivity = { [weak self] in
-            guard let self else { return }
+            // A card without this page under it has no activity to go to: it only closes.
+            guard let self, self.closeHostedSend == nil else { return }
             self.reload()
             self.tableView.layoutIfNeeded()
             if let activityItem = self.activityItem,
@@ -1656,8 +1731,37 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 self.tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .top, animated: true)
             }
         }
-        sendFlow = flow
-        flow.present(from: self)
+        return flow
+    }
+
+    /// The transfer to review. All of the balance cannot be sent, because the fee comes out of it too: a
+    /// quote for half of it says what the fee is, and what that leaves is sent.
+    private func prepareReview(
+        receiver: String,
+        quantity: PIQuantity,
+        isMaximum: Bool,
+        coordinator: NexusTransactionCoordinator
+    ) async throws -> NexusPreparedTransfer {
+        func prepare(_ amount: PIQuantity) async throws -> NexusPreparedTransfer {
+            try await coordinator.prepare(
+                NexusTransferRequest(
+                    walletId: account.walletId,
+                    networkId: account.networkId,
+                    sender: account.address,
+                    receiver: receiver,
+                    amount: amount
+                ),
+                selectedAccount: selectedAccountSnapshot
+            )
+        }
+        guard isMaximum, let half = NexusExactDecimal.half(of: quantity.rawValue) else {
+            return try await prepare(quantity)
+        }
+        let probe = try await prepare(PIQuantity(half))
+        guard let rest = NexusExactDecimal.remainder(of: probe.availableBalance.rawValue, after: probe.quote.fee.rawValue) else {
+            throw NexusToriiError.insufficientBalance
+        }
+        return try await prepare(PIQuantity(rest))
     }
 
     private func reviewSend(receiver: String, amount: String) {
@@ -1676,6 +1780,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             return
         }
 
+        let isMaximum = sendFlow?.amountViewModel.isMaximum ?? false
         setSendEntryEnabled(false)
         sendFlow?.setBusy(true)
         Task { [weak self] in
@@ -1687,15 +1792,11 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 sendFlow?.setBusy(false)
             }
             do {
-                let prepared = try await coordinator.prepare(
-                    NexusTransferRequest(
-                        walletId: account.walletId,
-                        networkId: account.networkId,
-                        sender: account.address,
-                        receiver: receiver,
-                        amount: quantity
-                    ),
-                    selectedAccount: selectedAccountSnapshot
+                let prepared = try await prepareReview(
+                    receiver: receiver,
+                    quantity: quantity,
+                    isMaximum: isMaximum,
+                    coordinator: coordinator
                 )
                 guard networkActionContextIsCurrent() else {
                     return
@@ -1714,31 +1815,50 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         guard networkActionContextIsCurrent() else {
             return
         }
-        guard mutationReady, let coordinator else {
+        guard mutationReady, !isSending, let coordinator else {
+            // The review was used up by the tap: say so and give the draft
+            // back instead of leaving a button that does nothing.
+            sendFlow?.showUnsentError(WalletUX.sendError(NexusToriiError.sendsDisabled))
             return
         }
+        isSending = true
+        warmTask?.cancel()
         setSendEntryEnabled(false)
-        sendFlow?.setBusy(true)
+        // This send's own flow: the card may be closed, and another opened,
+        // while it is still on its way.
+        let sendFlow = sendFlow
+        sendingFlow = sendFlow
+        sendFlow?.showSending(prepared)
         Task { [weak self] in
             guard let self else {
                 return
             }
-            defer {
-                setSendEntryEnabled(mutationReady)
-                sendFlow?.setBusy(false)
-            }
             do {
+                // Returns once the journal's record is closed, long after
+                // the send was shown to have succeeded.
                 let transaction = try await coordinator.send(
                     prepared,
-                    selectedAccount: selectedAccountSnapshot
+                    selectedAccount: selectedAccountSnapshot,
+                    progress: { [weak self] step in
+                        // The main queue keeps the steps in order.
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                self?.sendCame(to: step, flow: sendFlow)
+                            }
+                        }
+                    }
                 )
-                guard networkActionContextIsCurrent() else {
+                let wasShown = sendFlow?.completed == true
+                sendEnded(sendFlow)
+                guard networkActionContextIsCurrent(), !wasShown else {
                     return
                 }
                 sendFlow?.showResult(transaction)
                 reload()
             } catch {
+                sendEnded(sendFlow)
                 guard networkActionContextIsCurrent() else {
+                    sendFlow?.setBusy(false)
                     return
                 }
                 if WalletUX.sendOutcomeNeedsChecking(error, submissionMayHaveStarted: prepared.submissionMayHaveStarted) {
@@ -1751,10 +1871,53 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         }
     }
 
+    /// Keeps the connection open and the tool check valid while this form or
+    /// its review is looked at: both last only for seconds on their own.
+    private func keepWarm(for flow: NexusSendFlow) {
+        guard let coordinator else { return }
+        let networkId = account.networkId
+        warmTask?.cancel()
+        warmTask = Task { [weak self, weak flow] in
+            while !Task.isCancelled {
+                await coordinator.warmUp(networkId: networkId)
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard let self, let flow, self.sendFlow === flow,
+                      flow.isPresented, !flow.completed, !self.isSending
+                else {
+                    return
+                }
+            }
+        }
+    }
+
+    private func sendCame(to step: NexusSendStep, flow: NexusSendFlow?) {
+        guard networkActionContextIsCurrent() else { return }
+        flow?.show(step)
+        if case .applied = step {
+            sendEnded(flow)
+            // The balance and the list are read again now, not when the
+            // read-backs are through: but not in the turn that shows success,
+            // and not under the token's landing. The card covers this page.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, networkActionContextIsCurrent() else { return }
+                reload()
+            }
+        }
+    }
+
+    /// Send is offered again once this send's end is known, and not before:
+    /// not by a refresh of the page while it is still on its way.
+    private func sendEnded(_ flow: NexusSendFlow?) {
+        guard sendingFlow === flow else { return }
+        isSending = false
+        sendingFlow = nil
+        setSendEntryEnabled(mutationReady)
+    }
+
     /// Send stays off while a review or a send of this screen is running.
     private func setSendEntryEnabled(_ enabled: Bool) {
         guard sendEntry.isAvailable else { return }
-        sendEntry.isEnabled = enabled
+        sendEntry.isEnabled = enabled && !isSending
         renderBalance()
     }
 

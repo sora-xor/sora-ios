@@ -351,12 +351,16 @@ final class SacredMotionTests: XCTestCase {
         var stopped = false
         view.playIntro { stopped = true }
         XCTAssertEqual(view.phase, .intro)
-        for _ in 0..<60 where !(stopped && view.framesDrawn > 2) {
+        // Until the phase has ended on the clock and the GPU has given back frames (its handler runs after
+        // the frame is handed over, on its own time).
+        for _ in 0..<60 where !(stopped && view.framesDrawn > 2 && view.framesCompleted > 0) {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         XCTAssertTrue(stopped, "the phase ends on the clock")
         XCTAssertEqual(view.phase, .holding)
         XCTAssertGreaterThan(view.framesDrawn, 2)
+        XCTAssertGreaterThan(view.framesCompleted, 0, "the GPU finished frames, not only received them")
+        XCTAssertTrue(SplashViewController.tracedSceneIsDrawing(view), "so the splash keeps the traced scene")
         XCTAssertNotNil(view.placement)
     }
 }

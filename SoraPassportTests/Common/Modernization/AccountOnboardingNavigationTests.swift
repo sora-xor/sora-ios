@@ -146,11 +146,11 @@ final class AccountOnboardingNavigationTests: XCTestCase {
         let host = OnboardingRouteHost(); ChangeAccountWireframe().showAccountRestore(from: host, completion: {})
         XCTAssertTrue(host.shown.isEmpty)
     }
-    func testChangingAccountsStartsAWelcomeFlowInAnOverFullScreenContainer() throws {
+    func testChangingAccountsStartsAWelcomeFlowOnACard() throws {
         let host = OnboardingRouteHost(); ChangeAccountWireframe().showStart(from: host, completion: {})
         let container = try XCTUnwrap(host.shown.last as? BlurViewController)
         let nav = try XCTUnwrap(container.children.first as? UINavigationController)
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen); XCTAssertTrue(nav.topViewController is WelcomeViewController)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet); XCTAssertTrue(nav.topViewController is WelcomeViewController)
     }
     func testExportRouteRequiresTheWarningBeforeAuthentication() async throws {
         let host = OnboardingRouteHost(), nav = UINavigationController(rootViewController: OnboardingRouteHost())

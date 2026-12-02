@@ -188,8 +188,14 @@ enum PortfolioAggregator {
 
     /// Amount times the asset's own price; zero when the holding is not counted.
     static func value(of holding: PortfolioHolding) -> Decimal {
+        value(of: holding, amount: holding.amount)
+    }
+
+    /// `amount` of the holding's token at its price (a part of it, such as what is transferable);
+    /// zero when the holding is not counted.
+    static func value(of holding: PortfolioHolding, amount: Decimal) -> Decimal {
         guard isCounted(holding), let price = holding.token.priceUSD else { return 0 }
-        return holding.amount * price
+        return amount * price
     }
 
     /// Holdings with a balance in the scope, hidden ones included.

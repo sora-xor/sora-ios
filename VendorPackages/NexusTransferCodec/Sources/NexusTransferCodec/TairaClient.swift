@@ -14,7 +14,13 @@ public final class TairaClient {
     private let transport: Transport
 
     public init(transport: Transport? = nil) {
-        self.transport = transport ?? Self.send
+        self.transport = transport ?? { try await Self.send($0, maximum: $1, over: Self.session) }
+    }
+
+    /// Asks over a session the caller keeps, so that its kept-alive connections serve these requests too. It must
+    /// refuse redirects and keep no cookies, as this client's own does.
+    public init(session: URLSession) {
+        transport = { try await Self.send($0, maximum: $1, over: session) }
     }
 
     public struct Draft {
@@ -198,16 +204,20 @@ public final class TairaClient {
         guard let bytes = Data(hexadecimal: hex), bytes.last! & 1 == 1 else { return nil }
         return hex
     }
-    private static func send(_ input: URLRequest, maximum: Int) async throws -> Data {
+    /// One session for every request: a session of its own for each of them opened a new TLS connection
+    /// (three round trips) for every quote.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    private static func send(_ input: URLRequest, maximum: Int, over session: URLSession) async throws -> Data {
         guard input.url?.scheme == "https", input.url?.host == "taira.sora.org", input.url?.port == nil,
               input.url?.user == nil, input.url?.password == nil else { throw Failure.wrongNetwork }
         var request = input; request.timeoutInterval = 25
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil; config.urlCache = nil
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == request.url else { throw Failure.invalidResponse }
         guard http.statusCode == 200 else { throw Failure.rejected(http.statusCode) }

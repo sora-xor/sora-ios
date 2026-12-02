@@ -96,7 +96,6 @@ final class AccountOptionsWireframe: AccountOptionsWireframeProtocol, Authorizat
             completion: completion)?.controller else { return }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let nc = UINavigationController(rootViewController: setupPasswordView)
         nc.navigationBar.backgroundColor = .clear

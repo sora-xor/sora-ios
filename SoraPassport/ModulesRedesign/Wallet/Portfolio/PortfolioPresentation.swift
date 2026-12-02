@@ -413,10 +413,11 @@ enum PortfolioPresenter {
         return PortfolioFormat.fiat(PortfolioAggregator.value(of: holding))
     }
 
-    /// The dollar value on a picker row, under its amount: nothing when there is no price or no value.
+    /// The dollar value on a picker row, under the transferable amount the row shows: that amount
+    /// priced, never the whole holding. Nothing when there is no price or no value (testnet).
     static func pickerValue(_ holding: PortfolioHolding) -> String? {
-        let value = fiatLine(holdingValueText(holding))
-        return value.isEmpty ? nil : value
+        if holding.network.isTestnet || holding.token.priceUSD == nil { return nil }
+        return PortfolioFormat.fiat(PortfolioAggregator.value(of: holding, amount: holding.transferable))
     }
 
     /// The small dollar line under a token amount: empty for "No price" and the testnet "—", so a
@@ -434,7 +435,8 @@ enum PortfolioPresenter {
     /// What VoiceOver reads for a holding's numbers: the amount, then its dollar value when there is one.
     static func spokenNumbers(value: String, amount: String) -> String {
         let fiat = fiatLine(value)
-        return fiat.isEmpty ? amount : amount + ", " + fiat
+        let spokenAmount = AmountThreshold.spoken(amount)
+        return fiat.isEmpty ? spokenAmount : spokenAmount + ", " + fiat
     }
 
     /// Swap-ready when actionable; otherwise the network's own tag where a row needs one (Testnet,

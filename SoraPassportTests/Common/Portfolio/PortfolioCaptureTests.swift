@@ -422,7 +422,6 @@ final class PortfolioCaptureRouter: PortfolioHandoffRouting {
         let swap = PolkaswapViewController(viewModel: presentation)
         presentation.view = swap
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         let navigationController = UINavigationController(rootViewController: swap)
         navigationController.navigationBar.backgroundColor = .clear
         navigationController.addCustomTransitioning()

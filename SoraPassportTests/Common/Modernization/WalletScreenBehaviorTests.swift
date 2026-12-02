@@ -566,11 +566,12 @@ extension WalletScreenBehaviorTests {
         XCTAssertEqual(view.assetView.textField.text, "5")
         XCTAssertEqual(view.assetView.sora.assetSymbol, "XOR")
         XCTAssertEqual(view.assetView.sora.fullFiatText, "100 XOR")
-        XCTAssertEqual(view.recipientView.contactView.accountTitle.text, WalletScreenTestAddresses.savingsId)
-        view.recipientView.contactView.onTap?()
+        XCTAssertEqual(view.recipientCard.address, WalletScreenTestAddresses.savingsId)
+        XCTAssertFalse(view.recipientCard.chosenView.isHidden)
+        view.recipientCard.chosenView.sendActions(for: .touchUpInside)
         XCTAssertEqual(model.addressRequests, 1)
         view.updateRecipientView(with: "")
-        XCTAssertEqual(view.recipientView.contactView.accountTitle.text, R.string.localizable.selectRecipient(preferredLanguages: ["en"]))
+        XCTAssertTrue(view.recipientCard.chosenView.isHidden)
         view.set(firstAmountText: "0")
         await settle()
         XCTAssertEqual(view.assetView.textField.text, "")
@@ -614,7 +615,7 @@ private final class ScreenAmountRecorder: InputAssetAmountViewModelProtocol {
     func viewDidLoad() {}
     func choiceBaseAssetButtonTapped() {}
     func reviewButtonTapped() {}
-    func selectAddress() { addressRequests += 1 }
+    func clearRecipient() { addressRequests += 1 }
     func didSelect(variant: Decimal) {}
 }
 
@@ -832,14 +833,21 @@ final class PolkaswapScreenInteractionCoverageTests: RootActionFixtureTests {
     }
     func testKeyboardNotificationsKeepTheFormAboveTheKeyboard() throws {
         let (controller, _) = open(); let container = try XCTUnwrap(all(ScrollableContainerView.self, controller.view).first)
-        let data = [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: CGRect(x: 0, y: 500, width: 390, height: 240))]
-        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: data)
-        // What that keyboard covers of this screen: all 240 points on a tall simulator, less on a short one.
+        // A keyboard standing on the bottom of the screen, 240 points high.
         let screen: UICoordinateSpace = controller.view.window?.screen.coordinateSpace ?? UIScreen.main.coordinateSpace
-        let covered = controller.view.convert(CGRect(x: 0, y: 500, width: 390, height: 240), from: screen).intersection(controller.view.bounds)
-        XCTAssertGreaterThan(covered.height, 0); XCTAssertEqual(container.stackView.layoutMargins.bottom, covered.height)
+        let keyboard = CGRect(x: 0, y: screen.bounds.height - 240, width: screen.bounds.width, height: 240)
+        let data = [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboard)]
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: data)
+        // What it covers of this screen's bottom: all 240 points where the screen reaches the bottom.
+        let covered = controller.view.convert(keyboard, from: screen).intersection(controller.view.bounds)
+        XCTAssertGreaterThan(covered.height, 0); XCTAssertEqual(controller.keyboardCover, controller.view.bounds.maxY - covered.minY, accuracy: 0.5)
+        // Review stands above it, and the form scrolls in the room above Review.
+        controller.view.layoutIfNeeded()
+        let button = try review(controller), frame = button.convert(button.bounds, to: controller.view)
+        XCTAssertLessThanOrEqual(frame.maxY, covered.minY + 0.5)
+        XCTAssertLessThanOrEqual(container.convert(container.bounds, to: controller.view).maxY, frame.minY)
         NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil, userInfo: data)
-        XCTAssertEqual(container.stackView.layoutMargins.bottom, 0); XCTAssertEqual(container.stackView.layoutMargins.top, 16)
+        XCTAssertEqual(controller.keyboardCover, 0); XCTAssertEqual(container.stackView.layoutMargins.top, 16)
     }
     func testMalformedKeyboardNotificationPreservesExistingMargins() throws {
         let (controller, _) = open(); let container = try XCTUnwrap(all(ScrollableContainerView.self, controller.view).first)

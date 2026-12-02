@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Voer Raw Seed in";
 "activity.add.liquidity.title" = "Toegevoegd aan pool";
 "common.withdraw" = "Intrekken";
-"swap.want.from" = "U wilt swappen van";
-"swap.want.to" = "U wilt wisselen naar";
+"swap.want.from" = "U betaalt";
+"swap.want.to" = "U ontvangt";
 "common.supply.liquidity.title" = "Voorzie liquiditeit";
 "common.not.enough.balance" = "Niet genoeg balans";
 "receive.tokens" = "Ontvang Tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Je test-XOR wordt voorbereid… %@\nDit kan enkele minuten duren.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Je test-XOR kon op dit apparaat niet worden voorbereid. Probeer het later opnieuw.";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI-brug";
+"Bridge" = "Brug";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "De HASHI-brug is gepauzeerd. Nieuwe overdrachten staan uit tot de ondertekenaars van de brug terug zijn.";
+"The bridge can't be checked right now. Try again later." = "De brug kan nu niet worden gecontroleerd. Probeer het later opnieuw.";
+"Transfers already approved can still be received." = "Al goedgekeurde overdrachten kunnen nog steeds worden ontvangen.";
+"Choose a token" = "Kies token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Ontvanger";
+"To your SORA account" = "Naar je SORA-account";
+"SORA network fee" = "SORA-netwerkkosten";
+"Ethereum gas" = "Ethereum-gas";
+"You receive" = "Je ontvangt";
+"Ethereum account" = "Ethereum-account";
+"Copied" = "Gekopieerd";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Deze wallet heeft geen herstelzin en dus geen Ethereum-account.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Je ETH dekt mogelijk het gas niet om op Ethereum te ontvangen.";
+"Bridge history" = "Brugoverzicht";
+"Confirm" = "Bevestigen";
+"Confirm transfer" = "Overdracht bevestigen";
+"Sent on SORA" = "Verzonden op SORA";
+"Bridge approval" = "Goedkeuring van de brug";
+"Receive on Ethereum" = "Ontvangen op Ethereum";
+"Received on Ethereum" = "Ontvangen op Ethereum";
+"Approve token" = "Token goedkeuren";
+"Deposit on Ethereum" = "Storten op Ethereum";
+"Waiting for the bridge" = "Wachten op de brug";
+"Received on SORA" = "Ontvangen op SORA";
+"Already received" = "Al ontvangen";
+"Paused by the bridge" = "Gepauzeerd door de brug";
+"Needs bridge operators" = "Brugbeheerders nodig";
+"Speed up" = "Versnellen";
+"Failed" = "Mislukt";
+"Something went wrong. Nothing was sent." = "Er ging iets mis. Er is niets verzonden.";
+"This token can't be bridged." = "Dit token kan niet over de brug.";
+"The approved transfer doesn't match this one. Nothing was sent." = "De goedgekeurde overdracht komt niet overeen met deze. Er is niets verzonden.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Het goedgekeurde bedrag (%1$@) wijkt af van het verwachte bedrag (%2$@). Er is niets verzonden.";
+"Not enough balance." = "Onvoldoende saldo.";
+"Not enough ETH for gas." = "Niet genoeg ETH voor gas.";
+"Too many decimal places for this token." = "Te veel decimalen voor dit token.";
+"This amount can't be bridged exactly. Change the amount." = "Dit bedrag kan niet exact worden overgebracht. Pas het bedrag aan.";
+"Enter an amount." = "Voer een bedrag in.";
+"Enter a valid Ethereum address." = "Voer een geldig Ethereum-adres in.";
+"ETH can only be sent to an ordinary account." = "ETH kan alleen naar een gewoon account worden gestuurd.";
+"The bridge doesn't hold enough of this token right now." = "De brug heeft nu niet genoeg van dit token.";
+"The bridge doesn't accept this token." = "De brug accepteert dit token niet.";
+"The SORA network would refuse this transfer: %@" = "Het SORA-netwerk zou deze overdracht weigeren: %@";
+"A transaction for this step is still pending." = "Een transactie voor deze stap is nog in behandeling.";
+"Ethereum would refuse this transaction: %@" = "Ethereum zou deze transactie weigeren: %@";
+"The transfer didn't enter a block. Nothing was spent." = "De overdracht kwam niet in een blok. Er is niets uitgegeven.";
+"The bridge marked this transfer failed. Check your SORA balance." = "De brug heeft deze overdracht als mislukt gemarkeerd. Controleer je SORA-saldo.";
+"The Ethereum transaction failed. You can try again." = "De Ethereum-transactie is mislukt. Je kunt het opnieuw proberen.";
+"Replaced by another transaction. You can try again." = "Vervangen door een andere transactie. Je kunt het opnieuw proberen.";
+"The approval failed. Nothing was deposited." = "De goedkeuring is mislukt. Er is niets gestort.";
+"The deposit failed. Your tokens stayed on Ethereum." = "De storting is mislukt. Je tokens zijn op Ethereum gebleven.";
+"Not sent. Nothing left your wallet." = "Niet verzonden. Er heeft niets je wallet verlaten.";
+"The SORA network refused the transfer: %@" = "Het SORA-netwerk heeft de overdracht geweigerd: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Status van overdracht";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "De Ethereum-verbinding zit op het verkeerde netwerk. Er is niets verzonden.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum is nu niet bereikbaar. Probeer het later opnieuw.";
+"ETH balance" = "ETH-saldo";
+"Confirm on Ethereum" = "Bevestigen op Ethereum";
+"%@ of %@ confirmations" = "%1$@ van %2$@ bevestigingen";
+"Submitted" = "Verzonden";
+"Waiting for confirmations" = "Wachten op bevestigingen";
+"Waiting for signers" = "Wachten op ondertekenaars";
+"Ready to claim" = "Klaar om te ontvangen";
+"Claiming" = "Bezig met ontvangen";
+"Claimed" = "Ontvangen";
+"Already claimed" = "Eerder ontvangen";
+"Approving" = "Bezig met goedkeuren";
+"Waiting for you" = "Wacht op jou";
+"The bridge operators haven't confirmed that the signers are online." = "De beheerders van de brug hebben niet bevestigd dat de ondertekenaars online zijn.";
+"Not enough bridge signers are online." = "Er zijn niet genoeg ondertekenaars van de brug online.";
+"The bridge guardians have stopped the signers." = "De bewakers van de brug hebben de ondertekenaars gestopt.";
+"The SORA network is still restoring the bridge." = "Het SORA-netwerk herstelt de brug nog.";
+"The bridge is not active on the SORA network." = "De brug is niet actief op het SORA-netwerk.";
+"Earlier transfers are still waiting for signers." = "Eerdere overdrachten wachten nog op ondertekenaars.";
+"Not enough XOR for the SORA network fee." = "Niet genoeg XOR voor de SORA-netwerkkosten.";
+"The token approval changed. Continue to approve again." = "De tokengoedkeuring is gewijzigd. Tik op ‘Doorgaan’ om opnieuw goed te keuren.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "De limiet van de brug voor deze token is voorlopig bereikt. Probeer een kleiner bedrag of probeer het later.";
+"This transfer is already in your bridge history." = "Deze overdracht staat al in je brugoverzicht.";
+"The cost went up. Check it and confirm again." = "De kosten zijn gestegen. Controleer ze en bevestig opnieuw.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "minder dan %@";
+
+"Switch" = "Wisselen";
+"Switch the token you pay with the token you receive" = "Wissel het token dat u betaalt met het token dat u ontvangt";
+"Use the whole balance" = "Gebruik het volledige saldo";
+"Choose two different tokens" = "Kies twee verschillende tokens";
+"Amount too small" = "Bedrag te klein";
+"Getting a quote…" = "Koers wordt opgehaald…";
+"Network fee unavailable" = "Netwerkvergoeding niet beschikbaar";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Tokentoestemming";
+"Allow up to %@" = "Sta tot %@ toe";
+"Reset to 0 first" = "Eerst terugzetten naar 0";
+"Allowance for" = "Toestemming voor";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum heeft hem voorlopig geweigerd. De app blijft hem controleren.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Niet verzonden (gevolgd)";
+"The cost went up, so the app didn't send it." = "De kosten zijn gestegen, dus de app heeft hem niet verzonden.";
+"It's watched until it can no longer enter a block." = "Hij wordt gevolgd tot hij niet meer in een blok kan komen.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Een eerdere overdracht die niet is verzonden, kan nog doorgaan. Probeer het over een paar minuten opnieuw.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Deze wallet is geïmporteerd met een wachtwoord in het afleidingspad. De brug staat voor deze wallet uit: het Ethereum-account zou alleen door de herstelzin beschermd zijn, niet door dat wachtwoord.";
+"Backed up by your recovery phrase only." = "Alleen je herstelzin is de back-up.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Deze back-up herstelt het Ethereum-account van de wallet voor de HASHI-brug niet. Dat kan alleen de herstelzin.";
+"On hold, not failed. The app sends it when this clears:" = "In de wacht, niet mislukt. De app verstuurt het zodra dit is opgelost:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "De brug heeft een ander bedrag goedgekeurd dan deze overdracht verwachtte. Je ontvangt het bedrag dat hier staat.";
+"Type the amount with one decimal separator and no thousands separators." = "Typ het bedrag met één decimaalteken en zonder scheidingstekens voor duizendtallen.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Dit account heeft een HASHI-brugoverdracht die niet is afgerond. Als je het account verwijdert, verdwijnt ook de sleutel die de overdracht afrondt. Rond eerst de overdracht af en probeer het dan opnieuw. Er is niets verwijderd.";

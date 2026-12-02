@@ -239,7 +239,10 @@ public enum SealedEnvelope {
         guard let combined = try AES.GCM.seal(value, using: key, authenticating: aad).combined else {
             throw KeychainSealError.malformedEnvelope
         }
-        let check = try AES.GCM.open(AES.GCM.SealedBox(combined: combined), using: key, authenticating: aad)
+        // A second plain copy of the secret, made only for this comparison:
+        // this function is its sole holder, so the wipe zeroes it in place.
+        var check = try AES.GCM.open(AES.GCM.SealedBox(combined: combined), using: key, authenticating: aad)
+        defer { KeychainSealWipe.wipe(&check) }
         guard check == value else { throw KeychainSealError.integrityCheckFailed }
         return header + combined
     }
@@ -398,9 +401,11 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
             record = try keys.makeKey(policy: .deviceOnly)
             try proveRoundTrip(record)
         } catch {
-            // This iPhone's Enclave cannot make or use a key: values are
-            // written as before for the rest of this process.
-            refused = .creationFailed
+            // The Enclave did not make or prove a key this time: this value
+            // is written as before. The failure is not remembered: it may
+            // have been a passing one, and the next covered write tries
+            // again, so one bad moment does not leave every later wallet of
+            // this run unsealed.
             return .unavailable(.creationFailed)
         }
         do {

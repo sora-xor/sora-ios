@@ -151,15 +151,37 @@ final class WalletSimulatorUpgradeUITests: XCTestCase {
             XCTAssertFalse(app.buttons["sora.migrationEvidence.v3.continueUpgrade"].exists)
             XCTAssertFalse(app.alerts["Enter your PIN"].exists)
             evidence("pin")
-            func enterPIN() {
-                for digit in publicPIN {
+            func enterPIN(_ pin: String? = nil) {
+                for digit in pin ?? publicPIN {
                     let button = app.buttons[String(digit)]
                     if button.exists { button.tap() } else { app.staticTexts[String(digit)].firstMatch.tap() }
                 }
             }
+            let createsPIN = ["pinless", "metadata-only", "erase-restore", "fresh-import"].contains(name)
+                || (name == "two-reinstalls" && phase == "first-install")
+            if env["SORA_SIMULATOR_WRONG_PIN_FIRST"] == "1", !createsPIN {
+                // A wrong PIN opens nothing, and the right one still opens the
+                // wallet after it: the stored PIN is checked, never replaced.
+                // "Wrong PIN" shows for about half a second; the durable sign
+                // is the pad emptied again with the wallet still closed.
+                let field = app.descendants(matching: .any)["InputFieldAccessibilityId"]
+                func entered(_ count: Int) -> Bool { (field.value as? String)?.hasPrefix("\(count) of") == true }
+                enterPIN(String(publicPIN.reversed()))
+                let rejected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    app.staticTexts["Wrong PIN"].exists || entered(0)
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [rejected], timeout: 60), .completed, app.debugDescription)
+                print("SIMULATOR_WRONG_PIN rejected wrongPinShown=\(app.staticTexts["Wrong PIN"].exists)")
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    entered(0) && !app.staticTexts["Wrong PIN"].exists
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, app.debugDescription)
+                XCTAssertTrue(app.otherElements["MainViewAccessibilityId"].exists)
+                XCTAssertFalse(app.tabBars.buttons["Wallet"].exists)
+                evidence("wrong-pin")
+            }
             enterPIN()
-            if ["pinless", "metadata-only", "erase-restore", "fresh-import"].contains(name)
-                || (name == "two-reinstalls" && phase == "first-install") {
+            if createsPIN {
                 // Initial PIN validation runs asynchronously. Do not deliver
                 // confirmation digits into the first entry's reset window.
                 XCTAssertTrue(app.staticTexts["Confirm Pin Code"].waitForExistence(timeout: 15), app.debugDescription)

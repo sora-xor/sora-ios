@@ -125,6 +125,38 @@ public enum KeychainValueSeal {
     }
 }
 
+/// Zeroes a plain copy of a secret that the seal made for itself. `Data`
+/// is copy-on-write: `resetBytes` zeroes the buffer a value reads from only
+/// when that value is its sole holder, which holds for what is wiped here.
+/// A plain value handed back to a caller (an opened envelope) is the
+/// caller's to wipe.
+public enum KeychainSealWipe {
+    #if DEBUG
+    private static let observerLock = NSLock()
+    private static var installedObserver: ((_ count: Int, _ inPlace: Bool, _ erased: Bool) -> Void)?
+    /// Tests only: told about each wipe of a non-empty value, whether the
+    /// zeros landed on the buffer it held and whether it held a non-zero byte.
+    public static var observer: ((_ count: Int, _ inPlace: Bool, _ erased: Bool) -> Void)? {
+        get { observerLock.lock(); defer { observerLock.unlock() }; return installedObserver }
+        set { observerLock.lock(); installedObserver = newValue; observerLock.unlock() }
+    }
+    #endif
+
+    static func wipe(_ data: inout Data) {
+        guard !data.isEmpty else { return }
+        #if DEBUG
+        let before = data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+        let erased = data.contains { $0 != 0 }
+        #endif
+        data.resetBytes(in: data.startIndex ..< data.endIndex)
+        #if DEBUG
+        let after = data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+        let notify = observer
+        notify?(data.count, before == after, erased)
+        #endif
+    }
+}
+
 /// Applies a seal over any keystore. The app's `Keychain` applies the
 /// installed seal itself; tests wrap an in-memory keystore with this.
 public final class SealingKeystore: KeystoreProtocol, KeystoreStoredValueAccess {

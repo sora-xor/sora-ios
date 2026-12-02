@@ -223,7 +223,7 @@ final class AccountOptionsScreenFlowTests: XCTestCase {
         notificationCenter: NotificationCenter()),
       reauthorize: { $0(nil) }, completion: {})
     let blur = try XCTUnwrap(host.shown.first as? BlurViewController)
-    XCTAssertEqual(blur.modalPresentationStyle, .overFullScreen)
+    XCTAssertEqual(blur.modalPresentationStyle, .pageSheet)
     let nav = try XCTUnwrap(blur.children.first as? UINavigationController)
     XCTAssertTrue(nav.topViewController is SetupPasswordViewController)
   }

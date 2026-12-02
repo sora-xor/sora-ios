@@ -21,7 +21,7 @@ final class NavigationRouteFlowTests: XCTestCase {
     private func make() throws -> RouteFixture { let f = try RouteFixture(); SelectedWalletSettings.shared.commitInternalValue(f.account); return f }
     private func screen<T: UIViewController>(_ type: T.Type, host: RouteHost) throws -> T {
         let container = try XCTUnwrap(host.shown.last as? BlurViewController)
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let nav = try XCTUnwrap(container.children.first as? UINavigationController)
         XCTAssertEqual(nav.viewControllers.count, 1)
         return try XCTUnwrap(nav.viewControllers.first as? T)
@@ -43,7 +43,7 @@ final class NavigationRouteFlowTests: XCTestCase {
         route.showFrozenBalance(frozenDetailViewModels: [row])
         let container = try XCTUnwrap(f.host.shown.last as? BlurViewController)
         let view = try XCTUnwrap(container.children.first as? BalanceDetailsViewController); view.loadViewIfNeeded()
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let labels = descendants(UILabel.self, view.view).compactMap(\.text)
         XCTAssertTrue(labels.contains("Locked")); XCTAssertTrue(labels.contains("3 VAL")); XCTAssertTrue(labels.contains("$6"))
     }
@@ -611,7 +611,7 @@ final class PresentationRouteCoverageTests: XCTestCase {
     private func make() throws -> RouteFixture { let f = try RouteFixture(); SelectedWalletSettings.shared.commitInternalValue(f.account); return f }
     private func presented<T: UIViewController>(_ type: T.Type, _ f: RouteFixture) throws -> T {
         let container = try XCTUnwrap(f.host.shown.last as? BlurViewController)
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let navigation = try XCTUnwrap(container.children.first as? UINavigationController)
         return try XCTUnwrap(navigation.viewControllers.first as? T)
     }
@@ -627,10 +627,10 @@ final class PresentationRouteCoverageTests: XCTestCase {
     }
     func testAmountConfirmationPushesTheExactReviewedAmountRecipientAndFee() async throws {
         let f = try make(); let nav = UINavigationController(rootViewController: f.host); let amount = try XCTUnwrap(Decimal(string: "1.000000000000000001"))
-        InputAssetAmountWireframe().showConfirmSendingAsset(on: nav, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "recipient-address", firstAssetAmount: amount, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
+        InputAssetAmountWireframe().showConfirmSendingAsset(on: nav, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "recipient-address", recipientName: "Savings", firstAssetAmount: amount, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
         await waitForNavigationUpdate()
         let view = try XCTUnwrap(nav.topViewController as? ConfirmViewController); let model = try XCTUnwrap(view.viewModel as? ConfirmSendingViewModel)
-        XCTAssertEqual(model.assetId, WalletAssetId.val.rawValue); XCTAssertEqual(model.firstAssetAmount, amount); XCTAssertEqual(model.recipientAddress, "recipient-address"); XCTAssertEqual(model.fee, Decimal(string: "0.002")); XCTAssertTrue(model.view === view)
+        XCTAssertEqual(model.assetId, WalletAssetId.val.rawValue); XCTAssertEqual(model.firstAssetAmount, amount); XCTAssertEqual(model.recipientAddress, "recipient-address"); XCTAssertEqual(model.recipientName, "Savings"); XCTAssertEqual(model.fee, Decimal(string: "0.002")); XCTAssertTrue(model.view === view)
         XCTAssertEqual(nav.viewControllers.count, 2); XCTAssertTrue(f.host.shown.isEmpty)
     }
     func testQRScannerRouteBuildsTheScannerWithoutStartingCapture() throws {
@@ -748,24 +748,24 @@ final class AdditionalRouteCoverageTests: XCTestCase {
     override func setUp() { super.setUp(); previous = SelectedWalletSettings.shared.currentAccount }
     override func tearDown() { SelectedWalletSettings.shared.commitInternalValue(previous); super.tearDown() }
     private func make() throws -> RouteFixture { let f = try RouteFixture(); SelectedWalletSettings.shared.commitInternalValue(f.account); return f }
-    private func contacts(_ f: RouteFixture, completion: ((ScanQRResult) -> Void)? = nil) {
+    private func contacts(_ f: RouteFixture, completion: @escaping (ScanQRResult) -> Void = { _ in }) -> ContactsViewModelProtocol? {
         let provider = SingleValueProvider<[SearchData]>(targetIdentifier: "route-contacts", source: AnySingleValueProviderSource { CompoundOperationWrapper(targetOperation: ClosureOperation<[SearchData]?> { [] }) }, repository: AnyDataProviderRepository(RouteContactsCache()), updateTrigger: DataProviderEventTrigger.onInitialization)
-        InputAssetAmountWireframe().showSelectAddress(on: f.host, assetId: WalletAssetId.val.rawValue, dataProvider: provider, walletService: WalletService(operationFactory: f.network), networkFacade: f.network, assetManager: f.assets, qrEncoder: f.encoder, sharingFactory: RouteShare(), assetsProvider: f.balances, providerFactory: f.provider, feeProvider: f.fees, marketCapService: f.market, completion: completion)
+        return InputAssetAmountWireframe().makeRecipientSearch(assetId: WalletAssetId.val.rawValue, dataProvider: provider, walletService: WalletService(operationFactory: f.network), networkFacade: f.network, assetManager: f.assets, qrEncoder: f.encoder, sharingFactory: RouteShare(), assetsProvider: f.balances, providerFactory: f.provider, feeProvider: f.fees, marketCapService: f.market, completion: completion)
     }
     private func screen<T: UIViewController>(_ type: T.Type, _ f: RouteFixture) throws -> T {
         let container = try XCTUnwrap(f.host.shown.last as? BlurViewController)
-        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let nav = try XCTUnwrap(container.children.first as? UINavigationController)
         return try XCTUnwrap(nav.viewControllers.first as? T)
     }
-    func testAddressPickerBindsItsControllerAndPassesTheChosenContactBack() throws {
-        let f = try make(); var result: ScanQRResult?; contacts(f) { result = $0 }
-        let view = try screen(ContactsViewController.self, f); let model = try XCTUnwrap(view.viewModel as? ContactsViewModel)
-        XCTAssertTrue(model.view === view); XCTAssertNil(result)
+    func testRecipientSearchPassesTheChosenContactBackAndPresentsNothing() throws {
+        let f = try make(); var result: ScanQRResult?
+        let model = try XCTUnwrap(contacts(f) { result = $0 } as? ContactsViewModel); XCTAssertNil(result)
         model.completion?(ScanQRResult(firstName: "Chosen contact")); XCTAssertEqual(result?.firstName, "Chosen contact")
+        XCTAssertTrue(f.host.shown.isEmpty, "The recipient is part of the form")
     }
-    func testAddressPickerRequiresASelectedAccount() throws {
-        let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil); contacts(f)
+    func testRecipientSearchRequiresASelectedAccount() throws {
+        let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil); XCTAssertNil(contacts(f))
         XCTAssertTrue(f.host.shown.isEmpty)
     }
     func testWalletEditRoutePreservesTheSharedServiceAndCompletion() throws {
@@ -783,7 +783,7 @@ final class AdditionalRouteCoverageTests: XCTestCase {
         let f = try make(); let transaction = SetReferrerTransaction(base: TransactionBase(txHash: "route-activity", blockHash: "block", fee: Amount(value: 1), status: .success, timestamp: "1700000000"), who: "referrer", isMyReferrer: true, tokenId: WalletAssetId.xor.rawValue)
         f.assetRoute().showActivityDetails(model: transaction)
         let container = try XCTUnwrap(f.host.shown.last as? BlurViewController); let view = try XCTUnwrap(container.children.first as? ActivityDetailsViewController)
-        XCTAssertTrue((view.viewModel as? ActivityDetailsViewModel)?.view === view); XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue((view.viewModel as? ActivityDetailsViewModel)?.view === view); XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
     }
     func testAssetActivityRouteRequiresASelectedWallet() throws {
         let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil)
@@ -820,7 +820,7 @@ final class TransactionResultRouteCoverageTests: XCTestCase {
         let container = try XCTUnwrap(f.host.shown.last as? BlurViewController)
         let view = try XCTUnwrap(container.children.first as? ActivityDetailsViewController)
         let model = try XCTUnwrap(view.viewModel as? ActivityDetailsViewModel)
-        XCTAssertTrue(model.view === view); XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue(model.view === view); XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         return (container, model)
     }
     func testOrdinaryConfirmationDetailsCarryBothDismissalCallbacks() throws {
@@ -923,7 +923,7 @@ final class CreationRouteCoverageTests: XCTestCase {
     func testAddingWithoutAnExistingCompletionPresentsPinSetup() throws {
         let host = RouteHost(); AddCreationWireframe().proceed(on: host)
         let container = try XCTUnwrap(host.shown.last as? BlurViewController); XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
-        XCTAssertTrue(container.children.first is PincodeViewController)
+        XCTAssertTrue(container.children.first is PincodeViewController); XCTAssertFalse(container.isClosable)
     }
     func testFinishingAccountAdditionDismissesTheFlowAndInvokesCompletionOnce() {
         let host = RouteHost(); let nav = RouteDismissNavigationController(rootViewController: host); let route = AddCreationWireframe(); var done = 0
@@ -960,7 +960,7 @@ final class SendPreflightRouteCoverageTests: XCTestCase {
         route.controller = f.host; return route
     }
     private func screen<T: UIViewController>(_ type: T.Type, _ f: RouteFixture) throws -> T {
-        let container = try XCTUnwrap(f.host.shown.last as? BlurViewController); XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        let container = try XCTUnwrap(f.host.shown.last as? BlurViewController); XCTAssertEqual(container.modalPresentationStyle, .pageSheet)
         let nav = try XCTUnwrap(container.children.first as? UINavigationController); return try XCTUnwrap(nav.viewControllers.first as? T)
     }
     func testWalletSendWaitsForCapabilityEvidenceBeforePresenting() throws {
@@ -1196,4 +1196,361 @@ func waitForNavigationUpdate() async {
     await withCheckedContinuation { continuation in
         DispatchQueue.main.async { continuation.resume() }
     }
+}
+
+/// Every screen that pops up is a card that is pulled down to close, and a pull that is let go changes nothing.
+@MainActor
+final class CardPresentationTests: XCTestCase {
+    private var window: UIWindow!
+    private var presenter: UIViewController!
+    private var previousWindow: UIWindow?
+
+    override func setUp() {
+        super.setUp()
+        previousWindow = UIApplication.shared.keyWindow
+        presenter = UIViewController()
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+        } else {
+            window = UIWindow(frame: UIScreen.main.bounds)
+        }
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+    }
+
+    override func tearDown() {
+        CardTransition.current = nil
+        window.isHidden = true
+        window.rootViewController = nil
+        previousWindow?.makeKeyAndVisible()
+        super.tearDown()
+    }
+
+    private func present(_ card: BlurViewController) async {
+        await withCheckedContinuation { done in presenter.present(card, animated: false) { done.resume() } }
+    }
+
+    private func close(_ card: UIViewController) async {
+        await withCheckedContinuation { done in card.dismiss(animated: false) { done.resume() } }
+    }
+
+    private func mayBePulledDown(_ card: BlurViewController) throws -> Bool {
+        let presentation = try XCTUnwrap(card.presentationController)
+        XCTAssertTrue(presentation.delegate === card, "UIKit asks the card")
+        return try XCTUnwrap(presentation.delegate?.presentationControllerShouldDismiss?(presentation))
+    }
+
+    func testAPageIsACardWithAGrabberThatMayBePulledDown() async throws {
+        let card = BlurViewController()
+        XCTAssertEqual(card.modalPresentationStyle, .pageSheet)
+        await present(card)
+        XCTAssertEqual(card.sheetPresentationController?.prefersGrabberVisible, true)
+        XCTAssertTrue(try mayBePulledDown(card))
+        await close(card)
+    }
+
+    func testAPageThatMustStayHasNoGrabberAndMayNotBePulledDown() async throws {
+        let card = BlurViewController()
+        card.isClosable = false
+        await present(card)
+        XCTAssertEqual(card.sheetPresentationController?.prefersGrabberVisible, false)
+        XCTAssertFalse(try mayBePulledDown(card))
+        XCTAssertFalse(card.accessibilityPerformEscape())
+        card.isClosable = true
+        XCTAssertEqual(card.sheetPresentationController?.prefersGrabberVisible, true)
+        XCTAssertTrue(try mayBePulledDown(card))
+        await close(card)
+    }
+
+    func testAScreenAtWorkOnTheCardHoldsItOpen() async throws {
+        let screen = UIViewController(), navigation = UINavigationController(rootViewController: screen), card = BlurViewController()
+        card.add(navigation)
+        await present(card)
+        screen.isModalInPresentation = true
+        XCTAssertFalse(try mayBePulledDown(card))
+        XCTAssertFalse(card.accessibilityPerformEscape())
+        // As for UIKit's own sheets, a screen under the one on top still counts.
+        let next = UIViewController()
+        navigation.pushViewController(next, animated: false)
+        XCTAssertFalse(try mayBePulledDown(card))
+        screen.isModalInPresentation = false
+        XCTAssertTrue(try mayBePulledDown(card))
+        next.isModalInPresentation = true
+        XCTAssertFalse(try mayBePulledDown(card))
+        next.isModalInPresentation = false
+        card.isModalInPresentation = true
+        XCTAssertFalse(try mayBePulledDown(card))
+        card.isModalInPresentation = false
+        XCTAssertTrue(try mayBePulledDown(card))
+        await close(card)
+    }
+
+    func testSwitchingAccountsHoldsTheAccountsCardOpen() async throws {
+        let accounts = ChangeAccountViewController(), card = BlurViewController()
+        card.add(UINavigationController(rootViewController: accounts))
+        await present(card)
+        accounts.setSwitchingAccount(true)
+        XCTAssertFalse(try mayBePulledDown(card))
+        accounts.setSwitchingAccount(false)
+        XCTAssertTrue(try mayBePulledDown(card))
+        await close(card)
+    }
+
+    func testOnlyAPulledDownCardReportsIt() async throws {
+        let card = BlurViewController()
+        var pulled = 0
+        card.completionHandler = { pulled += 1 }
+        await present(card)
+        let presentation = try XCTUnwrap(card.presentationController)
+        await close(card)
+        XCTAssertEqual(pulled, 0, "The app closed it: whoever closed it knows")
+        card.presentationControllerDidDismiss(presentation)
+        XCTAssertEqual(pulled, 1)
+    }
+
+    func testVoiceOversEscapeClosesTheCardAsAPullDoes() async throws {
+        let card = BlurViewController()
+        let closed = expectation(description: "closed")
+        card.completionHandler = { closed.fulfill() }
+        await present(card)
+        XCTAssertTrue(card.accessibilityPerformEscape())
+        await fulfillment(of: [closed], timeout: 5)
+        XCTAssertNil(presenter.presentedViewController)
+    }
+
+    func testTheScreenBehindACardRestsAndIsNotHidden() async {
+        let card = BlurViewController()
+        XCTAssertTrue(LitStage.isShown(presenter.view.layer))
+        await present(card)
+        XCTAssertFalse(presenter.view.isHidden, "Its top edge shows behind the card")
+        XCTAssertFalse(LitStage.isShown(presenter.view.layer), "Nothing on it follows the light")
+        XCTAssertTrue(LitStage.isShown(card.view.layer))
+        card.viewWillDisappear(true)
+        XCTAssertTrue(LitStage.isShown(presenter.view.layer), "A pull wakes it")
+        card.viewDidAppear(true)
+        XCTAssertFalse(LitStage.isShown(presenter.view.layer), "Let go: it rests again")
+        await close(card)
+        XCTAssertTrue(LitStage.isShown(presenter.view.layer))
+    }
+
+    func testACardWithLittleOnItStandsOnlyAsHighAsItHasTo() async throws {
+        let card = BlurViewController()
+        card.fittedHeight = { _ in 220 }
+        await present(card)
+        XCTAssertEqual(card.sheetPresentationController?.detents.count, 1)
+        card.view.window?.layoutIfNeeded()
+        XCTAssertLessThan(card.view.bounds.height, 300)
+        XCTAssertGreaterThanOrEqual(card.view.bounds.height, 220)
+        await close(card)
+    }
+
+    func testACardsListClosesItInsteadOfRefreshing() async {
+        func list(in screen: UIViewController) -> SoramitsuTableView {
+            let table = SoramitsuTableView()
+            table.refreshControl = UIRefreshControl()
+            screen.view.addSubview(table)
+            return table
+        }
+        let card = BlurViewController(), screen = UIViewController()
+        card.add(UINavigationController(rootViewController: screen))
+        let onTheCard = list(in: screen), behindIt = list(in: presenter)
+        await present(card)
+        XCTAssertNil(onTheCard.refreshControl)
+        XCTAssertNotNil(behindIt.refreshControl)
+        await close(card)
+    }
+
+    func testACardStandsUnderItsGrabberAndWritesTheClockForTheThemesPage() async {
+        let bare = BlurViewController()
+        bare.add(UIViewController())
+        await present(bare)
+        XCTAssertEqual(bare.additionalSafeAreaInsets.top, 20)
+        XCTAssertTrue(bare.modalPresentationCapturesStatusBarAppearance)
+        let mode = SoramitsuUI.shared.themeMode
+        defer { SoramitsuUI.shared.themeMode = mode }
+        SoramitsuUI.shared.themeMode = .manual(.light)
+        XCTAssertEqual(bare.preferredStatusBarStyle, .darkContent)
+        SoramitsuUI.shared.themeMode = .manual(.dark)
+        XCTAssertEqual(bare.preferredStatusBarStyle, .lightContent)
+        await close(bare)
+        let barred = BlurViewController()
+        barred.add(UINavigationController(rootViewController: UIViewController()))
+        await present(barred)
+        XCTAssertEqual(barred.additionalSafeAreaInsets.top, 0)
+        await close(barred)
+    }
+
+    func testAScreenWithoutABarTakesTheCardsSize() async {
+        let card = BlurViewController(), screen = UIViewController()
+        screen.view.frame = UIScreen.main.bounds
+        screen.view.autoresizingMask = []
+        card.add(screen)
+        await present(card)
+        card.view.window?.layoutIfNeeded()
+        XCTAssertEqual(screen.view.frame, card.view.bounds)
+        XCTAssertLessThan(card.view.bounds.height, UIScreen.main.bounds.height, "A card is shorter than the display")
+        await close(card)
+    }
+
+    func testAWebPageIsACardInEitherStyle() throws {
+        let url = try XCTUnwrap(URL(string: "https://sora.org"))
+        for style in [WebPresentableStyle.automatic, .modal] {
+            XCTAssertEqual(WebViewFactory.createWebViewController(for: url, style: style).modalPresentationStyle, .pageSheet)
+        }
+    }
+
+    func testACardNeverPresentedIsNotKept() {
+        weak var card: BlurViewController?
+        autoreleasepool {
+            let page = BlurViewController()
+            page.loadViewIfNeeded()
+            card = page
+        }
+        XCTAssertNil(card)
+    }
+
+    // MARK: A pull that is let go
+
+    func testALeaveWithoutATransitionHappensAtOnce() {
+        var left = 0
+        UIViewController().onceItLeaves { left += 1 }
+        XCTAssertEqual(left, 1)
+    }
+
+    func testALeaveByAButtonHappensAtOnce() {
+        let transition = CardTransition(interactive: false)
+        var left = 0
+        transition.during { UIViewController().onceItLeaves { left += 1 } }
+        XCTAssertEqual(left, 1)
+    }
+
+    func testALeaveUnderAFingerIsWaitedOut() {
+        for cancelled in [true, false] {
+            let transition = CardTransition(interactive: true)
+            var left = 0
+            transition.during { UIViewController().onceItLeaves { left += 1 } }
+            XCTAssertEqual(left, 0)
+            transition.end(cancelled: cancelled)
+            XCTAssertEqual(left, cancelled ? 0 : 1)
+        }
+    }
+
+    /// Leaving the review takes its right to sign away for good, so a pull that is let go must not.
+    func testAReviewPulledALittleCanStillBeConfirmed() {
+        let model = CardReviewModel(), review = ConfirmViewController(viewModel: model)
+        review.loadViewIfNeeded()
+        let pull = CardTransition(interactive: true)
+        pull.during { review.viewWillDisappear(true) }
+        pull.end(cancelled: true)
+        XCTAssertEqual(model.leaves, 0)
+        let away = CardTransition(interactive: true)
+        away.during { review.viewWillDisappear(true) }
+        away.end(cancelled: false)
+        XCTAssertEqual(model.leaves, 1)
+    }
+
+    func testAccountsPulledALittleReportNoEnd() {
+        let accounts = ChangeAccountViewController(), presenter = CardAccountsPresenter()
+        accounts.presenter = presenter
+        let pull = CardTransition(interactive: true)
+        pull.during { accounts.viewWillDisappear(true) }
+        pull.end(cancelled: true)
+        XCTAssertEqual(presenter.ends, 0)
+        accounts.viewWillDisappear(true)
+        XCTAssertEqual(presenter.ends, 1)
+    }
+
+    func testAFrozenBalanceCardFitsItsRows() {
+        func row(_ title: String) -> BalanceDetailViewModel {
+            BalanceDetailViewModel(title: .init(text: title, fontData: FontType.textS, textColor: .fgPrimary),
+                                   amount: .init(text: "3 VAL", fontData: FontType.textS, textColor: .fgPrimary),
+                                   fiatAmount: .init(text: "$6", fontData: FontType.textS, textColor: .fgPrimary))
+        }
+        let one = BalanceDetailsViewController(viewModels: [row("Locked")]).fittedHeight(width: 390)
+        let three = BalanceDetailsViewController(viewModels: [row("Frozen"), row("Locked"), row("Bonded")]).fittedHeight(width: 390)
+        XCTAssertGreaterThan(one, 48)
+        XCTAssertEqual(three - one, 2 * (48 + 24), accuracy: 1)
+    }
+}
+
+/// A transition under a finger, which the screens under test are told of in place of UIKit's.
+@MainActor
+private final class CardTransition: NSObject, UIViewControllerTransitionCoordinator {
+    static weak var current: CardTransition?
+    private static var isInstalled = false
+    private var completions: [(UIViewControllerTransitionCoordinatorContext) -> Void] = []
+    let initiallyInteractive: Bool
+    private(set) var isCancelled = false
+
+    init(interactive: Bool) {
+        initiallyInteractive = interactive
+        super.init()
+        guard !Self.isInstalled,
+              let original = class_getInstanceMethod(UIViewController.self, #selector(getter: UIViewController.transitionCoordinator)) else { return }
+        Self.isInstalled = true
+        let previous = method_getImplementation(original)
+        typealias Getter = @convention(c) (AnyObject, Selector) -> AnyObject?
+        let call = unsafeBitCast(previous, to: Getter.self)
+        let block: @convention(block) (AnyObject) -> AnyObject? = { screen in
+            MainActor.assumeIsolated { CardTransition.current } ?? call(screen, #selector(getter: UIViewController.transitionCoordinator))
+        }
+        method_setImplementation(original, imp_implementationWithBlock(block))
+    }
+
+    func during(_ work: () -> Void) {
+        Self.current = self
+        work()
+        Self.current = nil
+    }
+
+    func end(cancelled: Bool) {
+        isCancelled = cancelled
+        let waiting = completions
+        completions = []
+        waiting.forEach { $0(self) }
+    }
+
+    func animate(alongsideTransition animation: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                 completion: ((UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool {
+        if let completion { completions.append(completion) }
+        return true
+    }
+    func animateAlongsideTransition(in view: UIView?, animation: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                    completion: ((UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool {
+        animate(alongsideTransition: animation, completion: completion)
+    }
+    func notifyWhenInteractionEnds(_ handler: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    var isAnimated: Bool { true }
+    var presentationStyle: UIModalPresentationStyle { .pageSheet }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { initiallyInteractive }
+    var transitionDuration: TimeInterval { 0.3 }
+    var percentComplete: CGFloat { 0 }
+    var completionVelocity: CGFloat { 0 }
+    var completionCurve: UIView.AnimationCurve { .linear }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+}
+
+private final class CardReviewModel: ConfirmViewModelProtocol {
+    var title: String? = "Review", imageName: String?
+    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+    var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
+    var leaves = 0
+    func viewDidLoad() {}
+    func viewWillDisappear() { leaves += 1 }
+}
+
+private final class CardAccountsPresenter: ChangeAccountPresenterProtocol {
+    weak var view: ChangeAccountViewProtocol?
+    var ends = 0
+    func reload() {}
+    func selectItem(at index: Int) {}
+    func editItem(at index: Int) {}
+    func set(mode: ChangeAccountViewController.Mode) {}
+    func onAction() {}
+    func endUpdating() { ends += 1 }
 }

@@ -159,8 +159,19 @@ public final class SoramitsuTableView: UITableView, Molecule {
 		}
 	}
 
+	/// Pulling a card's list down closes the card; a list that refreshed instead could only be closed by its bar.
+	/// What stands on a card is read afresh each time it opens.
+	public override func didMoveToWindow() {
+		super.didMoveToWindow()
+		if window != nil, isOnACard { refreshControl = nil }
+	}
+
+	private var isOnACard: Bool {
+		sequence(first: self as UIResponder, next: { $0.next }).contains { ($0 as? BlurViewController)?.isCard == true }
+	}
+
 	func updateRefreshControl() {
-		if let handler = sora.paginationHandler, handler.possibleToMakePullToRefresh() {
+		if let handler = sora.paginationHandler, handler.possibleToMakePullToRefresh(), !isOnACard {
 			refreshControl = UIRefreshControl()
 			refreshControl?.addTarget(self, action: #selector(resetPagination), for: .valueChanged)
 		} else {

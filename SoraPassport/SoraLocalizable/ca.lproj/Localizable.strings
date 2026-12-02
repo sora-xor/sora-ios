@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Pagues";
+"swap.want.to" = "Reps";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "S'està preparant el teu XOR de prova… %@\nAixò pot trigar uns minuts.";
 "Your test XOR could not be prepared on this device. Please try again later." = "No s'ha pogut preparar el teu XOR de prova en aquest dispositiu. Torna-ho a provar més tard.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Pont HASHI";
+"Bridge" = "Pont";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "El pont HASHI està en pausa. Les transferències noves estan desactivades fins que tornin els signants del pont.";
+"The bridge can't be checked right now. Try again later." = "Ara no es pot comprovar el pont. Torna-ho a provar més tard.";
+"Transfers already approved can still be received." = "Les transferències ja aprovades encara es poden rebre.";
+"Choose a token" = "Tria un token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Destinatari";
+"To your SORA account" = "Al teu compte de SORA";
+"SORA network fee" = "Comissió de la xarxa SORA";
+"Ethereum gas" = "Gas d’Ethereum";
+"You receive" = "Reps";
+"Ethereum account" = "Compte d’Ethereum";
+"Copied" = "Copiat";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Aquest moneder no té frase de recuperació, així que no té compte d’Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "Pot ser que el teu ETH no cobreixi el gas per rebre a Ethereum.";
+"Bridge history" = "Historial del pont";
+"Confirm" = "Confirma";
+"Confirm transfer" = "Confirma la transferència";
+"Sent on SORA" = "Enviat a SORA";
+"Bridge approval" = "Aprovació del pont";
+"Receive on Ethereum" = "Rep a Ethereum";
+"Received on Ethereum" = "Rebut a Ethereum";
+"Approve token" = "Aprova el token";
+"Deposit on Ethereum" = "Diposita a Ethereum";
+"Waiting for the bridge" = "Esperant el pont";
+"Received on SORA" = "Rebut a SORA";
+"Already received" = "Ja rebut";
+"Paused by the bridge" = "Pausat pel pont";
+"Needs bridge operators" = "Cal l’acció dels operadors del pont";
+"Speed up" = "Accelera";
+"Failed" = "Ha fallat";
+"Something went wrong. Nothing was sent." = "Alguna cosa ha anat malament. No s’ha enviat res.";
+"This token can't be bridged." = "Aquest token no es pot passar pel pont.";
+"The approved transfer doesn't match this one. Nothing was sent." = "La transferència aprovada no coincideix amb aquesta. No s’ha enviat res.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "L’import aprovat (%1$@) és diferent de l’esperat (%2$@). No s’ha enviat res.";
+"Not enough balance." = "Saldo insuficient.";
+"Not enough ETH for gas." = "No hi ha prou ETH per al gas.";
+"Too many decimal places for this token." = "Massa decimals per a aquest token.";
+"This amount can't be bridged exactly. Change the amount." = "Aquest import no es pot transferir exactament. Canvia l’import.";
+"Enter an amount." = "Introdueix un import.";
+"Enter a valid Ethereum address." = "Introdueix una adreça d’Ethereum vàlida.";
+"ETH can only be sent to an ordinary account." = "L’ETH només es pot enviar a un compte normal.";
+"The bridge doesn't hold enough of this token right now." = "El pont ara no té prou d’aquest token.";
+"The bridge doesn't accept this token." = "El pont no accepta aquest token.";
+"The SORA network would refuse this transfer: %@" = "La xarxa SORA rebutjaria aquesta transferència: %@";
+"A transaction for this step is still pending." = "Una transacció d’aquest pas encara està pendent.";
+"Ethereum would refuse this transaction: %@" = "Ethereum rebutjaria aquesta transacció: %@";
+"The transfer didn't enter a block. Nothing was spent." = "La transferència no ha entrat en cap bloc. No s’ha gastat res.";
+"The bridge marked this transfer failed. Check your SORA balance." = "El pont ha marcat aquesta transferència com a fallida. Revisa el saldo de SORA.";
+"The Ethereum transaction failed. You can try again." = "La transacció d’Ethereum ha fallat. Ho pots tornar a provar.";
+"Replaced by another transaction. You can try again." = "Substituïda per una altra transacció. Ho pots tornar a provar.";
+"The approval failed. Nothing was deposited." = "L’aprovació ha fallat. No s’ha dipositat res.";
+"The deposit failed. Your tokens stayed on Ethereum." = "El dipòsit ha fallat. Els teus tokens s’han quedat a Ethereum.";
+"Not sent. Nothing left your wallet." = "No enviat. No ha sortit res del teu moneder.";
+"The SORA network refused the transfer: %@" = "La xarxa SORA ha rebutjat la transferència: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Estat de la transferència";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "La connexió d’Ethereum és en una xarxa equivocada. No s’ha enviat res.";
+"Ethereum can't be reached right now. Try again later." = "Ara no es pot accedir a Ethereum. Torna-ho a provar més tard.";
+"ETH balance" = "Saldo d’ETH";
+"Confirm on Ethereum" = "Confirma a Ethereum";
+"%@ of %@ confirmations" = "%1$@ de %2$@ confirmacions";
+"Submitted" = "Enviat";
+"Waiting for confirmations" = "Esperant confirmacions";
+"Waiting for signers" = "Esperant els signants";
+"Ready to claim" = "A punt per rebre";
+"Claiming" = "Rebent";
+"Claimed" = "Rebut";
+"Already claimed" = "Rebut anteriorment";
+"Approving" = "Aprovant";
+"Waiting for you" = "Esperant-te";
+"The bridge operators haven't confirmed that the signers are online." = "Els operadors del pont no han confirmat que els signants estiguin en línia.";
+"Not enough bridge signers are online." = "No hi ha prou signants del pont en línia.";
+"The bridge guardians have stopped the signers." = "Els guardians del pont han aturat els signants.";
+"The SORA network is still restoring the bridge." = "La xarxa SORA encara està restaurant el pont.";
+"The bridge is not active on the SORA network." = "El pont no està actiu a la xarxa SORA.";
+"Earlier transfers are still waiting for signers." = "Transferències anteriors encara esperen els signants.";
+"Not enough XOR for the SORA network fee." = "No hi ha prou XOR per a la comissió de la xarxa SORA.";
+"The token approval changed. Continue to approve again." = "L’aprovació del token ha canviat. Toca «Continua» per tornar a aprovar.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "S’ha arribat de moment al límit del pont per a aquest token. Prova un import més petit o més tard.";
+"This transfer is already in your bridge history." = "Aquesta transferència ja és a l’historial del pont.";
+"The cost went up. Check it and confirm again." = "El cost ha pujat. Revisa’l i torna a confirmar.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "menys de %@";
+
+"Switch" = "Intercanvia";
+"Switch the token you pay with the token you receive" = "Intercanvia el token que pagues pel token que reps";
+"Use the whole balance" = "Utilitza tot el saldo";
+"Choose two different tokens" = "Tria dos tokens diferents";
+"Amount too small" = "L'import és massa petit";
+"Getting a quote…" = "S'està obtenint la cotització…";
+"Network fee unavailable" = "Tarifa de xarxa no disponible";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Permís del testimoni";
+"Allow up to %@" = "Permet fins a %@";
+"Reset to 0 first" = "Primer restableix a 0";
+"Allowance for" = "Permís per a";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum l’ha rebutjada de moment. L’app continua comprovant-la.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "No enviat (en seguiment)";
+"The cost went up, so the app didn't send it." = "El cost ha pujat, així que l’app no l’ha enviat.";
+"It's watched until it can no longer enter a block." = "Es vigila fins que ja no pugui entrar en un bloc.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Una transferència anterior que no es va enviar encara podria completar-se. Torna-ho a provar d’aquí a uns minuts.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Aquest moneder es va importar amb una contrasenya al camí de derivació. El pont està desactivat per a ell: el seu compte d'Ethereum només estaria protegit per la frase de recuperació, no per aquesta contrasenya.";
+"Backed up by your recovery phrase only." = "La còpia de seguretat és només la teva frase de recuperació.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Aquesta còpia de seguretat no restaura el compte d'Ethereum del moneder per al pont HASHI. Només ho fa la frase de recuperació.";
+"On hold, not failed. The app sends it when this clears:" = "En espera, no ha fallat. L'app ho enviarà quan això es resolgui:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "El pont ha aprovat un import diferent del que esperava aquesta transferència. Reps l'import que es mostra aquí.";
+"Type the amount with one decimal separator and no thousands separators." = "Escriu l'import amb un sol separador decimal i sense separadors de milers.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Aquest compte té una transferència del pont HASHI sense acabar. Eliminar el compte eliminaria la clau que l'acaba. Acaba primer la transferència i torna-ho a provar. No s'ha eliminat res.";

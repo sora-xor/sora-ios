@@ -1,0 +1,591 @@
+// This file is part of the SORA network and Polkaswap app.
+// SPDX-License-Identifier: Apache-2.0
+
+import BigInt
+import Foundation
+import SSFUtils
+import SoraUIKit
+import UIKit
+import XCTest
+@testable import SoraPassport
+
+/// What is kept on disk across updates, what each state is called, and the
+/// reads added for limits, errors and the account's own requests.
+final class HashiBridgeStoreAndStatusTests: XCTestCase {
+    private typealias World = HashiBridgeTestWorld
+    private var directory: URL!
+
+    override func setUp() {
+        super.setUp()
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("hashi-store-" + UUID().uuidString)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+        super.tearDown()
+    }
+
+    private func transfer(_ direction: HashiBridgeDirection = .outgoing, state: HashiBridgeState, account: String = "acc") -> HashiBridgeTransfer {
+        HashiBridgeTransfer(id: UUID(), direction: direction, soraAccount: account, assetId: World.pswap, symbol: "PSWAP",
+                            assetKind: .thischain, amount: "125000000000000000000", ethAmount: "125000000000000000000",
+                            ethToken: World.pswapToken.checksummed, recipient: World.ethereumAccount.checksummed,
+                            ethereumAccount: World.ethereumAccount.checksummed, state: state,
+                            createdAt: Date(timeIntervalSince1970: 1_795_996_800), updatedAt: Date(timeIntervalSince1970: 1_795_996_800))
+    }
+
+    // MARK: The file an update finds
+
+    /// A file as this version writes it, kept here byte for byte: every later
+    /// build must still read it (the app updates in place over it).
+    func testFileWrittenByThisVersionIsStillRead() throws {
+        let golden = #"""
+        [{"alreadyReceived":false,"amount":"125000000000000000000","assetId":"0x0200050000000000000000000000000000000000000000000000000000000000","assetKind":"Thischain","createdAt":"2026-11-25T08:00:00Z","direction":"outgoing","ethAmount":"125000000000000000000","ethDecimals":18,"ethToken":"0x519C1001D550C0a1DaE7d1fC220f7d14c2A521BB","ethereumAccount":"0x9858EfFD232B4033E47d90003D41EC34EcaEda94","ethereumSends":[{"attempts":[{"gasLimit":"120000","hash":"0xc1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1","maxFeePerGas":"21000000000","maxPriorityFeePerGas":"1000000000","raw":"0x02f8"}],"intent":"claim","nonce":"7"}],"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","pendingApprovals":[],"recipient":"0x9858EfFD232B4033E47d90003D41EC34EcaEda94","requestHash":"0xb3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3","revision":4,"soraAccepted":true,"soraAccount":"acc","soraBlockHash":"0xabab","soraEraEnd":1054,"soraEraStart":990,"soraPrecision":18,"soraScanNext":995,"soraTxHash":"0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a","state":"claimSubmitted","symbol":"PSWAP","updatedAt":"2026-11-25T08:10:00Z"},
+         {"amount":"11","assetId":"0x0200000000000000000000000000000000000000000000000000000000000000","assetKind":"Thischain","createdAt":"2026-11-25T07:00:00Z","direction":"incoming","ethAmount":"11","ethToken":"0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb","ethereumAccount":"0x9858EfFD232B4033E47d90003D41EC34EcaEda94","id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","recipient":"acc","soraAccount":"acc","state":"waitingSora","symbol":"XOR","updatedAt":"2026-11-25T07:05:00Z"}]
+        """#
+        let store = try HashiBridgeStore(directory: directory)
+        try Data(golden.utf8).write(to: store.fileURL(account: "acc"))
+        let transfers = try store.transfers(account: "acc")
+        XCTAssertEqual(transfers.count, 2)
+        let claim = try XCTUnwrap(transfers.first { $0.direction == .outgoing })
+        XCTAssertEqual(claim.state, .claimSubmitted)
+        XCTAssertEqual(claim.revision, 4)
+        XCTAssertTrue(claim.soraAccepted)
+        XCTAssertEqual(claim.activeSend?.intent, .claim)
+        XCTAssertEqual(claim.activeSend?.attempts.first?.raw, "0x02f8")
+        XCTAssertNil(claim.activeSend?.minedBlock)
+        XCTAssertEqual(claim.soraEraEnd, 1054)
+        XCTAssertEqual(HashiBridgeResumePolicy.action(for: claim), .watchEthereumSend)
+        XCTAssertEqual(HashiBridgeStatusKind.kind(for: claim), .claiming)
+        // A record with only the first version's required fields: everything added since has a default.
+        let bare = try XCTUnwrap(transfers.first { $0.direction == .incoming })
+        XCTAssertEqual(bare.ethereumSends, [])
+        XCTAssertEqual(bare.pendingApprovals, [])
+        XCTAssertEqual(bare.revision, 0)
+        XCTAssertFalse(bare.soraAccepted)
+        XCTAssertFalse(bare.alreadyReceived)
+        XCTAssertNil(bare.ethDecimals)
+        XCTAssertEqual(HashiBridgeResumePolicy.action(for: bare), .pollIncomingRequest)
+    }
+
+    /// A record a newer build wrote (an unknown state), and a row that is no
+    /// record at all, are kept as they are while the others are saved.
+    func testRowsThisBuildCannotReadAreKeptNotDropped() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        let known = try store.put(transfer(state: .readyToClaim))
+        let url = store.fileURL(account: "acc")
+        var rows = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [Any])
+        let future: [String: Any] = ["id": UUID().uuidString, "soraAccount": "acc", "state": "aStateFromTheFuture", "direction": "outgoing",
+                                     "requestHash": "0xf00d", "amount": "5"]
+        rows.append(future)
+        rows.append(42)
+        try JSONSerialization.data(withJSONObject: rows).write(to: url)
+
+        XCTAssertEqual(try store.transfers(account: "acc"), [known], "The readable transfer is still shown")
+        var changed = known
+        changed.error = "claimReverted"
+        _ = try store.put(changed)
+        _ = try store.put(transfer(state: .soraSubmitted))
+        let after = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [Any])
+        XCTAssertEqual(after.count, 4)
+        XCTAssertTrue(after.contains { ($0 as? [String: Any])?["state"] as? String == "aStateFromTheFuture"
+                && ($0 as? [String: Any])?["requestHash"] as? String == "0xf00d" })
+        XCTAssertTrue(after.contains { ($0 as? Int) == 42 })
+        XCTAssertEqual(try HashiBridgeStore(directory: directory).transfers(account: "acc").count, 2)
+    }
+
+    func testFileThatIsNotAListIsSetAsideNeverDeleted() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        let url = store.fileURL(account: "acc")
+        try Data("not json at all".utf8).write(to: url)
+        XCTAssertEqual(try store.transfers(account: "acc"), [])
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let aside = try XCTUnwrap(names.first { $0.contains("unreadable") })
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent(aside), encoding: .utf8), "not json at all")
+        // New transfers can be saved again.
+        XCTAssertNoThrow(try store.put(transfer(state: .soraSubmitted)))
+        XCTAssertEqual(try store.transfers(account: "acc").count, 1)
+    }
+
+    func testOneRecordPerHashAndNoOverwritingFromAnOldCopy() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        var first = transfer(state: .soraSubmitted)
+        first.soraTxHash = "0x" + String(repeating: "5a", count: 32)
+        first = try store.put(first)
+
+        // The same SORA extrinsic, bridge request or Ethereum transaction never gets a second record.
+        var sameExtrinsic = transfer(state: .soraSubmitted)
+        sameExtrinsic.soraTxHash = "0x" + String(repeating: "5A", count: 32)
+        XCTAssertThrowsError(try store.put(sameExtrinsic)) { XCTAssertEqual($0 as? HashiBridgeStore.StoreError, .duplicate(first.id.uuidString)) }
+        first.requestHash = "0xb3"
+        first.state = .claimSubmitted
+        first.ethereumSends = [HashiBridgeEthereumSend(intent: .claim, nonce: "7", attempts: [
+            .init(hash: "0xc1", raw: "0x02", maxFeePerGas: "1", maxPriorityFeePerGas: "1", gasLimit: "1")
+        ])]
+        first = try store.put(first)
+        var sameRequest = transfer(state: .readyToClaim)
+        sameRequest.requestHash = "0xB3"
+        XCTAssertThrowsError(try store.put(sameRequest))
+        var sameEthereum = transfer(.incoming, state: .depositSubmitted)
+        sameEthereum.ethereumSends = first.ethereumSends
+        XCTAssertThrowsError(try store.put(sameEthereum))
+        // The same request hash in the other direction is another thing (an incoming request has its own hash space).
+        var incoming = transfer(.incoming, state: .waitingSora)
+        incoming.requestHash = "0xb3"
+        XCTAssertNoThrow(try store.put(incoming))
+
+        // Two readers of the same record: the second to save is refused instead of undoing the first.
+        let copyA = try XCTUnwrap(try store.transfer(id: first.id, account: "acc"))
+        var copyB = copyA
+        var saved = copyA
+        saved.error = "replaced"
+        saved = try store.put(saved)
+        XCTAssertEqual(saved.revision, copyA.revision + 1)
+        copyB.state = .done
+        XCTAssertThrowsError(try store.put(copyB)) { XCTAssertEqual($0 as? HashiBridgeStore.StoreError, .stale) }
+        XCTAssertEqual(try store.transfer(id: first.id, account: "acc"), saved)
+
+        // Accounts do not see each other's transfers.
+        XCTAssertEqual(try store.transfers(account: "other"), [])
+        _ = try store.put(transfer(state: .done, account: "other"))
+        XCTAssertEqual(try store.transfers(account: "other").count, 1)
+        XCTAssertEqual(try store.transfers(account: "acc").count, 2)
+    }
+
+    func testOldFinishedTransfersGoFirstUnfinishedNeverGo() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        let unfinished = try store.put(transfer(state: .readyToClaim))
+        for _ in 0 ..< HashiBridgeStore.maximumKept + 5 { _ = try store.put(transfer(state: .done)) }
+        let kept = try store.transfers(account: "acc")
+        XCTAssertEqual(kept.count, HashiBridgeStore.maximumKept)
+        XCTAssertTrue(kept.contains { $0.id == unfinished.id })
+    }
+
+    // MARK: Status in one line
+
+    /// Review e #5: a transfer the app signed but did not send that a node included anyway is an ordinary transfer
+    /// from its block on: what kept the app from sending it ("the cost went up") is no longer shown.
+    func testAnUnsentTransferThatEntersABlockKeepsNoReasonNotToHaveBeenSent() throws {
+        for code in ["code:costChanged", "code:dryRunFailed:BadOrigin", "code:unknown"] {
+            var withheld = transfer(state: .soraSubmitted)
+            withheld.soraTxHash = "0x" + String(repeating: "5a", count: 32)
+            withheld.error = code
+            XCTAssertTrue(withheld.isWithheld, code)
+            let included = try HashiBridgeStateMachine.apply(.soraIncluded(blockHash: "0x01", requestHash: "0x02"), to: withheld)
+            XCTAssertEqual(included.state, .soraIncluded)
+            XCTAssertNil(included.error, code)
+            XCTAssertFalse(included.isWithheld)
+            XCTAssertNil(HashiBridgeL10n.reason(of: included), code)
+            XCTAssertEqual(HashiBridgeStatusKind.kind(for: included), .waitingSigners)
+        }
+    }
+
+    // MARK: The screens (found on the real screens, 2026-11-27)
+
+    /// The history is built again only when a row changes: rebuilding it on every look at the chain moved
+    /// VoiceOver off the row it read, and a tap could land on a row being replaced.
+    @MainActor
+    func testTheHistoryIsBuiltAgainOnlyWhenARowChanges() throws {
+        let harness = HashiBridgeTestHarness()
+        let store = try harness.store()
+        let waiting = try store.put(transfer(state: .waitingApprovals, account: harness.account.address))
+        _ = try store.put(transfer(.incoming, state: .done, account: harness.account.address))
+        let screen = HashiBridgeViewController(service: try harness.makeService())
+        screen.loadViewIfNeeded()
+        func rows() -> [UIView] {
+            var found: [UIView] = []
+            func walk(_ view: UIView) {
+                if view.accessibilityIdentifier?.hasPrefix("hashi.history.") == true { found.append(view) }
+                view.subviews.forEach(walk)
+            }
+            walk(screen.view)
+            return found
+        }
+        XCTAssertTrue(screen.renderHistory())
+        let first = rows()
+        XCTAssertEqual(first.count, 2)
+        XCTAssertFalse(screen.renderHistory(), "Nothing changed: the rows stay")
+        XCTAssertFalse(screen.renderHistory())
+        XCTAssertTrue(zip(first, rows()).allSatisfy { $0 === $1 }, "The very same rows (VoiceOver keeps its place)")
+
+        var ready = waiting
+        ready.state = .readyToClaim
+        _ = try store.put(ready)
+        XCTAssertTrue(screen.renderHistory(), "A status changed: the rows are built again")
+        let second = rows()
+        XCTAssertEqual(second.count, 2)
+        XCTAssertTrue(second.contains { $0.accessibilityLabel?.contains(HashiBridgeL10n.status(.readyToClaim)) == true })
+        XCTAssertFalse(screen.renderHistory())
+    }
+
+    /// The direction switches both ways and shows the side it is on: the control's selection moved with the
+    /// form only one way before (its pill stayed on SORA → Ethereum and a tap there was ignored).
+    @MainActor
+    func testTheDirectionSwitchesBothWaysAndShowsWhereItIs() throws {
+        let harness = HashiBridgeTestHarness()
+        let screen = HashiBridgeViewController(service: try harness.makeService())
+        screen.loadViewIfNeeded()
+        func find(_ test: (UIView) -> Bool) -> [UIView] {
+            var found: [UIView] = []
+            func walk(_ view: UIView) {
+                if test(view) { found.append(view) }
+                view.subviews.forEach(walk)
+            }
+            walk(screen.view)
+            return found
+        }
+        func segment(_ title: String) throws -> UIButton {
+            try XCTUnwrap(find { ($0 as? UIButton)?.accessibilityLabel == title }.first as? UIButton, title)
+        }
+        let recipient = try XCTUnwrap(find { $0.accessibilityIdentifier == "hashi.recipient" }.first)
+        func isSelected(_ title: String) throws -> Bool { try segment(title).accessibilityTraits.contains(.selected) }
+        XCTAssertTrue(try isSelected(HashiBridgeL10n.toEthereum))
+        XCTAssertFalse(recipient.isHidden)
+
+        try segment(HashiBridgeL10n.toSora).sendActions(for: .touchUpInside)
+        XCTAssertTrue(try isSelected(HashiBridgeL10n.toSora), "The control shows Ethereum → SORA")
+        XCTAssertFalse(try isSelected(HashiBridgeL10n.toEthereum))
+        XCTAssertTrue(recipient.isHidden, "The Ethereum → SORA form (no Ethereum recipient)")
+
+        try segment(HashiBridgeL10n.toEthereum).sendActions(for: .touchUpInside)
+        XCTAssertTrue(try isSelected(HashiBridgeL10n.toEthereum), "Back to SORA → Ethereum")
+        XCTAssertFalse(recipient.isHidden, "The SORA → Ethereum form is back")
+    }
+
+    /// A reason in small red type on the page reads at well over 4.5:1 (the audit found the text red only
+    /// nearly passing over the page).
+    func testAReasonOnThePageIsReadable() {
+        XCTAssertGreaterThanOrEqual(WalletUX.contrast(HashiBridgeUI.reasonText, WalletUX.page), 6)
+        XCTAssertGreaterThan(WalletUX.contrast(HashiBridgeUI.reasonText, WalletUX.page), WalletUX.contrast(Lit.lacquerText, WalletUX.page))
+    }
+
+    /// The bridge's pages end at the keyboard, so Continue scrolls into view above the decimal pad (which has no
+    /// key that closes it); with no keyboard up they still reach the bottom edge.
+    @MainActor
+    func testTheBridgePageEndsWhereTheKeyboardBegins() throws {
+        let controller = UIViewController()
+        let scroll = HashiBridgeUI.page(in: controller, content: HashiBridgeUI.stack([]))
+        let bottom = controller.view.constraints.first { constraint in
+            (constraint.firstItem as? UIScrollView) === scroll && constraint.firstAttribute == .bottom
+        }
+        XCTAssertTrue(try XCTUnwrap(bottom).secondItem === controller.view.keyboardLayoutGuide)
+        XCTAssertEqual(bottom?.secondAttribute, .top)
+        if #available(iOS 17.0, *) { XCTAssertFalse(controller.view.keyboardLayoutGuide.usesBottomSafeArea) }
+    }
+
+    /// The recipient is shown whole: the address wraps instead of being cut off, grows with Dynamic Type, and
+    /// stays one line of text (Return ends the entry, a pasted address loses its line breaks).
+    @MainActor
+    func testTheRecipientFieldShowsTheWholeAddress() throws {
+        let field = HashiBridgeAddressField()
+        var changes = 0
+        field.onChange = { changes += 1 }
+        XCTAssertTrue(field.adjustsFontForContentSizeCategory)
+        XCTAssertFalse(field.isScrollEnabled, "It grows with its text instead of scrolling it out of sight")
+        let address = World.ethereumAccount.checksummed
+        field.text = address
+        XCTAssertEqual(changes, 0, "Text set in code is not an edit")
+        let line = try XCTUnwrap(field.font).lineHeight
+        let narrow = field.sizeThatFits(CGSize(width: 160, height: CGFloat.greatestFiniteMagnitude))
+        XCTAssertGreaterThan(narrow.height, line * 1.5, "A narrow field wraps the address onto more lines")
+        XCTAssertFalse(field.textView(field, shouldChangeTextIn: NSRange(location: 42, length: 0), replacementText: "\n"))
+        XCTAssertEqual(field.text, address, "Return adds no line")
+        field.text = ""
+        XCTAssertFalse(field.textView(field, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "0x9858Ef\nFD23"))
+        XCTAssertEqual(field.text, "0x9858EfFD23")
+        XCTAssertEqual(changes, 1)
+        XCTAssertTrue(field.textView(field, shouldChangeTextIn: NSRange(location: 12, length: 0), replacementText: "2B"))
+    }
+
+    /// VoiceOver reads where each step stands in the app's language (it read the code's English words "current",
+    /// "pending" in every language before).
+    func testEachStepIsReadInTheAppsLanguage() {
+        let now = HashiBridgeL10n.status(.waitingSigners)
+        XCTAssertEqual(HashiBridgeProgressViewController.spokenStatus(.done, now: now), HashiBridgeL10n.done)
+        XCTAssertEqual(HashiBridgeProgressViewController.spokenStatus(.current, now: now), now)
+        XCTAssertEqual(HashiBridgeProgressViewController.spokenStatus(.pending, now: now), HashiBridgeL10n.notYet)
+        XCTAssertEqual(HashiBridgeProgressViewController.spokenStatus(.failed, now: now), HashiBridgeL10n.failed)
+        for status in [HashiBridgeStep.Status.done, .current, .pending, .failed] {
+            XCTAssertNotEqual(HashiBridgeProgressViewController.spokenStatus(status, now: now), "\(status)")
+        }
+        XCTAssertEqual(WalletUX.text("Not yet", language: "ja"), "まだです")
+        XCTAssertEqual(WalletUX.text("Done", language: "ja"), "完了")
+        XCTAssertEqual(WalletUX.text("Failed", language: "ja"), "失敗")
+    }
+
+    func testEveryStateHasItsOwnStatus() {
+        func kind(_ direction: HashiBridgeDirection, _ state: HashiBridgeState, _ change: (inout HashiBridgeTransfer) -> Void = { _ in }) -> HashiBridgeStatusKind {
+            var item = transfer(direction, state: state)
+            change(&item)
+            return HashiBridgeStatusKind.kind(for: item)
+        }
+        let claim = HashiBridgeEthereumSend(intent: .claim, nonce: "1", attempts: [
+            .init(hash: "0x01", raw: "0x02", maxFeePerGas: "1", maxPriorityFeePerGas: "1", gasLimit: "1")
+        ])
+        XCTAssertEqual(kind(.outgoing, .soraSubmitted), .submitted)
+        XCTAssertEqual(kind(.outgoing, .soraSubmitted) { $0.soraAccepted = true }, .waitingConfirmations)
+        XCTAssertEqual(kind(.outgoing, .soraSubmitted) { $0.error = "code:costChanged" }, .notSentWatched)
+        XCTAssertEqual(kind(.outgoing, .soraSubmitted) { $0.error = "code:dryRunFailed:BadOrigin" }, .notSentWatched)
+        XCTAssertEqual(kind(.outgoing, .soraIncluded), .waitingSigners)
+        XCTAssertEqual(kind(.outgoing, .waitingApprovals), .waitingSigners)
+        XCTAssertEqual(kind(.outgoing, .waitingApprovals) { $0.bridgeStatus = "Frozen" }, .pausedByBridge)
+        XCTAssertEqual(kind(.outgoing, .waitingApprovals) { $0.bridgeStatus = "Broken" }, .needsOperators)
+        XCTAssertEqual(kind(.outgoing, .readyToClaim), .readyToClaim)
+        XCTAssertEqual(kind(.outgoing, .claimSubmitted) { $0.ethereumSends = [claim] }, .claiming)
+        XCTAssertEqual(kind(.outgoing, .done), .claimed)
+        XCTAssertEqual(kind(.outgoing, .done) { $0.alreadyReceived = true }, .alreadyClaimed)
+        XCTAssertEqual(kind(.outgoing, .failed), .failed)
+        XCTAssertEqual(kind(.outgoing, .failed) { $0.bridgeStatus = "Broken" }, .failed, "A finished transfer shows how it ended")
+        XCTAssertEqual(kind(.incoming, .approveSubmitted) { $0.ethereumSends = [claim] }, .approving)
+        XCTAssertEqual(kind(.incoming, .approveSubmitted), .waitingForOwner)
+        XCTAssertEqual(HashiBridgeStatusKind.kind(for: transfer(.incoming, state: .approveSubmitted), isRunning: true), .approving)
+        XCTAssertEqual(kind(.incoming, .depositSubmitted), .submitted)
+        XCTAssertEqual(kind(.incoming, .depositConfirmed), .waitingConfirmations)
+        XCTAssertEqual(kind(.incoming, .waitingSora), .waitingSigners)
+        XCTAssertEqual(kind(.incoming, .waitingSora) { $0.bridgeStatus = "Frozen" }, .pausedByBridge)
+        XCTAssertEqual(kind(.incoming, .done), .receivedOnSora)
+        XCTAssertEqual(kind(.incoming, .failed), .failed)
+        // Each status has its own words.
+        let texts = HashiBridgeStatusKind.allCases.map(HashiBridgeL10n.status)
+        XCTAssertEqual(Set(texts).count, HashiBridgeStatusKind.allCases.count)
+        XCTAssertFalse(texts.contains(""))
+        let reasons = HashiBridgeAvailability.Reason.allCases.map { HashiBridgeL10n.reason($0) }
+        XCTAssertEqual(Set(reasons).count, HashiBridgeAvailability.Reason.allCases.count - 1, "The two recovery causes read the same")
+    }
+
+    func testStepsShowConfirmationsAndTheBridgesOwnErrors() {
+        var waiting = transfer(.incoming, state: .depositConfirmed)
+        waiting.ethereumSends = [HashiBridgeEthereumSend(intent: .deposit, nonce: "1", attempts: [
+            .init(hash: "0x0d", raw: "0x02", maxFeePerGas: "1", maxPriorityFeePerGas: "1", gasLimit: "1")
+        ], outcome: .succeeded, minedHash: "0x0d", minedBlock: "24000000")]
+        waiting.ethereumConfirmations = 12
+        var steps = HashiBridgeProgressViewController.steps(for: waiting)
+        XCTAssertEqual(steps.map(\.status), [.done, .current, .pending])
+        XCTAssertEqual(steps[1].detail, HashiBridgeL10n.confirmations(12, of: 30))
+        XCTAssertTrue(steps[1].detail?.contains("12") == true && steps[1].detail?.contains("30") == true)
+
+        var broken = transfer(state: .waitingApprovals)
+        broken.requestHash = "0x01"
+        broken.bridgeStatus = "Broken"
+        broken.bridgeErrors = "FailedToSendSignedTransaction, PublicApprovalsRequireSettlement"
+        steps = HashiBridgeProgressViewController.steps(for: broken)
+        XCTAssertEqual(steps[1].status, .current)
+        XCTAssertTrue(steps[1].detail?.contains("PublicApprovalsRequireSettlement") == true)
+
+        var failed = transfer(state: .failed)
+        failed.requestHash = "0x01"
+        failed.error = "bridgeFailed"
+        failed.bridgeErrors = "NotEnoughLockedLiquidity"
+        XCTAssertTrue(HashiBridgeL10n.reason(of: failed)?.hasSuffix("(NotEnoughLockedLiquidity)") == true)
+        XCTAssertEqual(HashiBridgeProgressViewController.steps(for: failed).map(\.status), [.done, .failed, .pending, .pending])
+        failed.error = "code:ethereumRefused:Invalid signatures"
+        XCTAssertTrue(HashiBridgeL10n.reason(of: failed)?.contains("Invalid signatures") == true)
+        failed.error = "code:insufficientEthForGas"
+        XCTAssertEqual(HashiBridgeL10n.reason(of: failed), HashiBridgeL10n.message(for: HashiBridgeError.insufficientEthForGas))
+        failed.error = nil
+        XCTAssertNil(HashiBridgeL10n.reason(of: failed))
+        // Every error has words of its own that are not the fallback.
+        let fallback = HashiBridgeL10n.message(for: HashiBridgeError.cancelled)
+        for error in [HashiBridgeError.insufficientXorForFee, .transferLimitReached, .wrongEthereumChain, .ethereumUnavailable,
+                      .allowanceChanged, .duplicateTransfer, .paused, .nonceInUse, .recipientIsContract] {
+            XCTAssertNotEqual(HashiBridgeL10n.message(for: error), fallback, "\(error)")
+        }
+        XCTAssertEqual(HashiBridgeL10n.message(for: EthereumRPCError.wrongChain), HashiBridgeL10n.wrongNetwork)
+        XCTAssertEqual(HashiBridgeL10n.message(for: EthereumCodingError.badChecksum), HashiBridgeL10n.message(for: HashiBridgeError.invalidRecipient))
+    }
+
+    // MARK: Reads
+
+    func testRequestStatusCarriesTheChainsErrors() throws {
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeState("0x00"), HashiBridgeRequestState(status: .pending))
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeState("0x04"), HashiBridgeRequestState(status: .done))
+        XCTAssertNil(try HashiBridgeRequestStatus.decodeState(nil))
+        // Failed(Module { index: 31, error: [76, 0, 0, 0] }) = ethBridge.NonZeroDust.
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeState("0x03031f4c000000"), HashiBridgeRequestState(status: .failed, errors: ["NonZeroDust"]))
+        // Broken(BadOrigin, Module { index: 99, error: [4, …] }) with the metadata's name for the second.
+        let broken = try HashiBridgeRequestStatus.decodeState("0x0502036304000000", moduleError: { $0 == 99 && $1 == 4 ? "TransferLimitReached" : nil })
+        XCTAssertEqual(broken, HashiBridgeRequestState(status: .broken, errors: ["BadOrigin", "TransferLimitReached"]))
+        // Token(…) carries one more byte; an unknown pallet is named by its index.
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeState("0x0507010363050000ff")?.errors, ["Token", "Module 99 error 5"])
+        // An error this build cannot read does not hide the status.
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeState("0x03ff"), HashiBridgeRequestState(status: .failed))
+        XCTAssertEqual(try HashiBridgeRequestStatus.decodeStorage("0x0502036304000000"), .broken)
+        XCTAssertThrowsError(try HashiBridgeRequestStatus.decodeState("0x0001"), "Pending carries nothing")
+        XCTAssertThrowsError(try HashiBridgeRequestStatus.decodeState("0x06"))
+        XCTAssertThrowsError(try HashiBridgeRequestStatus.decodeState("0x"))
+    }
+
+    /// The live metadata of runtime 142 names the pallets' errors by index.
+    func testModuleErrorsAreNamedFromTheMetadata() throws {
+        let tables = HashiBridgeSoraRPC.moduleTables(try HashiBridgeFixture.spec142Factory().metadata)
+        XCTAssertEqual(tables.names[31], "EthBridge")
+        let ethBridge = try XCTUnwrap(tables.errors[31])
+        for (index, name) in HashiBridgeEventParser.palletErrors {
+            XCTAssertTrue(ethBridge.indices.contains(index))
+            XCTAssertEqual(ethBridge.indices.contains(index) ? ethBridge[index] : nil, name, "The pinned table agrees with the metadata")
+        }
+        let proxyIndex = try XCTUnwrap(tables.names.first { $0.value == "BridgeProxy" }?.key)
+        let proxy = try XCTUnwrap(tables.errors[proxyIndex])
+        XCTAssertEqual(proxy.firstIndex(of: "NotEnoughLockedLiquidity"), 2)
+        XCTAssertEqual(proxy.firstIndex(of: "TransferLimitReached"), 4)
+        // A dry run refused by the cap, as the node would encode it, reaches the owner as the cap.
+        let hex = "0x000103" + String(format: "%02x", proxyIndex) + "04000000"
+        let outcome = try HashiBridgeDryRun.decode(hex, moduleName: { tables.names[$0] }, moduleError: { pallet, error in
+            tables.errors[pallet].flatMap { $0.indices.contains(error) ? $0[error] : nil }
+        })
+        XCTAssertEqual(outcome, .dispatchError("TransferLimitReached"))
+        XCTAssertEqual(HashiBridgeDryRun.error(for: outcome), .transferLimitReached)
+    }
+
+    func testTransferLimitAndItsKeys() throws {
+        // 50,000 × 10^18 as u128 LE, then 600 as u32 LE.
+        let limit = try EthereumHex.data("0x0000407ba5f06381960a000000000000" + "58020000")
+        let consumed = try EthereumHex.data("0x0000a0dec5adc9353600000000000000")
+        let decoded = try HashiBridgeTransferLimit.decode(limit: limit, consumed: consumed)
+        XCTAssertEqual(decoded.maximum, World.units(50_000))
+        XCTAssertEqual(decoded.periodBlocks, 600)
+        XCTAssertEqual(decoded.consumed, World.units(1000))
+        XCTAssertFalse(decoded.isExhausted)
+        XCTAssertTrue(HashiBridgeTransferLimit(maximum: 10, periodBlocks: 600, consumed: 10).isExhausted)
+        // Absent values are the pallet's defaults.
+        let defaults = try HashiBridgeTransferLimit.decode(limit: nil, consumed: nil)
+        XCTAssertEqual(defaults, HashiBridgeTransferLimit(maximum: World.units(50_000), periodBlocks: 600, consumed: 0))
+        XCTAssertThrowsError(try HashiBridgeTransferLimit.decode(limit: Data([1, 2, 3]), consumed: nil))
+        // twox128("BridgeProxy") ‖ twox128("LimitedAssets") ‖ blake2_128(assetId) ‖ assetId.
+        let assetId = try EthereumHex.data(World.xor, length: 32)
+        let key = try HashiBridgeContract.limitedAssetKey(assetId: assetId)
+        XCTAssertEqual(key.count, 16 + 16 + 16 + 32)
+        XCTAssertEqual(key.suffix(32), assetId)
+        XCTAssertEqual(key.prefix(16), try HashiBridgeContract.lockedAssetsKey(assetId: assetId).prefix(16), "The same pallet as lockedAssets")
+        XCTAssertEqual(HashiBridgeContract.transferLimitKey.prefix(16), key.prefix(16))
+        XCTAssertNotEqual(HashiBridgeContract.transferLimitKey, HashiBridgeContract.consumedTransferLimitKey)
+    }
+
+    func testAccountRequestsAndOutgoingTransfersAreParsed() throws {
+        let listed: [[Any]] = [
+            [0, "0x" + String(repeating: "01", count: 32)], [1, "0x" + String(repeating: "02", count: 32)],
+            [0, "0x" + String(repeating: "03", count: 32)]
+        ]
+        let hashes = try HashiBridgeParser.accountRequests(try HashiBridgeFixture.json(["Ok": listed] as [String: Any]))
+        XCTAssertEqual(hashes, [World.hash(1), World.hash(3)], "Network 0 only, oldest first")
+        XCTAssertThrowsError(try HashiBridgeParser.accountRequests(try HashiBridgeFixture.json(["Err": "x"] as [String: Any])))
+        XCTAssertThrowsError(try HashiBridgeParser.accountRequests(try HashiBridgeFixture.json(["Ok": [["0x01"]]] as [String: Any])))
+
+        // The real mainnet row of sora.json (request 0xb30918ae…).
+        let sora = try HashiBridgeFixture.object("sora")
+        let rpc = try XCTUnwrap(sora["rpc"] as? [String: Any])
+        let response = try XCTUnwrap((rpc["getRequests"] as? [String: Any])?["response"])
+        let requests = try HashiBridgeParser.outgoingTransfers(try HashiBridgeFixture.json(response))
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(EthereumHex.string(request.hash), "0xb30918ae8c36f2e0bcbb7209e8442f0145f8b9e9bb829d2c6cba8dfdc9572761")
+        XCTAssertEqual(request.from, World.soraAddress)
+        XCTAssertEqual(request.to, World.outsider)
+        XCTAssertEqual(request.assetId, World.pswap)
+        XCTAssertEqual(request.amount, BigUInt("2724999999999999994633471"))
+        XCTAssertEqual(request.blockNumber, 28_490_707)
+        XCTAssertEqual(request.extrinsicIndex, 1)
+        XCTAssertEqual(request.status, .approvalsReady)
+        // Rows that are not outgoing transfers are skipped, not errors.
+        let incomingRow: [Any] = [["Incoming": [["Transfer": ["from": "0x00"]], "0x01"] as [Any]], "Done"]
+        let otherRow: [Any] = [["Outgoing": [["AddAsset": ["asset_id": "0x00"]], "0x" + String(repeating: "04", count: 32)] as [Any]], "Pending"]
+        let mixed = try HashiBridgeParser.outgoingTransfers(try HashiBridgeFixture.json(["Ok": [incomingRow, otherRow]] as [String: Any]))
+        XCTAssertEqual(mixed, [])
+    }
+
+    // MARK: Answers that must not be trusted (review 2026-11-26)
+
+    /// An approved request without its network, a signer report that is not an object,
+    /// and amounts beyond the pallet's u128 are refused, never guessed.
+    func testMalformedAnswersAreRefusedNotGuessed() throws {
+        let recipient = World.ethereumAccount.lowercased
+        func approved(network: Any?) throws -> JSON {
+            var transfer: [String: Any] = ["currency_id": ["AssetId": "0x" + String(repeating: "02", count: 32)], "amount": "0x10",
+                                           "to": recipient, "from": recipient, "tx_hash": "0x" + String(repeating: "ab", count: 32)]
+            if let network { transfer["network_id"] = network }
+            let approvals = [["r": Array(repeating: 1, count: 32), "s": Array(repeating: 2, count: 32), "v": 0] as [String: Any]]
+            return try HashiBridgeFixture.json(["Ok": [[["Transfer": transfer], approvals] as [Any]]])
+        }
+        XCTAssertThrowsError(try HashiBridgeParser.approvedRequests(try approved(network: nil))) { error in
+            XCTAssertEqual(error as? HashiBridgeError, .malformedResponse("network_id"))
+        }
+        XCTAssertEqual(try HashiBridgeParser.approvedRequests(try approved(network: 0)).first?.networkId, 0)
+        XCTAssertEqual(try HashiBridgeParser.approvedRequests(try approved(network: "0x" + String(repeating: "00", count: 32))).first?.networkId, 0)
+        XCTAssertEqual(try HashiBridgeParser.approvedRequests(try approved(network: 1)).first?.networkId, 1)
+
+        // The remote config: only an object is a report (null or a string used to raise an exception).
+        for value in ["null", "\"up\"", "3", "[]"] {
+            let config = Data(("{\"hashi_bridge_status\": " + value + "}").utf8)
+            XCTAssertNil(try HashiBridgeSignerReportRule.parse(configJSON: config), value)
+        }
+        let good = Data(#"{"hashi_bridge_status": {"reportedAt": "2026-11-26T00:00:00Z", "activeSigners": 3, "registeredPeers": 3, "requiredSignatures": 3}}"#.utf8)
+        XCTAssertEqual(try HashiBridgeSignerReportRule.parse(configJSON: good)?.activeSigners, 3)
+
+        // u128: the pallet's balances cannot hold more.
+        let max = HashiBridgeAmountRule.u128Max
+        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(max, kind: .thischain, soraPrecision: 18, ethDecimals: 18))
+        XCTAssertThrowsError(try HashiBridgeAmountRule.validateOutgoing(max + 1, kind: .thischain, soraPrecision: 18, ethDecimals: 18))
+        XCTAssertEqual(try HashiBridgeAmountRule.expectedSoraAmount(ethAmount: max, kind: .thischain, soraPrecision: 18,
+                                                                    ethDecimals: 18, factor: 1), max)
+        XCTAssertThrowsError(try HashiBridgeAmountRule.expectedSoraAmount(ethAmount: max + 1, kind: .thischain, soraPrecision: 18,
+                                                                          ethDecimals: 18, factor: 1))
+        // USDT: 6 Ethereum decimals become 18 on SORA; a deposit that would pass 2^128 there is refused.
+        let usdtTooBig = (max / BigUInt(10).power(12)) + 1
+        XCTAssertThrowsError(try HashiBridgeAmountRule.expectedSoraAmount(ethAmount: usdtTooBig, kind: .sidechain, soraPrecision: 18,
+                                                                          ethDecimals: 6, factor: 1))
+    }
+
+    /// What is signed after the PIN never costs more per gas than what the owner saw.
+    func testFeesAreCappedAtWhatWasShown() {
+        let shown = BigUInt(30) * World.gwei
+        let now = HashiBridgeGasRule.fees(baseFee: 40 * World.gwei, suggestedPriority: 2 * World.gwei)
+        let capped = HashiBridgeGasRule.capped(now, at: shown)
+        XCTAssertEqual(capped.maxFeePerGas, shown)
+        XCTAssertEqual(capped.maxPriorityFeePerGas, 2 * World.gwei)
+        XCTAssertEqual(HashiBridgeGasRule.capped(now, at: nil), now)
+        let cheaper = HashiBridgeGasRule.fees(baseFee: 5 * World.gwei, suggestedPriority: World.gwei)
+        XCTAssertEqual(HashiBridgeGasRule.capped(cheaper, at: shown), cheaper, "Lower fees are kept as they are")
+        let tiny = HashiBridgeGasRule.capped(HashiBridgeGasRule.Fees(maxPriorityFeePerGas: 3 * World.gwei, maxFeePerGas: 50 * World.gwei),
+                                             at: World.gwei)
+        XCTAssertEqual(tiny.maxPriorityFeePerGas, World.gwei, "The priority fee stays within the cap")
+    }
+
+    /// Ethereum signings run one at a time, in order, even when started together.
+    func testSigningGateRunsOneAtATime() async throws {
+        let gate = HashiBridgeSigningGate()
+        let log = SigningLog()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 6 {
+                group.addTask {
+                    try await gate.run {
+                        log.enter(index)
+                        try await Task.sleep(nanoseconds: 20_000_000)
+                        log.leave(index)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        XCTAssertEqual(log.maximumInside, 1)
+        XCTAssertEqual(log.finished.count, 6)
+        // A failing body releases the gate.
+        await XCTAssertThrowsErrorAsync { try await gate.run { throw HashiBridgeError.cancelled } }
+        let after = try await gate.run { 42 }
+        XCTAssertEqual(after, 42)
+    }
+
+    private final class SigningLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var inside = 0
+        private(set) var maximumInside = 0
+        private(set) var finished: [Int] = []
+        func enter(_ index: Int) { lock.withLock { inside += 1; maximumInside = Swift.max(maximumInside, inside) } }
+        func leave(_ index: Int) { lock.withLock { inside -= 1; finished.append(index) } }
+    }
+}
+
+private func XCTAssertThrowsErrorAsync(_ body: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
+    do {
+        try await body()
+        XCTFail("Expected an error", file: file, line: line)
+    } catch {}
+}

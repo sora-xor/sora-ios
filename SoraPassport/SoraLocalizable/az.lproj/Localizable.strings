@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Ödəyirsiniz";
+"swap.want.to" = "Alırsınız";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Test XOR hazırlanır… %@\nBu, bir neçə dəqiqə çəkə bilər.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Test XOR bu cihazda hazırlana bilmədi. Sonra yenidən cəhd edin.";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI körpüsü";
+"Bridge" = "Körpü";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "HASHI körpüsü dayandırılıb. Körpünün imzaçıları qayıdana qədər yeni köçürmələr bağlıdır.";
+"The bridge can't be checked right now. Try again later." = "Körpünü indi yoxlamaq mümkün deyil. Sonra yenidən cəhd edin.";
+"Transfers already approved can still be received." = "Artıq təsdiqlənmiş köçürmələri yenə də almaq olar.";
+"Choose a token" = "Token seçin";
+"Your balance: %@" = "Balans: %@";
+"Recipient" = "Alıcı";
+"To your SORA account" = "SORA hesabınıza";
+"SORA network fee" = "SORA şəbəkə haqqı";
+"Ethereum gas" = "Ethereum gas haqqı";
+"You receive" = "Alacağınız";
+"Ethereum account" = "Ethereum hesabı";
+"Copied" = "Kopyalandı";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Bu cüzdanın bərpa ifadəsi yoxdur, buna görə də Ethereum hesabı yoxdur.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH balansınız Ethereum-da almaq üçün gas haqqını ödəməyə bilər.";
+"Bridge history" = "Körpü tarixçəsi";
+"Confirm" = "Təsdiqlə";
+"Confirm transfer" = "Köçürməni təsdiqləyin";
+"Sent on SORA" = "SORA-da göndərildi";
+"Bridge approval" = "Körpünün təsdiqi";
+"Receive on Ethereum" = "Ethereum-da al";
+"Received on Ethereum" = "Ethereum-da alındı";
+"Approve token" = "Tokeni təsdiqlə";
+"Deposit on Ethereum" = "Ethereum-a yatır";
+"Waiting for the bridge" = "Körpü gözlənilir";
+"Received on SORA" = "SORA-da alındı";
+"Already received" = "Artıq alınıb";
+"Paused by the bridge" = "Körpü tərəfindən dayandırılıb";
+"Needs bridge operators" = "Körpü operatorları lazımdır";
+"Speed up" = "Sürətləndir";
+"Failed" = "Uğursuz";
+"Something went wrong. Nothing was sent." = "Nəsə səhv getdi. Heç nə göndərilmədi.";
+"This token can't be bridged." = "Bu tokeni körpüdən keçirmək olmaz.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Təsdiqlənmiş köçürmə bununla uyğun gəlmir. Heç nə göndərilmədi.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Təsdiqlənmiş məbləğ (%1$@) gözlənilən məbləğdən (%2$@) fərqlidir. Heç nə göndərilmədi.";
+"Not enough balance." = "Balans kifayət deyil.";
+"Not enough ETH for gas." = "Gas üçün kifayət qədər ETH yoxdur.";
+"Too many decimal places for this token." = "Bu token üçün onluq rəqəmlər çoxdur.";
+"This amount can't be bridged exactly. Change the amount." = "Bu məbləği dəqiq köçürmək olmur. Məbləği dəyişin.";
+"Enter an amount." = "Məbləğ daxil edin.";
+"Enter a valid Ethereum address." = "Etibarlı Ethereum ünvanı daxil edin.";
+"ETH can only be sent to an ordinary account." = "ETH yalnız adi hesaba göndərilə bilər.";
+"The bridge doesn't hold enough of this token right now." = "Körpüdə hazırda bu tokendən kifayət qədər yoxdur.";
+"The bridge doesn't accept this token." = "Körpü bu tokeni qəbul etmir.";
+"The SORA network would refuse this transfer: %@" = "SORA şəbəkəsi bu köçürməni rədd edərdi: %@";
+"A transaction for this step is still pending." = "Bu addımın əməliyyatı hələ gözləmədədir.";
+"Ethereum would refuse this transaction: %@" = "Ethereum bu əməliyyatı rədd edərdi: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Köçürmə bloka düşmədi. Heç nə xərclənmədi.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Körpü bu köçürməni uğursuz kimi qeyd etdi. SORA balansınızı yoxlayın.";
+"The Ethereum transaction failed. You can try again." = "Ethereum əməliyyatı uğursuz oldu. Yenidən cəhd edə bilərsiniz.";
+"Replaced by another transaction. You can try again." = "Başqa əməliyyatla əvəz olundu. Yenidən cəhd edə bilərsiniz.";
+"The approval failed. Nothing was deposited." = "Təsdiq uğursuz oldu. Heç nə yatırılmadı.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Yatırma uğursuz oldu. Tokenləriniz Ethereum-da qaldı.";
+"Not sent. Nothing left your wallet." = "Göndərilmədi. Cüzdanınızdan heç nə çıxmadı.";
+"The SORA network refused the transfer: %@" = "SORA şəbəkəsi köçürməni rədd etdi: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Köçürmənin vəziyyəti";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Ethereum bağlantısı yanlış şəbəkədədir. Heç nə göndərilmədi.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum-a indi qoşulmaq mümkün deyil. Sonra yenidən cəhd edin.";
+"ETH balance" = "ETH balansı";
+"Confirm on Ethereum" = "Ethereum-da təsdiqlə";
+"%@ of %@ confirmations" = "%1$@ / %2$@ təsdiq";
+"Submitted" = "Göndərildi";
+"Waiting for confirmations" = "Təsdiqlər gözlənilir";
+"Waiting for signers" = "İmzaçılar gözlənilir";
+"Ready to claim" = "Almağa hazırdır";
+"Claiming" = "Alınır";
+"Claimed" = "Alındı";
+"Already claimed" = "Daha əvvəl alınıb";
+"Approving" = "Təsdiqlənir";
+"Waiting for you" = "Sizi gözləyir";
+"The bridge operators haven't confirmed that the signers are online." = "Körpü operatorları imzaçıların onlayn olduğunu təsdiqləməyib.";
+"Not enough bridge signers are online." = "Kifayət qədər körpü imzaçısı onlayn deyil.";
+"The bridge guardians have stopped the signers." = "Körpünün mühafizəçiləri imzaçıları dayandırıb.";
+"The SORA network is still restoring the bridge." = "SORA şəbəkəsi hələ körpünü bərpa edir.";
+"The bridge is not active on the SORA network." = "Körpü SORA şəbəkəsində aktiv deyil.";
+"Earlier transfers are still waiting for signers." = "Əvvəlki köçürmələr hələ imzaçıları gözləyir.";
+"Not enough XOR for the SORA network fee." = "SORA şəbəkə haqqı üçün kifayət qədər XOR yoxdur.";
+"The token approval changed. Continue to approve again." = "Token təsdiqi dəyişdi. Yenidən təsdiqləmək üçün “Davam et” düyməsinə toxunun.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Bu token üçün körpü limiti hələlik dolub. Daha kiçik məbləğ yoxlayın və ya sonra cəhd edin.";
+"This transfer is already in your bridge history." = "Bu köçürmə artıq körpü tarixçənizdədir.";
+"The cost went up. Check it and confirm again." = "Xərc artıb. Yoxlayın və yenidən təsdiqləyin.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "%@ dəyərindən az";
+
+"Switch" = "Dəyiş";
+"Switch the token you pay with the token you receive" = "Ödədiyiniz tokeni aldığınız tokenlə dəyişin";
+"Use the whole balance" = "Bütün balansdan istifadə edin";
+"Choose two different tokens" = "İki fərqli token seçin";
+"Amount too small" = "Məbləğ çox kiçikdir";
+"Getting a quote…" = "Qiymət təklifi alınır…";
+"Network fee unavailable" = "Şəbəkə haqqı əlçatan deyil";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Token icazəsi";
+"Allow up to %@" = "%@ qədər icazə ver";
+"Reset to 0 first" = "Əvvəlcə 0-a sıfırla";
+"Allowance for" = "İcazə verilən";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum onu hələlik rədd etdi. Tətbiq onu yoxlamağa davam edir.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Göndərilmədi (izlənilir)";
+"The cost went up, so the app didn't send it." = "Xərc artdığı üçün tətbiq onu göndərmədi.";
+"It's watched until it can no longer enter a block." = "Artıq bloka düşə bilməyənə qədər izlənilir.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Göndərilməmiş əvvəlki köçürmə hələ də keçə bilər. Bir neçə dəqiqədən sonra yenidən cəhd edin.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Bu pulqabı törəmə yolunda parol ilə idxal edilib. Körpü onun üçün söndürülüb: Ethereum hesabını həmin parol deyil, yalnız bərpa ifadəsi qoruyardı.";
+"Backed up by your recovery phrase only." = "Ehtiyat nüsxəsi yalnız bərpa ifadənizdir.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Bu ehtiyat nüsxəsi pulqabının HASHI körpüsü üçün Ethereum hesabını bərpa etmir. Bunu yalnız bərpa ifadəsi edir.";
+"On hold, not failed. The app sends it when this clears:" = "Gözləmədədir, uğursuz deyil. Bu aradan qalxanda tətbiq göndərəcək:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Körpü bu köçürmənin gözlədiyindən fərqli məbləği təsdiqlədi. Burada göstərilən məbləği alırsınız.";
+"Type the amount with one decimal separator and no thousands separators." = "Məbləği bir onluq ayırıcı ilə və minlik ayırıcı olmadan yazın.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Bu hesabın tamamlanmamış HASHI körpü köçürməsi var. Hesabı silmək onu tamamlayan açarı da silər. Əvvəlcə köçürməni tamamlayın, sonra yenidən cəhd edin. Heç nə silinmədi.";

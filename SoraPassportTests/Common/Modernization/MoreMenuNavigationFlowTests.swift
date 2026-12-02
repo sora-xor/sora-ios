@@ -26,7 +26,7 @@ final class MoreMenuNavigationFlowTests: XCTestCase {
     XCTAssertEqual(f.host.shown.count, 1)
     _ = try screen(SettingsInformationViewController.self, f.host.shown.first)
     XCTAssertTrue(f.host.shown[0] is BlurViewController)
-    XCTAssertEqual(f.host.shown[0].modalPresentationStyle, .overFullScreen)
+    XCTAssertEqual(f.host.shown[0].modalPresentationStyle, .pageSheet)
   }
   func testAppSettingsRouteCreatesTheRealSettingsScreen() throws {
     let f = try make()

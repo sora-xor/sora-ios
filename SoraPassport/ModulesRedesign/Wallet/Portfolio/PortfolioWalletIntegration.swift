@@ -361,7 +361,7 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
         self.wallet = wallet
     }
 
-    /// The Wallet tab's Send: it asks for the network when the wallet has a choice.
+    /// The Wallet tab's Send: one card for every network the wallet can send on.
     func showSend(from controller: UIViewController) {
         wallet?.sendFromWallet()
     }
@@ -369,39 +369,27 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
     func showSora2Send(from controller: UIViewController, assetId: String?, recipient: String?,
                        amount: PortfolioAmountChoice?) {
         guard let wallet else { return }
-        let viewModel = InputAssetAmountViewModel(selectedTokenId: assetId,
-                                                  selectedAddress: recipient,
-                                                  fiatService: wallet.fiatService,
-                                                  assetManager: wallet.assetManager,
-                                                  providerFactory: wallet.providerFactory,
-                                                  networkFacade: wallet.networkFacade,
-                                                  wireframe: InputAssetAmountWireframe(),
-                                                  assetsProvider: wallet.assetsProvider,
-                                                  qrEncoder: wallet.qrEncoder,
-                                                  sharingFactory: wallet.sharingFactory,
-                                                  marketCapService: wallet.marketCapService)
-        let inputAmountController = InputAssetAmountViewController(viewModel: viewModel)
-        viewModel.view = inputAmountController
-        let navigationController = UINavigationController(rootViewController: inputAmountController)
-        navigationController.navigationBar.backgroundColor = .clear
-        navigationController.addCustomTransitioning()
-        let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
-        containerView.add(navigationController)
-        // The Send screen's own amount handling: a typed amount, or its Max preset.
-        inputAmountController.loadViewIfNeeded()
+        let form = Sora2SendForm.make(selectedTokenId: assetId,
+                                      selectedAddress: recipient,
+                                      fiatService: wallet.fiatService,
+                                      assetManager: wallet.assetManager,
+                                      providerFactory: wallet.providerFactory,
+                                      networkFacade: wallet.networkFacade,
+                                      assetsProvider: wallet.assetsProvider,
+                                      qrEncoder: wallet.qrEncoder,
+                                      sharingFactory: wallet.sharingFactory,
+                                      marketCapService: wallet.marketCapService)
+        // The Send form's own amount handling: a typed amount, or its Max preset.
+        form.loadViewIfNeeded()
         switch amount {
         case let .exact(value)?:
-            viewModel.inputedFirstAmount = value
-            let precision = wallet.assetManager.assetInfo(for: assetId ?? "")?.precision ?? 18
-            inputAmountController.set(firstAmountText: NumberFormatter.inputedAmoutFormatter(with: precision)
-                .stringFromDecimal(value) ?? "")
+            (form.viewModel as? InputAssetAmountViewModel)?.set(amount: value)
         case .max?:
-            viewModel.didSelect(variant: 1)
+            form.viewModel.didSelect(variant: 1)
         case nil:
             break
         }
-        controller.present(containerView, animated: true)
+        Sora2SendForm.present(form, from: controller)
     }
 
     /// The Wallet tab's Receive: it asks for the network when the wallet has a choice.
@@ -455,8 +443,8 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
     }
 
     /// The selected wallet's page on another network (balance, address, activity and, where the
-    /// network allows it, Send), opened the way the Wallet tab's network rows open it. Its Send has
-    /// no recipient to prefill: the user pastes it.
+    /// network allows it, Send), opened the way the Wallet tab's network rows open it; or that
+    /// network's Send, whose recipient the user pastes.
     func showNetwork(_ network: PortfolioNetwork, send: Bool, from controller: UIViewController) -> Bool {
         let settings = SettingsManager.shared
         guard let wallet, network != .sora2,
@@ -468,7 +456,11 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
                   tairaEnabled: settings.isTairaEnabled,
                   tairaAdmitted: NexusNetworkAdmissionPolicy.current.isTairaAdmitted
               ) else { return false }
-        wallet.openNetwork(account: account, startSend: send)
+        if send, WalletNetworkAccounts.canSend(on: account.networkId) {
+            wallet.sendFromWallet(on: account.networkId)
+        } else {
+            wallet.openNetwork(account: account)
+        }
         return true
     }
 

@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Anda bayar";
+"swap.want.to" = "Anda terima";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Menyiapkan XOR uji Anda… %@\nIni dapat memakan waktu beberapa menit.";
 "Your test XOR could not be prepared on this device. Please try again later." = "XOR uji Anda tidak dapat disiapkan di perangkat ini. Coba lagi nanti.";
+
+/* HASHI bridge */
+"HASHI bridge" = "Jembatan HASHI";
+"Bridge" = "Jembatan";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "Jembatan HASHI dijeda. Transfer baru dinonaktifkan sampai penanda tangan jembatan kembali.";
+"The bridge can't be checked right now. Try again later." = "Jembatan tidak dapat diperiksa sekarang. Coba lagi nanti.";
+"Transfers already approved can still be received." = "Transfer yang sudah disetujui tetap bisa diterima.";
+"Choose a token" = "Pilih token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Penerima";
+"To your SORA account" = "Ke akun SORA Anda";
+"SORA network fee" = "Biaya jaringan SORA";
+"Ethereum gas" = "Gas Ethereum";
+"You receive" = "Anda menerima";
+"Ethereum account" = "Akun Ethereum";
+"Copied" = "Disalin";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Dompet ini tidak memiliki frasa pemulihan, jadi tidak memiliki akun Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH Anda mungkin tidak cukup untuk gas penerimaan di Ethereum.";
+"Bridge history" = "Riwayat jembatan";
+"Confirm" = "Konfirmasi";
+"Confirm transfer" = "Konfirmasi transfer";
+"Sent on SORA" = "Terkirim di SORA";
+"Bridge approval" = "Persetujuan jembatan";
+"Receive on Ethereum" = "Terima di Ethereum";
+"Received on Ethereum" = "Diterima di Ethereum";
+"Approve token" = "Setujui token";
+"Deposit on Ethereum" = "Setor di Ethereum";
+"Waiting for the bridge" = "Menunggu jembatan";
+"Received on SORA" = "Diterima di SORA";
+"Already received" = "Sudah diterima";
+"Paused by the bridge" = "Dijeda oleh jembatan";
+"Needs bridge operators" = "Perlu operator jembatan";
+"Speed up" = "Percepat";
+"Failed" = "Gagal";
+"Something went wrong. Nothing was sent." = "Terjadi kesalahan. Tidak ada yang dikirim.";
+"This token can't be bridged." = "Token ini tidak dapat dijembatani.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Transfer yang disetujui tidak cocok dengan transfer ini. Tidak ada yang dikirim.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Jumlah yang disetujui (%1$@) berbeda dari jumlah yang diharapkan (%2$@). Tidak ada yang dikirim.";
+"Not enough balance." = "Saldo tidak cukup.";
+"Not enough ETH for gas." = "ETH tidak cukup untuk gas.";
+"Too many decimal places for this token." = "Terlalu banyak angka desimal untuk token ini.";
+"This amount can't be bridged exactly. Change the amount." = "Jumlah ini tidak dapat dijembatani secara tepat. Ubah jumlahnya.";
+"Enter an amount." = "Masukkan jumlah.";
+"Enter a valid Ethereum address." = "Masukkan alamat Ethereum yang valid.";
+"ETH can only be sent to an ordinary account." = "ETH hanya dapat dikirim ke akun biasa.";
+"The bridge doesn't hold enough of this token right now." = "Jembatan saat ini tidak memiliki cukup token ini.";
+"The bridge doesn't accept this token." = "Jembatan tidak menerima token ini.";
+"The SORA network would refuse this transfer: %@" = "Jaringan SORA akan menolak transfer ini: %@";
+"A transaction for this step is still pending." = "Transaksi untuk langkah ini masih tertunda.";
+"Ethereum would refuse this transaction: %@" = "Ethereum akan menolak transaksi ini: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Transfer tidak masuk ke blok. Tidak ada yang terpakai.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Jembatan menandai transfer ini gagal. Periksa saldo SORA Anda.";
+"The Ethereum transaction failed. You can try again." = "Transaksi Ethereum gagal. Anda dapat mencoba lagi.";
+"Replaced by another transaction. You can try again." = "Digantikan oleh transaksi lain. Anda dapat mencoba lagi.";
+"The approval failed. Nothing was deposited." = "Persetujuan gagal. Tidak ada yang disetor.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Setoran gagal. Token Anda tetap di Ethereum.";
+"Not sent. Nothing left your wallet." = "Tidak terkirim. Tidak ada yang keluar dari dompet Anda.";
+"The SORA network refused the transfer: %@" = "Jaringan SORA menolak transfer: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Status transfer";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Koneksi Ethereum berada di jaringan yang salah. Tidak ada yang dikirim.";
+"Ethereum can't be reached right now. Try again later." = "Ethereum tidak dapat dijangkau sekarang. Coba lagi nanti.";
+"ETH balance" = "Saldo ETH";
+"Confirm on Ethereum" = "Konfirmasi di Ethereum";
+"%@ of %@ confirmations" = "%1$@ dari %2$@ konfirmasi";
+"Submitted" = "Terkirim";
+"Waiting for confirmations" = "Menunggu konfirmasi";
+"Waiting for signers" = "Menunggu penanda tangan";
+"Ready to claim" = "Siap diterima";
+"Claiming" = "Sedang diterima";
+"Claimed" = "Diterima";
+"Already claimed" = "Sudah diterima sebelumnya";
+"Approving" = "Sedang menyetujui";
+"Waiting for you" = "Menunggu Anda";
+"The bridge operators haven't confirmed that the signers are online." = "Operator jembatan belum mengonfirmasi bahwa penanda tangan sedang online.";
+"Not enough bridge signers are online." = "Penanda tangan jembatan yang online tidak cukup.";
+"The bridge guardians have stopped the signers." = "Penjaga jembatan telah menghentikan penanda tangan.";
+"The SORA network is still restoring the bridge." = "Jaringan SORA masih memulihkan jembatan.";
+"The bridge is not active on the SORA network." = "Jembatan tidak aktif di jaringan SORA.";
+"Earlier transfers are still waiting for signers." = "Transfer sebelumnya masih menunggu penanda tangan.";
+"Not enough XOR for the SORA network fee." = "XOR tidak cukup untuk biaya jaringan SORA.";
+"The token approval changed. Continue to approve again." = "Persetujuan token berubah. Ketuk “Lanjutkan” untuk menyetujui lagi.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Batas jembatan untuk token ini sudah tercapai untuk saat ini. Coba jumlah yang lebih kecil atau coba lagi nanti.";
+"This transfer is already in your bridge history." = "Transfer ini sudah ada di riwayat jembatan Anda.";
+"The cost went up. Check it and confirm again." = "Biayanya naik. Periksa lalu konfirmasi lagi.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "kurang dari %@";
+
+"Switch" = "Tukar";
+"Switch the token you pay with the token you receive" = "Tukar token yang Anda bayarkan dengan token yang Anda terima";
+"Use the whole balance" = "Gunakan seluruh saldo";
+"Choose two different tokens" = "Pilih dua token yang berbeda";
+"Amount too small" = "Jumlah terlalu kecil";
+"Getting a quote…" = "Mengambil penawaran harga…";
+"Network fee unavailable" = "Biaya jaringan tidak tersedia";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Izin token";
+"Allow up to %@" = "Izinkan hingga %@";
+"Reset to 0 first" = "Atur ulang ke 0 dulu";
+"Allowance for" = "Izin untuk";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum menolaknya untuk saat ini. Aplikasi terus memeriksanya.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Tidak dikirim (dipantau)";
+"The cost went up, so the app didn't send it." = "Biayanya naik, jadi aplikasi tidak mengirimnya.";
+"It's watched until it can no longer enter a block." = "Transfer ini dipantau sampai tidak bisa lagi masuk ke blok.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Transfer sebelumnya yang tidak dikirim masih bisa diproses. Coba lagi dalam beberapa menit.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Dompet ini diimpor dengan kata sandi pada jalur derivasinya. Jembatan dimatikan untuknya: akun Ethereum-nya hanya akan dilindungi oleh frasa pemulihan, bukan oleh kata sandi itu.";
+"Backed up by your recovery phrase only." = "Cadangannya hanya frasa pemulihan Anda.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Cadangan ini tidak memulihkan akun Ethereum dompet untuk jembatan HASHI. Hanya frasa pemulihan yang bisa.";
+"On hold, not failed. The app sends it when this clears:" = "Ditahan, bukan gagal. Aplikasi mengirimnya setelah hal ini teratasi:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Jembatan menyetujui jumlah yang berbeda dari yang diharapkan transfer ini. Anda menerima jumlah yang ditampilkan di sini.";
+"Type the amount with one decimal separator and no thousands separators." = "Ketik jumlah dengan satu pemisah desimal dan tanpa pemisah ribuan.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Akun ini memiliki transfer jembatan HASHI yang belum selesai. Menghapus akun akan menghapus kunci yang menyelesaikannya. Selesaikan transfer terlebih dahulu, lalu coba lagi. Tidak ada yang dihapus.";

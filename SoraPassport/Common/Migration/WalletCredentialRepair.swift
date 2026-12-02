@@ -43,10 +43,10 @@ final class WalletCredentialRepair {
         var seed: Data?
         var derivation: Data?
         mutating func wipe() {
-            secret.resetBytes(in: 0..<secret.count)
-            if let count = entropy?.count { entropy?.resetBytes(in: 0..<count) }
-            if let count = seed?.count { seed?.resetBytes(in: 0..<count) }
-            if let count = derivation?.count { derivation?.resetBytes(in: 0..<count) }
+            WalletSecretWipe.wipe(&secret)
+            WalletSecretWipe.wipe(&entropy)
+            WalletSecretWipe.wipe(&seed)
+            WalletSecretWipe.wipe(&derivation)
         }
     }
 
@@ -94,8 +94,8 @@ final class WalletCredentialRepair {
     }
     private struct Change: Codable {
         let role: Role
-        let original: Data?
-        let replacement: Data?
+        var original: Data?
+        var replacement: Data?
     }
     /// Version 1 (up to 3.9.4) recorded an unsalted SHA-256 of the PIN;
     /// version 2 a salted scrypt verifier of it, the same derivation as an
@@ -106,7 +106,7 @@ final class WalletCredentialRepair {
         let account: AccountItem
         var pinDigest: Data? = nil
         var pinCheck: WalletOwnerPIN.Binding? = nil
-        let changes: [Change]
+        var changes: [Change]
 
         var isWellFormed: Bool {
             switch version {
@@ -122,7 +122,9 @@ final class WalletCredentialRepair {
         func madeBy(pin: String?, current: WalletPINRecord?) throws -> Bool {
             if let pin {
                 if let pinCheck { return try pinCheck.matches(pin) }
-                return pinDigest == Data(SHA256.hash(data: Data(pin.utf8)))
+                var digest = Data(SHA256.hash(data: Data(pin.utf8)))
+                defer { WalletSecretWipe.wipe(&digest) }
+                return pinDigest == digest
             }
             switch current {
             case nil:
@@ -135,6 +137,17 @@ final class WalletCredentialRepair {
                 guard let pinCheck else { return false }
                 return verifier.owns(pinCheck)
             }
+        }
+
+        /// Zeroes this decoded copy of the keys and of a version 1 PIN
+        /// digest; the journal item is unchanged. `pinCheck` is a salted
+        /// verifier, kept like every decoded verifier (`WalletPINVerifier`).
+        mutating func wipe() {
+            for index in changes.indices {
+                WalletSecretWipe.wipe(&changes[index].original)
+                WalletSecretWipe.wipe(&changes[index].replacement)
+            }
+            WalletSecretWipe.wipe(&pinDigest)
         }
     }
 
@@ -172,9 +185,15 @@ final class WalletCredentialRepair {
     func retryPending(account: AccountItem, currentAccounts: () throws -> [AccountItem]) throws {
         let lease = lifecycleCoordinator.acquire()
         defer { lease.release() }
-        guard let bytes = try keystore.loadIfKeyExists(Self.pendingTag), bytes.count <= 8 * 1024 * 1024,
-              let intent = try? JSONDecoder().decode(Intent.self, from: bytes),
-              Self.sameIdentity(account, intent.account) else { throw Failure.accountChanged }
+        guard var bytes = try keystore.loadIfKeyExists(Self.pendingTag) else { throw Failure.accountChanged }
+        // Only the identity is needed here; the journal read and the keys
+        // decoded from it are zeroed before anything else runs.
+        var decoded: Intent?
+        if bytes.count <= 8 * 1024 * 1024 { decoded = try? JSONDecoder().decode(Intent.self, from: bytes) }
+        let sameAccount = decoded.map { Self.sameIdentity(account, $0.account) } == true
+        decoded?.wipe()
+        WalletSecretWipe.wipe(&bytes)
+        guard sameAccount else { throw Failure.accountChanged }
         let accounts = try currentAccounts()
         try resumePending(accounts: accounts)
         guard accounts.contains(where: { Self.sameIdentity($0, account) }) else { throw Failure.accountChanged }
@@ -274,8 +293,7 @@ final class WalletCredentialRepair {
             if creatingPIN {
                 try owner.prepareInitialSetup(account: prepared.account, operationID: UUID())
             }
-            if let retained = try keystore.loadIfKeyExists(Role.secret.tag(prepared.account.address)),
-               try proves(retained, account: prepared.account) {
+            if try retainedSecretProves(prepared.account) {
                 try prepared.persist(to: keystore)
             } else {
                 try quarantineAndRepair(supplied: supplied, account: prepared.account, accounts: accounts,
@@ -328,8 +346,7 @@ final class WalletCredentialRepair {
         _ = try owner.authenticateCurrent(pin, accounts: [])
         try validate(supplied, for: existing)
 
-        if let retained = try keystore.loadIfKeyExists(Role.secret.tag(existing.address)),
-           try proves(retained, account: existing) {
+        if try retainedSecretProves(existing) {
             // A working direct key is strictly add-only, including nonce bytes
             // and malformed redundant ed25519 public halves accepted by 3.8.6.
             try prepared.persist(to: keystore)
@@ -347,29 +364,44 @@ final class WalletCredentialRepair {
                                      pin: String, authorizedMissingAccount: AccountItem? = nil,
                                      initialPIN: String? = nil) throws {
         var originals: [Role: Data] = [:]
+        // `originals` owns the keys read here; `target` and `intent` below
+        // share its buffers and are gone before this runs (WalletSecretWipe).
+        defer { for role in Role.allCases { WalletSecretWipe.wipe(&originals[role]) } }
         for role in Role.allCases {
-            if let bytes = try keystore.loadIfKeyExists(role.tag(account.address)) {
-                guard bytes.count <= 1024 * 1024 else { throw Failure.invalidJournal }
+            if var bytes = try keystore.loadIfKeyExists(role.tag(account.address)) {
+                guard bytes.count <= 1024 * 1024 else {
+                    WalletSecretWipe.wipe(&bytes)
+                    throw Failure.invalidJournal
+                }
                 originals[role] = bytes
             }
         }
-        var target = try targetMaterial(supplied, originals: originals, account: account)
-        // While the installation's verifier is this PIN's, its own binding is
-        // both the check and the wallet's new binding, so the PIN record
-        // recognises them after a restart without the PIN.
-        let binding: WalletOwnerPIN.Binding
-        if initialPIN == nil, case let .verifier(verifier)? = try WalletPINRecord.load(keystore),
-           try verifier.matches(pin) {
-            binding = verifier.binding
-        } else {
-            binding = try WalletOwnerPIN.Binding(pin: pin)
+        // The journal's text holds every one of those keys once more (base64).
+        var journal = Data()
+        defer { WalletSecretWipe.wipe(&journal) }
+        // Objective-C objects made below can hold these bytes until their
+        // autorelease pool drains; this one drains before the wipes above.
+        try autoreleasepool {
+            var target = try targetMaterial(supplied, originals: originals, account: account)
+            // While the installation's verifier is this PIN's, its own binding is
+            // both the check and the wallet's new binding, so the PIN record
+            // recognises them after a restart without the PIN.
+            let binding: WalletOwnerPIN.Binding
+            if initialPIN == nil, case let .verifier(verifier)? = try WalletPINRecord.load(keystore),
+               try verifier.matches(pin) {
+                binding = verifier.binding
+            } else {
+                binding = try WalletOwnerPIN.Binding(pin: pin)
+            }
+            target[.binding] = try JSONEncoder().encode(binding)
+            let intent = Intent(version: 2, id: UUID(), account: account, pinCheck: binding,
+                changes: Role.allCases.map { Change(role: $0, original: originals[$0], replacement: target[$0]) })
+            guard try !keystore.checkKey(for: Self.pendingTag) else { throw Failure.invalidJournal }
+            journal = try JSONEncoder().encode(intent)
+            try addVerified(journal, tag: Self.pendingTag)
+            try resumePending(accounts: accounts, authorizedMissingAccount: authorizedMissingAccount,
+                              initialPIN: initialPIN)
         }
-        target[.binding] = try JSONEncoder().encode(binding)
-        let intent = Intent(version: 2, id: UUID(), account: account, pinCheck: binding,
-            changes: Role.allCases.map { Change(role: $0, original: originals[$0], replacement: target[$0]) })
-        guard try !keystore.checkKey(for: Self.pendingTag) else { throw Failure.invalidJournal }
-        try addVerified(try JSONEncoder().encode(intent), tag: Self.pendingTag)
-        try resumePending(accounts: accounts, authorizedMissingAccount: authorizedMissingAccount, initialPIN: initialPIN)
     }
 
     /// Caller must hold a lifecycle lease. Run before all authentication and
@@ -384,14 +416,34 @@ final class WalletCredentialRepair {
     /// No persisted field grants this exception on startup or on a later retry.
     private func resumePending(accounts: [AccountItem], authorizedMissingAccount: AccountItem?,
                                initialPIN: String?) throws {
-        guard let bytes = try keystore.loadIfKeyExists(Self.pendingTag) else { return }
+        guard var bytes = try keystore.loadIfKeyExists(Self.pendingTag) else { return }
+        // The journal as read (every key, base64). Zeroed last, after the
+        // decoded keys below and after everything that was handed it.
+        defer { WalletSecretWipe.wipe(&bytes) }
         try recoveryGate.requireCredentialRepairAccess()
         guard bytes.count <= 8 * 1024 * 1024,
-              let intent = try? JSONDecoder().decode(Intent.self, from: bytes), intent.isWellFormed,
-              intent.changes.count == Role.allCases.count,
+              var intent = try? JSONDecoder().decode(Intent.self, from: bytes) else {
+            throw Failure.invalidJournal
+        }
+        // `intent` owns the decoded keys. Everything that shares its buffers
+        // (`changes`, `secret`, `target`) lives inside `resumeDecoded`, so it
+        // is gone when this runs and the zeros reach the decoded bytes themselves.
+        defer { intent.wipe() }
+        guard intent.isWellFormed, intent.changes.count == Role.allCases.count,
               Set(intent.changes.map(\.role)) == Set(Role.allCases) else {
             throw Failure.invalidJournal
         }
+        // Objective-C objects made while applying it (IrohaCrypto proofs,
+        // Keychain queries) can hold the decoded bytes until their autorelease
+        // pool drains; this one drains before the wipes above run.
+        try autoreleasepool {
+            try resumeDecoded(intent, bytes: bytes, accounts: accounts,
+                              authorizedMissingAccount: authorizedMissingAccount, initialPIN: initialPIN)
+        }
+    }
+
+    private func resumeDecoded(_ intent: Intent, bytes: Data, accounts: [AccountItem],
+                               authorizedMissingAccount: AccountItem?, initialPIN: String?) throws {
         let current = accounts.filter { $0.address == intent.account.address }
         let authorizedMissing = current.isEmpty && authorizedMissingAccount.map {
             Self.sameIdentity($0, intent.account)
@@ -419,9 +471,9 @@ final class WalletCredentialRepair {
               try initialPIN.map({ try binding.matches($0) }) ?? currentPIN?.owns(binding) == true else {
             throw Failure.invalidJournal
         }
-        var target = Material(secret: secret, entropy: changes[.entropy]?.replacement,
+        // Shares `intent`'s buffers, which `intent.wipe()` zeroes at exit.
+        let target = Material(secret: secret, entropy: changes[.entropy]?.replacement,
                               seed: changes[.seed]?.replacement, derivation: changes[.derivation]?.replacement)
-        defer { target.wipe() }
         try validate(target, for: intent.account)
         if let original = changes[.secret]?.original, try proves(original, account: intent.account) {
             throw Failure.invalidJournal
@@ -437,7 +489,8 @@ final class WalletCredentialRepair {
     /// adopted; subsequent recovery must supply its own proof as usual.
     private func archiveOrphanedIntent(_ intent: Intent, bytes: Data) throws {
         let archive = Self.receiptPrefix + "orphaned-" + intent.id.uuidString
-        if let recorded = try keystore.loadIfKeyExists(archive) {
+        if var recorded = try keystore.loadIfKeyExists(archive) {
+            defer { WalletSecretWipe.wipe(&recorded) }
             guard recorded == bytes else { throw Failure.retainedMaterialChanged }
         } else { try addVerified(bytes, tag: archive) }
         try keystore.deleteKey(for: Self.pendingTag)
@@ -449,7 +502,8 @@ final class WalletCredentialRepair {
         // A legacy app or another writer changing a third value cannot be
         // silently overwritten by an old transaction.
         for change in intent.changes {
-            let live = try keystore.loadIfKeyExists(change.role.tag(intent.account.address))
+            var live = try keystore.loadIfKeyExists(change.role.tag(intent.account.address))
+            defer { WalletSecretWipe.wipe(&live) }
             guard live == change.original || live == change.replacement else {
                 throw Failure.retainedMaterialChanged
             }
@@ -459,7 +513,8 @@ final class WalletCredentialRepair {
         for change in intent.changes where change.original != change.replacement {
             if let original = change.original {
                 let tag = Self.quarantinePrefix + intent.id.uuidString + "-" + change.role.rawValue
-                if let preserved = try keystore.loadIfKeyExists(tag) {
+                if var preserved = try keystore.loadIfKeyExists(tag) {
+                    defer { WalletSecretWipe.wipe(&preserved) }
                     guard preserved == original else { throw Failure.retainedMaterialChanged }
                 } else { try addVerified(original, tag: tag) }
             }
@@ -467,20 +522,20 @@ final class WalletCredentialRepair {
         for change in intent.changes {
             try recoveryGate.requireCredentialRepairAccess()
             let tag = change.role.tag(intent.account.address)
-            if try keystore.loadIfKeyExists(tag) == change.replacement { continue }
+            if try stored(tag, equals: change.replacement) { continue }
             if let replacement = change.replacement {
                 try keystore.saveKey(replacement, with: tag)
             } else { try keystore.deleteKeyIfExists(for: tag) }
-            guard try keystore.loadIfKeyExists(tag) == change.replacement else { throw Failure.persistenceFailed }
+            guard try stored(tag, equals: change.replacement) else { throw Failure.persistenceFailed }
         }
     }
 
     /// Proves the repaired live key, records the receipt and retires the active marker.
     private func completePendingIntent(_ intent: Intent, bytes: Data) throws {
-        guard let live = try keystore.fetchSecretKeyForAddress(intent.account.address),
-              try proves(live, account: intent.account) else { throw Failure.persistenceFailed }
+        guard try retainedSecretProves(intent.account) else { throw Failure.persistenceFailed }
         let receipt = Self.receiptPrefix + intent.id.uuidString
-        if let recorded = try keystore.loadIfKeyExists(receipt) {
+        if var recorded = try keystore.loadIfKeyExists(receipt) {
+            defer { WalletSecretWipe.wipe(&recorded) }
             guard recorded == bytes else { throw Failure.retainedMaterialChanged }
         } else { try addVerified(bytes, tag: receipt) }
         try keystore.deleteKey(for: Self.pendingTag)
@@ -496,7 +551,26 @@ final class WalletCredentialRepair {
 
     private func addVerified(_ bytes: Data, tag: String) throws {
         try keystore.addKey(bytes, with: tag)
-        guard try keystore.fetchKey(for: tag) == bytes else { throw Failure.persistenceFailed }
+        var readBack = try keystore.fetchKey(for: tag)
+        defer { WalletSecretWipe.wipe(&readBack) }
+        guard readBack == bytes else { throw Failure.persistenceFailed }
+    }
+
+    /// True when the item under `tag` holds exactly `expected` (nil: no item).
+    /// The bytes read for the comparison are zeroed.
+    private func stored(_ tag: String, equals expected: Data?) throws -> Bool {
+        var live = try keystore.loadIfKeyExists(tag)
+        defer { WalletSecretWipe.wipe(&live) }
+        return live == expected
+    }
+
+    /// True when the signing key stored for `account` proves it. The key
+    /// read for the proof is zeroed once the proof's Objective-C objects,
+    /// which hold it until their autorelease pool drains, are gone.
+    private func retainedSecretProves(_ account: AccountItem) throws -> Bool {
+        guard var retained = try keystore.loadIfKeyExists(Role.secret.tag(account.address)) else { return false }
+        defer { WalletSecretWipe.wipe(&retained) }
+        return try autoreleasepool { try proves(retained, account: account) }
     }
 
     private func proves(_ secret: Data, account: AccountItem) throws -> Bool {

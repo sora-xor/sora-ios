@@ -114,7 +114,6 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
         let assetListController = ProductListViewController(viewModel: viewModel)
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: assetListController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -163,7 +162,6 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
         guard let currentUser = SelectedWalletSettings.shared.currentAccount else { return }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let scanView = ScanQRViewFactory.createView(assetManager: assetManager,
                                                     currentUser: currentUser,
@@ -210,7 +208,6 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
             navigationController.addCustomTransitioning()
 
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
             containerView.add(navigationController)
 
             controller?.present(containerView, animated: true)
@@ -262,29 +259,17 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
         sendPreflight(controller, nil) { [self] in
-            let viewModel = InputAssetAmountViewModel(selectedTokenId: selectedTokenId,
-                                                      selectedAddress: selectedAddress,
-                                                      fiatService: fiatService,
-                                                      assetManager: assetManager,
-                                                      providerFactory: providerFactory,
-                                                      networkFacade: networkFacade,
-                                                      wireframe: InputAssetAmountWireframe(),
-                                                      assetsProvider: assetsProvider,
-                                                      qrEncoder: qrEncoder,
-                                                      sharingFactory: sharingFactory,
-                                                      marketCapService: marketCapService)
-            let inputAmountController = InputAssetAmountViewController(viewModel: viewModel)
-            viewModel.view = inputAmountController
-
-            let navigationController = UINavigationController(rootViewController: inputAmountController)
-            navigationController.navigationBar.backgroundColor = .clear
-            navigationController.addCustomTransitioning()
-
-            let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
-            containerView.add(navigationController)
-
-            controller?.present(containerView, animated: true)
+            let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
+                                          selectedAddress: selectedAddress,
+                                          fiatService: fiatService,
+                                          assetManager: assetManager,
+                                          providerFactory: providerFactory,
+                                          networkFacade: networkFacade,
+                                          assetsProvider: assetsProvider,
+                                          qrEncoder: qrEncoder,
+                                          sharingFactory: sharingFactory,
+                                          marketCapService: marketCapService)
+            Sora2SendForm.present(form, from: controller)
         }
     }
 }

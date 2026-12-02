@@ -193,6 +193,56 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(PortfolioPresenter.totalText(snapshot, scope: .wallet("A")), "—")
     }
 
+    /// A positive amount too small for the digits an amount is written with says so; it never reads
+    /// "0", which would mean the holding is empty.
+    func testAPositiveAmountBelowTheSmallestStepIsNotWrittenAsZero() {
+        XCTAssertEqual(PortfolioFormat.smallestAmountStep, Decimal(string: "0.000001"))
+        XCTAssertEqual(PortfolioFormat.amount(0, symbol: "XOR"), "0 XOR", "Zero stays zero")
+        XCTAssertEqual(PortfolioFormat.amount(Decimal(string: "0.0000009")!, symbol: "XOR"), AmountThreshold.written(step: "0.000001") + " XOR")
+        XCTAssertEqual(PortfolioFormat.amount(Decimal(string: "0.000000000000000001")!, symbol: "XOR"), AmountThreshold.written(step: "0.000001") + " XOR")
+        XCTAssertEqual(PortfolioFormat.amount(Decimal(string: "0.000001")!, symbol: "XOR"), "0.000001 XOR",
+                       "Exactly the step is written as it is")
+        PortfolioFormat.locale = Locale(identifier: "de_DE")
+        defer { PortfolioFormat.locale = Locale(identifier: "en_US") }
+        XCTAssertEqual(PortfolioFormat.amount(Decimal(string: "0.0000001")!, symbol: "XOR"),
+                       AmountThreshold.written(step: "0,000001") + " XOR",
+                       "The locale's decimal separator")
+    }
+
+    /// A row, and VoiceOver, show the threshold for a dust holding; a negative amount never makes a row.
+    func testADustHoldingRowShowsTheThresholdAndANegativeOneNoRow() {
+        let snapshot = oneWallet([PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.eth, "0.0000001"),
+                                  PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.val, "-1")])
+        let rows = render(snapshot, scope: .wallet("A")).list.rows
+        XCTAssertEqual(rows.map(\.title), ["ETH"], "A negative amount is not listed")
+        XCTAssertEqual(rows.first?.value, AmountThreshold.written(step: "0.000001") + " ETH")
+        let spoken = rows.first?.accessibilityLabel ?? ""
+        XCTAssertTrue(spoken.contains("less than 0.000001 ETH"), spoken)
+        XCTAssertFalse(spoken.contains(AmountThreshold.start), "VoiceOver gets words, not the sign")
+    }
+
+    /// In Arabic the sign and its number are one left-to-right isolate, so the line cannot flip them.
+    func testTheThresholdKeepsItsOrderInARightToLeftLanguage() {
+        PortfolioFormat.locale = Locale(identifier: "ar")
+        defer { PortfolioFormat.locale = Locale(identifier: "en_US") }
+        let text = PortfolioFormat.amount(Decimal(string: "0.0000001")!, symbol: "XOR")
+        XCTAssertTrue(text.hasPrefix(AmountThreshold.start), text)
+        XCTAssertTrue(text.hasSuffix(AmountThreshold.end + " XOR"), text)
+        XCTAssertEqual(AmountThreshold.start, "\u{2066}<", "Left-to-right isolate, then the sign")
+        XCTAssertEqual(AmountThreshold.end, "\u{2069}", "Pop directional isolate")
+    }
+
+    func testTheSpokenThresholdIsLocalized() {
+        XCTAssertEqual(AmountThreshold.spoken(AmountThreshold.written(step: "0.001") + " XOR"), "less than 0.001 XOR")
+        XCTAssertEqual(AmountThreshold.spoken("XOR " + AmountThreshold.written(step: "0.001")), "XOR less than 0.001")
+        XCTAssertEqual(AmountThreshold.spoken("12 XOR"), "12 XOR", "Other text is left alone")
+        LocalizationManager.shared.selectedLocalization = "de-DE"
+        XCTAssertEqual(AmountThreshold.spoken(AmountThreshold.written(step: "0,001") + " XOR"), "weniger als 0,001 XOR")
+        LocalizationManager.shared.selectedLocalization = "ja"
+        XCTAssertEqual(AmountThreshold.spoken(AmountThreshold.written(step: "0.001") + " XOR"), "0.001未満 XOR")
+        LocalizationManager.shared.selectedLocalization = "en"
+    }
+
     func testRowNumbersPutTheTokenAmountOverItsDollarValue() {
         let priced = PortfolioPresenter.rowNumbers(value: "$400.00", amount: "100,000 XOR")
         XCTAssertEqual(priced.value, "100,000 XOR")

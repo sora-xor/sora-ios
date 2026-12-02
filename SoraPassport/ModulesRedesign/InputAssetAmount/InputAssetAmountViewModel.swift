@@ -25,10 +25,22 @@ import sorawallet
 
 protocol InputAssetAmountViewModelProtocol: InputAccessoryViewDelegate {
     var inputedFirstAmount: Decimal { get set }
+    /// Where the form's recipient comes from.
+    var recipientSearch: ContactsViewModelProtocol? { get }
+    /// The model says what the form waits for (`SendStep`), not only whether it can be reviewed.
+    var reportsSteps: Bool { get }
     func viewDidLoad()
     func choiceBaseAssetButtonTapped()
     func reviewButtonTapped()
-    func selectAddress()
+    func clearRecipient()
+    func retryChecks()
+}
+
+extension InputAssetAmountViewModelProtocol {
+    var recipientSearch: ContactsViewModelProtocol? { nil }
+    var reportsSteps: Bool { false }
+    func clearRecipient() {}
+    func retryChecks() {}
 }
 
 final class InputAssetAmountViewModel {
@@ -109,9 +121,12 @@ final class InputAssetAmountViewModel {
     }
     
     private let feeProvider: FeeProviderProtocol
+    /// What a transfer costs before this one has an exact fee. Only shown, never checked against.
+    private let feeEstimate: (() async -> Decimal)?
     private var fiatData: [PIExactFiatData] = []
     private var fee: Decimal = 0 {
         didSet {
+            showFee(fee)
             let feeAssetSymbol = assetManager?.getAssetList()?.first { $0.isFeeAsset }?.symbol ?? ""
             warningViewModel = warningViewModelFactory.insufficientBalanceViewModel(feeAssetSymbol: feeAssetSymbol, feeAmount: fee)
             
@@ -149,8 +164,10 @@ final class InputAssetAmountViewModel {
         qrEncoder: WalletQREncoderProtocol,
         sharingFactory: AccountShareFactoryProtocol,
         warningViewModelFactory: WarningViewModelFactory = WarningViewModelFactory(),
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        feeEstimate: (() async -> Decimal)? = nil
     ) {
+        self.feeEstimate = feeEstimate
         self.selectedAddress = selectedAddress
         self.fiatService = fiatService
         self.assetManager = assetManager
@@ -169,9 +186,81 @@ final class InputAssetAmountViewModel {
     deinit {
         assetsProvider?.remove(observer: self)
     }
+
+    /// An address of another network this wallet can send on: what the form can do about it.
+    var otherNetworkNote: ((String) -> SendRecipientNote?)? {
+        didSet { (recipientSearch as? ContactsViewModel)?.otherNetworkNote = otherNetworkNote }
+    }
+
+    private(set) lazy var recipientSearch: ContactsViewModelProtocol? = makeRecipientSearch()
+
+    private func makeRecipientSearch() -> ContactsViewModelProtocol? {
+        guard let networkFacade, let assetManager,
+              let dataProvider = try? providerFactory.createContactsDataProvider() else { return nil }
+        let search = wireframe.makeRecipientSearch(assetId: selectedTokenId ?? WalletAssetId.xor.rawValue,
+                                                   dataProvider: dataProvider,
+                                                   walletService: WalletService(operationFactory: networkFacade),
+                                                   networkFacade: networkFacade,
+                                                   assetManager: assetManager,
+                                                   qrEncoder: qrEncoder,
+                                                   sharingFactory: sharingFactory,
+                                                   assetsProvider: assetsProvider,
+                                                   providerFactory: providerFactory,
+                                                   feeProvider: feeProvider,
+                                                   marketCapService: marketCapService) { [weak self] result in
+            self?.choose(result)
+        }
+        (search as? ContactsViewModel)?.otherNetworkNote = otherNetworkNote
+        return search
+    }
+
+    /// A recipient was typed, pasted, scanned or picked. A payment request also names its token and amount.
+    private func choose(_ result: ScanQRResult) {
+        guard !isReviewing else { return }
+        if let assetId = result.receiverInfo?.assetId, !assetId.isEmpty {
+            firstAssetId = assetId
+        }
+        selectedAddress = result.firstName
+        if let amount = result.receiverInfo?.amount?.decimalValue, !amount.isNaN, amount > 0 {
+            set(amount: amount)
+        } else {
+            view?.focusFirstField()
+        }
+    }
+
+    /// An amount that comes with the form: from a payment request, or kept from the other network's form.
+    func set(amount: Decimal) {
+        inputedFirstAmount = amount
+        let precision = assetManager?.assetInfo(for: firstAssetId)?.precision ?? 18
+        view?.set(firstAmountText: NumberFormatter.inputedAmoutFormatter(with: precision).stringFromDecimal(amount) ?? "")
+    }
+
+    private func loadFeeEstimate() {
+        guard let feeEstimate else { return }
+        Task { @MainActor [weak self] in
+            let estimate = await feeEstimate()
+            // An exact fee that arrived first stays.
+            guard let self, self.fee == 0 else { return }
+            self.showFee(estimate)
+        }
+    }
+
+    private func showFee(_ fee: Decimal) {
+        guard fee > 0, let symbol = assetManager?.getAssetList()?.first(where: { $0.isFeeAsset })?.symbol else {
+            view?.show(fee: nil)
+            return
+        }
+        view?.show(fee: "\(NumberFormatter.cryptoAssets.stringFromDecimal(fee) ?? "") \(symbol)")
+    }
 }
 
 extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
+    var reportsSteps: Bool { true }
+
+    func clearRecipient() {
+        guard !isReviewing else { return }
+        selectedAddress = nil
+    }
     
     func didSelect(variant: Decimal) {
         // A share of a balance that could not be read is not an amount.
@@ -193,17 +282,14 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
     func viewDidLoad() {
         updateBalanceData()
         
-        if let selectedAddress = selectedAddress {
-            view?.updateRecipientView(with: selectedAddress)
-        } else {
-            changeAddress()
-        }
-        
+        view?.updateRecipientView(with: selectedAddress ?? "")
+
         firstAssetId = selectedTokenId ?? WalletAssetId.xor.rawValue
         view?.setupButton(isEnabled: false)
         assetsProvider?.add(observer: self)
         
         loadFiat()
+        loadFeeEstimate()
         // The first answer can be the catalog of an earlier day, served at
         // once while PI is read. Ask again when that read ends, so the
         // fiat value under the amount is not left at yesterday's price for
@@ -282,6 +368,7 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
 
         isReviewing = true
         view?.setupButton(isEnabled: false)
+        view?.show(step: .reviewing)
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -423,6 +510,7 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
                     assetManager: assetManager,
                     fiatService: fiatService,
                     recipientAddress: reviewedRecipient,
+                    recipientName: self.recipientSearch?.name(for: reviewedRecipient),
                     firstAssetAmount: transferAmount,
                     fee: exactFee,
                     assetsProvider: self.assetsProvider
@@ -454,9 +542,6 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
         }
     }
     
-    func selectAddress() {
-        changeAddress()
-    }
 }
 
 extension InputAssetAmountViewModel: AssetProviderObserverProtocol {
@@ -587,16 +672,8 @@ extension InputAssetAmountViewModel {
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        let balanceText = fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
-        complention(balanceText)
+        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
@@ -669,31 +746,17 @@ extension InputAssetAmountViewModel {
         return text
     }
     
-    func changeAddress() {
-        guard let networkFacade = networkFacade,
-              let dataProvider = try? providerFactory.createContactsDataProvider(),
-              let assetManager = assetManager else { return }
-
-        wireframe.showSelectAddress(on: view?.controller,
-                                    assetId: firstAssetId,
-                                    dataProvider: dataProvider,
-                                    walletService: WalletService(operationFactory: networkFacade),
-                                    networkFacade: networkFacade,
-                                    assetManager: assetManager,
-                                    qrEncoder: qrEncoder,
-                                    sharingFactory: sharingFactory,
-                                    assetsProvider: assetsProvider,
-                                    providerFactory: providerFactory,
-                                    feeProvider: feeProvider,
-                                    marketCapService: marketCapService) { [weak self] result in
-            self?.selectedAddress = result.firstName
-            if let assetId = result.receiverInfo?.assetId {
-                self?.firstAssetId = assetId
-            }
-            self?.view?.focusFirstField()
-        }
+    /// What the form waits for now. The order is the one a person fills it in.
+    private var step: SendStep {
+        if isReviewing { return .reviewing }
+        if selectedAddress?.isEmpty ?? true { return .needsRecipient }
+        if neededBalanceUnavailable || firstAssetId.isEmpty { return .balanceUnavailable }
+        if !isExactPositiveAmount { return .needsAmount }
+        if !checkBalances() { return .notEnough(assetManager?.assetInfo(for: firstAssetId)?.symbol ?? "") }
+        if !checkXorBalance() { return .notEnough(assetManager?.assetInfo(for: WalletAssetId.xor.rawValue)?.symbol ?? "XOR") }
+        return .ready
     }
-    
+
     private var isExactPositiveAmount: Bool {
         guard inputedFirstAmount > 0,
               let asset = assetManager?.assetInfo(for: firstAssetId),
@@ -703,6 +766,7 @@ extension InputAssetAmountViewModel {
     }
 
     private func updateButtonState() {
+        defer { view?.show(step: step) }
         if isReviewing || firstAssetId.isEmpty {
             view?.setupButton(isEnabled: false)
             return

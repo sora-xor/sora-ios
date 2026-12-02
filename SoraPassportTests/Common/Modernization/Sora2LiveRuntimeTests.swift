@@ -4308,8 +4308,9 @@ final class Sora2LiveRuntimeTests: XCTestCase {
         XCTAssertEqual(valRow.assetViewModel.subtitle, WalletUX.balanceUnavailableText)
         XCTAssertEqual(valRow.assetViewModel.fiatText, "")
         XCTAssertFalse(valRow.assetViewModel.subtitle.contains("0"))
+        XCTAssertEqual(valRow.assetViewModel.amountText, "", "no amount for a balance that was not read")
         XCTAssertFalse(listed[0].balanceUnavailable)
-        XCTAssertTrue(listed[0].assetViewModel.subtitle.contains("2"))
+        XCTAssertEqual(listed[0].assetViewModel.amountText, "2 XOR")
 
         // Saving the list after editing never takes an asset out of the
         // wallet, also one that had no row at all.

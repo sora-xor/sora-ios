@@ -740,6 +740,11 @@ enum WalletPendingDeletionPreflightError: LocalizedError, Equatable {
     case unresolvedNexusTransaction
     case unresolvedPolkamarktTransaction
     case unresolvedSora2Submission
+    /// A HASHI bridge transfer of this account is not finished: its next
+    /// step (the claim on Ethereum, a deposit under way) needs this
+    /// wallet's key.
+    case unfinishedBridgeTransfer
+    case bridgeJournalUnavailable
     /// The wallet's Google Drive backup is being deleted; its keys stay
     /// until that has ended.
     case cloudBackupDeletionRunning
@@ -749,6 +754,10 @@ enum WalletPendingDeletionPreflightError: LocalizedError, Equatable {
         case .cloudBackupDeletionRunning:
             return WalletUX.text(
                 "This account’s Google Drive backup is being deleted. Wait until that has finished, then try again. Nothing was removed."
+            )
+        case .unfinishedBridgeTransfer, .bridgeJournalUnavailable:
+            return WalletUX.text(
+                "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed."
             )
         case .nexusJournalUnavailable:
             return "Account deletion is paused because the protected Nexus pending-transaction journal could not be verified. Recover the journal and try again. No wallet data was removed."
@@ -775,10 +784,27 @@ enum WalletPendingDeletionPolicy {
         nexusTransactions: [NexusPendingTransaction],
         polkamarktTransactions: [PolkamarktPendingMutation],
         sora2Submissions: [Sora2PendingSubmission] = [],
+        bridgeTransfers: [HashiBridgeTransfer] = [],
         walletId: String,
         soraAddress: String,
         now: Date = Date()
     ) throws {
+        // A withdrawal waiting for its claim, or a deposit under way, can
+        // exist in the bridge's own journal alone (its SORA submission is
+        // long final). The key being removed is the one that finishes it.
+        // An Ethereum → SORA transfer still waiting for its owner to sign
+        // its next step has nothing on its way (no deposit was signed):
+        // it does not hold the account back.
+        guard !bridgeTransfers.contains(where: {
+            $0.soraAccount == soraAddress && !$0.state.isTerminal
+                && !($0.direction == .incoming
+                     && $0.state == .approveSubmitted
+                     && $0.activeSend == nil)
+        }) else {
+            throw WalletPendingDeletionPreflightError
+                .unfinishedBridgeTransfer
+        }
+
         let hasUnresolvedNexusTransaction = nexusTransactions.contains {
             transaction in
             guard transaction.walletId == walletId else {
@@ -827,6 +853,12 @@ struct WalletPendingDeletionJournals {
     }
     var sora2PredatesSubmissionWindow: () -> Bool = {
         Sora2PendingSubmissionStore.journalPredatesSubmissionWindow(now: Date())
+    }
+    /// The HASHI bridge transfers this iPhone remembers for a SORA account.
+    /// Fails on a history that cannot be read in full (it is not set
+    /// aside or passed over here): an unreadable row may be the claim.
+    var hashiBridge: (String) throws -> [HashiBridgeTransfer] = { account in
+        try HashiBridgeStore().everyTransfer(account: account)
     }
 }
 
@@ -892,10 +924,19 @@ private final class WalletPendingDeletionPreflightOperation:
             sora2Submissions = []
         }
 
+        let bridgeTransfers: [HashiBridgeTransfer]
+        do {
+            bridgeTransfers = try journals.hashiBridge(soraAddress)
+        } catch {
+            throw WalletPendingDeletionPreflightError
+                .bridgeJournalUnavailable
+        }
+
         try WalletPendingDeletionPolicy.validate(
             nexusTransactions: nexusTransactions,
             polkamarktTransactions: polkamarktTransactions,
             sora2Submissions: sora2Submissions,
+            bridgeTransfers: bridgeTransfers,
             walletId: walletId,
             soraAddress: soraAddress
         )
@@ -1437,6 +1478,8 @@ private extension AccountOptionsInteractor {
                 accountAddress: address,
                 settings: settings
             )
+            // The Ethereum address the bridge kept for this account goes with it.
+            settings.removeValue(for: HashiBridgeEthereumKeys.cacheKey(for: address))
             let watchOnlyKey = "wallet.watchOnly.\(address)"
             settings.removeValue(for: watchOnlyKey)
             guard settings.anyValue(for: watchOnlyKey) == nil else {

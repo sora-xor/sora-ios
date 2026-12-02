@@ -81,13 +81,28 @@ enum PortfolioFormat {
         return sign + string(abs(value), minFraction: 0, maxFraction: abs(value) < 10 ? 2 : 1) + "%"
     }
 
-    /// Token amounts: up to four decimals for small values, two for large, grouping always.
+    /// The most fraction digits an amount is written with (amounts below one).
+    static let amountMaxFraction = 6
+
+    /// The smallest positive amount written as other than zero: 0.000001.
+    static var smallestAmountStep: Decimal {
+        Decimal(sign: .plus, exponent: -amountMaxFraction, significand: 1)
+    }
+
+    /// Token amounts: up to six decimals below one, four below a thousand, two below a million,
+    /// grouping always. A positive amount below the smallest step reads "<0.000001" (in the
+    /// locale's separator), never "0", which would say the holding is empty; zero stays "0".
+    /// Holdings with a negative amount never reach a row (`PortfolioAggregator.scopedHoldings`).
     static func amount(_ value: Decimal) -> String {
+        if value > 0, value < smallestAmountStep {
+            return AmountThreshold.written(step: string(smallestAmountStep, minFraction: amountMaxFraction,
+                                                        maxFraction: amountMaxFraction))
+        }
         let magnitude = abs(value)
         let digits: Int
         switch magnitude {
         case 0: digits = 0
-        case ..<1: digits = 6
+        case ..<1: digits = amountMaxFraction
         case ..<1_000: digits = 4
         case ..<1_000_000: digits = 2
         default: digits = 0

@@ -45,4 +45,9 @@ protocol MoreMenuWireframeProtocol: ErrorPresentable, AlertPresentable, HelpPres
     func showInformation(from view: MoreMenuViewProtocol?)
     func showAppSettings(from view: MoreMenuViewProtocol?)
     func showSecurity(from view: MoreMenuViewProtocol?)
+    func showHashiBridge(from view: MoreMenuViewProtocol?)
+}
+
+extension MoreMenuWireframeProtocol {
+    func showHashiBridge(from view: MoreMenuViewProtocol?) {}
 }

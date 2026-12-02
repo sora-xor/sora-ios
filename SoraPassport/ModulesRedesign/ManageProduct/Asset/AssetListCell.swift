@@ -84,19 +84,36 @@ extension AssetListCell: SoramitsuTableViewCellProtocol {
 
         assetView.sora.firstAssetImage = item.assetViewModel.icon
         assetView.sora.titleText = item.assetViewModel.title
-        assetView.sora.subtitleText = item.assetViewModel.subtitle
+        // Editing hides the right-hand column: the amount moves to the line under the name until it ends.
+        let subtitle = Self.subtitle(of: item.assetViewModel, symbol: item.assetInfo.symbol)
+        assetView.sora.subtitleText = subtitle
+        assetView.subtitleLabel.accessibilityLabel = AmountThreshold.spoken(subtitle)
         assetView.sora.mode = item.assetViewModel.mode
         assetView.sora.isFavorite = item.showsAsFavorite
         assetView.dragDropImageView.isHidden = true
         let isRightToLeft = localizationManager.isRightToLeft
         let numbers = Self.numbers(of: item.assetViewModel, isRightToLeft: isRightToLeft)
         assetView.sora.upAmountText = numbers.top
+        assetView.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(numbers.top)
+        // A long amount leaves the name at least the symbol's width.
+        assetView.keepNameWidth(atLeast: RowNameWidth.of(item.assetInfo.symbol))
         assetView.amountDownLabel.sora.attributedText = numbers.bottom
         
         assetView.favoriteButton.sora.isEnabled = item.canFavorite
         assetView.isRightToLeft = isRightToLeft
         
         assetItem = item
+    }
+
+    /// The line under the name: the symbol and any note; while editing, when the right-hand column is
+    /// hidden, the amount in the symbol's place ("5 TKN · Hidden by the Polkaswap blacklist").
+    static func subtitle(of model: AssetViewModel, symbol: String) -> String {
+        guard model.mode == .edit, !model.amountText.isEmpty else { return model.subtitle }
+        if model.subtitle.isEmpty || model.subtitle == symbol { return model.amountText }
+        if model.subtitle.hasPrefix(symbol + " · ") {
+            return model.amountText + String(model.subtitle.dropFirst(symbol.count))
+        }
+        return model.amountText + " · " + model.subtitle
     }
 
     /// The token amount on top; its dollar value and the price change on the smaller line under it.

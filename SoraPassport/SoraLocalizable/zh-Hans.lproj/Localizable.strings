@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "输入原始种子词";
 "activity.add.liquidity.title" = "已添加到池中";
 "common.withdraw" = "提取";
-"swap.want.from" = "你想要兑换从";
-"swap.want.to" = "你想要兑换到";
+"swap.want.from" = "支付";
+"swap.want.to" = "收到";
 "common.supply.liquidity.title" = "提供流动性";
 "common.not.enough.balance" = "余额不足";
 "receive.tokens" = "接收代币";
@@ -788,3 +788,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "正在准备您的测试 XOR… %@\n这可能需要几分钟。";
 "Your test XOR could not be prepared on this device. Please try again later." = "无法在此设备上准备您的测试 XOR。请稍后重试。";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI 跨链桥";
+"Bridge" = "跨链桥";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "HASHI 跨链桥已暂停。在跨链桥签名者恢复之前，无法发起新的转账。";
+"The bridge can't be checked right now. Try again later." = "现在无法检查跨链桥状态，请稍后再试。";
+"Transfers already approved can still be received." = "已批准的转账仍可领取。";
+"Choose a token" = "选择代币";
+"Your balance: %@" = "余额：%@";
+"Recipient" = "收款人";
+"To your SORA account" = "到你的 SORA 账户";
+"SORA network fee" = "SORA 网络费用";
+"Ethereum gas" = "Ethereum Gas 费";
+"You receive" = "你将收到";
+"Ethereum account" = "Ethereum 账户";
+"Copied" = "已复制";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "此钱包没有助记词，因此没有 Ethereum 账户。";
+"Your ETH may not cover the gas to receive on Ethereum." = "你的 ETH 可能不足以支付在 Ethereum 上领取的 Gas 费。";
+"Bridge history" = "跨链桥记录";
+"Confirm" = "确认";
+"Confirm transfer" = "确认转账";
+"Sent on SORA" = "已在 SORA 发送";
+"Bridge approval" = "跨链桥批准";
+"Receive on Ethereum" = "在 Ethereum 领取";
+"Received on Ethereum" = "已在 Ethereum 收到";
+"Approve token" = "授权代币";
+"Deposit on Ethereum" = "在 Ethereum 存入";
+"Waiting for the bridge" = "等待跨链桥";
+"Received on SORA" = "已在 SORA 收到";
+"Already received" = "已领取";
+"Paused by the bridge" = "已被跨链桥暂停";
+"Needs bridge operators" = "需要跨链桥运营方处理";
+"Speed up" = "加速";
+"Failed" = "失败";
+"Something went wrong. Nothing was sent." = "出了点问题，未发送任何内容。";
+"This token can't be bridged." = "此代币无法跨链。";
+"The approved transfer doesn't match this one. Nothing was sent." = "已批准的转账与此笔不符，未发送任何内容。";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "批准金额（%1$@）与预期金额（%2$@）不同，未发送任何内容。";
+"Not enough balance." = "余额不足。";
+"Not enough ETH for gas." = "ETH 不足以支付 Gas 费。";
+"Too many decimal places for this token." = "此代币的小数位数过多。";
+"This amount can't be bridged exactly. Change the amount." = "此金额无法精确跨链，请修改金额。";
+"Enter an amount." = "请输入金额。";
+"Enter a valid Ethereum address." = "请输入有效的 Ethereum 地址。";
+"ETH can only be sent to an ordinary account." = "ETH 只能发送到普通账户。";
+"The bridge doesn't hold enough of this token right now." = "跨链桥目前没有足够的此代币。";
+"The bridge doesn't accept this token." = "跨链桥不接受此代币。";
+"The SORA network would refuse this transfer: %@" = "SORA 网络会拒绝此转账：%@";
+"A transaction for this step is still pending." = "此步骤的交易仍在处理中。";
+"Ethereum would refuse this transaction: %@" = "Ethereum 会拒绝此交易：%@";
+"The transfer didn't enter a block. Nothing was spent." = "转账未进入区块，未花费任何资金。";
+"The bridge marked this transfer failed. Check your SORA balance." = "跨链桥将此转账标记为失败，请检查你的 SORA 余额。";
+"The Ethereum transaction failed. You can try again." = "Ethereum 交易失败，你可以重试。";
+"Replaced by another transaction. You can try again." = "已被另一笔交易替换，你可以重试。";
+"The approval failed. Nothing was deposited." = "授权失败，未存入任何资产。";
+"The deposit failed. Your tokens stayed on Ethereum." = "存入失败，你的代币仍在 Ethereum 上。";
+"Not sent. Nothing left your wallet." = "未发送，钱包中没有任何资产转出。";
+"The SORA network refused the transfer: %@" = "SORA 网络拒绝了此转账：%@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "转账状态";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Ethereum 连接到了错误的网络。未发送任何内容。";
+"Ethereum can't be reached right now. Try again later." = "现在无法连接 Ethereum，请稍后再试。";
+"ETH balance" = "ETH 余额";
+"Confirm on Ethereum" = "在 Ethereum 上确认";
+"%@ of %@ confirmations" = "%1$@/%2$@ 个确认";
+"Submitted" = "已提交";
+"Waiting for confirmations" = "等待确认";
+"Waiting for signers" = "等待签名者";
+"Ready to claim" = "可领取";
+"Claiming" = "领取中";
+"Claimed" = "领取完成";
+"Already claimed" = "此前已领取";
+"Approving" = "授权中";
+"Waiting for you" = "等待您操作";
+"The bridge operators haven't confirmed that the signers are online." = "跨链桥运营方尚未确认签名者在线。";
+"Not enough bridge signers are online." = "在线的跨链桥签名者不足。";
+"The bridge guardians have stopped the signers." = "跨链桥守护者已停止签名者。";
+"The SORA network is still restoring the bridge." = "SORA 网络仍在恢复跨链桥。";
+"The bridge is not active on the SORA network." = "跨链桥在 SORA 网络上未启用。";
+"Earlier transfers are still waiting for signers." = "之前的转账仍在等待签名者。";
+"Not enough XOR for the SORA network fee." = "XOR 不足以支付 SORA 网络费用。";
+"The token approval changed. Continue to approve again." = "代币授权已变化。请点按“继续”重新授权。";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "该代币的跨链桥额度暂时已用完。请减少金额或稍后再试。";
+"This transfer is already in your bridge history." = "此转账已在您的跨链桥记录中。";
+"The cost went up. Check it and confirm again." = "费用已上涨。请检查后再次确认。";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "少于 %@";
+
+"Switch" = "互换";
+"Switch the token you pay with the token you receive" = "互换支付的代币和收到的代币";
+"Use the whole balance" = "使用全部余额";
+"Choose two different tokens" = "请选择两种不同的代币";
+"Amount too small" = "金额太小";
+"Getting a quote…" = "正在获取报价…";
+"Network fee unavailable" = "无法获取网络费用";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "代币授权额度";
+"Allow up to %@" = "允许最多 %@";
+"Reset to 0 first" = "先重置为 0";
+"Allowance for" = "授权对象";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "以太坊暂时拒绝了它。应用会继续检查。";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "未发送（监视中）";
+"The cost went up, so the app didn't send it." = "费用上涨了，因此应用没有发送。";
+"It's watched until it can no longer enter a block." = "在它不再可能进入区块之前，应用会持续监视。";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "之前一笔未发送的转账仍可能被处理。请几分钟后再试。";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "此钱包导入时在派生路径中带有密码。跨链桥对它不可用：它的 Ethereum 账户只会受助记词保护，而不受该密码保护。";
+"Backed up by your recovery phrase only." = "仅由你的助记词备份。";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "此备份无法恢复钱包用于 HASHI 跨链桥的 Ethereum 账户。只有助记词可以。";
+"On hold, not failed. The app sends it when this clears:" = "已暂缓，并非失败。以下情况解除后，应用会发送：";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "跨链桥批准的数量与这笔转账预期的不同。你将收到此处显示的数量。";
+"Type the amount with one decimal separator and no thousands separators." = "请输入只含一个小数点、不含千位分隔符的数量。";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "此账户有一笔尚未完成的 HASHI 跨链桥转账。移除账户会同时移除完成它所需的密钥。请先完成转账，然后重试。未移除任何内容。";

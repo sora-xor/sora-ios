@@ -180,6 +180,8 @@ final class WelcomeViewController: SoramitsuViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        let isOnACard = (navigationController?.parent as? BlurViewController)?.isCard == true
+        additionalSafeAreaInsets.top = isOnACard ? BlurViewController.grabberRoom : 0
         presenter.viewWillAppear()
     }
     
@@ -193,6 +195,7 @@ final class WelcomeViewController: SoramitsuViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        guard !isLeavingWithItsCard else { return }
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
     

@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "הזן קוד סיד";
 "activity.add.liquidity.title" = "נוסף למאגר";
 "common.withdraw" = "משוך";
-"swap.want.from" = "ברצונך להחליף מ";
-"swap.want.to" = "ברצונך להחליף ל";
+"swap.want.from" = "אתה משלם";
+"swap.want.to" = "אתה מקבל";
 "common.supply.liquidity.title" = "ספק נזילות";
 "common.not.enough.balance" = "אין מספיק במאזן";
 "receive.tokens" = "קבל טוקנים";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "מכינים את ה-XOR לבדיקה שלך… %@\nזה עשוי להימשך כמה דקות.";
 "Your test XOR could not be prepared on this device. Please try again later." = "לא ניתן היה להכין במכשיר הזה את ה-XOR לבדיקה שלך. יש לנסות שוב מאוחר יותר.";
+
+/* HASHI bridge */
+"HASHI bridge" = "גשר HASHI";
+"Bridge" = "גשר";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "גשר HASHI מושהה. העברות חדשות כבויות עד שחותמי הגשר יחזרו.";
+"The bridge can't be checked right now. Try again later." = "לא ניתן לבדוק את הגשר כרגע. נסו שוב מאוחר יותר.";
+"Transfers already approved can still be received." = "עדיין אפשר לקבל העברות שכבר אושרו.";
+"Choose a token" = "בחירת טוקן";
+"Your balance: %@" = "יתרה: %@";
+"Recipient" = "נמען";
+"To your SORA account" = "לחשבון ה-SORA שלך";
+"SORA network fee" = "עמלת רשת SORA";
+"Ethereum gas" = "גז Ethereum";
+"You receive" = "תקבל/י";
+"Ethereum account" = "חשבון Ethereum";
+"Copied" = "הועתק";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "לארנק הזה אין ביטוי שחזור, ולכן אין לו חשבון Ethereum.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ייתכן שה-ETH שלך לא יכסה את הגז לקבלה ב-Ethereum.";
+"Bridge history" = "היסטוריית הגשר";
+"Confirm" = "אישור";
+"Confirm transfer" = "אישור העברה";
+"Sent on SORA" = "נשלח ב-SORA";
+"Bridge approval" = "אישור הגשר";
+"Receive on Ethereum" = "קבלה ב-Ethereum";
+"Received on Ethereum" = "התקבל ב-Ethereum";
+"Approve token" = "אישור טוקן";
+"Deposit on Ethereum" = "הפקדה ב-Ethereum";
+"Waiting for the bridge" = "ממתין לגשר";
+"Received on SORA" = "התקבל ב-SORA";
+"Already received" = "כבר התקבל";
+"Paused by the bridge" = "הושהה על ידי הגשר";
+"Needs bridge operators" = "נדרשים מפעילי הגשר";
+"Speed up" = "האצה";
+"Failed" = "נכשל";
+"Something went wrong. Nothing was sent." = "משהו השתבש. שום דבר לא נשלח.";
+"This token can't be bridged." = "אי אפשר להעביר את הטוקן הזה בגשר.";
+"The approved transfer doesn't match this one. Nothing was sent." = "ההעברה שאושרה לא תואמת להעברה זו. שום דבר לא נשלח.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "הסכום שאושר (%1$@) שונה מהסכום הצפוי (%2$@). שום דבר לא נשלח.";
+"Not enough balance." = "אין מספיק יתרה.";
+"Not enough ETH for gas." = "אין מספיק ETH לגז.";
+"Too many decimal places for this token." = "יותר מדי ספרות אחרי הנקודה לטוקן הזה.";
+"This amount can't be bridged exactly. Change the amount." = "אי אפשר להעביר את הסכום הזה בדיוק. שנו את הסכום.";
+"Enter an amount." = "הזינו סכום.";
+"Enter a valid Ethereum address." = "הזינו כתובת Ethereum תקינה.";
+"ETH can only be sent to an ordinary account." = "אפשר לשלוח ETH רק לחשבון רגיל.";
+"The bridge doesn't hold enough of this token right now." = "לגשר אין כרגע מספיק מהטוקן הזה.";
+"The bridge doesn't accept this token." = "הגשר לא מקבל את הטוקן הזה.";
+"The SORA network would refuse this transfer: %@" = "רשת SORA תדחה את ההעברה הזו: %@";
+"A transaction for this step is still pending." = "עסקה עבור שלב זה עדיין ממתינה.";
+"Ethereum would refuse this transaction: %@" = "Ethereum תדחה את העסקה הזו: %@";
+"The transfer didn't enter a block. Nothing was spent." = "ההעברה לא נכנסה לבלוק. שום דבר לא הוצא.";
+"The bridge marked this transfer failed. Check your SORA balance." = "הגשר סימן את ההעברה הזו כנכשלה. בדקו את יתרת ה-SORA.";
+"The Ethereum transaction failed. You can try again." = "עסקת ה-Ethereum נכשלה. אפשר לנסות שוב.";
+"Replaced by another transaction. You can try again." = "הוחלפה בעסקה אחרת. אפשר לנסות שוב.";
+"The approval failed. Nothing was deposited." = "האישור נכשל. שום דבר לא הופקד.";
+"The deposit failed. Your tokens stayed on Ethereum." = "ההפקדה נכשלה. הטוקנים שלך נשארו ב-Ethereum.";
+"Not sent. Nothing left your wallet." = "לא נשלח. שום דבר לא יצא מהארנק שלך.";
+"The SORA network refused the transfer: %@" = "רשת SORA דחתה את ההעברה: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "מצב ההעברה";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "החיבור ל-Ethereum נמצא ברשת הלא נכונה. שום דבר לא נשלח.";
+"Ethereum can't be reached right now. Try again later." = "אין גישה ל-Ethereum כרגע. נסו שוב מאוחר יותר.";
+"ETH balance" = "יתרת ETH";
+"Confirm on Ethereum" = "אישור ב-Ethereum";
+"%@ of %@ confirmations" = "%1$@ מתוך %2$@ אישורים";
+"Submitted" = "נשלח";
+"Waiting for confirmations" = "ממתין לאישורים";
+"Waiting for signers" = "ממתין לחותמים";
+"Ready to claim" = "מוכן לקבלה";
+"Claiming" = "בקבלה";
+"Claimed" = "התקבל";
+"Already claimed" = "התקבל קודם לכן";
+"Approving" = "באישור";
+"Waiting for you" = "ממתין לך";
+"The bridge operators haven't confirmed that the signers are online." = "מפעילי הגשר לא אישרו שהחותמים מחוברים.";
+"Not enough bridge signers are online." = "אין מספיק חותמי גשר מחוברים.";
+"The bridge guardians have stopped the signers." = "שומרי הגשר עצרו את החותמים.";
+"The SORA network is still restoring the bridge." = "רשת SORA עדיין משחזרת את הגשר.";
+"The bridge is not active on the SORA network." = "הגשר אינו פעיל ברשת SORA.";
+"Earlier transfers are still waiting for signers." = "העברות קודמות עדיין ממתינות לחותמים.";
+"Not enough XOR for the SORA network fee." = "אין מספיק XOR לעמלת רשת SORA.";
+"The token approval changed. Continue to approve again." = "אישור הטוקן השתנה. הקישו על ”המשך” כדי לאשר שוב.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "מגבלת הגשר לטוקן זה הושגה לעת עתה. נסו סכום קטן יותר או מאוחר יותר.";
+"This transfer is already in your bridge history." = "ההעברה הזו כבר נמצאת בהיסטוריית הגשר.";
+"The cost went up. Check it and confirm again." = "העלות עלתה. בדקו אותה ואשרו שוב.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "פחות מ־%@";
+
+"Switch" = "החלף";
+"Switch the token you pay with the token you receive" = "החלף בין הטוקן שאתה משלם לטוקן שאתה מקבל";
+"Use the whole balance" = "השתמש בכל היתרה";
+"Choose two different tokens" = "בחר שני טוקנים שונים";
+"Amount too small" = "הסכום קטן מדי";
+"Getting a quote…" = "מקבל הצעת מחיר…";
+"Network fee unavailable" = "עמלת הרשת אינה זמינה";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "הרשאת אסימון";
+"Allow up to %@" = "לאפשר עד %@";
+"Reset to 0 first" = "קודם לאפס ל-0";
+"Allowance for" = "ההרשאה עבור";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum דחה אותה בינתיים. האפליקציה ממשיכה לבדוק אותה.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "לא נשלח (במעקב)";
+"The cost went up, so the app didn't send it." = "העלות עלתה, ולכן האפליקציה לא שלחה אותו.";
+"It's watched until it can no longer enter a block." = "הוא נמצא במעקב עד שלא יוכל עוד להיכנס לבלוק.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "העברה קודמת שלא נשלחה עדיין עשויה לעבור. נסו שוב בעוד כמה דקות.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "הארנק הזה יובא עם סיסמה בנתיב הגזירה שלו. הגשר כבוי עבורו: חשבון ה-Ethereum שלו היה מוגן רק על ידי ביטוי השחזור, לא על ידי הסיסמה הזו.";
+"Backed up by your recovery phrase only." = "הגיבוי הוא ביטוי השחזור שלך בלבד.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "הגיבוי הזה אינו משחזר את חשבון ה-Ethereum של הארנק עבור גשר HASHI. רק ביטוי השחזור עושה זאת.";
+"On hold, not failed. The app sends it when this clears:" = "בהמתנה, לא נכשל. האפליקציה תשלח כשזה ייפתר:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "הגשר אישר סכום שונה ממה שההעברה הזו ציפתה לו. תקבל את הסכום המוצג כאן.";
+"Type the amount with one decimal separator and no thousands separators." = "הקלד את הסכום עם מפריד עשרוני אחד וללא מפרידי אלפים.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "לחשבון הזה יש העברה בגשר HASHI שלא הסתיימה. הסרת החשבון תסיר את המפתח שמסיים אותה. סיים קודם את ההעברה ואז נסה שוב. דבר לא הוסר.";

@@ -842,7 +842,14 @@ final class Sora2BoundedHTTPJSONRPCEngine: JSONRPCEngine,
         PolkamarktRuntimeContract.RPC.quoteBuy,
         PolkamarktRuntimeContract.RPC.quoteSell,
         PolkamarktRuntimeContract.RPC.marketState,
-        PolkamarktRuntimeContract.RPC.claimable
+        PolkamarktRuntimeContract.RPC.claimable,
+        // HASHI bridge: read-only bridge RPCs and the pre-broadcast dry run.
+        HashiBridgeRPC.getRegisteredAssets,
+        HashiBridgeRPC.getApprovedRequests,
+        HashiBridgeRPC.getRequests,
+        HashiBridgeRPC.getAccountRequests,
+        HashiBridgeRPC.dryRun,
+        RPCMethod.usableBalance
     ]
 
     private struct Request<Parameters: Encodable>: Encodable {
@@ -1679,6 +1686,17 @@ final class PreparedExtrinsicSubmission: @unchecked Sendable {
         self.hash = hash
         self.call = call
         self.recoveryContext = recoveryContext
+    }
+
+    /// The signed bytes for a read-only pre-flight (`system_dryRun`) of these
+    /// exact bytes, without consuming the one-shot transport capability.
+    func hexForPreflight() throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let signedData else {
+            throw ExtrinsicServiceError.preparedSubmissionAlreadyConsumed
+        }
+        return signedData.toHex(includePrefix: true)
     }
 
     func consumeForTransport() throws -> MutableSignedTransportPayload {

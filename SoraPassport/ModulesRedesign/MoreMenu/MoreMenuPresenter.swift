@@ -75,6 +75,13 @@ final class MoreMenuPresenter: MoreMenuPresenterProtocol {
                                                    color: .custom(uiColor: Lit.lacquerText)),
                                     onTap: { self.showAccounts() })
         items.append(accounts)
+        // An unfinished bridge transfer shows its status here, so it is in sight after a restart.
+        let bridge = MoreMenuItem(title: HashiBridgeL10n.title,
+                                  subtitle: HashiBridgeFactory.pendingSummary() ?? "",
+                                  picture: .icon(image: HashiBridgeGlyph.image(),
+                                                 color: .custom(uiColor: Lit.lacquerText)),
+                                  onTap: { self.showHashiBridge() })
+        items.append(bridge)
         
         return MoreMenuSection(items: items)
     }
@@ -147,6 +154,10 @@ final class MoreMenuPresenter: MoreMenuPresenterProtocol {
 
     func showNodes() {
         wireframe.showNodes(from: view)
+    }
+
+    func showHashiBridge() {
+        wireframe.showHashiBridge(from: view)
     }
 
     func showInviteFriends() {

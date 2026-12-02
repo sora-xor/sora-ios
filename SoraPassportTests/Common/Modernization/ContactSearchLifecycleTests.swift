@@ -27,33 +27,36 @@ final class ContactSearchLifecycleTests: XCTestCase {
         model.view = view; return (model, network, view, route)
     }
     private func contact(_ address: String) -> SearchData { SearchData(accountId: address, firstName: address, lastName: "") }
-    private func titles(_ rows: [SoramitsuTableViewItemProtocol]) -> [String] { rows.compactMap { ($0 as? ContactCellItem)?.title } }
+    private func titles(_ rows: [SendRecipientRow]) -> [String] { rows.compactMap { $0.choice?.address } }
+    private func notes(_ rows: [SendRecipientRow]) -> [SendRecipientNote] { rows.compactMap(\.note) }
+    private func recent(_ address: String) -> SendRecipientRow { .choice(SendRecipientChoice(address: address, name: nil) {}) }
+    private func tap(_ rows: [SendRecipientRow]) throws { try XCTUnwrap(rows.compactMap(\.choice).first).select() }
     func testContactSearchDebouncesEditsAndUsesTheLatestPattern() async {
         let (model, source, _, _) = fixture(); model.search("first"); model.search("second"); model.search("third"); await pause(600)
         XCTAssertEqual(source.queries, ["third"])
     }
     func testClearingSearchCancelsTheScheduledReadAndShowsRecentRows() async {
-        let (model, source, _, _) = fixture(); model.recentContantsItems = [ContactCellItem(title: "recent")]; var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); model.recentRows = [recent("recent")]; var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("query"); model.search(""); await pause(600); XCTAssertTrue(source.queries.isEmpty); XCTAssertEqual(titles(rows), ["recent"])
     }
     func testClearingSearchCancelsActiveReadAndIgnoresItsLateCompletion() async {
-        let (model, source, _, _) = fixture(); model.recentContantsItems = [ContactCellItem(title: "recent")]; var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); model.recentRows = [recent("recent")]; var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("query"); await pause(600); model.search(""); source.completions[0](.success([contact("stale")])); await pause()
         XCTAssertEqual(source.calls[0].cancellations, 1); XCTAssertEqual(titles(rows), ["recent"])
     }
     func testOlderSearchCannotReplaceTheLatestResults() async {
-        let (model, source, _, _) = fixture(); var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("first"); await pause(600); model.search("second"); await pause(600)
         source.completions[1](.success([contact("current")])); source.completions[0](.success([contact("stale")])); await pause(); XCTAssertEqual(titles(rows), ["current"])
     }
     func testRepeatingAQueryDoesNotReadmitTheCancelledRequestsResponse() async {
-        let (model, source, _, _) = fixture(); var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("same"); await pause(600); model.search("other"); model.search("same"); await pause(600)
         source.completions[1](.success([contact("current")])); source.completions[0](.success([contact("obsolete")])); await pause()
         XCTAssertEqual(titles(rows), ["current"])
     }
     func testCancellingAReadCannotDeliverItsReentrantCompletion() async {
-        let (model, source, _, _) = fixture(); var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("same"); await pause(600); source.calls[0].onCancel = { source.completions[0](.success([self.contact("obsolete")])) }
         model.search("same"); await pause(); XCTAssertFalse(titles(rows).contains("obsolete")); model.search("")
     }
@@ -61,9 +64,9 @@ final class ContactSearchLifecycleTests: XCTestCase {
         let (model, source, _, _) = fixture(); model.search("  recipient\n"); await pause(600); XCTAssertEqual(source.queries, ["recipient"])
     }
     func testEmptySearchResultShowsNoResultsWithoutUnrelatedRecipients() async {
-        let (model, source, _, _) = fixture(); model.recentContantsItems = [ContactCellItem(title: "recent")]; var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        let (model, source, _, _) = fixture(); model.recentRows = [recent("recent")]; var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.search("empty"); await pause(600); source.completions[0](.success(nil)); await pause()
-        XCTAssertTrue(titles(rows).isEmpty); XCTAssertEqual((rows.first as? ContactHeaderCellItem)?.symbol, "magnifyingglass")
+        XCTAssertTrue(titles(rows).isEmpty); XCTAssertEqual(notes(rows).map(\.isError), [true])
     }
     func testContactSearchPublishesBackgroundCompletionOnMain() async {
         let (model, source, _, _) = fixture(); let shown = expectation(description: "main results"); model.setupItems = { rows in guard !self.titles(rows).isEmpty else { return }; XCTAssertTrue(Thread.isMainThread); shown.fulfill() }
@@ -71,39 +74,66 @@ final class ContactSearchLifecycleTests: XCTestCase {
         await fulfillment(of: [shown], timeout: 2)
     }
     func testContactRowRoutesItsCurrentRecipientWithoutSending() async throws {
-        let (model, source, view, _) = fixture(); var result: ScanQRResult?; var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }; model.completion = { result = $0 }
+        let (model, source, view, _) = fixture(); var result: ScanQRResult?; var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }; model.completion = { result = $0 }
         model.search("query"); await pause(600); source.completions[0](.success([contact("recipient")])); await pause()
-        try XCTUnwrap(rows.compactMap { $0 as? ContactCellItem }.first).itemActionTap(with: nil)
-        XCTAssertEqual(view.dismissals, 1); XCTAssertEqual(result?.firstName, "recipient")
+        try tap(rows)
+        XCTAssertEqual(view.dismissals, 0); XCTAssertEqual(result?.firstName, "recipient")
     }
     func testContactScannerResultUsesTheProvidedRecipient() {
         let (model, _, view, route) = fixture(); var result: ScanQRResult?; model.completion = { result = $0 }; model.openQR(); route.completion?(ScanQRResult(firstName: "scanned"))
-        XCTAssertEqual(route.opens, 1); XCTAssertEqual(view.dismissals, 1); XCTAssertEqual(result?.firstName, "scanned")
+        XCTAssertEqual(route.opens, 1); XCTAssertEqual(view.dismissals, 0); XCTAssertEqual(result?.firstName, "scanned")
     }
-    func testContactScreenForwardsEditsAndClearOrScanActions() {
-        let model = ContactScreenModel(); let view = ContactsViewController(viewModel: model); view.loadViewIfNeeded(); XCTAssertEqual(model.loads, 1)
-        view.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.scans, 1)
-        view.field.textField.text = "recipient"; view.field.textField.sendActions(for: .editingChanged); XCTAssertEqual(model.queries, ["recipient"])
-        view.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.queries, ["recipient", ""]); XCTAssertEqual(model.scans, 1); XCTAssertEqual(view.field.textField.text, "")
+    private func form(_ model: ContactsViewModelProtocol) -> InputAssetAmountViewController {
+        let form = InputAssetAmountViewController(viewModel: ContactFormModel(search: model)); form.loadViewIfNeeded(); return form
     }
-    func testContactScreenClearsValidationWhenTheAddressChanges() {
-        let model = ContactScreenModel(); let view = ContactsViewController(viewModel: model); view.loadViewIfNeeded(); view.show(error: "Invalid recipient")
-        XCTAssertEqual(view.field.sora.state, .fail); view.field.textField.text = "new"; view.field.textField.sendActions(for: .editingChanged); XCTAssertNotEqual(view.field.sora.state, .fail)
-        XCTAssertEqual(view.field.textField.autocorrectionType, .no); XCTAssertEqual(view.field.textField.autocapitalizationType, .none)
+    private func all(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap(all) }
+    func testRecipientCardForwardsEditsAndClearOrScanActions() {
+        let model = ContactScreenModel(); let card = form(model).recipientCard; XCTAssertEqual(model.loads, 1)
+        card.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.scans, 1)
+        card.textField.text = "recipient"; card.textField.sendActions(for: .editingChanged); XCTAssertEqual(model.queries, ["recipient"])
+        XCTAssertTrue(card.pastePad.isHidden, "The room is the text's")
+        card.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.queries, ["recipient", ""]); XCTAssertEqual(model.scans, 1); XCTAssertEqual(card.textField.text, "")
+        XCTAssertFalse(card.pastePad.isHidden)
     }
-    func testContactScreenRendersPublishedHeaderRecipientAndFooter() async {
-        let model = ContactScreenModel(); let view = ContactsViewController(viewModel: model)
-        // In a window, as on a phone: the list ends at the keyboard layout guide, which needs one.
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)); window.rootViewController = view; window.isHidden = false
-        defer { window.isHidden = true }
-        model.setupItems?([ContactHeaderCellItem(title: "RECENT"), ContactCellItem(title: "receiver"), ContactFooterItem()]); await pause(); view.view.layoutIfNeeded()
-        func all(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap(all) }
-        let table = all(view.view).compactMap { $0 as? SoramitsuTableView }.first; XCTAssertEqual(table?.numberOfRows(inSection: 0), 3)
-        XCTAssertTrue(all(view.view).compactMap { $0 as? UILabel }.contains { $0.text == "receiver" })
+    func testPastedAddressLosesItsLineBreaksAndIsSearchedAtOnce() {
+        let model = ContactScreenModel(); let card = form(model).recipientCard
+        card.pasted("  recipient\n"); XCTAssertEqual(model.queries, ["recipient"]); XCTAssertEqual(card.textField.text, "recipient")
+    }
+    func testNothingIsPastedOverAChosenRecipient() {
+        let model = ContactScreenModel(); let card = form(model).recipientCard
+        card.show(address: "chosen", name: nil, image: nil); card.pasted("another")
+        XCTAssertTrue(model.queries.isEmpty); XCTAssertEqual(card.address, "chosen")
+    }
+    func testRecipientErrorIsClearedWhenTheAddressChanges() {
+        let model = ContactScreenModel(); let screen = form(model); let card = screen.recipientCard; screen.show(error: "Invalid recipient")
+        XCTAssertEqual(card.errorText, "Invalid recipient"); XCTAssertTrue(all(card).compactMap { ($0 as? UILabel)?.text }.contains("Invalid recipient"))
+        card.textField.text = "new"; card.textField.sendActions(for: .editingChanged); XCTAssertNil(card.errorText)
+        XCTAssertEqual(card.textField.autocorrectionType, .no); XCTAssertEqual(card.textField.autocapitalizationType, .none)
+    }
+    func testRecipientCardRendersItsRowsAndTheirNotes() async {
+        let model = ContactScreenModel(); let card = form(model).recipientCard; var taps = 0, retries = 0
+        let address = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+        model.setupItems?([.choice(SendRecipientChoice(address: address, name: "Savings") { taps += 1 }),
+                           .choice(SendRecipientChoice(address: address, name: nil) {}),
+                           .note(SendRecipientNote(text: "Search unavailable", isError: true, actionTitle: "Retry") { retries += 1 })])
+        await pause()
+        let rows = all(card).compactMap { $0 as? SendRecipientRowView }.filter { $0 !== card.chosenView }; XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].titleLabel.text, "Savings"); XCTAssertEqual(rows[0].subtitleLabel.text, "cnVkoGs3…paSRe8qm"); XCTAssertEqual(rows[0].accessibilityLabel, "Savings, " + address)
+        XCTAssertEqual(rows[1].titleLabel.text, "cnVkoGs3…paSRe8qm"); XCTAssertTrue(rows[1].subtitleLabel.isHidden); XCTAssertEqual(rows[1].accessibilityLabel, address)
+        rows[0].sendActions(for: .touchUpInside); XCTAssertEqual(taps, 1)
+        let note = all(card).compactMap { $0 as? SendRecipientNoteView }.first; XCTAssertEqual(note?.label.text, "Search unavailable")
+        note?.button?.sendActions(for: .touchUpInside); XCTAssertEqual(retries, 1)
+    }
+    func testChosenRecipientFoldsTheCardAndTappingItOpensTheFieldAgain() {
+        let model = ContactScreenModel(), owner = ContactFormModel(search: model); let screen = InputAssetAmountViewController(viewModel: owner); screen.loadViewIfNeeded()
+        let card = screen.recipientCard; XCTAssertTrue(card.chosenView.isHidden)
+        card.setText("typed"); screen.updateRecipientView(with: "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm")
+        XCTAssertFalse(card.chosenView.isHidden); XCTAssertEqual(card.chosenView.titleLabel.text, "cnVkoGs3…paSRe8qm"); XCTAssertEqual(card.textField.text, "")
+        card.chosenView.sendActions(for: .touchUpInside); XCTAssertEqual(owner.clears, 1)
     }
     /// The provider publishes insertions and refreshes, including the same cached rows more than once.
     /// These routing tests wait for the desired state, not a one-shot notification.
-    private func waitForTitles(_ expected: [String], rows: () -> [SoramitsuTableViewItemProtocol],
+    private func waitForTitles(_ expected: [String], rows: () -> [SendRecipientRow],
                                file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<300 {
             if titles(rows()) == expected { return }
@@ -115,39 +145,33 @@ final class ContactSearchLifecycleTests: XCTestCase {
     private func selectedAccount() -> AccountItem {
         AccountItem(address: "current-wallet", cryptoType: .sr25519, networkType: 69, username: "Current", publicKeyData: Data(repeating: 3, count: 32), settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
     }
-    func testFirstEmptyRecipientListShowsOneNonselectableState() async throws {
-        let (model, _, _, _) = fixture()
-        var rows: [SoramitsuTableViewItemProtocol] = []
-        model.setupItems = { rows = $0 }
-        model.viewDidLoad()
-        for _ in 0..<100 where rows.isEmpty { await pause(20) }
-        let state = try XCTUnwrap(rows.first as? ContactHeaderCellItem)
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(state.symbol, "clock")
-        XCTAssertNil(state.onTap)
+    func testNoRecentRecipientsShowNothingToReadOrTap() async {
+        let (model, _, _, _) = fixture(); var published = 0, rows: [SendRecipientRow] = [recent("before")]
+        model.setupItems = { rows = $0; published += 1 }; model.viewDidLoad()
+        for _ in 0..<100 where published == 0 { await pause(20) }
+        XCTAssertTrue(rows.isEmpty)
     }
-
-    func testInitialContactLoadPublishesCachedRecipientsBetweenHeaderAndFooter() async {
+    func testInitialContactLoadPublishesCachedRecipients() async {
         let (model, _, _, _) = fixture(contacts: [contact("first"), contact("second")])
-        var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.viewDidLoad(); await waitForTitles(["first", "second"], rows: { rows })
-        XCTAssertTrue(rows.first is ContactHeaderCellItem); XCTAssertTrue(rows.last is ContactFooterItem); XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.count, 2)
     }
     func testRecentRecipientReturnsTheChosenAccountWithoutAnySearchOrSend() async throws {
         let (model, source, view, _) = fixture(contacts: [contact("recipient")])
-        var rows: [SoramitsuTableViewItemProtocol] = [], result: ScanQRResult?
+        var rows: [SendRecipientRow] = [], result: ScanQRResult?
         model.setupItems = { rows = $0 }; model.completion = { result = $0 }
         model.viewDidLoad(); await waitForTitles(["recipient"], rows: { rows })
-        try XCTUnwrap(rows.compactMap { $0 as? ContactCellItem }.first).itemActionTap(with: nil)
-        XCTAssertEqual(result?.firstName, "recipient"); XCTAssertEqual(view.dismissals, 1); XCTAssertTrue(source.queries.isEmpty)
+        try tap(rows)
+        XCTAssertEqual(result?.firstName, "recipient"); XCTAssertEqual(view.dismissals, 0); XCTAssertTrue(source.queries.isEmpty)
     }
     func testRecentRecipientRechecksTheCurrentWalletAtSelectionTime() async throws {
         let (model, _, view, _) = fixture(contacts: [contact("current-wallet")])
-        var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }
+        var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }
         model.completion = { _ in XCTFail("Cannot send to the current wallet") }
         model.viewDidLoad(); await waitForTitles(["current-wallet"], rows: { rows })
         SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
-        try XCTUnwrap(rows.compactMap { $0 as? ContactCellItem }.first).itemActionTap(with: nil)
+        try tap(rows)
         XCTAssertEqual(view.errors.count, 1); XCTAssertEqual(view.dismissals, 0)
     }
     func testScannerCannotReturnTheCurrentWalletAsItsOwnRecipient() {
@@ -156,42 +180,71 @@ final class ContactSearchLifecycleTests: XCTestCase {
         XCTAssertEqual(view.errors.count, 1); XCTAssertEqual(view.dismissals, 0)
     }
     func testSearchFiltersTheSelectedAccountOutOfServerResults() async {
-        let (model, source, _, _) = fixture(); SelectedWalletSettings.shared.commitInternalValue(selectedAccount()); var rows: [SoramitsuTableViewItemProtocol] = []
+        let (model, source, _, _) = fixture(); SelectedWalletSettings.shared.commitInternalValue(selectedAccount()); var rows: [SendRecipientRow] = []
         model.setupItems = { rows = $0 }; model.search("wallet"); await pause(600)
         source.completions[0](.success([contact("current-wallet"), contact("recipient")])); await pause()
         XCTAssertEqual(titles(rows), ["recipient"])
     }
     func testRemoteRowRechecksASelectionChangeBeforeReturningItsRecipient() async throws {
-        let (model, source, view, _) = fixture(); var rows: [SoramitsuTableViewItemProtocol] = []
+        let (model, source, view, _) = fixture(); var rows: [SendRecipientRow] = []
         model.setupItems = { rows = $0 }; model.search("wallet"); await pause(600); source.completions[0](.success([contact("current-wallet")])); await pause()
         SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
-        try XCTUnwrap(rows.compactMap { $0 as? ContactCellItem }.first).itemActionTap(with: nil)
+        try tap(rows)
         XCTAssertEqual(view.errors.count, 1); XCTAssertEqual(view.dismissals, 0)
     }
-    func testLocalAddressMatchPublishesImmediatelyWithoutAServerLookup() async throws {
+    func testWholeValidAddressIsTheRecipientAtOnceWithoutARowOrALookup() async {
         let local = ContactLocalMatches(), (model, source, view, _) = fixture(local: local)
         local.results = [ContactViewModel(firstName: "local-recipient", lastName: "", accountId: "0102", image: nil, name: "Local recipient")]
-        var rows: [SoramitsuTableViewItemProtocol] = [], result: ScanQRResult?
+        model.recentRows = [recent("recent")]
+        var rows: [SendRecipientRow] = [], result: ScanQRResult?
         model.setupItems = { rows = $0 }; model.completion = { result = $0 }; model.search(" local-recipient ")
-        XCTAssertEqual(titles(rows), ["local-recipient"]); XCTAssertEqual(local.queries, ["local-recipient"])
-        try XCTUnwrap(rows.compactMap { $0 as? ContactCellItem }.first).itemActionTap(with: nil)
-        XCTAssertEqual(result?.firstName, "local-recipient"); XCTAssertEqual(view.dismissals, 1)
+        XCTAssertEqual(result?.firstName, "local-recipient"); XCTAssertNil(result?.receiverInfo); XCTAssertEqual(local.queries, ["local-recipient"])
+        XCTAssertEqual(titles(rows), ["recent"], "The next time the field opens it starts from the recents"); XCTAssertEqual(view.dismissals, 0)
         await pause(600); XCTAssertTrue(source.queries.isEmpty)
     }
-    func testAuthoritativeEmptyLocalResultDoesNotFallBackToRemoteSearch() async {
-        let local = ContactLocalMatches(), (model, source, _, _) = fixture(local: local); local.results = []
-        var rows: [SoramitsuTableViewItemProtocol] = []; model.setupItems = { rows = $0 }; model.search("self")
-        XCTAssertTrue(titles(rows).isEmpty); XCTAssertEqual(rows.count, 1); await pause(600); XCTAssertTrue(source.queries.isEmpty)
+    func testOwnAddressIsRefusedInWordsAndNeverLookedUp() async {
+        let local = ContactLocalMatches(), (model, source, view, _) = fixture(local: local); local.results = []
+        var rows: [SendRecipientRow] = [recent("before")]; model.setupItems = { rows = $0 }; model.completion = { _ in XCTFail("Cannot send to the current wallet") }
+        model.search("self"); XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(view.errors, [R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale)])
+        await pause(600); XCTAssertTrue(source.queries.isEmpty)
+    }
+    func testWholeAddressOfTheSelectedWalletIsRefusedEvenWhenTheLocalMatchOffersIt() {
+        let local = ContactLocalMatches(), (model, _, view, _) = fixture(local: local); SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        local.results = [ContactViewModel(firstName: "current-wallet", lastName: "", accountId: "0102", image: nil, name: "Current")]
+        model.completion = { _ in XCTFail("Cannot send to the current wallet") }; model.search("current-wallet"); XCTAssertEqual(view.errors.count, 1)
+    }
+    func testAddressOfAnotherNetworkOffersThatNetworkAndNeverGoesThereItself() async throws {
+        let (model, source, _, _) = fixture(local: ContactLocalMatches()); var rows: [SendRecipientRow] = [], switches = 0
+        model.setupItems = { rows = $0 }; model.completion = { _ in XCTFail("No address is good on two networks") }
+        model.otherNetworkNote = { $0 == "taira-address" ? SendRecipientNote(text: "Taira address", actionTitle: "Send on Taira") { switches += 1 } : nil }
+        model.search("taira-address"); let note = try XCTUnwrap(notes(rows).first)
+        XCTAssertEqual(note.text, "Taira address"); XCTAssertEqual(switches, 0); note.action?(); XCTAssertEqual(switches, 1)
+        await pause(600); XCTAssertTrue(source.queries.isEmpty)
+        model.search("other"); await pause(600); XCTAssertEqual(source.queries, ["other"])
+    }
+    func testOwnOtherWalletsComeFirstWithTheirNamesAndTheSelectedWalletIsNotListed() async {
+        let own = SearchData(accountId: "a", firstName: "savings-wallet", lastName: "Savings")
+        let current = SearchData(accountId: "b", firstName: "current-wallet", lastName: "Current")
+        let (model, _, _, _) = fixture(contacts: [contact("recent"), current, own]); SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }; model.viewDidLoad()
+        await waitForTitles(["savings-wallet", "recent"], rows: { rows })
+        XCTAssertEqual(rows.compactMap(\.choice).map(\.name), ["Savings", nil]); XCTAssertEqual(model.name(for: "savings-wallet"), "Savings"); XCTAssertNil(model.name(for: "recent"))
+    }
+    func testRecentRecipientsStopAtAFewRows() async {
+        let (model, _, _, _) = fixture(contacts: (0..<9).map { contact("recipient-\($0)") })
+        var rows: [SendRecipientRow] = []; model.setupItems = { rows = $0 }; model.viewDidLoad()
+        await waitForTitles((0..<ContactsViewModel.maximumRecentRows).map { "recipient-\($0)" }, rows: { rows })
     }
     func testFailedSearchOffersRetryForTheVisibleQuery() async throws {
         let (model, source, _, _) = fixture()
-        var rows: [SoramitsuTableViewItemProtocol] = []
+        var rows: [SendRecipientRow] = []
         model.setupItems = { rows = $0 }
         model.search("query"); await pause(600)
         source.completions[0](.failure(NSError(domain: "fixture", code: 1))); await pause()
         XCTAssertTrue(titles(rows).isEmpty)
-        let retry = try XCTUnwrap(rows.first as? ContactHeaderCellItem)
-        retry.itemActionTap(with: nil); await pause(600)
+        let retry = try XCTUnwrap(notes(rows).first)
+        retry.action?(); await pause(600)
         XCTAssertEqual(source.queries, ["query", "query"])
     }
 }
@@ -201,8 +254,14 @@ private final class ContactSearchView: UIViewController, ContactsViewProtocol {
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) { dismissals += 1; completion?() }
 }
 private final class ContactScreenModel: ContactsViewModelProtocol {
-    var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?; var loads = 0; var scans = 0; var queries: [String] = []
+    weak var view: ContactsViewProtocol?
+    var setupItems: (([SendRecipientRow]) -> Void)?; var loads = 0; var scans = 0; var queries: [String] = []
     func viewDidLoad() { loads += 1 }; func search(_ pattern: String) { queries.append(pattern) }; func openQR() { scans += 1 }
+}
+private final class ContactFormModel: InputAssetAmountViewModelProtocol {
+    var inputedFirstAmount: Decimal = 0; let recipientSearch: ContactsViewModelProtocol?; var clears = 0
+    init(search: ContactsViewModelProtocol) { recipientSearch = search }
+    func viewDidLoad() {}; func choiceBaseAssetButtonTapped() {}; func reviewButtonTapped() {}; func didSelect(variant: Decimal) {}; func clearRecipient() { clears += 1 }
 }
 private final class ContactSearchRoutes: ContactsWireframeProtocol {
     var opens = 0; var completion: ((ScanQRResult) -> Void)?

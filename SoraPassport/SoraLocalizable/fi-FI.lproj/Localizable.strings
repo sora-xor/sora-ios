@@ -323,8 +323,8 @@
 "onboarding.enter.seed" = "Enter Raw Seed";
 "activity.add.liquidity.title" = "Added to pool";
 "common.withdraw" = "Withdraw";
-"swap.want.from" = "You want to swap from";
-"swap.want.to" = "You want to swap to";
+"swap.want.from" = "Maksat";
+"swap.want.to" = "Saat";
 "common.supply.liquidity.title" = "Supply liquidity";
 "common.not.enough.balance" = "Not enough balance";
 "receive.tokens" = "Receive tokens";
@@ -786,3 +786,123 @@
 /* Taira testnet faucet */
 "Preparing your test XOR… %@\nThis can take a few minutes." = "Testi-XOR:ää valmistellaan… %@\nTämä voi kestää muutaman minuutin.";
 "Your test XOR could not be prepared on this device. Please try again later." = "Testi-XOR:ää ei voitu valmistella tällä laitteella. Yritä myöhemmin uudelleen.";
+
+/* HASHI bridge */
+"HASHI bridge" = "HASHI-silta";
+"Bridge" = "Silta";
+"SORA → Ethereum" = "SORA → Ethereum";
+"Ethereum → SORA" = "Ethereum → SORA";
+"The HASHI bridge is paused. New transfers are off until the bridge signers are back." = "HASHI-silta on keskeytetty. Uudet siirrot ovat pois päältä, kunnes sillan allekirjoittajat palaavat.";
+"The bridge can't be checked right now. Try again later." = "Siltaa ei voi tarkistaa juuri nyt. Yritä myöhemmin uudelleen.";
+"Transfers already approved can still be received." = "Jo hyväksytyt siirrot voi edelleen vastaanottaa.";
+"Choose a token" = "Valitse token";
+"Your balance: %@" = "Saldo: %@";
+"Recipient" = "Vastaanottaja";
+"To your SORA account" = "SORA-tilillesi";
+"SORA network fee" = "SORA-verkon maksu";
+"Ethereum gas" = "Ethereumin gas";
+"You receive" = "Saat";
+"Ethereum account" = "Ethereum-tili";
+"Copied" = "Kopioitu";
+"This wallet has no recovery phrase, so it has no Ethereum account." = "Tällä lompakolla ei ole palautuslausetta, joten sillä ei ole Ethereum-tiliä.";
+"Your ETH may not cover the gas to receive on Ethereum." = "ETH-saldosi ei ehkä riitä gasiin vastaanottoon Ethereumissa.";
+"Bridge history" = "Sillan historia";
+"Confirm" = "Vahvista";
+"Confirm transfer" = "Vahvista siirto";
+"Sent on SORA" = "Lähetetty SORAssa";
+"Bridge approval" = "Sillan hyväksyntä";
+"Receive on Ethereum" = "Vastaanota Ethereumissa";
+"Received on Ethereum" = "Vastaanotettu Ethereumissa";
+"Approve token" = "Hyväksy token";
+"Deposit on Ethereum" = "Talleta Ethereumissa";
+"Waiting for the bridge" = "Odotetaan siltaa";
+"Received on SORA" = "Vastaanotettu SORAssa";
+"Already received" = "Jo vastaanotettu";
+"Paused by the bridge" = "Silta keskeytti";
+"Needs bridge operators" = "Tarvitaan sillan ylläpitäjiä";
+"Speed up" = "Nopeuta";
+"Failed" = "Epäonnistui";
+"Something went wrong. Nothing was sent." = "Jokin meni pieleen. Mitään ei lähetetty.";
+"This token can't be bridged." = "Tätä tokenia ei voi siirtää sillan yli.";
+"The approved transfer doesn't match this one. Nothing was sent." = "Hyväksytty siirto ei vastaa tätä. Mitään ei lähetetty.";
+"The approved amount (%@) differs from the expected amount (%@). Nothing was sent." = "Hyväksytty summa (%1$@) eroaa odotetusta summasta (%2$@). Mitään ei lähetetty.";
+"Not enough balance." = "Saldo ei riitä.";
+"Not enough ETH for gas." = "ETH ei riitä gasiin.";
+"Too many decimal places for this token." = "Liian monta desimaalia tälle tokenille.";
+"This amount can't be bridged exactly. Change the amount." = "Tätä summaa ei voi siirtää tarkasti. Muuta summaa.";
+"Enter an amount." = "Syötä summa.";
+"Enter a valid Ethereum address." = "Syötä kelvollinen Ethereum-osoite.";
+"ETH can only be sent to an ordinary account." = "ETH:ta voi lähettää vain tavalliselle tilille.";
+"The bridge doesn't hold enough of this token right now." = "Sillalla ei ole nyt tarpeeksi tätä tokenia.";
+"The bridge doesn't accept this token." = "Silta ei hyväksy tätä tokenia.";
+"The SORA network would refuse this transfer: %@" = "SORA-verkko hylkäisi tämän siirron: %@";
+"A transaction for this step is still pending." = "Tämän vaiheen tapahtuma on yhä kesken.";
+"Ethereum would refuse this transaction: %@" = "Ethereum hylkäisi tämän tapahtuman: %@";
+"The transfer didn't enter a block. Nothing was spent." = "Siirto ei päätynyt lohkoon. Mitään ei kulunut.";
+"The bridge marked this transfer failed. Check your SORA balance." = "Silta merkitsi tämän siirron epäonnistuneeksi. Tarkista SORA-saldosi.";
+"The Ethereum transaction failed. You can try again." = "Ethereum-tapahtuma epäonnistui. Voit yrittää uudelleen.";
+"Replaced by another transaction. You can try again." = "Korvattu toisella tapahtumalla. Voit yrittää uudelleen.";
+"The approval failed. Nothing was deposited." = "Hyväksyntä epäonnistui. Mitään ei talletettu.";
+"The deposit failed. Your tokens stayed on Ethereum." = "Talletus epäonnistui. Tokenisi jäivät Ethereumiin.";
+"Not sent. Nothing left your wallet." = "Ei lähetetty. Lompakostasi ei lähtenyt mitään.";
+"The SORA network refused the transfer: %@" = "SORA-verkko hylkäsi siirron: %@";
+
+/* HASHI bridge: statuses and reasons */
+"Transfer status" = "Siirron tila";
+"The Ethereum connection is on the wrong network. Nothing was sent." = "Ethereum-yhteys on väärässä verkossa. Mitään ei lähetetty.";
+"Ethereum can't be reached right now. Try again later." = "Ethereumiin ei saada yhteyttä juuri nyt. Yritä myöhemmin uudelleen.";
+"ETH balance" = "ETH-saldo";
+"Confirm on Ethereum" = "Vahvista Ethereumissa";
+"%@ of %@ confirmations" = "%1$@/%2$@ vahvistusta";
+"Submitted" = "Lähetetty";
+"Waiting for confirmations" = "Odotetaan vahvistuksia";
+"Waiting for signers" = "Odotetaan allekirjoittajia";
+"Ready to claim" = "Valmis vastaanotettavaksi";
+"Claiming" = "Vastaanotetaan";
+"Claimed" = "Vastaanotettu";
+"Already claimed" = "Vastaanotettu aiemmin";
+"Approving" = "Hyväksytään";
+"Waiting for you" = "Odottaa sinua";
+"The bridge operators haven't confirmed that the signers are online." = "Sillan ylläpitäjät eivät ole vahvistaneet, että allekirjoittajat ovat paikalla.";
+"Not enough bridge signers are online." = "Sillan allekirjoittajia ei ole tarpeeksi paikalla.";
+"The bridge guardians have stopped the signers." = "Sillan vartijat ovat pysäyttäneet allekirjoittajat.";
+"The SORA network is still restoring the bridge." = "SORA-verkko palauttaa siltaa yhä.";
+"The bridge is not active on the SORA network." = "Silta ei ole käytössä SORA-verkossa.";
+"Earlier transfers are still waiting for signers." = "Aiemmat siirrot odottavat yhä allekirjoittajia.";
+"Not enough XOR for the SORA network fee." = "XOR ei riitä SORA-verkon maksuun.";
+"The token approval changed. Continue to approve again." = "Tokenin hyväksyntä muuttui. Hyväksy uudelleen napauttamalla ”Jatka”.";
+"The bridge's limit for this token is reached for now. Try a smaller amount or try later." = "Sillan raja tälle tokenille on toistaiseksi täynnä. Kokeile pienempää summaa tai yritä myöhemmin.";
+"This transfer is already in your bridge history." = "Tämä siirto on jo siltahistoriassasi.";
+"The cost went up. Check it and confirm again." = "Kustannus nousi. Tarkista se ja vahvista uudelleen.";
+
+/* Spoken for an amount too small to write: "less than 0.001 XOR" */
+"less than %@" = "alle %@";
+
+"Switch" = "Vaihda";
+"Switch the token you pay with the token you receive" = "Vaihda maksamasi tokeni ja saamasi tokeni keskenään";
+"Use the whole balance" = "Käytä koko saldo";
+"Choose two different tokens" = "Valitse kaksi eri tokenia";
+"Amount too small" = "Määrä on liian pieni";
+"Getting a quote…" = "Haetaan tarjousta…";
+"Network fee unavailable" = "Verkkomaksu ei ole saatavilla";
+/* HASHI bridge: token approvals on the deposit sheets */
+"Token allowance" = "Tokenin käyttöoikeus";
+"Allow up to %@" = "Salli enintään %@";
+"Reset to 0 first" = "Nollaa ensin";
+"Allowance for" = "Oikeus annetaan";
+
+/* HASHI bridge: a refused send that is still watched */
+"Ethereum refused it for now. The app keeps checking it." = "Ethereum hylkäsi sen toistaiseksi. Sovellus tarkistaa sitä edelleen.";
+
+/* HASHI bridge: a transfer signed but not sent */
+"Not sent (watched)" = "Ei lähetetty (seurannassa)";
+"The cost went up, so the app didn't send it." = "Kustannus nousi, joten sovellus ei lähettänyt sitä.";
+"It's watched until it can no longer enter a block." = "Sitä seurataan, kunnes se ei voi enää päätyä lohkoon.";
+"An earlier transfer that wasn't sent could still go through. Try again in a few minutes." = "Aiempi lähettämätön siirto voi vielä mennä läpi. Yritä uudelleen muutaman minuutin kuluttua.";
+"This wallet was imported with a password in its derivation path. The bridge is off for it: its Ethereum account would be protected by the recovery phrase alone, not by that password." = "Tämä lompakko tuotiin salasanalla, joka on sen johdannaispolussa. Silta on pois käytöstä sille: sen Ethereum-tiliä suojaisi vain palautuslause, ei tuo salasana.";
+"Backed up by your recovery phrase only." = "Varmuuskopiona on vain palautuslauseesi.";
+"This backup does not restore the wallet's Ethereum account for the HASHI bridge. Only the recovery phrase does." = "Tämä varmuuskopio ei palauta lompakon Ethereum-tiliä HASHI-siltaa varten. Vain palautuslause palauttaa sen.";
+"On hold, not failed. The app sends it when this clears:" = "Pidossa, ei epäonnistunut. Sovellus lähettää sen, kun tämä poistuu:";
+"The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Silta hyväksyi eri määrän kuin tämä siirto odotti. Saat tässä näkyvän määrän.";
+"Type the amount with one decimal separator and no thousands separators." = "Kirjoita määrä yhdellä desimaalierottimella ja ilman tuhaterottimia.";
+"This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Tällä tilillä on keskeneräinen HASHI-sillan siirto. Tilin poistaminen poistaisi avaimen, jolla siirto viedään loppuun. Vie siirto ensin loppuun ja yritä sitten uudelleen. Mitään ei poistettu.";

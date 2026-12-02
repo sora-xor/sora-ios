@@ -88,12 +88,25 @@ private enum HistoricalWriter {
     /// `saveKey(mnemonic.entropy(), with: "seedEntropy")`, from
     /// `IRKeypairFacade` (Iroha ed25519, 15 words). The display name lived in
     /// settings under `userName`.
+    ///
+    /// Each value is stored, and the entropy returned, as its own copy, as
+    /// the Keychain does (SecItemAdd copies the bytes). IrohaCrypto hands out
+    /// the same NSData on every `entropy()` call; stored and returned as that
+    /// object, an in-memory keystore and the caller would share its bytes, and
+    /// since iOS 27 a wipe of a `Data` bridged from it writes through to the
+    /// NSData: the seal conversion's wipe of what it read would zero the
+    /// caller's expected value too.
     static func version1(phrase: String, keystore: KeystoreProtocol) throws -> Data {
         let mnemonic = try IRMnemonicCreator(language: .english).mnemonic(fromList: phrase)
         let keypair = try IRKeypairFacade().deriveKeypair(from: phrase, password: "")
-        try keystore.saveKey(keypair.privateKey().rawData(), with: "privateKey")
-        try keystore.saveKey(mnemonic.entropy(), with: "seedEntropy")
-        return mnemonic.entropy()
+        try keystore.saveKey(ownedCopy(keypair.privateKey().rawData()), with: "privateKey")
+        try keystore.saveKey(ownedCopy(mnemonic.entropy()), with: "seedEntropy")
+        return ownedCopy(mnemonic.entropy())
+    }
+
+    /// The same bytes in a buffer Swift owns, never an Objective-C object's.
+    private static func ownedCopy(_ data: Data) -> Data {
+        data.withUnsafeBytes { $0.isEmpty ? Data() : Data(bytes: $0.baseAddress!, count: $0.count) }
     }
 
     /// 2.x (`e52beedd`) and App Store 3.8.6 (`354f176c`)
