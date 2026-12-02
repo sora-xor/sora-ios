@@ -371,8 +371,13 @@ final class PortfolioRowView: UIControl {
     var onTap: (() -> Void)?
     var onCustomAction: ((PortfolioQuickAction?) -> Void)?
 
+    private static let iconWidth: CGFloat = 40
+    private static let chevronWidth: CGFloat = 18
+    private static let leadingInset: CGFloat = 16
+    private static let trailingInset: CGFloat = 14
+
     private let separator = LitEngravedLine()
-    private let icon = PortfolioTokenIconView(size: 40)
+    private let icon = PortfolioTokenIconView(size: PortfolioRowView.iconWidth)
     private let title = UILabel.portfolio(FontType.textBoldM, .body, maximum: 30)
     private let change = UILabel.portfolio(FontType.textBoldXS, .caption1, maximum: 20)
     private let tagView = PortfolioTagView()
@@ -383,6 +388,7 @@ final class PortfolioRowView: UIControl {
     private let detail = UILabel.portfolio(FontType.amountS, .subheadline, color: PortfolioTheme.textSecondary,
                                            maximum: 26)
     private let chevron = UIImageView()
+    private let titleLine = UIStackView()
     private let leftStack = UIStackView()
     private let rightStack = UIStackView()
     private let main = UIStackView()
@@ -393,7 +399,8 @@ final class PortfolioRowView: UIControl {
         separator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(separator)
 
-        let titleLine = UIStackView(arrangedSubviews: [title, change, tagView])
+        [title, change, tagView].forEach(titleLine.addArrangedSubview)
+        change.setContentCompressionResistancePriority(.defaultHigh + 3, for: .horizontal)
         titleLine.axis = .horizontal
         titleLine.spacing = 6
         titleLine.alignment = .center
@@ -444,12 +451,12 @@ final class PortfolioRowView: UIControl {
             separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 70),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             separator.heightAnchor.constraint(equalToConstant: 2),
-            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            main.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.leadingInset),
+            main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.trailingInset),
             main.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             main.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 72),
-            chevron.widthAnchor.constraint(equalToConstant: 18)
+            chevron.widthAnchor.constraint(equalToConstant: Self.chevronWidth)
         ])
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         isAccessibilityElement = true
@@ -502,6 +509,7 @@ final class PortfolioRowView: UIControl {
         main.alignment = large ? .leading : .center
         rightStack.alignment = large ? .leading : .trailing
 
+        setNeedsLayout()
         accessibilityLabel = row.accessibilityLabel
         if row.isExpandable {
             accessibilityValue = row.isExpanded ? PortfolioStrings.text("Expanded") : PortfolioStrings.text("Collapsed")
@@ -523,6 +531,28 @@ final class PortfolioRowView: UIControl {
         } else {
             accessibilityCustomActions = nil
         }
+    }
+
+    override func layoutSubviews() {
+        var axis = NSLayoutConstraint.Axis.horizontal
+        if !change.isHidden, main.axis == .horizontal, bounds.width > 0 {
+            // Use the full widths of both columns so changing the axis cannot change the decision.
+            let numbersWidth = max(value.intrinsicContentSize.width,
+                                   detail.isHidden ? 0 : detail.intrinsicContentSize.width)
+            let tagWidth = tagView.isHidden ? 0
+                : tagView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + titleLine.spacing
+            let titleWidth = title.intrinsicContentSize.width + titleLine.spacing + change.intrinsicContentSize.width + tagWidth
+            let chevronSpace = chevron.isHidden ? 0 : Self.chevronWidth + main.spacing
+            let beside = bounds.width - Self.leadingInset - Self.trailingInset - Self.iconWidth
+                - 3 * main.spacing - chevronSpace - numbersWidth
+            if titleWidth > beside { axis = .vertical }
+        }
+        if titleLine.axis != axis {
+            titleLine.axis = axis
+            titleLine.alignment = axis == .vertical ? .leading : .center
+            superview?.setNeedsLayout()
+        }
+        super.layoutSubviews()
     }
 
     override var isHighlighted: Bool {

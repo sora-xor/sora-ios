@@ -438,10 +438,8 @@ final class PortfolioDetailHoldingRow: UIControl {
         addSubview(separator)
         dot.layer.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
-        // The network's name and the tag never truncate. The name has the first line to itself, so the
-        // token amount beside it keeps its full size ("SORA2", then "1,800,000 XOR"); the tag stands
-        // under the name with the wallet. The amount still scales to three quarters before it is ever
-        // cut, and the dollar line under it the same way.
+        // The network and its balance share the first line. The wallet name and network tag
+        // can use the whole text column below it, including the space under a long amount.
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagView.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagView.setContentHuggingPriority(.required, for: .horizontal)
@@ -449,17 +447,11 @@ final class PortfolioDetailHoldingRow: UIControl {
         amount.adjustsFontSizeToFitWidth = true
         amount.minimumScaleFactor = 0.75
         subtitle.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
-        // The wallet's name takes a second line rather than being cut ("Audit imported phra…" beside a
-        // Taira amount at 402 points): it is what tells two holdings on one network apart.
-        subtitle.numberOfLines = 2
+        subtitle.numberOfLines = 0
         value.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         let subtitleLine = UIStackView(arrangedSubviews: [dot, subtitle, tagView])
         subtitleLine.spacing = 6
         subtitleLine.alignment = .center
-        let left = UIStackView(arrangedSubviews: [title, subtitleLine])
-        left.axis = .vertical
-        left.spacing = 3
-        left.alignment = .leading
         let right = UIStackView(arrangedSubviews: [amount, value])
         right.axis = .vertical
         right.spacing = 3
@@ -468,7 +460,13 @@ final class PortfolioDetailHoldingRow: UIControl {
         value.textAlignment = .right
         value.adjustsFontSizeToFitWidth = true
         value.minimumScaleFactor = 0.75
-        let main = UIStackView(arrangedSubviews: [badge, left, UIView(), right])
+        let balanceLine = UIStackView(arrangedSubviews: [title, UIView(), right])
+        balanceLine.spacing = 6
+        balanceLine.alignment = .top
+        let texts = UIStackView(arrangedSubviews: [balanceLine, subtitleLine])
+        texts.axis = .vertical
+        texts.spacing = 3
+        let main = UIStackView(arrangedSubviews: [badge, texts])
         main.spacing = 12
         main.alignment = .center
         main.isUserInteractionEnabled = false
