@@ -1,7 +1,9 @@
 // This file is part of the SORA network and Polkaswap app.
 // SPDX-License-Identifier: Apache-2.0
+import AudioToolbox
 import Metal
 import SoraFoundation
+import SoraKeystore
 import UIKit
 import XCTest
 
@@ -159,13 +161,54 @@ final class SacredSendSceneTests: XCTestCase {
 @MainActor
 final class SendStatusScreenTests: XCTestCase {
   private var time = 1_000.0
-  private func make(_ recipient: String = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN") -> SendStatusViewController {
+  private func make(_ recipient: String = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN",
+                    sound: SendSound = SendSound(play: { _ in })) -> SendStatusViewController {
     let screen = SendStatusViewController(
-      content: SendStatusContent(amount: "12.5 XOR", tokenImage: nil, recipient: recipient), clock: { self.time })
+      content: SendStatusContent(amount: "12.5 XOR", tokenImage: nil, recipient: recipient), clock: { self.time }, sendSound: sound)
     screen.loadViewIfNeeded()
     screen.view.frame = CGRect(x: 0, y: 0, width: 402, height: 760)
     screen.view.layoutIfNeeded()
     return screen
+  }
+
+  func testOnlySuccessPlaysTheBundledSoundOnceIncludingLateConfirmation() throws {
+    var played: [URL] = []
+    let sound = SendSound(settings: InMemorySettingsManager()) { played.append($0) }
+    let screen = make(sound: sound)
+    for step: SendStatusStep in [.signing, .sending, .received, .checking(nil), .unknown(nil)] {
+      screen.show(step)
+    }
+    make(sound: sound).show(.rejected(nil))
+    make(sound: sound).show(.expired(nil))
+    XCTAssertTrue(played.isEmpty)
+    screen.show(.succeeded)
+    screen.show(.succeeded)
+    XCTAssertEqual(played.count, 1)
+    let url = try XCTUnwrap(played.first)
+    var id = SystemSoundID()
+    let result = AudioServicesCreateSystemSoundID(url as CFURL, &id)
+    XCTAssertEqual(result, kAudioServicesNoError)
+    if result == kAudioServicesNoError { AudioServicesDisposeSystemSoundID(id) }
+  }
+
+  func testImmediateSuccessChecksTheLatestPreferenceBeforeTheViewLoads() {
+    let settings = InMemorySettingsManager()
+    var plays = 0
+    let sound = SendSound(settings: settings) { _ in plays += 1 }
+    let content = SendStatusContent(amount: "1 XOR", tokenImage: nil, recipient: "recipient")
+    let muted = SendStatusViewController(content: content, sendSound: sound)
+    settings.isSendSoundEnabled = false
+    muted.show(.succeeded)
+    XCTAssertEqual(plays, 0)
+    XCTAssertEqual(muted.step, .succeeded)
+    settings.isSendSoundEnabled = true
+    muted.show(.succeeded)
+    XCTAssertEqual(plays, 0)
+    let next = SendStatusViewController(content: content, sendSound: sound)
+    next.show(.succeeded)
+    XCTAssertEqual(plays, 1)
+    next.loadViewIfNeeded()
+    XCTAssertEqual(plays, 1)
   }
 
   func testEveryStepHasItsWordAndEndsAreTheOnlyOnesWithButtons() {

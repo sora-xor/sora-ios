@@ -35,10 +35,12 @@ final class SendStatusViewController: SoramitsuViewController {
     private lazy var detailsButton = WalletUX.button("send.status.details") { [weak self] in self?.onDetails?() }
     private let ringHaptic = UIImpactFeedbackGenerator(style: .soft)
     private let endHaptic = UINotificationFeedbackGenerator()
+    private let sendSound: SendSound
 
-    init(content: SendStatusContent, clock: @escaping () -> Double = CACurrentMediaTime) {
+    init(content: SendStatusContent, clock: @escaping () -> Double = CACurrentMediaTime, sendSound: SendSound = SendSound()) {
         self.content = content
         self.clock = clock
+        self.sendSound = sendSound
         startedAt = clock()
         scene = SacredSendView(tokenImage: content.tokenImage, clock: clock)
         super.init()
@@ -87,7 +89,9 @@ final class SendStatusViewController: SoramitsuViewController {
         case .sending: scene.advance(to: .sending)
         case .received: scene.advance(to: .received)
         case .checking: scene.beginChecking()
-        case .succeeded: scene.advance(to: .succeeded)
+        case .succeeded:
+            scene.advance(to: .succeeded)
+            sendSound.playIfEnabled()
         case .rejected, .expired: scene.advance(to: .failed)
         case .unknown: scene.advance(to: .unknown)
         }

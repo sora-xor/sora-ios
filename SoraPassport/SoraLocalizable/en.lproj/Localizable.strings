@@ -180,6 +180,8 @@
 "add.liquidity.confirmation.title" = "Confirm supply";
 "add.liquidity.pool.share.description" = "Output is estimated. If the price changes more than %s%% your transaction will revert.";
 "settings.header.app" = "App settings";
+"settings.sounds" = "Sounds";
+"settings.send.sound" = "Send sound";
 "polkaswap.sb.apy.info" = "Farming reward for liquidity provision";
 "common.raw.seed" = "Raw seed";
 "recovery.input.raw.seed.hint" = "Raw Seed (64 hex symbols)";

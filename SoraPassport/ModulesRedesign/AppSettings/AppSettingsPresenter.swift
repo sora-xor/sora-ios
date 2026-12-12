@@ -28,6 +28,11 @@ protocol AppSettingsPresenterProtocol: AnyObject {
 
 final class AppSettingsPresenter: AppSettingsPresenterProtocol {
     weak var view: AppSettingsViewProtocol?
+    private let settings: SettingsManagerProtocol
+
+    init(settings: SettingsManagerProtocol = SettingsManager.shared) {
+        self.settings = settings
+    }
     
     func reload() {
         let model = createModel()
@@ -38,6 +43,7 @@ final class AppSettingsPresenter: AppSettingsPresenterProtocol {
         var sections: [SoramitsuTableViewSection] = []
         
         sections.append(languageSection())
+        sections.append(soundsSection())
         let tairaAdmitted = NexusNetworkAdmissionPolicy
             .current.isTairaAdmitted
         if NexusPortfolioPresentationPolicy.exposesTairaSettings(
@@ -62,12 +68,24 @@ final class AppSettingsPresenter: AppSettingsPresenterProtocol {
         return SoramitsuTableViewSection(rows: items)
     }
     
+    private func soundsSection() -> SoramitsuTableViewSection {
+        let sendSound = AppSettingsItem(
+            title: WalletUX.text("settings.send.sound"),
+            rightItem: .switcher(state: settings.isSendSoundEnabled ? .on : .off),
+            onSwitch: { [weak self, settings] enabled in
+                settings.isSendSoundEnabled = enabled
+                self?.reload()
+            }
+        )
+        let card = AppSettingsCardItem(title: WalletUX.text("settings.sounds"), menuItems: [sendSound])
+        return SoramitsuTableViewSection(rows: [card])
+    }
+
     private func networksSection() -> SoramitsuTableViewSection {
-        let settings = SettingsManager.shared
         let taira = AppSettingsItem(
             title: "Taira",
             rightItem: .switcher(state: settings.isTairaEnabled ? .on : .off),
-            onSwitch: { [weak self] enabled in
+            onSwitch: { [weak self, settings] enabled in
                 // The setter records an explicit choice, so a future remote
                 // default can never override what the user selected.
                 settings.isTairaEnabled = enabled

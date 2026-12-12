@@ -29,6 +29,33 @@ final class SettingsScreenBehaviorTests: XCTestCase {
         XCTAssertFalse(titles.contains("Reduce effects"))
         XCTAssertEqual(SoramitsuUI.shared.theme, .light)
     }
+    func testSendSoundDefaultsOnAndRemembersTheSwitchAcrossSettingsScreens() throws {
+        let store = InMemorySettingsManager()
+        let cell = AppSettingsCardCell(style: .default, reuseIdentifier: nil)
+        func openSettings() throws -> UISwitch {
+            let presenter = AppSettingsPresenter(settings: store)
+            presenter.localizationManager = LocalizationManager.shared
+            let capture = SettingsCapture()
+            presenter.view = capture
+            presenter.reload()
+            let cards = rows(capture).compactMap { $0 as? AppSettingsCardItem }
+            let sounds = try XCTUnwrap(cards.first { $0.title == WalletUX.text("settings.sounds") })
+            cell.set(item: sounds, context: nil)
+            return try XCTUnwrap(views(UISwitch.self, in: cell).first { $0.accessibilityLabel == WalletUX.text("settings.send.sound") })
+        }
+        XCTAssertEqual(WalletUX.text("settings.send.sound", language: "en"), "Send sound")
+        XCTAssertEqual(WalletUX.text("settings.send.sound", language: "ja"), "送金音")
+        let initial = try openSettings()
+        XCTAssertTrue(initial.isOn)
+        initial.isOn = false
+        initial.sendActions(for: .valueChanged)
+        let reopened = try openSettings()
+        XCTAssertFalse(reopened.isOn)
+        reopened.isOn = true
+        reopened.sendActions(for: .valueChanged)
+        XCTAssertTrue(try openSettings().isOn)
+    }
+
     func testAppearanceCellForwardsTheCurrentSelection() throws {
         let cell = AppAppearanceCell(style: .default, reuseIdentifier: nil)
         var choices: [Int] = []

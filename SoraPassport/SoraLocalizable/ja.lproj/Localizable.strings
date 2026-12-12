@@ -180,6 +180,8 @@
 "add.liquidity.confirmation.title" = "供給の確認";
 "add.liquidity.pool.share.description" = "表示は推定です。価格が%s%%以上変化した場合、取引は元に戻ります";
 "settings.header.app" = "アプリ設定";
+"settings.sounds" = "サウンド";
+"settings.send.sound" = "送金音";
 "polkaswap.sb.apy.info" = "流動性供給に対するファーミング報酬";
 "common.raw.seed" = "シード";
 "recovery.input.raw.seed.hint" = "シード (64個の16進数文字)";

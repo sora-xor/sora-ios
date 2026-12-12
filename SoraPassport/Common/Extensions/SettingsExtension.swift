@@ -23,6 +23,7 @@ enum SettingsKey: String {
     case decentralizedId
     case publicKeyId
     case biometryEnabled
+    case sendSoundEnabled
     case disclaimerHidden
     case invitationCode
     case isCheckedInvitation
@@ -414,6 +415,11 @@ extension SettingsManagerProtocol {
                 removeValue(for: SettingsKey.publicKeyId.rawValue)
             }
         }
+    }
+
+    var isSendSoundEnabled: Bool {
+        get { bool(for: SettingsKey.sendSoundEnabled.rawValue) ?? true }
+        set { set(value: newValue, for: SettingsKey.sendSoundEnabled.rawValue) }
     }
 
     var biometryEnabled: Bool? {

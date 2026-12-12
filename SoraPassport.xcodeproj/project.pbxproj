@@ -22,7 +22,9 @@
 		6BCEA945A54C0EC50B3F8F43 /* SendStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F97C2407D182B4E073B536A /* SendStatusTests.swift */; };
 		F1694C14BC4CF64EB69B1E47 /* NexusSendTrackingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB824025FF02E45721B2C2AF /* NexusSendTrackingTests.swift */; };
 		7D98C68D49D14B93AD478524 /* SendStatusViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12972913D6A1DCF338DB860 /* SendStatusViewController.swift */; };
+		182B8B65F4324C45A2752E71 /* SendSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0460D09D9145C9B8D10ECC /* SendSound.swift */; };
 		57F278B69033E06E8A0E7FAA /* SendStatusViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12972913D6A1DCF338DB860 /* SendStatusViewController.swift */; };
+		001B26AFF01F4F28A72F29D2 /* SendSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0460D09D9145C9B8D10ECC /* SendSound.swift */; };
 		928C60C668BD54FB81B09BF1 /* SendStatusModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245C2CA3AB49805F4C9301D0 /* SendStatusModel.swift */; };
 		A32F4B979376A9B0CD6D0F3D /* SendStatusModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245C2CA3AB49805F4C9301D0 /* SendStatusModel.swift */; };
 		D30938CEB0CA7872DE232577 /* NexusSendTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2525412B2D842E3805E87A39 /* NexusSendTracking.swift */; };
@@ -404,6 +406,7 @@
 		02623EB92178C0910011250E /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02623EB82178C0910011250E /* AppDelegate.swift */; };
 		5CE4E0010000000000000002 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE4E0010000000000000001 /* SceneDelegate.swift */; };
 		02623EC02178C0930011250E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 02623EBF2178C0930011250E /* Assets.xcassets */; };
+		EE5AAB94101D47C1A17D715D /* SendSound.wav in Resources */ = {isa = PBXBuildFile; fileRef = 0AFF9AA4EBDA4BC99B895CFD /* SendSound.wav */; };
 		02623ED92178C0930011250E /* SoraPassportUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02623ED82178C0930011250E /* SoraPassportUITests.swift */; };
 		E71D0A010000000000000003 /* RetainedMigrationEvidenceHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71D0A010000000000000002 /* RetainedMigrationEvidenceHarness.swift */; settings = {COMPILER_FLAGS = "-warnings-as-errors"; }; };
 		B66B00012F5B000000000020 /* RetainedMigrationEvidenceHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71D0A010000000000000002 /* RetainedMigrationEvidenceHarness.swift */; settings = {COMPILER_FLAGS = "-warnings-as-errors"; }; };
@@ -1219,6 +1222,7 @@
 		44DC0C32458F7C6EA0E6E88D /* SoraLoadingViewFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 026AEA3321AAFF21002EEB67 /* SoraLoadingViewFactory.swift */; };
 		44EA50BB3F333FFAF04511C9 /* AccountOperationFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F98E25C970BE00775559 /* AccountOperationFactory.swift */; };
 		44F4D3475AE4C0CDCB0B2C52 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 02623EBF2178C0930011250E /* Assets.xcassets */; };
+		499A418B5FEC4EFEB1661C66 /* SendSound.wav in Resources */ = {isa = PBXBuildFile; fileRef = 0AFF9AA4EBDA4BC99B895CFD /* SendSound.wav */; };
 		4554FCAF5441A5CD17386A5D /* ExploreAssetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B239A42A94F86200F0357A /* ExploreAssetView.swift */; };
 		470917B9C7D57A9EED0D51C5 /* Nantes in Frameworks */ = {isa = PBXBuildFile; productRef = 58883BAD0A6BB57B3A19164E /* Nantes */; };
 		474ECFC5EC74C88AD6C5FDE9 /* FiatService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B7D611295C941B00ECBBF6 /* FiatService.swift */; };
@@ -2578,6 +2582,8 @@
 		3F97C2407D182B4E073B536A /* SendStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendStatusTests.swift; sourceTree = "<group>"; };
 		AB824025FF02E45721B2C2AF /* NexusSendTrackingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSendTrackingTests.swift; sourceTree = "<group>"; };
 		C12972913D6A1DCF338DB860 /* SendStatusViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendStatusViewController.swift; sourceTree = "<group>"; };
+		4A0460D09D9145C9B8D10ECC /* SendSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendSound.swift; sourceTree = "<group>"; };
+		0AFF9AA4EBDA4BC99B895CFD /* SendSound.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = SendSound.wav; sourceTree = "<group>"; };
 		245C2CA3AB49805F4C9301D0 /* SendStatusModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendStatusModel.swift; sourceTree = "<group>"; };
 		2525412B2D842E3805E87A39 /* NexusSendTracking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSendTracking.swift; sourceTree = "<group>"; };
 		7BC0A06AE506AE590A484D66 /* HashiBridgeBIP39Words.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HashiBridgeBIP39Words.swift; sourceTree = "<group>"; };
@@ -7577,6 +7583,8 @@
 			children = (
 				245C2CA3AB49805F4C9301D0 /* SendStatusModel.swift */,
 				C12972913D6A1DCF338DB860 /* SendStatusViewController.swift */,
+				4A0460D09D9145C9B8D10ECC /* SendSound.swift */,
+				0AFF9AA4EBDA4BC99B895CFD /* SendSound.wav */,
 			);
 			path = SendStatus;
 			sourceTree = "<group>";
@@ -7944,6 +7952,7 @@
 				5ED216D7294886AA0052C740 /* Localizable.strings in Resources */,
 				5ED216D9294886AA0052C740 /* Localizable.stringsdict in Resources */,
 				02623EC02178C0930011250E /* Assets.xcassets in Resources */,
+				EE5AAB94101D47C1A17D715D /* SendSound.wav in Resources */,
 				55A85FEC27628CFF00A6C6AC /* Sora-Light.otf in Resources */,
 				5ED216E0294888090052C740 /* runtime-polkadot.json in Resources */,
 				0208CEDC217F04D80043FCD7 /* appConfig.plist in Resources */,
@@ -7998,6 +8007,7 @@
 				14261DB3AEBA5BD92AF42080 /* Localizable.strings in Resources */,
 				913A53EEA71B1D993B161ACB /* Localizable.stringsdict in Resources */,
 				44F4D3475AE4C0CDCB0B2C52 /* Assets.xcassets in Resources */,
+				499A418B5FEC4EFEB1661C66 /* SendSound.wav in Resources */,
 				E35B378368A7CC9F4980F50B /* Sora-Light.otf in Resources */,
 				2AC120A9ADFDE0075F86E3FF /* runtime-polkadot.json in Resources */,
 				FF3AD4F4EC3875BF5F9135AB /* appConfig.plist in Resources */,
@@ -9247,6 +9257,7 @@
 				D30938CEB0CA7872DE232577 /* NexusSendTracking.swift in Sources */,
 				928C60C668BD54FB81B09BF1 /* SendStatusModel.swift in Sources */,
 				7D98C68D49D14B93AD478524 /* SendStatusViewController.swift in Sources */,
+				182B8B65F4324C45A2752E71 /* SendSound.swift in Sources */,
 				719C06B87E057618C8CF775F /* Sora2SendStatus.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -10603,6 +10614,7 @@
 				A458D9BD9E1B5EB7D035F8F0 /* NexusSendTracking.swift in Sources */,
 				A32F4B979376A9B0CD6D0F3D /* SendStatusModel.swift in Sources */,
 				57F278B69033E06E8A0E7FAA /* SendStatusViewController.swift in Sources */,
+				001B26AFF01F4F28A72F29D2 /* SendSound.swift in Sources */,
 				E68533058E6F1F4BAB1977F7 /* Sora2SendStatus.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

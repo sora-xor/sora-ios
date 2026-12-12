@@ -114,6 +114,7 @@ class MenuItem: SoramitsuView {
         horizontalStack.removeArrangedSubview(arrow)
         arrow.removeFromSuperview()
         horizontalStack.insertArrangedSubview(switcher, at: 2)
+        switcher.accessibilityLabel = titleLabel.text
         switcher.addTarget(self, action: #selector(didSwitch), for: .valueChanged)
     }
 
