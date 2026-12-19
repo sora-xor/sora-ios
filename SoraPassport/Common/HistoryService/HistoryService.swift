@@ -140,10 +140,15 @@ extension HistoryService: HistoryServiceProtocol {
     }
     
     
+    /// Pages Recent activity reads to find a row of its token. The indexer
+    /// reaches page N by reading pages 1 to N again, so three pages cost six
+    /// reads; twenty would cost 210 on every refresh.
+    static let recentActivityPages = 3
+
     func getHistory(count: Int, assetId: String?) async throws -> [Transaction] {
         // The indexer pages the account before filtering by token. Recent
         // activity has no scroll callback to get past a page with no matches.
-        for number in 1...PIIndexerClient.maximumHistoryPages {
+        for number in 1...min(Self.recentActivityPages, PIIndexerClient.maximumHistoryPages) {
             let page = try await getPageHistory(count: count, page: number, assetId: assetId)
             if !page.transactions.isEmpty || page.endReached {
                 return page.transactions

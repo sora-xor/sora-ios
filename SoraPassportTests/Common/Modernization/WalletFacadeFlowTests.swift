@@ -709,15 +709,17 @@ final class HistoryFilterBoundaryTests: XCTestCase {
         XCTAssertEqual(service.getTransaction(by: tx.id)?.base.status, .success)
     }
     func testRecentTokenHistoryStopsAtThePageLimitWhenThereIsNoMatch() async throws {
-        var lastPage = 0
+        var requested = [Int]()
         let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
             localStorage: BoundaryHistoryStorage(), readRemote: { _, _, page, _ in
-                lastPage = page
+                requested.append(page)
                 return .init(items: [], endReached: page >= PIIndexerClient.maximumHistoryPages + 1)
             }, readJournal: { [] })
         let rows = try await service.getHistory(count: 100, assetId: val)
         XCTAssertTrue(rows.isEmpty)
-        XCTAssertEqual(lastPage, PIIndexerClient.maximumHistoryPages)
+        // Page N is a walk over pages 1...N, so a refresh may not go far.
+        XCTAssertEqual(requested, Array(1...HistoryService.recentActivityPages))
+        XCTAssertLessThanOrEqual(HistoryService.recentActivityPages, 3)
     }
     func testIndexedTransactionReplacesItsLocalHashVariantInListAndDetails() async throws {
         let tx = transferRow(success: false)
