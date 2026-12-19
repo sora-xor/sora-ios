@@ -33,10 +33,12 @@ actor TairaFaucetService: TairaFaucetServing {
     }
 
     private let client: TairaFaucetClient
+    private let admission: TairaKeyAdmission
     private let directory: URL?
     private var active: Set<String> = []
 
-    init(client: TairaFaucetClient? = nil, directory: URL? = nil) {
+    init(client: TairaFaucetClient? = nil, directory: URL? = nil, admission: TairaKeyAdmission = TairaKeyAdmission()) {
+        self.admission = admission
         self.client = client ?? TairaFaucetClient(scrypt: { nonce, salt, cost, blockSize, parallelism in
             try Self.scrypt(nonce, salt, cost, blockSize, parallelism)
         })
@@ -68,12 +70,15 @@ actor TairaFaucetService: TairaFaucetServing {
             account.address, expectedDiscriminant: configuration.i105Discriminant
         )
         let key = try Data(hex: address.publicKeyHex)
-        guard key == account.publicKey else { throw Failure.wrongAccount }
+        guard address.algorithm == account.nexusAlgorithm, key == account.publicKey else {
+            throw Failure.wrongAccount
+        }
         return key
     }
 
     func hasPending(account: String) throws -> Bool {
-        try load(account: account) != nil
+        if active.contains(account) { return true }
+        return try load(account: account) != nil
     }
 
     func request(
@@ -98,7 +103,11 @@ actor TairaFaucetService: TairaFaucetServing {
         }
 
         await progress(.preparing)
-        let prepared = try await client.prepare(account: account.address, publicKey: key)
+        guard let algorithm = account.nexusAlgorithm else { throw Failure.wrongAccount }
+        let signingPolicy = try await admission.require(algorithm)
+        let prepared = try await client.prepare(account: account.address, publicKey: key, signingPolicy: signingPolicy)
+        // Proof of work may span a policy change. Recheck before journaling.
+        try await admission.require(algorithm)
         await progress(.submitting)
         try Task.checkCancellation()
         guard await contextIsCurrent() else { throw Failure.wrongAccount }
@@ -148,7 +157,7 @@ actor TairaFaucetService: TairaFaucetServing {
         let url = try path(account: account)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url)
-        guard data.count <= 4096,
+        guard data.count <= IrohaAddressCodec.maximumAddressBytes + 1024,
               let pending = try? JSONDecoder().decode(PendingClaim.self, from: data),
               pending.network == TairaClient.networkLiteral, pending.account == account,
               pending.amount == TairaFaucetClient.amount,

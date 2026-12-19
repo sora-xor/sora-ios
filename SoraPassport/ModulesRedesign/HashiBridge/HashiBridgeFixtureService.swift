@@ -4,6 +4,7 @@
 #if DEBUG
 import BigInt
 import Foundation
+import IrohaCrypto
 import SoraKeystore
 import SSFUtils
 
@@ -925,7 +926,8 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
         }
 
         func deposit(_ token: EthereumAddress, _ amount: BigUInt, outcome: HashiBridgeEthereumSend.Outcome? = .succeeded) -> HashiBridgeEthereumSend? {
-            (try? HashiBridgeABI.sendERC20Call(soraAccountId: Data(repeating: 0x1E, count: 32), amount: amount, token: token)).flatMap {
+            guard let accountId = try? SS58AddressFactory().accountId(fromAddress: account.address, type: account.networkType) else { return nil }
+            return (try? HashiBridgeABI.sendERC20Call(soraAccountId: accountId, amount: amount, token: token)).flatMap {
                 send(.deposit, to: HashiBridgeContract.bridge, data: $0, outcome: outcome)
             }
         }
@@ -956,7 +958,6 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
         let reverted = request(0xBE, .approvalsReady, asset: Self.pswap, amount: Self.units(125))
         let paidElsewhere = request(0xBF, .approvalsReady, asset: Self.val, amount: Self.units(12))
         used.append(paidElsewhere)
-        let waiting = request(0xBA, .pending, asset: Self.xor, amount: Self.units(11), incoming: true)
         let usdtAmount = Self.units(250, 6)
         let samples: [HashiBridgeTransfer] = [
             make(1, .outgoing, .soraSubmitted),
@@ -1004,7 +1005,12 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
             },
             make(20, .incoming, .waitingSora, asset: Self.xor, amount: Self.units(11)) {
                 $0.ethereumSends = [approval(Self.xorToken, Self.units(11)), deposit(Self.xorToken, Self.units(11))].compactMap { $0 }
-                $0.requestHash = waiting
+                if let tx = $0.ethTxHash {
+                    let hash = EthereumHex.string(Self.keccak("incoming:" + tx))
+                    requests.append(Request(hash: hash, incoming: true, status: HashiBridgeRequestStatus.pending.rawValue,
+                                            fixed: true, assetId: Self.xor, ethAmount: String(Self.units(11))))
+                    $0.requestHash = hash
+                }
             },
             make(21, .incoming, .done, asset: Self.eth, amount: Self.units(0, thousandths: 250)) { $0.requestHash = Self.hash(0xD5) },
             make(22, .incoming, .failed, asset: Self.dai, amount: Self.units(40)) {

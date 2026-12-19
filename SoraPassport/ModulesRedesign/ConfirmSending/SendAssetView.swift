@@ -24,6 +24,7 @@ struct SendAssetViewModel {
     let balance: String?
     let fiat: String?
     let svgString: String?
+    var assetID: String?
 }
 
 final class SendAssetView: SoramitsuView {
@@ -37,15 +38,16 @@ final class SendAssetView: SoramitsuView {
 
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
-        sora.cornerRadius = .max
-        sora.backgroundColor = .bgSurface
-        sora.shadow = .small
+        sora.backgroundColor = .custom(uiColor: .clear)
         symbolLabel.sora.font = FontType.textBoldM
         symbolLabel.sora.textColor = .fgPrimary
         symbolLabel.sora.dynamicTextStyle = .headline
+        symbolLabel.sora.dynamicTextMaximumPointSize = 22
         amountLabel.sora.font = FontType.displayS
+        amountLabel.sora.alignment = .center
         amountLabel.sora.textColor = .fgPrimary
         amountLabel.sora.dynamicTextStyle = .title2
+        amountLabel.accessibilityIdentifier = "request.code.amount"
         for label in [amountLabel, symbolLabel, balanceLabel, fiatLabel] {
             label.sora.numberOfLines = 0
             label.sora.lineBreakMode = .byCharWrapping
@@ -54,10 +56,12 @@ final class SendAssetView: SoramitsuView {
             label.sora.font = FontType.textS
             label.sora.textColor = .fgSecondary
             label.sora.dynamicTextStyle = .footnote
+            label.sora.dynamicTextMaximumPointSize = 20
         }
         balanceTitle.sora.text = R.string.localizable.commonBalance(preferredLanguages: .currentLocale)
         balanceTitle.sora.numberOfLines = 0
         balanceLabel.sora.alignment = .right
+        fiatLabel.sora.alignment = .center
         assetImageView.contentMode = .scaleAspectFit
 
         let identity = UIStackView(arrangedSubviews: [assetImageView, symbolLabel])
@@ -70,11 +74,12 @@ final class SendAssetView: SoramitsuView {
         balanceTitle.setContentHuggingPriority(.required, for: .horizontal)
         let stack = UIStackView(arrangedSubviews: [identity, amountLabel, fiatLabel, balanceRow])
         stack.axis = .vertical
+        stack.alignment = .center
         stack.spacing = 4
-        stack.setCustomSpacing(10, after: identity)
+        stack.setCustomSpacing(6, after: identity)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        let bottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18)
+        let bottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor)
         bottom.priority = UILayoutPriority(999)
         let iconWidth = assetImageView.widthAnchor.constraint(equalToConstant: 28)
         iconWidth.priority = UILayoutPriority(999)
@@ -93,6 +98,10 @@ final class SendAssetView: SoramitsuView {
 
     func setValues(symbol: String, amount: String?, balance: String?, fiat: String?) {
         symbolLabel.sora.text = symbol
+        // Leave space for every digit of a high-precision request.
+        let precise = (amount?.count ?? 0) > 16
+        amountLabel.sora.font = precise ? FontType.displayS : FontType.displayM
+        amountLabel.sora.dynamicTextMaximumPointSize = precise ? 22 : 30
         amountLabel.sora.text = amount
         balanceLabel.sora.text = balance
         balanceRow.isHidden = balance?.isEmpty ?? true
@@ -103,7 +112,8 @@ final class SendAssetView: SoramitsuView {
 
     func setupView(with model: SendAssetViewModel?) {
         guard let model else { return }
-        setImage(model.svgString.flatMap { RemoteSerializer.shared.image(with: $0) })
+        let icon = model.svgString.flatMap { RemoteSerializer.shared.image(with: $0) }
+        setImage((icon?.size.width ?? 0) > 0 ? icon : model.assetID.flatMap { WalletUX.fallbackIcon(for: $0) })
         setValues(symbol: model.symbol, amount: model.amount, balance: model.balance, fiat: model.fiat)
     }
 }

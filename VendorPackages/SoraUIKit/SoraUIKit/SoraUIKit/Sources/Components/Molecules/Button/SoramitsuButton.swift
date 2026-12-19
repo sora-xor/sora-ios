@@ -131,6 +131,16 @@ public final class SoramitsuButton: UIControl, Molecule {
     /// Filled buttons are cut glass of their own colour; surface-coloured ones are soft raised pads.
     private func applyMaterial() {
         let palette = sora.supportsPaletteMode ? sora.style.palette : LightPalette()
+        // Solid controls use their configured fill and corner radius, including while disabled.
+        if sora.material == .solid {
+            glass?.layer.removeFromSuperlayer()
+            glass = nil
+            plate?.removeFromSuperlayer()
+            plate = nil
+            layer.shadowOpacity = 0
+            pressingView.layer.cornerRadius = layer.cornerRadius
+            return
+        }
         var isFilled = false
         if case .filled = type { isFilled = true }
         var isPlate = false
@@ -245,12 +255,14 @@ public final class SoramitsuButton: UIControl, Molecule {
 
         let soraBackgroundColor = isEnabled ? (sora.explicitBackgroundColor ?? type.enabledBackgroundColor)
             : type.disabledBackgroundColor
-        let backgroundColor = isEnabled ? palette.color(soraBackgroundColor) : palette.color(soraBackgroundColor).withAlphaComponent(0.04)
+        let solid = sora.material == .solid
+        let backgroundColor = isEnabled ? palette.color(soraBackgroundColor)
+            : palette.color(soraBackgroundColor).withAlphaComponent(solid ? 0.09 : 0.04)
         sora.applyTypeBackground(.custom(uiColor: backgroundColor))
 
         let soraColor = isEnabled ? type.tintColor : type.disabledTintColor
-        let textColor = isEnabled ? palette.color(soraColor) : palette.color(soraColor).withAlphaComponent(0.12)
-        let mainColor = isEnabled ? palette.color(soraColor) : palette.color(soraColor).withAlphaComponent(0.12)
+        let textColor = isEnabled ? palette.color(soraColor) : palette.color(soraColor).withAlphaComponent(solid ? 0.65 : 0.12)
+        let mainColor = isEnabled ? palette.color(soraColor) : palette.color(soraColor).withAlphaComponent(solid ? 0.65 : 0.12)
 
         leftImageView.tintColor = mainColor
         titleLabel.sora.textColor = .custom(uiColor: textColor)

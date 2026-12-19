@@ -184,6 +184,51 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertEqual(cell.reviewView.nameLabel.text, "Savings")
     XCTAssertFalse(cell.reviewView.nameLabel.isHidden)
   }
+  func testAddressAsNameDoesNotRepeatTheRecipient() {
+    let cell = reviewCell()
+    cell.set(item: review("XOR", "1", name: " " + Self.reviewAddress + " "), context: nil)
+    XCTAssertTrue(cell.reviewView.nameLabel.isHidden)
+    XCTAssertEqual(cell.reviewView.addressLabel.accessibilityLabel, Self.reviewAddress)
+  }
+  func testPreciseReviewMovesSymbolAndWrapsWithoutDroppingAnyDigits() throws {
+    let cell = reviewCell()
+    let amount = "123,456,789,123,456,789.123456789123456789"
+    cell.set(item: review("XSTUSD", amount), context: nil)
+    cell.willMeasure(forWidth: 320)
+    let view = cell.reviewView
+    XCTAssertEqual(view.amountLabel.text, amount)
+    XCTAssertEqual(view.amountLabel.accessibilityLabel, amount + " XSTUSD")
+    XCTAssertEqual(view.amountLabel.numberOfLines, 0)
+    XCTAssertFalse(view.amountLabel.adjustsFontSizeToFitWidth)
+    let token = try XCTUnwrap(all(UILabel.self, in: view).first { $0.text == "XSTUSD" })
+    XCTAssertFalse(token.isHidden)
+    XCTAssertFalse(token.isAccessibilityElement)
+    cell.set(item: review("VAL", "12"), context: nil)
+    cell.willMeasure(forWidth: 320)
+    XCTAssertTrue(token.isHidden)
+    XCTAssertEqual(view.amountLabel.text, "12 VAL")
+    XCTAssertEqual(view.amountLabel.numberOfLines, 1)
+  }
+  func testNarrowSendButtonKeepsTheFullSpokenAmountAndNeverTruncatesTheValue() async {
+    let taps = ReviewTaps()
+    taps.amount = "123,456,789,123,456,789.123456789123456789"
+    let screen = ConfirmViewController(viewModel: taps)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 568))
+    window.rootViewController = screen
+    window.isHidden = false
+    defer { window.isHidden = true }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    window.layoutIfNeeded()
+    XCTAssertEqual(screen.confirmButton.sora.attributedText?.attributedString.string, WalletUX.format("Send %@", "XOR"))
+    XCTAssertEqual(screen.confirmButton.accessibilityLabel, WalletUX.format("Send %@", taps.amount + " XOR"))
+    screen.confirmButton.sendActions(for: .touchUpInside)
+    XCTAssertEqual(taps.count, 1)
+    taps.amount = "1"
+    taps.publish()
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    window.layoutIfNeeded()
+    XCTAssertEqual(screen.confirmButton.sora.attributedText?.attributedString.string, WalletUX.format("Send %@", "1 XOR"))
+  }
   func testReviewReuseClearsThePriorTransfer() {
     let cell = reviewCell()
     cell.set(item: review("XOR", "1.25", name: "Savings"), context: nil)
@@ -595,10 +640,11 @@ private final class ReviewTaps: ConfirmViewModelProtocol {
   var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
   var keepsConfirmInReach: Bool { true }
   var enabled = true, count = 0
+  var amount = "1"
   func viewDidLoad() { publish() }
   func publish() {
-    let title = SoramitsuTextItem(text: "Send 1 XOR", fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center)
-    setupItems?([SendReviewItem(imageViewModel: nil, symbol: "XOR", amount: "1", fiat: "", recipient: "recipient"),
+    let title = SoramitsuTextItem(text: WalletUX.format("Send %@", amount + " XOR"), fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center)
+    setupItems?([SendReviewItem(imageViewModel: nil, symbol: "XOR", amount: amount, fiat: "", recipient: "recipient"),
                  SoramitsuButtonItem(title: title, isEnable: enabled) { [weak self] in self?.count += 1 }])
   }
 }

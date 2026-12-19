@@ -18,6 +18,13 @@
 import SoraUIKit
 import UIKit
 
+extension AssetProviderProtocol {
+    func liquidityBalance(for assetId: String) -> BalanceData {
+        guard !isAwaitingFirstRead else { return .unavailable(identifier: assetId, notRead: true) }
+        return availableBalance(for: assetId, missingAsZero: true) ?? .unavailable(identifier: assetId)
+    }
+}
+
 protocol LiquidityViewModelProtocol: InputAccessoryViewDelegate {
     var title: String? { get }
     var imageName: String? { get }

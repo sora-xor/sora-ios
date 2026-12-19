@@ -440,7 +440,8 @@ final class WalletDisplayTests: XCTestCase {
         var cell = try XCTUnwrap(controller.tableView.visibleCells.first)
         var card = try codeCard(in: cell)
         XCTAssertEqual(card.frame.height, 339)
-        XCTAssertEqual(card.frame.width, 402)
+        XCTAssertEqual(card.frame.width, cell.contentView.bounds.width - 2 * LayoutCanvas.pageMargin)
+        XCTAssertEqual(card.convert(card.bounds, to: cell.contentView).minX, LayoutCanvas.pageMargin)
         // Below the navigation bar (44) the whole card, the address and Share are on screen at once.
         XCTAssertLessThanOrEqual(cell.frame.height, window.bounds.inset(by: Self.coverInsets).height - 44)
 
@@ -449,7 +450,8 @@ final class WalletDisplayTests: XCTestCase {
         window = show(controller, Self.innerPortrait, Self.innerInsets)
         cell = try XCTUnwrap(controller.tableView.visibleCells.first)
         card = try codeCard(in: cell)
-        XCTAssertEqual(card.frame.width, 497)
+        XCTAssertEqual(card.frame.width, cell.contentView.bounds.width - 2 * LayoutCanvas.pageMargin)
+        XCTAssertEqual(card.convert(card.bounds, to: cell.contentView).minX, LayoutCanvas.pageMargin)
         XCTAssertEqual(card.frame.height, 475)
         XCTAssertGreaterThan(card.frame.height, 440 - 64, "larger than on the largest phone")
 

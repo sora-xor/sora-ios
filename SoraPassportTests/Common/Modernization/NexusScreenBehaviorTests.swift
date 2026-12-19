@@ -83,7 +83,12 @@ final class NexusScreenBehaviorTests: XCTestCase {
         controller.balanceItem?.balanceText
     }
     private func rows(_ controller: NexusNetworkDetailViewController) -> [ActivityContentViewModel] {
-        controller.activityItem?.rows ?? []
+        controller.activityItem?.rows.map(\.content) ?? []
+    }
+    private func selectActivity(_ id: String, on controller: NexusNetworkDetailViewController) throws {
+        let item = try XCTUnwrap(controller.activityItem)
+        let row = try XCTUnwrap(item.rows.first { $0.content.txHash == id })
+        item.openDetails?(row.details)
     }
     private func amount(_ row: ActivityContentViewModel) -> String {
         row.firstBalanceText.attributedString.string
@@ -111,6 +116,127 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTFail("Fixture screen did not settle", file: file, line: line)
     }
 
+    private func find(_ view: UIView, _ id: String) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for child in view.subviews {
+            if let match = find(child, id) { return match }
+        }
+        return nil
+    }
+
+    func testKeyPickerShowsCompatibilityAndRequiresConfirmation() throws {
+        let controller = try open()
+        XCTAssertEqual(controller.balanceItem?.signingKey, .ed25519)
+        controller.balanceItem?.chooseKey?()
+        let picker = try XCTUnwrap(controller.presentedViewController as? NexusKeyPicker)
+        picker.loadViewIfNeeded()
+        let action = try XCTUnwrap(find(picker.view, "nexus.key.apply") as? UIButton)
+        let guidance = try XCTUnwrap(find(picker.view, "nexus.key.guidance") as? UILabel)
+        XCTAssertEqual(picker.choice, .ed25519)
+        for algorithm in NexusKeyAlgorithm.allCases {
+            let row = try XCTUnwrap(find(picker.view, "nexus.key." + algorithm.name) as? UIControl)
+            XCTAssertEqual(row.isEnabled, algorithm.isSupported)
+            XCTAssertTrue(row.accessibilityLabel?.contains("signature") == true)
+            guard algorithm.isSupported, !algorithm.isPostQuantum else { continue }
+            row.sendActions(for: .touchUpInside)
+            XCTAssertEqual(picker.choice, algorithm)
+            XCTAssertTrue(row.accessibilityTraits.contains(.selected))
+        }
+        picker.select(.secp256k1)
+        XCTAssertEqual(action.configuration?.title, "Review secp256k1")
+        XCTAssertTrue(guidance.text?.contains("Funds stay") == true)
+        XCTAssertEqual(controller.balanceItem?.signingKey, .ed25519)
+    }
+
+    func testTairaPickerOnlyReviewsTheMLDSAVariantAcceptedByTheNetwork() async throws {
+        guard NexusKeyAlgorithm.mlDSA65.isSupported else { throw XCTSkip("Requires CryptoKit ML-DSA") }
+        let admission = TairaKeyAdmission(load: {
+            TairaSigningPolicy(nodeSigning: ["ml-dsa", "ml-dsa-87"], nodeCurves: [2, 16],
+                               chainSigning: ["ml-dsa"], chainCurves: nil)
+        })
+        let picker = NexusKeyPicker(current: .ed25519, networkId: .taira, admission: admission) { _, _ in
+            XCTFail("An unavailable choice must never derive a key")
+            throw NexusKeyChangeError.unavailable
+        } activated: { _ in XCTFail("Unexpected activation") }
+        let controller = try open()
+        picker.sheetPresentationController?.prefersGrabberVisible = true
+        controller.present(picker, animated: false)
+        let action = try XCTUnwrap(find(picker.view, "nexus.key.apply") as? UIButton)
+        let message = try XCTUnwrap(find(picker.view, "nexus.key.policy") as? UILabel)
+        func checkLayout(_ name: String) {
+            window.layoutIfNeeded()
+            XCTAssertFalse(action.bounds.isEmpty)
+            XCTAssertTrue(picker.view.bounds.contains(action.convert(action.bounds, to: picker.view)))
+            guard let row = find(picker.view, "nexus.key." + picker.choice.name),
+                  let scroll = picker.view.subviews.compactMap({ $0 as? UIScrollView }).first else {
+                return XCTFail("Missing selected option")
+            }
+            if row.bounds.height < scroll.bounds.height {
+                let frame = row.convert(row.bounds, to: scroll)
+                XCTAssertGreaterThanOrEqual(frame.minY, scroll.bounds.minY - 1)
+                XCTAssertLessThanOrEqual(frame.maxY, scroll.bounds.maxY + 1)
+            }
+            if !message.isHidden {
+                XCTAssertGreaterThanOrEqual(message.bounds.height + 1,
+                    message.sizeThatFits(CGSize(width: message.bounds.width, height: .greatestFiniteMagnitude)).height)
+            }
+            let snapshot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: snapshot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        picker.select(.mlDSA87)
+        XCTAssertFalse(action.isEnabled)
+        await waitUntil { action.configuration?.title == "Check again" }
+        XCTAssertTrue(message.text?.contains("does not currently accept ML-DSA-87") == true)
+        checkLayout("Taira unavailable")
+        action.sendActions(for: .touchUpInside)
+        await waitUntil { action.configuration?.title == "Check again" }
+        picker.select(.mlDSA65)
+        await waitUntil { action.configuration?.title == "Review ML-DSA-65" }
+        XCTAssertTrue(action.isEnabled)
+        XCTAssertTrue(message.isHidden)
+        checkLayout("Taira enabled")
+        picker.select(.mlDSA87)
+        picker.select(.ed25519)
+        await Task.yield()
+        XCTAssertEqual(action.configuration?.title, "Done")
+        XCTAssertTrue(message.isHidden)
+    }
+
+    func testProductionMLDSADisplaysCompactAddressAndCopiesTheWholeValue() async throws {
+        guard NexusKeyAlgorithm.mlDSA65.isSupported else { throw XCTSkip("Requires CryptoKit ML-DSA") }
+        let controller = try open(.minamoto)
+        controller.balanceItem?.chooseKey?()
+        let picker = try XCTUnwrap(controller.presentedViewController as? NexusKeyPicker)
+        picker.select(.mlDSA65)
+        XCTAssertEqual(picker.choice, .mlDSA65)
+        let address = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "03", count: 1952),
+                                                    chainDiscriminant: IrohaAddressCodec.minamotoDiscriminant)
+        let model = NexusReceiveViewModel(address: address, name: "SORA Nexus", notice: nil,
+                                          avatar: nil, isCurrent: { true })
+        model.viewDidLoad()
+        await waitUntil { model.item != nil }
+        let item = try XCTUnwrap(model.item)
+        XCTAssertNil(item.qrImage)
+        XCTAssertNotNil(item.showFullAddress)
+        XCTAssertNotNil(item.shareHandler)
+        let short = NexusAddressPresentation.summary(address)
+        XCTAssertTrue(short.contains("…"))
+        XCTAssertLessThan(short.count, 50)
+        let clipboard = UIPasteboard.general.items
+        defer { UIPasteboard.general.items = clipboard }
+        model.copy()
+        XCTAssertEqual(UIPasteboard.general.string, address)
+        model.invalidateAddress()
+        UIPasteboard.general.string = "unchanged"
+        model.copy()
+        XCTAssertEqual(UIPasteboard.general.string, "unchanged")
+    }
+
     func testProductionAddressScreenIsExplicitlyOfflineAndCopiesOnlyItsAddress() throws {
         let controller = try open(.minamoto)
         XCTAssertEqual(balance(controller), "Coming soon")
@@ -133,6 +259,23 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(receive.notice, notice)
     }
 
+    func testDisabledNetworkCannotPublishAQueuedReceiveCode() async {
+        var current = true
+        let model = NexusReceiveViewModel(address: "fixture-address", name: "Fixture", notice: nil, avatar: nil,
+                                          isCurrent: { current })
+        var published = [ReceiveItem]()
+        model.setupItems = { published += $0.compactMap { $0 as? ReceiveItem } }
+        model.viewDidLoad()
+        current = false
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(published.isEmpty)
+        XCTAssertNil(model.item)
+        current = true
+        model.viewDidLoad()
+        await waitUntil { model.item != nil }
+        XCTAssertEqual(published.map(\.address), ["fixture-address"])
+    }
     func testTairaReadOnlyScreenShowsExactBalanceHistoryAndJournalRecovery() async throws {
         let controller = try open()
         await waitUntil { self.balance(controller) == "12.500000001 XOR" }
@@ -150,7 +293,7 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(reader.historyCursors.first))
         XCTAssertTrue(controller.priceItem?.priceText?.hasPrefix("Taira") == true)
         XCTAssertEqual(controller.addressItem?.assetId, reader.account)
-        controller.activityItem?.openDetails?("first-transaction")
+        try selectActivity("first-transaction", on: controller)
         let details = try XCTUnwrap(presentedDetails(controller))
         XCTAssertEqual(details.model.transactionId, "first-transaction")
         XCTAssertEqual(details.model.recipient, "recipient")
@@ -159,6 +302,38 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(details.model.amount, "1.25")
     }
 
+    private func activityViews(in parent: UIView) -> [ActivityView] {
+        parent.subviews.flatMap { view -> [ActivityView] in
+            if let row = view as? ActivityView { return [row] }
+            return activityViews(in: view)
+        }
+    }
+    func testSelectingSecondMovementInOneTransactionOpensItsOwnReceipt() async throws {
+        reader.firstHistoryHash = "second-transaction"
+        let controller = try open()
+        await waitUntil { self.historyRows(controller).count == 2 }
+        let cell = NexusActivityCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: try XCTUnwrap(controller.activityItem), context: nil)
+        let received = try XCTUnwrap(activityViews(in: cell).first { $0.subtitleLabel.text == "sender" })
+        received.sendActions(for: .touchUpInside)
+        let details = try XCTUnwrap(presentedDetails(controller))
+        XCTAssertEqual(details.model.transactionId, "second-transaction")
+        XCTAssertTrue(details.model.incoming)
+        XCTAssertEqual(details.model.amount, "2.5")
+        XCTAssertEqual(details.model.sender, "sender")
+        XCTAssertEqual(details.model.recipient, reader.account)
+    }
+    func testReusedNexusCellIgnoresTapsFromRemovedRows() async throws {
+        let controller = try open()
+        await waitUntil { self.historyRows(controller).count == 2 }
+        let cell = NexusActivityCell(style: .default, reuseIdentifier: nil)
+        let current = try XCTUnwrap(controller.activityItem)
+        cell.set(item: current, context: nil)
+        let removed = try XCTUnwrap(activityViews(in: cell).first)
+        cell.set(item: current, context: nil)
+        removed.sendActions(for: .touchUpInside)
+        XCTAssertNil(presentedDetails(controller))
+    }
     func testUnavailableBalanceCannotBeShownAsZeroOrUsedToRequestHistory() async throws {
         reader.balanceFailure = true
         let controller = try open()
@@ -181,6 +356,30 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertTrue(alert.message?.contains("without sending them again") == true)
     }
 
+    func testFailedHistoryRefreshKeepsVerifiedRowsAndRetryReplacesThem() async throws {
+        let controller = try open()
+        await waitUntil { self.historyRows(controller).count == 2 }
+        let original = historyRows(controller).map(\.txHash)
+        reader.historyFailures = 1
+        controller.refreshControl.sendActions(for: .valueChanged)
+        await waitUntil { controller.activityItem?.notice?.contains("History unavailable") == true }
+        XCTAssertEqual(historyRows(controller).map(\.txHash), original)
+        XCTAssertNil(controller.activityItem?.moreTitle)
+        reader.firstHistoryHash = "new-first"
+        controller.refreshControl.sendActions(for: .valueChanged)
+        await waitUntil { self.historyRows(controller).first?.txHash == "new-first" }
+        XCTAssertEqual(historyRows(controller).map(\.txHash), ["new-first", "second-transaction"])
+        XCTAssertFalse(controller.activityItem?.notice?.contains("History unavailable") == true)
+    }
+    func testRefreshWithoutVerifiedAssetClearsPreviouslyLoadedHistory() async throws {
+        let controller = try open()
+        await waitUntil { self.historyRows(controller).count == 2 }
+        reader.balanceFailure = true
+        controller.refreshControl.sendActions(for: .valueChanged)
+        await waitUntil { self.balance(controller) == WalletUX.balanceUnavailableText }
+        XCTAssertTrue(historyRows(controller).isEmpty)
+        XCTAssertEqual(reader.historyCursors.count, 1)
+    }
     func testHistoryPaginationFailureKeepsRowsAndRetriesTheSameCursor() async throws {
         reader.paged = true
         let controller = try open()
@@ -343,7 +542,7 @@ extension NexusScreenBehaviorTests {
         let controller = try open(coordinator: coordinator)
         await waitUntil { self.balance(controller) == "12.500000001 XOR" && !self.pendingRows(controller).isEmpty }
         let id = try XCTUnwrap(pendingRows(controller).first?.txHash)
-        controller.activityItem?.openDetails?(id)
+        try selectActivity(id, on: controller)
         let details = try XCTUnwrap(presentedDetails(controller))
         XCTAssertEqual(details.model.statusText, WalletUX.status(.rejected))
         XCTAssertEqual(details.model.transactionId, String(format: "%064x", 1))
@@ -356,7 +555,7 @@ extension NexusScreenBehaviorTests {
         let controller = try open(coordinator: coordinator)
         await waitUntil { self.balance(controller) == "12.500000001 XOR" && !self.pendingRows(controller).isEmpty }
         let id = try XCTUnwrap(pendingRows(controller).first?.txHash)
-        controller.activityItem?.openDetails?(id)
+        try selectActivity(id, on: controller)
         let details = try XCTUnwrap(presentedDetails(controller))
         XCTAssertNil(details.model.transactionId)
         XCTAssertEqual(details.model.note, WalletUX.statusDetail(.failedBeforeSubmission))

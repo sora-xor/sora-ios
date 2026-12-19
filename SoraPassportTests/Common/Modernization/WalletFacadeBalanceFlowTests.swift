@@ -57,7 +57,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testNativeValueDoesNotUseTheTokensAccountBalance() async throws {
     let f = try FacadeBalanceFixture()
-    f.engine.values[try f.key(f.xor)] = FacadeBalanceFixture.token(999, 0, 0)
+    f.engine.values[try f.key(f.xor)] = FacadeBalanceFixture.token(free: 999, reserved: 0, frozen: 0)
     let rows = try await read(f, [f.xor])
     equal((try XCTUnwrap(rows.first)).balance.decimalValue, Decimal(string: "0.8")!)
   }
@@ -124,7 +124,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     let val = try f.key(f.val), pswap = try f.key(f.pswap)
     f.engine.tokenAnswer = { _ in
       [["block": "0x" + String(repeating: "ab", count: 32),
-        "changes": [[val, 5], [pswap, FacadeBalanceFixture.token(100, 20, 30)]]]]
+        "changes": [[val, 5], [pswap, FacadeBalanceFixture.token(free: 100, reserved: 30, frozen: 20)]]]]
     }
     let rows = try await read(f, [f.val, f.pswap], mark: true)
     equal(rows.map(\.identifier), [f.val, f.pswap])
@@ -275,7 +275,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testTokenStorageWithTrailingBytesIsUnavailable() async throws {
     let f = try FacadeBalanceFixture()
-    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(100, 20, 30) + "00"
+    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(free: 100, reserved: 30, frozen: 20) + "00"
     let rows = try await read(f, mark: true)
     XCTAssertTrue(try XCTUnwrap(rows.first).isUnavailable)
   }
@@ -291,7 +291,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testZeroBalanceAtHighPrecisionRemainsExactlyZero() async throws {
     let f = try FacadeBalanceFixture(precision: 255)
-    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(0, 0, 0)
+    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(free: 0, reserved: 0, frozen: 0)
     let rows = try await read(f, mark: true)
     let row = try XCTUnwrap(rows.first)
     XCTAssertFalse(row.isUnavailable)
@@ -355,7 +355,7 @@ private final class FacadeBalanceFixture {
       address: address, networkType: SoraPassport.Chain.sora.addressType(), assetManager: assets,
       totalPriceAssetId: total, runtimeService: runtime, requestFactory: request, engine: engine,
       demeterFarmingService: FacadeBalanceFarms())
-    for id in [xor, val, pswap] { engine.values[try key(id)] = Self.token(100, 20, 30) }
+    for id in [xor, val, pswap] { engine.values[try key(id)] = Self.token(free: 100, reserved: 30, frozen: 20) }
     engine.native =
       "0x" + String(repeating: "00", count: 16) + Self.u128(100) + Self.u128(30) + Self.u128(50)
       + Self.u128(0)
@@ -370,8 +370,8 @@ private final class FacadeBalanceFixture {
     var little = value.littleEndian
     return withUnsafeBytes(of: &little) { Data($0) }.toHex() + String(repeating: "00", count: 8)
   }
-  static func token(_ free: UInt64, _ frozen: UInt64, _ reserved: UInt64) -> String {
-    "0x" + u128(free) + u128(frozen) + u128(reserved)
+  static func token(free: UInt64, reserved: UInt64, frozen: UInt64) -> String {
+    "0x" + u128(free) + u128(reserved) + u128(frozen)
   }
 }
 private final class FacadeBalanceRuntime: SoraPassport.RuntimeCodingServiceProtocol {

@@ -128,9 +128,11 @@ struct SwapAssetPrecisions: Equatable {
     /// decimals, 10.01 reviewed with 2 decimals must not be signed as
     /// 100100 units of 4.
     init?(info: TransferInfo, assets: [WalletAsset]) {
-        guard info.asset != info.destination,
-              let sourceAsset = assets.first(where: { $0.identifier == info.asset }),
-              let destinationAsset = assets.first(where: { $0.identifier == info.destination }),
+        let sources = assets.filter { $0.identifier == info.asset }
+        let destinations = assets.filter { $0.identifier == info.destination }
+        guard !info.asset.isEmpty, !info.destination.isEmpty, info.asset != info.destination,
+              sources.count == 1, let sourceAsset = sources.first,
+              destinations.count == 1, let destinationAsset = destinations.first,
               let source = WalletAssetPrecision.signing(for: sourceAsset),
               let destination = WalletAssetPrecision.signing(for: destinationAsset),
               let context = info.context,

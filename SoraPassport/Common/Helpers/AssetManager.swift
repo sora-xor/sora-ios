@@ -66,7 +66,13 @@ final class AssetManager: AssetManagerProtocol {
         }
     }
 
-    private var assets: [AssetInfo]?
+    // The signer and transport validator read the current precision off the main queue.
+    private let assetsLock = NSLock()
+    private var storedAssets: [AssetInfo]?
+    private var assets: [AssetInfo]? {
+        get { assetsLock.withLock { storedAssets } }
+        set { assetsLock.withLock { storedAssets = newValue } }
+    }
 
     init(storage: AnyDataProviderRepository<AssetInfo>,
          chainProvider: StreamableProvider<ChainModel>,

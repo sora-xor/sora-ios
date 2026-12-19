@@ -18,6 +18,14 @@
 import Foundation
 import sorawallet
 
+extension TxHistoryItem {
+    /// The history row presents one pool operation per batch, preferring a deposit.
+    var liquidityCall: TxHistoryItemNested? {
+        nestedData?.first { $0.module == "poolXYK" && $0.method == "depositLiquidity" }
+            ?? nestedData?.first { $0.module == "poolXYK" && $0.method == "withdrawLiquidity" }
+    }
+}
+
 enum HistoryTransactionMapperError: Swift.Error {
     case unexpectedError
 }
@@ -85,13 +93,20 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
         return nil
     }
 
-    private func transferTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> TransferTransaction {
+    private func transferTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> TransferTransaction? {
         guard let transferData = item.data?.toTransferData() else {
             throw HistoryTransactionMapperError.unexpectedError
         }
 
+        // Preserve errors for missing data and malformed amounts or fees. A decoded
+        // transfer must name this account, even on an account-scoped indexer page.
+        let amount = try Self.validatedAmount(transferData.amount)
+        guard !transferData.from.isEmpty, !transferData.to.isEmpty, !transferData.assetId.isEmpty,
+              transferData.from == myAddress || transferData.to == myAddress else {
+            return nil
+        }
         return TransferTransaction(base: transactionBase,
-                                   amount: try Self.validatedAmount(transferData.amount),
+                                   amount: amount,
                                    peer: transferData.to == myAddress ? transferData.from : transferData.to,
                                    transferType: transferData.to == myAddress ? .incoming : .outcoming,
                                    tokenId: transferData.assetId)
@@ -108,7 +123,7 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
 
         return ReferralBondTransaction(base: transactionBase,
                                        amount: try Self.validatedAmount(referralBondData.amount),
-                                       tokenId: assets.first { $0.isFeeAsset }?.identifier ?? "",
+                                       tokenId: assets.first { $0.isFeeAsset }?.identifier ?? WalletAssetId.xor.rawValue,
                                        type: type)
     }
 
@@ -120,7 +135,7 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
         return SetReferrerTransaction(base: transactionBase,
                                       who: setReferrerData.address,
                                       isMyReferrer: setReferrerData.my,
-                                      tokenId: assets.first { $0.isFeeAsset }?.identifier ?? "")
+                                      tokenId: assets.first { $0.isFeeAsset }?.identifier ?? WalletAssetId.xor.rawValue)
     }
 
     private func swapTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Swap {
@@ -179,35 +194,14 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
 
     /// A batch that deposits or withdraws pool liquidity; nil for any other batch.
     private func batchLiquidityTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Transaction? {
-        let depositLiquidityData = item.nestedData?.first { $0.module == "poolXYK" && $0.method == "depositLiquidity" }
-
-        if depositLiquidityData != nil {
-            guard let liquidityBatchData = depositLiquidityData?.data.toLiquidityBatchData() else {
-                throw HistoryTransactionMapperError.unexpectedError
-            }
-
-            return Liquidity(base: transactionBase,
-                             firstTokenId: liquidityBatchData.baseTokenId,
-                             secondTokenId: liquidityBatchData.targetTokenId,
-                             firstAmount: try Self.validatedAmount(liquidityBatchData.baseTokenAmount),
-                             secondAmount: try Self.validatedAmount(liquidityBatchData.targetTokenAmount),
-                             type: .add)
-        }
-
-        let withdrawLiquidityData = item.nestedData?.first { $0.module == "poolXYK" && $0.method == "withdrawLiquidity" }
-        if withdrawLiquidityData != nil {
-            guard let liquidityBatchData = withdrawLiquidityData?.data.toLiquidityBatchData()  else {
-                throw HistoryTransactionMapperError.unexpectedError
-            }
-
-            return Liquidity(base: transactionBase,
-                             firstTokenId: liquidityBatchData.baseTokenId,
-                             secondTokenId: liquidityBatchData.targetTokenId,
-                             firstAmount: try Self.validatedAmount(liquidityBatchData.baseTokenAmount),
-                             secondAmount: try Self.validatedAmount(liquidityBatchData.targetTokenAmount),
-                             type: .withdraw)
-        }
-        return nil
+        guard let call = item.liquidityCall else { return nil }
+        let data = call.data.toLiquidityBatchData()
+        return Liquidity(base: transactionBase,
+                         firstTokenId: data.baseTokenId,
+                         secondTokenId: data.targetTokenId,
+                         firstAmount: try Self.validatedAmount(data.baseTokenAmount),
+                         secondAmount: try Self.validatedAmount(data.targetTokenAmount),
+                         type: call.method == "depositLiquidity" ? .add : .withdraw)
     }
 
     static func validatedAmount(_ rawValue: String) throws -> Amount {

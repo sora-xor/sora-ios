@@ -20,28 +20,18 @@ import Foundation
 import SoraUIKit
 import UIKit
 
-/// The swap's two settings, each in a row of its own in one card: the market the swap is routed through,
-/// and the slippage it tolerates. A row says what it sets, shows the value on a pad at its far side, and
-/// opens the setting's screen wherever it is tapped. The two are told apart by their words and glyphs,
-/// not by guessing which of two like pads is which.
+/// The full row opens its setting. Confirmation reuses the labels as read-only values.
 final class OptionsView: SoramitsuView {
-
-    /// One setting: a glyph, its name, and its value on a pad. The whole row is the button.
     final class Row: UIControl {
-        let glyphView = UIImageView()
         let stack = UIStackView()
         fileprivate weak var valueButton: SoramitsuButton?
         fileprivate weak var nameLabel: SoramitsuLabel?
 
-        init(glyph: String, name: SoramitsuLabel, value: SoramitsuButton, identifier: String) {
+        init(name: SoramitsuLabel, value: SoramitsuButton, identifier: String) {
             super.init(frame: .zero)
             valueButton = value
             nameLabel = name
             translatesAutoresizingMaskIntoConstraints = false
-            glyphView.image = OptionsView.glyph(glyph)
-            glyphView.contentMode = .center
-            glyphView.setContentHuggingPriority(.required, for: .horizontal)
-            glyphView.setContentCompressionResistancePriority(.required, for: .horizontal)
             let spacer = UIView()
             spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
             spacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
@@ -51,7 +41,6 @@ final class OptionsView: SoramitsuView {
             stack.translatesAutoresizingMaskIntoConstraints = false
             // Every touch in the row is the row's: the value's pad is drawn here, not pressed on its own.
             stack.isUserInteractionEnabled = false
-            stack.addArrangedSubview(glyphView)
             stack.addArrangedSubview(name)
             stack.addArrangedSubview(spacer)
             stack.addArrangedSubview(value)
@@ -59,13 +48,12 @@ final class OptionsView: SoramitsuView {
             // The heights are below required: a row hidden in its stack (a pool has no market) is made zero high.
             let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: 6)
             let bottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6)
-            let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
+            let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
             [top, bottom, height].forEach { $0.priority = UILayoutPriority(999) }
             NSLayoutConstraint.activate([
                 stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-                top, bottom, height,
-                glyphView.widthAnchor.constraint(equalToConstant: 20)
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+                top, bottom, height
             ])
             // A tap anywhere in the row is a tap on its value.
             addTarget(self, action: #selector(tapped), for: .touchUpInside)
@@ -102,6 +90,13 @@ final class OptionsView: SoramitsuView {
             return true
         }
 
+        var requiredWidth: CGFloat {
+            guard let nameLabel, let valueButton else { return .greatestFiniteMagnitude }
+            let name = nameLabel.sizeThatFits(CGSize(width: 10_000, height: 100)).width
+            let value = valueButton.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+            return 32 + 2 * stack.spacing + ceil(name) + ceil(value)
+        }
+
         /// A row that only shows its setting (on a confirmation) is read as text and cannot be pressed.
         var isEditable = true {
             didSet {
@@ -123,10 +118,10 @@ final class OptionsView: SoramitsuView {
 
     private let cardView: SoramitsuView = {
         let view = SoramitsuView()
+        view.sora.material = .solid
+        view.sora.backgroundColor = .custom(uiColor: .white)
         view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
-        view.sora.borderWidth = 1
-        view.sora.borderColor = .bgSurfaceVariant
+        view.layer.cornerCurve = .continuous
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -158,11 +153,29 @@ final class OptionsView: SoramitsuView {
         return button
     }()
 
-    private(set) lazy var marketRow = Row(glyph: "arrow.triangle.branch", name: marketLabel, value: marketButton,
+    private(set) lazy var marketRow = Row(name: marketLabel, value: marketButton,
                                           identifier: "swap.market")
-    private(set) lazy var slippageRow = Row(glyph: "plusminus", name: slipageTitleLabel, value: slipageButton,
+    private(set) lazy var slippageRow = Row(name: slipageTitleLabel, value: slipageButton,
                                             identifier: "swap.slippage")
-    private let rule = LitEngravedLine()
+    private let rule = UIView()
+    private lazy var horizontalRule = rule.heightAnchor.constraint(equalToConstant: 0.5)
+    private lazy var verticalRule = rule.widthAnchor.constraint(equalToConstant: 0.5)
+    private lazy var equalColumns = marketRow.widthAnchor.constraint(equalTo: slippageRow.widthAnchor)
+
+    /// Keep both settings in a single row only when their names and values
+    /// fit at the chosen text size. Pools have a single full-width setting.
+    func prepare(forWidth width: CGFloat) {
+        guard width > 0 else { return }
+        let paired = showsMarket && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            && max(marketRow.requiredWidth, slippageRow.requiredWidth) * 2 + 1 <= width
+        guard paired != (stackView.axis == .horizontal) else { return }
+        horizontalRule.isActive = false
+        verticalRule.isActive = false
+        equalColumns.isActive = false
+        stackView.sora.axis = paired ? .horizontal : .vertical
+        equalColumns.isActive = paired
+        (paired ? verticalRule : horizontalRule).isActive = true
+    }
 
     /// False where the settings are only shown (a confirmation): no chevrons, nothing to press.
     var isEditable = true {
@@ -177,6 +190,7 @@ final class OptionsView: SoramitsuView {
     /// The market row is for swaps only: a pool has no market to choose.
     var showsMarket = true {
         didSet {
+            if !showsMarket { prepare(forWidth: max(1, bounds.width)) }
             marketRow.isHidden = !showsMarket
             rule.isHidden = !showsMarket
             marketLabel.sora.isHidden = !showsMarket
@@ -186,8 +200,8 @@ final class OptionsView: SoramitsuView {
 
     private static func nameLabel() -> SoramitsuLabel {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldS
-        label.sora.textColor = .fgPrimary
+        label.sora.font = FontType.textS
+        label.sora.textColor = .fgSecondary
         label.sora.alignment = .left
         label.sora.dynamicTextStyle = .subheadline
         label.sora.dynamicTextMaximumPointSize = 24
@@ -199,12 +213,9 @@ final class OptionsView: SoramitsuView {
     }
 
     private static func valueButton() -> SoramitsuButton {
-        let button = SoramitsuButton(size: .extraSmall, type: .bleached(.secondary))
-        button.sora.horizontalOffset = 12
-        button.sora.cornerRadius = .circle
+        let button = SoramitsuButton(size: .extraSmall, type: .text(.secondary))
+        button.sora.horizontalOffset = 0
         button.sora.imageSize = 14
-        // The pad's shadow falls outside it.
-        button.clipsToBounds = false
         button.isAccessibilityElement = false
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -232,6 +243,9 @@ final class OptionsView: SoramitsuView {
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
         cardView.addSubview(stackView)
+        rule.backgroundColor = Lit.rule
+        horizontalRule.priority = UILayoutPriority(999)
+        horizontalRule.isActive = true
         stackView.addArrangedSubviews(marketRow, rule, slippageRow)
     }
 

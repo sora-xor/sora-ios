@@ -35,6 +35,42 @@ final class LocalHistoryProjectionTests: XCTestCase {
     func testIncomingTransferResolvesTheSenderAsItsPeer() throws { let args = SoraTransferCall(receiver: Data(repeating: 1, count: 32), amount: one, assetId: AssetId(wrappedValue: val)); let value = try project(item(.transfer, call: call(.transfer, args), sender: peerAddress, receiver: selfAddress)); XCTAssertEqual(value.type, TransactionType.incoming.rawValue); XCTAssertEqual(value.peerId, rawPeer.toHex()) }
     func testTransferKeepAliveUsesTheSameTransferProjection() throws { XCTAssertEqual(try transfer(.transferKeepAlive).amount.decimalValue, Decimal(string: "1.5")); XCTAssertEqual(try transfer(.transferKeepAlive).assetId, val) }
     func testTransferPreservesPendingSucceededAndFailedOutcomes() throws { for (source, expected) in [(TransactionHistoryItem.Status.pending, AssetTransactionStatus.pending), (.success, .commited), (.failed, .rejected)] { XCTAssertEqual(try transfer(status: source).status, expected) } }
+    func testPreparedTransferRetainsItsSignedUnitsThroughStorageAndXorHistoryProjection() throws {
+        let token = "0x0003b1dbee890acfb1b3bc12d1bb3b4295f52755423f84d1751b2545cebf000b"
+        let listed = WalletAsset(identifier: token, name: LocalizableResource { _ in "Token" }, symbol: "T", precision: 6)
+        let info = TransferInfo(source: Data(repeating: 1, count: 32).toHex(), destination: rawPeer.toHex(),
+                                amount: AmountDecimal(string: "1.25")!, asset: token, details: "", fees: [],
+                                context: [TransactionContextKeys.transactionType: TransactionType.outgoing.rawValue,
+                                          TransactionContextKeys.sourcePrecision: "6"])
+        let signed = try SubstrateCallFactory().transfer(to: info.destination, asset: token, amount: 1_250_000)
+        let encoded = try JSONEncoder.scaleCompatible().encode(SoraPassport.EncodingContainer(value: signed))
+        let exactCall = try JSONDecoder.scaleCompatible(snakeCase: false).decode(SoraPassport.JsonContainer.self, from: encoded).value
+        let created = try TransactionHistoryItem.createFromPreparedTransfer(
+            info, transactionHash: Data(repeating: 3, count: 32), senderAddress: selfAddress,
+            rawFee: "7", exactCall: exactCall, assets: [asset, listed])
+        let restored = try JSONDecoder().decode(TransactionHistoryItem.self, from: JSONEncoder().encode(created))
+        XCTAssertEqual(restored.fee, "7")
+        let stored = try JSONDecoder.scaleCompatible().decode(RuntimeCall<SoraTransferCall>.self, from: restored.call)
+        XCTAssertEqual(stored.args.amount, 1_250_000)
+        XCTAssertEqual(stored.args.assetId.value, token)
+        XCTAssertEqual(stored.args.receiver, rawPeer)
+        let value = try project(restored)
+        XCTAssertEqual(value.status, .pending)
+        XCTAssertEqual(value.assetId, token)
+        XCTAssertEqual(value.amount.decimalValue, Decimal(string: "1.25"))
+        XCTAssertEqual(value.fees.first?.assetId, xor)
+        XCTAssertEqual(value.fees.first?.amount.decimalValue, Decimal(string: "0.000000000000000007"))
+    }
+    func testUntaggedLegacyTransferStillUsesTheOriginalHistoryScale() throws {
+        let token = "0x0003b1dbee890acfb1b3bc12d1bb3b4295f52755423f84d1751b2545cebf000b"
+        let listed = WalletAsset(identifier: token, name: LocalizableResource { _ in "Token" }, symbol: "T", precision: 6)
+        let args = SoraTransferCall(receiver: rawPeer, amount: one * 5 / 4, assetId: AssetId(wrappedValue: token))
+        let legacy = try item(.transfer, call: call(.transfer, args))
+        let value = AssetTransactionData.createTransaction(from: legacy, address: try selfAddress, networkType: SNAddressType(chain: .sora),
+                                                            asset: asset, addressFactory: addressFactory, assets: [asset, listed])
+        XCTAssertEqual(value.assetId, token)
+        XCTAssertEqual(value.amount.decimalValue, Decimal(string: "1.25"))
+    }
     func testTransferKeepsHashTimestampAndXorFee() throws { let value = try transfer(); XCTAssertEqual(value.transactionId, "0x012345"); XCTAssertEqual(value.timestamp, 1700000000); XCTAssertEqual(value.fees.first?.amount.decimalValue, Decimal(string: "0.001")); XCTAssertEqual(value.fees.first?.assetId, xor) }
     func testTransferAcceptsHistoricalDecimalFeesWithoutRescaling() throws { XCTAssertEqual(try transfer(fee: "0.125").fees.first?.amount.decimalValue, Decimal(string: "0.125")) }
     func testTransferDoesNotAcceptAPartiallyNumericFee() throws { XCTAssertEqual(try transfer(fee: "2trailing").fees.first?.amount.decimalValue, 0) }

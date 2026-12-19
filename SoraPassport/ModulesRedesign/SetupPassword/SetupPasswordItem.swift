@@ -72,6 +72,13 @@ enum BackupPasswordPolicy {
         return Double(Set(password).count) * log2(Double(pool))
     }
 
+    /// The key derivation uses the original UTF-8. Swift String equality also
+    /// accepts canonically equivalent text that can derive a different key.
+    static func matches(_ password: String, confirmation: String?) -> Bool {
+        guard let confirmation else { return false }
+        return password.utf8.elementsEqual(confirmation.utf8)
+    }
+
     static func validate(_ password: String) throws {
         if let violation = violation(for: password) { throw violation }
     }
@@ -187,7 +194,9 @@ final class SetupPasswordItem: NSObject {
             case .confirmPasswordChanged(let text): self.confirmedPassword = text
             case .checkViewChanged(let isEnabled): self.isCheckSelected = isEnabled
             case .setupPasswordButtonTapped:
-                guard self.isButtonEnable else { return }
+                guard self.isButtonEnable, self.isCheckSelected,
+                      BackupPasswordPolicy.violation(for: self.password) == nil,
+                      BackupPasswordPolicy.matches(self.password, confirmation: self.confirmedPassword) else { return }
                 self.setupPasswordButtonTapped?(self.password)
             }
         }.store(in: &cancellables)
@@ -196,7 +205,8 @@ final class SetupPasswordItem: NSObject {
     
     private func validateCurrentState() {
         let violation = BackupPasswordPolicy.violation(for: password)
-        isButtonEnable = violation == nil && password == confirmedPassword && isCheckSelected
+        let isMatching = BackupPasswordPolicy.matches(password, confirmation: confirmedPassword)
+        isButtonEnable = violation == nil && isMatching && isCheckSelected
 
         if let violation {
             output.send(.lowSecurityPassword(violation))
@@ -205,7 +215,7 @@ final class SetupPasswordItem: NSObject {
         }
 
         if !confirmedPassword.isEmpty {
-            output.send(password != confirmedPassword ? .notMatchPasswords : .matchedPasswords)
+            output.send(isMatching ? .matchedPasswords : .notMatchPasswords)
         }
     }
 }

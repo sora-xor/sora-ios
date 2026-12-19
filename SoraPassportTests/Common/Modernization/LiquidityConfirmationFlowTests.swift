@@ -35,10 +35,13 @@ final class LiquidityConfirmationFlowTests: XCTestCase {
   }
   private func make(
     _ removing: Bool = false, type: TransactionType = .liquidityAdd,
-    base: String = WalletAssetId.xor.rawValue, fee: Decimal = 1
+    base: String = WalletAssetId.xor.rawValue, fee: Decimal = 1,
+    target: String = WalletAssetId.val.rawValue, pool: PoolInfo? = nil,
+    amounts: (Decimal, Decimal) = (2, 4)
   ) -> LiquidityFlowFixture {
     LiquidityFlowFixture(
-      removing: removing, type: type, base: base, fee: fee, account: owner.address)
+      removing: removing, type: type, base: base, fee: fee, account: owner.address,
+      target: target, pool: pool, amounts: amounts)
   }
   private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line)
     async
@@ -59,6 +62,83 @@ final class LiquidityConfirmationFlowTests: XCTestCase {
     await finish(f)
     XCTAssertTrue(f.submitted.isEmpty, file: file, line: line)
     XCTAssertFalse(f.route.errors.isEmpty, file: file, line: line)
+  }
+  func testSupplyAndRemovalBindBothAssetScalesInPreparedAndSubmittedContexts() async throws {
+    for removing in [false, true] {
+      let f = make(removing, target: LiquidityFlowAssets.token)
+      await finish(f)
+      let prepared = try XCTUnwrap(f.prepared.first)
+      let submitted = try XCTUnwrap(f.submitted.first)
+      for info in [prepared, submitted] {
+        XCTAssertEqual(info.context?[TransactionContextKeys.sourcePrecision], "18")
+        XCTAssertEqual(info.context?[TransactionContextKeys.destinationPrecision], "6")
+      }
+    }
+  }
+  func testTokenPrecisionChangeBeforeSubmitRequiresAFreshLiquidityReview() async {
+    for removing in [false, true] {
+      let f = make(removing, target: LiquidityFlowAssets.token)
+      f.assets.changeTokenPrecision()
+      await rejects(f)
+      XCTAssertTrue(f.prepared.isEmpty)
+    }
+  }
+  func testTokenPrecisionChangeDuringLiquidityPreparationDiscardsThePayload() async throws {
+    for removing in [false, true] {
+      let f = make(removing, target: LiquidityFlowAssets.token)
+      f.pausePrepare = true
+      f.submit()
+      await wait { f.prepareResume != nil }
+      f.assets.changeTokenPrecision()
+      f.resumePrepare()
+      await wait { f.route.hidden > 0 }
+      XCTAssertTrue(f.submitted.isEmpty)
+      let bytes = try XCTUnwrap(f.preparedPayload)
+      XCTAssertThrowsError(try bytes.consumeForTransport())
+    }
+  }
+  func testRemovalRejectsRoundedBurnWhoseActualPayoutMissesTheMinimum() async {
+    var pool = LiquidityFlowFixture.pool()
+    pool.baseAssetReserves = 8
+    pool.targetAssetReserves = 8
+    pool.totalIssuances = Decimal(string: "0.000000000000000004")
+    pool.accountPoolBalance = pool.totalIssuances
+    // A fractional burn of 1.5 atomic LP units would pay 3 of each token.
+    // Only one LP unit can be signed. Its payout of 2 fails the 2.985 minimum.
+    let f = make(true, pool: pool, amounts: (3, 3))
+    await rejects(f)
+    XCTAssertTrue(f.prepared.isEmpty)
+  }
+  func testRemovalAcceptsWholeBurnMeetingBothMinimumsAtTheSamePoolScale() async {
+    var pool = LiquidityFlowFixture.pool()
+    pool.baseAssetReserves = 8
+    pool.targetAssetReserves = 8
+    pool.totalIssuances = Decimal(string: "0.000000000000000004")
+    pool.accountPoolBalance = pool.totalIssuances
+    let f = make(true, pool: pool, amounts: (2, 2))
+    await finish(f)
+    XCTAssertEqual(f.submitted.count, 1)
+  }
+  func testSupplyCannotLoseOneAtomicXorFeeAtTheU128BalanceLimit() async throws {
+    let full = try XCTUnwrap(Decimal(string: "340282366920938463463.374607431768211455"))
+    let lessOne = try XCTUnwrap(Decimal(string: "340282366920938463463.374607431768211454"))
+    let fee = try XCTUnwrap(Decimal(string: "0.000000000000000001"))
+    for deposit in [full, lessOne] {
+      let f = make(type: .liquidityAddNewPool, fee: fee, amounts: (deposit, 4))
+      f.pools.state = .init(isPresented: false, isEnabled: false)
+      f.values[WalletAssetId.xor.rawValue] = full
+      f.freshFee = fee
+      await finish(f)
+      XCTAssertEqual(f.prepared.count, 1)
+      if deposit == full {
+        XCTAssertTrue(f.submitted.isEmpty)
+        XCTAssertFalse(f.route.errors.isEmpty)
+      } else {
+        let sent = try XCTUnwrap(f.submitted.first)
+        XCTAssertEqual(sent.amount.decimalValue, lessOne)
+        XCTAssertEqual(sent.fees.first?.value.decimalValue, fee)
+      }
+    }
   }
   func testExistingPoolSupplyUsesExactAmountsAndFreshFee() async throws {
     let f = make()
@@ -164,11 +244,19 @@ final class LiquidityConfirmationFlowTests: XCTestCase {
     let f = make(base: WalletAssetId.xstusd.rawValue)
     f.values[WalletAssetId.xor.rawValue] = nil
     await rejects(f)
+    XCTAssertTrue(f.prepared.isEmpty)
   }
   func testSupplyRejectsDuplicateBalanceRows() async {
     let f = make()
     f.duplicateBalances = true
     await rejects(f)
+    XCTAssertTrue(f.prepared.isEmpty)
+  }
+  func testSupplyRejectsUnavailableTokenEvenWithACachedValue() async {
+    let f = make()
+    f.unavailable = WalletAssetId.val.rawValue
+    await rejects(f)
+    XCTAssertTrue(f.prepared.isEmpty)
   }
   func testSupplyRejectsNegativeBalances() async {
     let f = make()
@@ -366,6 +454,12 @@ final class LiquidityConfirmationFlowTests: XCTestCase {
     f.duplicateBalances = true
     await rejects(f)
   }
+  func testRemovalRejectsUnavailableFeeEvenWithACachedValue() async {
+    let f = make(true)
+    f.unavailable = WalletAssetId.xor.rawValue
+    await rejects(f)
+    XCTAssertTrue(f.prepared.isEmpty)
+  }
   func testRemovalRejectsInsufficientXORFee() async {
     let f = make(true)
     f.values[WalletAssetId.xor.rawValue] = 0.5
@@ -535,6 +629,7 @@ private final class LiquidityFlowFixture {
     WalletAssetId.xstusd.rawValue: 100,
   ]
   var duplicateBalances = false, nilBalances = false, balanceFailure = false
+  var unavailable: String?
   var freshFee: Decimal = 1
   var prepared: [TransferInfo] = [], submitted: [TransferInfo] = []
   var preparedPayload: PreparedExtrinsicSubmission?
@@ -543,9 +638,15 @@ private final class LiquidityFlowFixture {
   var prepareResume: CheckedContinuation<Void, Never>?,
     transportResume: CheckedContinuation<Void, Never>?
   var transportError: PreparedExtrinsicTransportError?
-  init(removing: Bool, type: TransactionType, base: String, fee: Decimal, account: String) {
+  init(removing: Bool, type: TransactionType, base: String, fee: Decimal, account: String,
+       target: String, pool: PoolInfo?, amounts: (Decimal, Decimal)) {
     navigation = UINavigationController(rootViewController: view)
-    pools.pool = Self.pool(base: base)
+    pools.pool = pool ?? Self.pool(base: base, target: target)
+    if target == LiquidityFlowAssets.token {
+      values[target] = 100
+      assets.assets.append(AssetInfo(id: target, symbol: "T", chainId: "", precision: 6,
+                                     icon: nil, displayName: "Token", visible: true))
+    }
     let details = [
       (R.string.localizable.poolShareTitle1(preferredLanguages: .currentLocale), "2%"),
       (SoraPassport.Constants.apyTitle, "12% APY"),
@@ -559,15 +660,15 @@ private final class LiquidityFlowFixture {
     if removing {
       removal = ConfirmRemoveLiquidityViewModel(
         wireframe: route, poolInfo: pools.pool!, poolsService: pools, assetManager: assets,
-        firstAssetAmount: 2, secondAssetAmount: 4, slippageTolerance: .defaultValue,
+        firstAssetAmount: amounts.0, secondAssetAmount: amounts.1, slippageTolerance: .defaultValue,
         details: details, operationFactory: factory,
         feeChangeHandler: { [weak self] in self?.feeChanges += 1 }, walletService: wallet, fee: fee)
       removal?.view = view
       removal?.viewDidLoad()
     } else {
       supply = ConfirmSupplyLiquidityViewModel(
-        wireframe: route, baseAssetId: base, targetAssetId: WalletAssetId.val.rawValue,
-        poolsService: pools, assetManager: assets, firstAssetAmount: 2, secondAssetAmount: 4,
+        wireframe: route, baseAssetId: base, targetAssetId: target,
+        poolsService: pools, assetManager: assets, firstAssetAmount: amounts.0, secondAssetAmount: amounts.1,
         slippageTolerance: .defaultValue, details: details, transactionType: type, fee: fee,
         operationFactory: factory, feeChangeHandler: { [weak self] in self?.feeChanges += 1 },
         walletService: wallet)
@@ -580,17 +681,23 @@ private final class LiquidityFlowFixture {
       let failure = self.balanceFailure
       let missing = self.nilBalances
       let duplicate = self.duplicateBalances
+      let unavailable = self.unavailable
       return .init(
         targetOperation: ClosureOperation {
           if failure { throw NSError(domain: "Balance fixture", code: 1) }
           if missing { return nil }
           var rows = ids.compactMap { id in
-            values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) }
+            values[id].map {
+              BalanceData(identifier: id, balance: AmountDecimal(value: $0),
+                          context: id == unavailable ? [BalanceData.unavailableContextKey: "1"] : nil)
+            }
           }
           if duplicate, let xor = rows.first(where: { $0.identifier == WalletAssetId.xor.rawValue })
           {
             rows.append(xor)
           }
+          // The visible wallet asset list can include a UI placeholder.
+          rows.append(BalanceData(identifier: WalletAsset.dummyAsset.identifier, balance: .init(value: 0)))
           return rows
         })
     }
@@ -603,7 +710,9 @@ private final class LiquidityFlowFixture {
         data: bytes, hash: try bytes.blake2b32().toHex(includePrefix: true))
       self.preparedPayload = payload
       let submission = PreparedLiquiditySubmission(
-        fee: self.freshFee, rawFee: "1000000000000000000", preparedExtrinsic: payload)
+        fee: self.freshFee,
+        rawFee: self.freshFee.exactSubstrateAmount(precision: 18).map { String($0) } ?? "0",
+        preparedExtrinsic: payload)
       if self.pausePrepare { await withCheckedContinuation { self.prepareResume = $0 } }
       return submission
     }
@@ -634,9 +743,9 @@ private final class LiquidityFlowFixture {
     transportResume = nil
     c?.resume()
   }
-  static func pool(base: String = WalletAssetId.xor.rawValue) -> PoolInfo {
+  static func pool(base: String = WalletAssetId.xor.rawValue, target: String = WalletAssetId.val.rawValue) -> PoolInfo {
     PoolInfo(
-      baseAssetId: base, targetAssetId: WalletAssetId.val.rawValue, poolId: "pool",
+      baseAssetId: base, targetAssetId: target, poolId: "pool",
       accountId: "fixture", totalIssuances: 10, baseAssetReserves: 100, targetAssetReserves: 200,
       accountPoolBalance: 5)
   }
@@ -698,7 +807,13 @@ private final class LiquidityFlowPools: PoolsServiceInputProtocol {
 }
 private final class LiquidityFlowAssets: AssetManagerProtocol {
   static var networkAssets: [AssetInfo] = []
-  let assets = [
+  static let token = "0x0003b1dbee890acfb1b3bc12d1bb3b4295f52755423f84d1751b2545cebf000b"
+  func changeTokenPrecision() {
+    if let index = assets.firstIndex(where: { $0.identifier == Self.token }) {
+      assets[index].precision = 7
+    }
+  }
+  var assets = [
     (WalletAssetId.xor.rawValue, "XOR"), (WalletAssetId.val.rawValue, "VAL"),
     (WalletAssetId.kxor, "KXOR"),
     (WalletAssetId.xstusd.rawValue, "XSTUSD"),

@@ -177,10 +177,8 @@ enum WalletDisplay {
 
 /// Keeps the card of a QR code from growing taller than leaves the rest of its screen in view.
 ///
-/// On a phone the card is a square as wide as its column, and this does nothing. In a window that is
-/// short for its width (a folded cover, an unfolded screen in landscape) a square that wide would push
-/// the address and Share off the screen, so the card stops at `LayoutCanvas.codeSide` and the code,
-/// still square, sits in its middle.
+/// A compact phone needs room for both the full address and the actions. Keep the code centred
+/// in the white area and honour the window's height cap in landscape.
 final class WalletCodeSide {
     private let square: NSLayoutConstraint
     private let capped: NSLayoutConstraint
@@ -190,14 +188,18 @@ final class WalletCodeSide {
     init(card: UIView, square: NSLayoutConstraint) {
         self.square = square
         capped = card.heightAnchor.constraint(equalToConstant: 0)
+        capped.priority = UILayoutPriority(999)
     }
 
     func update(columnWidth: CGFloat, canvas: LayoutCanvas) {
-        let wanted = canvas.codeSide(columnWidth: columnWidth)
+        let phoneSide = min(320, max(250, floor(canvas.size.height * 0.39)))
+        let wanted = canvas.kind == .phone ? min(phoneSide, columnWidth) : canvas.codeSide(columnWidth: columnWidth)
         guard columnWidth > 0, wanted < columnWidth - 0.5 else {
             side = nil
             capped.isActive = false
-            square.isActive = true
+            // A hidden QR has zero height. Keeping it square would also squeeze
+            // the retry button and the address in the same column to zero width.
+            square.isActive = columnWidth > 0
             return
         }
         side = wanted

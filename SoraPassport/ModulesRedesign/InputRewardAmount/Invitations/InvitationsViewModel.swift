@@ -23,6 +23,7 @@ protocol InvitationsViewModelProtocol {
     var title: String? { get }
     var description: String { get }
     var fee: Decimal { get }
+    var invitationPrice: Decimal { get }
     var feeSymbol: String { get }
     var balance: String { get }
     var bondedAmount: Decimal { get }
@@ -34,7 +35,8 @@ protocol InvitationsViewModelProtocol {
 class InvitationsViewModel: InvitationsViewModelProtocol {
     var title: String?
     var description: String
-    var fee: Decimal
+    let fee: Decimal
+    let invitationPrice: Decimal
     var feeSymbol: String
     var balance: String
     var bondedAmount: Decimal
@@ -45,6 +47,7 @@ class InvitationsViewModel: InvitationsViewModelProtocol {
     init(title: String?,
          description: String,
          fee: Decimal,
+         invitationPrice: Decimal,
          feeSymbol: String,
          balance: String,
          bondedAmount: Decimal,
@@ -54,6 +57,7 @@ class InvitationsViewModel: InvitationsViewModelProtocol {
         self.title = title
         self.description = description
         self.fee = fee
+        self.invitationPrice = invitationPrice
         self.feeSymbol = feeSymbol
         self.balance = balance
         self.bondedAmount = bondedAmount

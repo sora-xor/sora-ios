@@ -35,7 +35,7 @@ final class ReceiveViewController: SoramitsuViewController {
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
         tableView.sora.context = SoramitsuTableViewContext(scrollView: tableView, viewController: self)
         tableView.sectionHeaderHeight = .zero
-        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)
+        tableView.contentInset = UIEdgeInsets(top: 12, left: 0, bottom: 30, right: 0)
         return tableView
     }()
 
@@ -56,12 +56,15 @@ final class ReceiveViewController: SoramitsuViewController {
         setupView()
         setupConstraints()
 
-        navigationItem.title = R.string.localizable.receiveTokens(preferredLanguages: .currentLocale)
+        navigationItem.title = R.string.localizable.commonReceive(preferredLanguages: .currentLocale)
         
         addCloseButton()
 
         viewModel.setupItems = { [weak self] items in
             DispatchQueue.main.async {
+                let request = (items.first as? ReceiveItem)?.sendAssetViewModel != nil
+                self?.navigationItem.title = request ? WalletUX.text("Payment request")
+                    : R.string.localizable.commonReceive(preferredLanguages: .currentLocale)
                 self?.tableView.sora.sections = [ SoramitsuTableViewSection(rows: items) ]
             }
         }
@@ -76,7 +79,7 @@ final class ReceiveViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubview(tableView)
     }
 

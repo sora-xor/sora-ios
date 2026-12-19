@@ -129,6 +129,7 @@ final class SendStatusViewController: SoramitsuViewController {
         let elapsed = step == .succeeded ? SendStatusFormat.elapsed(clock() - startedAt) : nil
         elapsedLabel.text = elapsed
         elapsedLabel.isHidden = elapsed == nil
+        doneButton.configuration?.title = WalletUX.text(step == .succeeded ? "Done" : "Close")
         detailsButton.isHidden = onDetails == nil
         if step.isEnd, buttons.isHidden {
             buttons.isHidden = false
@@ -159,9 +160,11 @@ final class SendStatusViewController: SoramitsuViewController {
 
     private func announce() {
         guard step.isEnd || step.hasLeft else { return }
-        let words = [step.word, step == .succeeded ? content.amount : nil, step.note].compactMap { $0 }
-        UIAccessibility.post(notification: step.isEnd ? .screenChanged : .announcement,
-                             argument: step.isEnd ? wordLabel : words.joined(separator: ", "))
+        if step.isEnd {
+            UIAccessibility.post(notification: .screenChanged, argument: wordLabel)
+        } else {
+            UIAccessibility.post(notification: .announcement, argument: [step.word, step.note].compactMap { $0 }.joined(separator: ", "))
+        }
     }
 
     // MARK: Layout
@@ -174,10 +177,11 @@ final class SendStatusViewController: SoramitsuViewController {
             label.textAlignment = .center
             label.numberOfLines = lines
         }
-        style(amountLabel, FontType.displayL.font, .largeTitle, Lit.ink, lines: 1)
-        amountLabel.adjustsFontSizeToFitWidth = true
-        amountLabel.minimumScaleFactor = 0.5
+        style(amountLabel, FontType.displayL.font, .largeTitle, Lit.ink, lines: 0)
+        amountLabel.minimumScaleFactor = 0.6
+        amountLabel.lineBreakMode = .byWordWrapping
         amountLabel.text = content.amount
+        amountLabel.accessibilityLabel = content.amount
         amountLabel.accessibilityIdentifier = "send.status.amount"
         style(recipientLabel, FontType.textS.font, .subheadline, Lit.inkSecondary, lines: 1)
         recipientLabel.lineBreakMode = .byTruncatingMiddle
@@ -193,6 +197,25 @@ final class SendStatusViewController: SoramitsuViewController {
         noteLabel.accessibilityIdentifier = "send.status.note"
         doneButton.accessibilityIdentifier = "send.status.done"
         detailsButton.accessibilityIdentifier = "send.status.details"
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let width = min(view.bounds.width - 48, 480)
+        guard width > 0 else { return }
+        // An exact value can be wider than even the smallest legible single line.
+        // Let the scroll view grow before UIKit can truncate a digit or the token.
+        let metrics = UIFontMetrics(forTextStyle: .largeTitle)
+        let large = metrics.scaledFont(for: FontType.displayL.font, compatibleWith: traitCollection)
+        let fullWidth = (content.amount as NSString).size(withAttributes: [.font: large]).width
+        let scale = min(1, (width - 2) / max(1, fullWidth))
+        let wrap = scale < amountLabel.minimumScaleFactor
+        let font = wrap ? metrics.scaledFont(for: FontType.displayS.font, compatibleWith: traitCollection)
+                        : large.withSize(floor(large.pointSize * scale))
+        if amountLabel.font != font { amountLabel.font = font }
+        if wrap != (amountLabel.numberOfLines == 0) {
+            amountLabel.numberOfLines = wrap ? 0 : 1
+        }
     }
 
     private func makeLayout() {
@@ -236,7 +259,7 @@ final class SendStatusViewController: SoramitsuViewController {
             column.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             readable, side,
-            scene.heightAnchor.constraint(lessThanOrEqualTo: guide.heightAnchor, multiplier: 0.46),
+            scene.heightAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, multiplier: 0.5),
             buttons.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 24),
             buttons.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
             buttons.widthAnchor.constraint(lessThanOrEqualToConstant: 480),

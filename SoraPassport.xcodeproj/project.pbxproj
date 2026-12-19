@@ -346,10 +346,13 @@
 		A100000D0000000000000001 /* NexusPortfolioViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000170000000000000001 /* NexusPortfolioViewController.swift */; };
 		A100000E0000000000000001 /* NexusPortfolioViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000170000000000000001 /* NexusPortfolioViewController.swift */; };
 		C0DE5A2A00000000000000A2 /* NexusSora2Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE5A2A00000000000000A1 /* NexusSora2Screens.swift */; };
+		D8A35A2A00000000000000A2 /* NexusKeyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A35A2A00000000000000A1 /* NexusKeyPicker.swift */; };
 		C0DE5A2A00000000000000A3 /* NexusSora2Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE5A2A00000000000000A1 /* NexusSora2Screens.swift */; };
+		D8A35A2A00000000000000A3 /* NexusKeyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A35A2A00000000000000A1 /* NexusKeyPicker.swift */; };
 		A100000F0000000000000001 /* PolkamarktViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000180000000000000001 /* PolkamarktViewController.swift */; };
 		A10000100000000000000001 /* PolkamarktViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000180000000000000001 /* PolkamarktViewController.swift */; };
 		A10000200000000000000001 /* WalletModernizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000210000000000000001 /* WalletModernizationTests.swift */; };
+		D8A300200000000000000001 /* NexusSigningKeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A300210000000000000001 /* NexusSigningKeyTests.swift */; };
 		A10000400000000000000001 /* WalletRecoveryCapabilityGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000410000000000000001 /* WalletRecoveryCapabilityGateTests.swift */; };
 		A10000600000000000000001 /* WalletRecoveryExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000620000000000000001 /* WalletRecoveryExporter.swift */; };
 		A10000610000000000000001 /* WalletRecoveryExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000620000000000000001 /* WalletRecoveryExporter.swift */; };
@@ -372,8 +375,10 @@
 		A10000060000000000000001 /* PIIndexerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000130000000000000001 /* PIIndexerClient.swift */; };
 		A10000010000000000000001 /* IrohaAddressCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000110000000000000001 /* IrohaAddressCodec.swift */; };
 		A10000020000000000000001 /* WalletNetworkModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000120000000000000001 /* WalletNetworkModel.swift */; };
+		D8A300020000000000000001 /* NexusSigningKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A300120000000000000001 /* NexusSigningKey.swift */; };
 		A10000030000000000000001 /* IrohaAddressCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000110000000000000001 /* IrohaAddressCodec.swift */; };
 		A10000040000000000000001 /* WalletNetworkModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000120000000000000001 /* WalletNetworkModel.swift */; };
+		D8A300040000000000000001 /* NexusSigningKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A300120000000000000001 /* NexusSigningKey.swift */; };
 		003B71CE72FCC179E0D1CC84 /* ScanQRViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 366D53CF2952B4A20094CE36 /* ScanQRViewController.swift */; };
 		00533E372C483FFE60B3796B /* LanguageItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF4287C2940B1E600590F92 /* LanguageItemView.swift */; };
 		00682CE5246CB2E60C6E22E7 /* AttributedStringDecorator+Terms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36DB19AD29EDDA9100B3E3BF /* AttributedStringDecorator+Terms.swift */; };
@@ -2840,8 +2845,10 @@
 		A10000160000000000000001 /* PolkamarktRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolkamarktRuntime.swift; sourceTree = "<group>"; };
 		A10000170000000000000001 /* NexusPortfolioViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusPortfolioViewController.swift; sourceTree = "<group>"; };
 		C0DE5A2A00000000000000A1 /* NexusSora2Screens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSora2Screens.swift; sourceTree = "<group>"; };
+		D8A35A2A00000000000000A1 /* NexusKeyPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusKeyPicker.swift; sourceTree = "<group>"; };
 		A10000180000000000000001 /* PolkamarktViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolkamarktViewController.swift; sourceTree = "<group>"; };
 		A10000210000000000000001 /* WalletModernizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletModernizationTests.swift; sourceTree = "<group>"; };
+		D8A300210000000000000001 /* NexusSigningKeyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSigningKeyTests.swift; sourceTree = "<group>"; };
 		A10000410000000000000001 /* WalletRecoveryCapabilityGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRecoveryCapabilityGateTests.swift; sourceTree = "<group>"; };
 		A10000620000000000000001 /* WalletRecoveryExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRecoveryExporter.swift; sourceTree = "<group>"; };
 		A10000640000000000000001 /* WalletRecoveryExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRecoveryExporterTests.swift; sourceTree = "<group>"; };
@@ -2861,6 +2868,7 @@
 		A10000130000000000000001 /* PIIndexerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PIIndexerClient.swift; sourceTree = "<group>"; };
 		A10000110000000000000001 /* IrohaAddressCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaAddressCodec.swift; sourceTree = "<group>"; };
 		A10000120000000000000001 /* WalletNetworkModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletNetworkModel.swift; sourceTree = "<group>"; };
+		D8A300120000000000000001 /* NexusSigningKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSigningKey.swift; sourceTree = "<group>"; };
 		0200346721C78A43001A6A53 /* GoogleService-Info-Dev.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "GoogleService-Info-Dev.plist"; sourceTree = "<group>"; };
 		0200347921C8DA77001A6A53 /* ReachabilityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReachabilityManager.swift; sourceTree = "<group>"; };
 		0208CED1217EF8670043FCD7 /* RTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RTests.swift; sourceTree = "<group>"; };
@@ -4507,6 +4515,7 @@
 				CD101226D006000000000001 /* WalletOrphanCredentialRepairTests.swift */,
 				CD101226C005000000000001 /* WalletAccountCapabilityTests.swift */,
 				A10000210000000000000001 /* WalletModernizationTests.swift */,
+				D8A300210000000000000001 /* NexusSigningKeyTests.swift */,
 				A10000410000000000000001 /* WalletRecoveryCapabilityGateTests.swift */,
 				A10000640000000000000001 /* WalletRecoveryExporterTests.swift */,
 				C20000020000000000000001 /* AddressQRCodecTests.swift */,
@@ -4967,6 +4976,7 @@
 				A10000160000000000000001 /* PolkamarktRuntime.swift */,
 				A10000110000000000000001 /* IrohaAddressCodec.swift */,
 				A10000120000000000000001 /* WalletNetworkModel.swift */,
+				D8A300120000000000000001 /* NexusSigningKey.swift */,
 				9481B484286EFE6000A472E2 /* ChainRegistry */,
 				9441F8DE25C9699400775559 /* AccountCreateError.swift */,
 				9441F8DD25C9699300775559 /* AccountImportSource.swift */,
@@ -6428,6 +6438,7 @@
 				8BF42864293BB2A500590F92 /* MoreMenuWireframe.swift */,
 				A10000170000000000000001 /* NexusPortfolioViewController.swift */,
 				C0DE5A2A00000000000000A1 /* NexusSora2Screens.swift */,
+				D8A35A2A00000000000000A1 /* NexusKeyPicker.swift */,
 				A10000180000000000000001 /* PolkamarktViewController.swift */,
 				55063DB228FF3CC8008782E1 /* MoreMenuViewController.swift */,
 				55063DBB2902A96E008782E1 /* MoreMenuPresenter.swift */,
@@ -8241,11 +8252,13 @@
 				A100000B0000000000000001 /* PolkamarktRuntime.swift in Sources */,
 				A100000D0000000000000001 /* NexusPortfolioViewController.swift in Sources */,
 				C0DE5A2A00000000000000A2 /* NexusSora2Screens.swift in Sources */,
+				D8A35A2A00000000000000A2 /* NexusKeyPicker.swift in Sources */,
 				A100000F0000000000000001 /* PolkamarktViewController.swift in Sources */,
 				A10000070000000000000001 /* PIAsyncOperation.swift in Sources */,
 				A10000050000000000000001 /* PIIndexerClient.swift in Sources */,
 				A10000010000000000000001 /* IrohaAddressCodec.swift in Sources */,
 				A10000020000000000000001 /* WalletNetworkModel.swift in Sources */,
+				D8A300020000000000000001 /* NexusSigningKey.swift in Sources */,
 				8BD084BB2941F9CE00EEAE0D /* RedesignWalletViewController.swift in Sources */,
 				9431D5BC26330330001E5C85 /* AppearanceFactory.swift in Sources */,
 				55063DB128F96B8A008782E1 /* GenesisProvider.swift in Sources */,
@@ -9444,6 +9457,7 @@
 				CD101226D006000000000002 /* WalletOrphanCredentialRepairTests.swift in Sources */,
 				CD101226C005000000000002 /* WalletAccountCapabilityTests.swift in Sources */,
 				A10000200000000000000001 /* WalletModernizationTests.swift in Sources */,
+				D8A300200000000000000001 /* NexusSigningKeyTests.swift in Sources */,
 				A10000400000000000000001 /* WalletRecoveryCapabilityGateTests.swift in Sources */,
 				A10000630000000000000001 /* WalletRecoveryExporterTests.swift in Sources */,
 				C20000010000000000000001 /* AddressQRCodecTests.swift in Sources */,
@@ -9598,11 +9612,13 @@
 				A100000C0000000000000001 /* PolkamarktRuntime.swift in Sources */,
 				A100000E0000000000000001 /* NexusPortfolioViewController.swift in Sources */,
 				C0DE5A2A00000000000000A3 /* NexusSora2Screens.swift in Sources */,
+				D8A35A2A00000000000000A3 /* NexusKeyPicker.swift in Sources */,
 				A10000100000000000000001 /* PolkamarktViewController.swift in Sources */,
 				A10000080000000000000001 /* PIAsyncOperation.swift in Sources */,
 				A10000060000000000000001 /* PIIndexerClient.swift in Sources */,
 				A10000030000000000000001 /* IrohaAddressCodec.swift in Sources */,
 				A10000040000000000000001 /* WalletNetworkModel.swift in Sources */,
+				D8A300040000000000000001 /* NexusSigningKey.swift in Sources */,
 				C56D8A43F5821BAF2AD50CFA /* RedesignWalletViewController.swift in Sources */,
 				99D4DE4AE42A2919866F189D /* AppearanceFactory.swift in Sources */,
 				8DEF269794463670DC548940 /* GenesisProvider.swift in Sources */,

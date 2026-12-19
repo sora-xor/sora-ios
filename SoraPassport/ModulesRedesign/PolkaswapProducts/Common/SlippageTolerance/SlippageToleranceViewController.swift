@@ -78,7 +78,7 @@ final class SlippageToleranceViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubview(slippageToleranceView)
     }
 

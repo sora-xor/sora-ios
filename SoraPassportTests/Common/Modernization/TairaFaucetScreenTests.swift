@@ -249,6 +249,7 @@ final class TairaFaucetScreenTests: XCTestCase {
     XCTAssertTrue(shown.hasPrefix("Preparing your test XOR… "), shown)
     XCTAssertTrue(shown.hasSuffix("\nThis can take a few minutes."), shown)
     XCTAssertTrue(try button(screen).busy)
+    await waitUntil { self.faucet.isRequestHeld }
     faucet.releaseAll(keepingNextHold: true)
     await waitUntil { (try? self.status(screen).text) == "Requesting test XOR…" }
     // A tick that came after the phase changed would overwrite this text.
@@ -275,7 +276,7 @@ final class TairaFaucetScreenTests: XCTestCase {
     let screen = try await open()
     XCTAssertFalse(screenStaysOn)
     try tap(screen)
-    await waitUntil { self.screenStaysOn }
+    await waitUntil { self.screenStaysOn && self.faucet.isRequestHeld }
     try await Task.sleep(nanoseconds: 2_500_000_000)
     XCTAssertTrue(screenStaysOn)
     faucet.releaseAll(keepingNextHold: true)
@@ -300,7 +301,8 @@ final class TairaFaucetScreenTests: XCTestCase {
     for (index, failure) in failures.enumerated() {
       faucet.failure = failure
       try tap(screen)
-      await waitUntil { self.screenStaysOn }
+      // Progress can update the screen before the fixture installs its continuation.
+      await waitUntil { self.screenStaysOn && self.faucet.isRequestHeld }
       faucet.releaseAll(keepingNextHold: true)
       await waitUntil {
         self.faucet.completedRequests == index + 1 && screen.balanceItem?.faucet?.busy == false
@@ -494,6 +496,7 @@ private final class FaucetScreenService: TairaFaucetServing {
   private(set) var requests = 0
   private(set) var completedRequests = 0
   private var requestWaiter: CheckedContinuation<Void, Never>?
+  var isRequestHeld: Bool { requestWaiter != nil }
   private var pendingWaiter: CheckedContinuation<Void, Never>?
   func releaseAll(keepingNextHold: Bool = false) {
     holdPending = false

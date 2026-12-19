@@ -74,6 +74,35 @@ struct NexusExactDecimal: Comparable {
     }
 }
 
+extension NexusExactDecimal {
+    /// What is left of a balance after a fee, or nil when nothing is.
+    static func remainder(of balance: String, after fee: String) -> String? {
+        guard let balance = NexusExactDecimal(balance), let fee = NexusExactDecimal(fee) else { return nil }
+        let scale = max(balance.scale, fee.scale)
+        let left = balance.scaled(to: scale) - fee.scaled(to: scale)
+        return left > 0 ? text(unscaled: left, scale: scale) : nil
+    }
+
+    static func smallestUnit(for network: NetworkId) -> String {
+        text(unscaled: 1, scale: NexusAmountPolicy.maximumScale(for: network))
+    }
+
+    private func scaled(to scale: Int) -> BigInt {
+        unscaled * BigInt(10).power(scale - self.scale)
+    }
+
+    private static func text(unscaled: BigInt, scale: Int) -> String {
+        let digits = String(unscaled)
+        guard scale > 0 else { return digits }
+        let padded = String(repeating: "0", count: max(0, scale + 1 - digits.count)) + digits
+        let point = padded.index(padded.endIndex, offsetBy: -scale)
+        var fraction = String(padded[point...])
+        while fraction.hasSuffix("0") { fraction.removeLast() }
+        let whole = String(padded[..<point])
+        return fraction.isEmpty ? whole : whole + "." + fraction
+    }
+}
+
 enum NexusAmountPolicy {
     /// The generic Norito quantity parser retains its unsigned-byte ceiling for
     /// Minamoto compatibility. Taira's native XOR contract is fixed at scale 9.
@@ -1228,6 +1257,8 @@ enum NexusTairaMCPToolContract {
     ])
 
     enum Tool: String, CaseIterable, Hashable {
+        case capabilities = "iroha.node.capabilities"
+        case parameters = "iroha.parameters.get"
         case health = "iroha.health"
         case accountAssets = "iroha.accounts.assets"
         case assetDefinition = "iroha.assets.definitions.get"
@@ -1237,6 +1268,8 @@ enum NexusTairaMCPToolContract {
 
         fileprivate var requestProperties: [String: SchemaType] {
             switch self {
+            case .capabilities, .parameters:
+                return ["accept": .scalar("string")]
             case .health:
                 return [:]
             case .accountAssets:
@@ -1374,9 +1407,13 @@ enum NexusTairaMCPToolContract {
         var filter = "asset_definition_id = \"\(assetDefinitionID)\" and type = \"TRANSFER\" and status = \"SUCCESS\""
         if let hash = transactionHash { filter += " and tx_hash = \"\(hash)\"" }
         if let height = committedBlockHeight { filter += " and block_height = \(height)" }
+        // History repeats the account in each movement ID, asset ID and
+        // account field. Leave room for the counterparty and MCP envelope
+        // within the 2 MiB response budget, continuing via the opaque cursor.
+        let limit = account.utf8.count > 256 ? "25" : "100"
         var arguments: [String: NexusJSONValue] = [
             "path": .object(["account_id": .string(account)]),
-            "filter": .string(filter), "limit": .number("100"),
+            "filter": .string(filter), "limit": .number(limit),
             "accept": .string("application/json"),
         ]
         if let cursor { arguments["cursor"] = .string(cursor) }
@@ -2189,7 +2226,7 @@ enum NexusTransferHistoryParser {
         guard
             requiredItemKeys.isSubset(of: Set(object.keys)),
             Set(object.keys).isSubset(of: allowedItemKeys),
-            let id = boundedString(object["id"], maximumBytes: 4_096),
+            let id = boundedString(object["id"], maximumBytes: IrohaAddressCodec.maximumAddressBytes + 86),
             !id.isEmpty,
             object["source"]?.exactWireStringValue == "transaction",
             let type = boundedString(object["type"], maximumBytes: 64),
@@ -2203,7 +2240,7 @@ enum NexusTransferHistoryParser {
             ),
             let rawAccount = boundedString(
                 object["account_id"],
-                maximumBytes: 4_096
+                maximumBytes: IrohaAddressCodec.maximumAddressBytes
             ),
             let itemAccount = try? IrohaAddressCodec.parse(
                 rawAccount,
@@ -2243,7 +2280,7 @@ enum NexusTransferHistoryParser {
                 assetDefinitionID,
             let rawAssetID = boundedString(
                 object["asset_id"],
-                maximumBytes: 8_192
+                maximumBytes: IrohaAddressCodec.maximumAddressBytes + 128
             ),
             rawAssetID == "\(assetDefinitionID)#\(account)",
             let amountValue = object["amount"]
@@ -2253,7 +2290,7 @@ enum NexusTransferHistoryParser {
         let amount = try parseAmount(amountValue)
         let counterparty = try object["counterparty_account_id"].map {
             guard
-                let raw = boundedString($0, maximumBytes: 4_096)
+                let raw = boundedString($0, maximumBytes: IrohaAddressCodec.maximumAddressBytes)
             else {
                 throw NexusToriiError.invalidResponse
             }
@@ -3295,6 +3332,23 @@ final class NexusToriiClient {
             throw NexusToriiError.invalidResponse
         }
         return try decodeResponse(type, from: encoder.encode(body))
+    }
+
+    func signingPolicy() async throws -> TairaSigningPolicy {
+        guard let configuration = NexusNetworkConfiguration.taira else { throw NexusToriiError.invalidRoute }
+        func body(_ tool: NexusTairaMCPToolContract.Tool) async throws -> NexusJSONValue {
+            try await ensureTairaTool(tool, configuration: configuration)
+            let request = NexusTairaMCPToolContract.callRequest(
+                id: "taira-" + tool.rawValue, tool: tool, arguments: ["accept": .string("application/json")]
+            )
+            let response = try await mcp(request, configuration: configuration, timeoutInterval: 10)
+            guard let result = response.result else { throw NexusToriiError.mcpContractMismatch }
+            let structured = try NexusMCPResultContract.validateEmbeddedRoute(result, allowsPublicLocalRoute: true)
+            guard let value = structured.objectValue?["body"] else { throw NexusToriiError.invalidResponse }
+            return value
+        }
+        let node = try await body(.capabilities)
+        return try await TairaKeyAdmission.parse(node: node, parameters: body(.parameters))
     }
 
     func health(configuration: NexusNetworkConfiguration) async throws {
@@ -4538,6 +4592,9 @@ protocol NexusFinalityReading {
 }
 
 protocol NexusTransactionSigning {
+    func revalidateAdmission(_ request: NexusTransferRequest,
+                             configuration: NexusNetworkConfiguration) async throws
+
     func isQualified(
         for configuration: NexusNetworkConfiguration
     ) -> Bool
@@ -4558,6 +4615,17 @@ protocol NexusTransactionSigning {
         quote: NexusTransferFeeQuote,
         configuration: NexusNetworkConfiguration
     ) async throws -> NexusSignedTransaction
+}
+
+extension NexusTransactionSigning {
+    /// Signers without a live policy provider cannot authorize extended keys.
+    func revalidateAdmission(_ request: NexusTransferRequest, configuration: NexusNetworkConfiguration) async throws {
+        guard configuration.networkId == .taira else { return }
+        for address in [request.sender, request.receiver] {
+            let parsed = try IrohaAddressCodec.parse(address, expectedDiscriminant: configuration.i105Discriminant)
+            if parsed.algorithm.isPostQuantum { throw TairaKeyAdmission.Failure.unavailable }
+        }
+    }
 }
 
 /// Release builds fail closed until the reviewed, checksum-pinned
@@ -5513,8 +5581,58 @@ actor NexusTransactionCoordinator {
     /// authority, recipient, asset, amount, network and transaction fee limits.
     func prepare(
         _ request: NexusTransferRequest,
+        isMaximum: Bool = false,
         selectedAccount: @MainActor @escaping () -> NetworkAccount?
     ) async throws -> NexusPreparedTransfer {
+        func withAmount(_ amount: String) throws -> NexusTransferRequest {
+            NexusTransferRequest(
+                walletId: request.walletId, networkId: request.networkId,
+                sender: request.sender, receiver: request.receiver,
+                amount: try PIQuantity(amount)
+            )
+        }
+
+        // Max starts with one transferable unit. The fee on that probe can
+        // differ from the fee on the remainder. Allow three exact quotes,
+        // without ever adjusting a manually entered amount.
+        var candidate = request
+        if isMaximum {
+            guard NexusAmountPolicy.accepts(request.amount, networkId: request.networkId) else {
+                throw PIIndexerError.invalidQuantity
+            }
+            candidate = try withAmount(NexusExactDecimal.smallestUnit(for: request.networkId))
+        }
+        for _ in 0..<(isMaximum ? 4 : 1) {
+            let (quote, available) = try await reviewQuote(for: candidate, selectedAccount: selectedAccount)
+            guard let balance = NexusExactDecimal(available.rawValue),
+                  let amount = NexusExactDecimal(candidate.amount.rawValue),
+                  let fee = NexusExactDecimal(quote.fee.rawValue) else {
+                throw PIIndexerError.invalidQuantity
+            }
+            if isMaximum, balance != amount + fee {
+                guard let remainder = NexusExactDecimal.remainder(of: available.rawValue, after: quote.fee.rawValue) else {
+                    throw NexusToriiError.insufficientBalance
+                }
+                candidate = try withAmount(remainder)
+                continue
+            }
+            guard balance >= amount + fee else { throw NexusToriiError.insufficientBalance }
+            try Task.checkCancellation()
+            return NexusPreparedTransfer(
+                request: candidate,
+                canonicalReceiver: candidate.receiver,
+                assetDefinitionID: quote.assetDefinitionId,
+                availableBalance: available,
+                quote: quote
+            )
+        }
+        throw NexusToriiError.quoteChanged
+    }
+
+    private func reviewQuote(
+        for request: NexusTransferRequest,
+        selectedAccount: @MainActor @escaping () -> NetworkAccount?
+    ) async throws -> (NexusTransferFeeQuote, PIQuantity) {
         try Task.checkCancellation()
         guard
             let configuration = NexusNetworkConfiguration.configuration(
@@ -5540,13 +5658,7 @@ actor NexusTransactionCoordinator {
         try await validateLiveFeatureFlags(for: request.networkId)
         try configuration.validate(address: request.sender)
         try configuration.validate(address: request.receiver)
-        guard
-            let amount = NexusExactDecimal(request.amount.rawValue),
-            amount.unscaled > 0,
-            amount.scale <= NexusAmountPolicy.maximumScale(
-                for: configuration.networkId
-            )
-        else {
+        guard NexusAmountPolicy.accepts(request.amount, networkId: configuration.networkId) else {
             throw PIIndexerError.invalidQuantity
         }
         let evidence = try await readEvidence(
@@ -5566,27 +5678,14 @@ actor NexusTransactionCoordinator {
             configuration: configuration
         )
         let available = try evidence.available.get()
-        guard
-            let fee = NexusExactDecimal(evidence.quote.fee.rawValue),
-            fee.unscaled >= 0
-        else {
-            throw PIIndexerError.invalidQuantity
-        }
-        guard
-            let availableAmount = NexusExactDecimal(available.rawValue),
-            availableAmount >= amount + fee
-        else {
-            throw NexusToriiError.insufficientBalance
-        }
-
         try Task.checkCancellation()
-        return NexusPreparedTransfer(
-            request: request,
-            canonicalReceiver: request.receiver,
-            assetDefinitionID: evidence.assetDefinitionID,
-            availableBalance: available,
-            quote: evidence.quote
-        )
+        guard await selectedAccount() == selected else {
+            throw NexusToriiError.wrongWalletOrNetwork
+        }
+        guard sendAvailabilityAllows(request.networkId) else {
+            throw NexusToriiError.sendsDisabled
+        }
+        return (evidence.quote, available)
     }
 
     /// What a send is checked against. The balance is judged last, after the
@@ -5861,6 +5960,7 @@ actor NexusTransactionCoordinator {
                 pending.assetDefinitionID,
                 configuration: configuration
             )
+            try await signer.revalidateAdmission(request, configuration: configuration)
             guard
                 let immediatelySelected = await selectedAccount(),
                 immediatelySelected == selected,

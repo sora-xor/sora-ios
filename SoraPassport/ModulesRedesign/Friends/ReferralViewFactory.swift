@@ -26,6 +26,7 @@ protocol ReferralViewFactoryProtocol {
     static func createReferrerView(with referrer: String) -> UIViewController
     static func createInputLinkView(with delegate: InputLinkPresenterOutput) -> UIViewController?
     static func createInputRewardAmountView(with fee: Decimal,
+                                            invitationPrice: Decimal,
                                             bondedAmount: Decimal,
                                             type: InputRewardAmountType,
                                             walletContext: CommonWalletContextProtocol,
@@ -79,7 +80,8 @@ final class ReferralViewFactory: ReferralViewFactoryProtocol {
         let interactor = InputLinkInteractor(operationManager: OperationManagerFacade.sharedManager,
                                              operationFactory: operationFactory,
                                              addressFactory: SS58AddressFactory(),
-                                             selectedAccountAddress: selectedAccount.address)
+                                             selectedAccountAddress: selectedAccount.address,
+                                             isSelected: { dependencies.selectedAccount()?.address == selectedAccount.address })
 
         let presenter = InputLinkPresenter()
         presenter.interactor = interactor
@@ -94,15 +96,17 @@ final class ReferralViewFactory: ReferralViewFactoryProtocol {
     }
 
     static func createInputRewardAmountView(with fee: Decimal,
+                                            invitationPrice: Decimal,
                                             bondedAmount: Decimal,
                                             type: InputRewardAmountType,
                                             walletContext: CommonWalletContextProtocol,
                                             delegate: InputRewardAmountPresenterOutput) -> UIViewController? {
-        createInputRewardAmountView(with: fee, bondedAmount: bondedAmount, type: type,
+        createInputRewardAmountView(with: fee, invitationPrice: invitationPrice, bondedAmount: bondedAmount, type: type,
                                    walletContext: walletContext, delegate: delegate, dependencies: .app)
     }
 
     static func createInputRewardAmountView(with fee: Decimal,
+                                            invitationPrice: Decimal,
                                             bondedAmount: Decimal,
                                             type: InputRewardAmountType,
                                             walletContext: CommonWalletContextProtocol,
@@ -123,9 +127,11 @@ final class ReferralViewFactory: ReferralViewFactoryProtocol {
 
         let interactor = InputRewardAmountInteractor(networkFacade: walletContext.networkOperationFactory,
                                                      operationFactory: operationFactory,
-                                                     feeAsset: feeAsset)
+                                                     feeAsset: feeAsset,
+                                                     isSelected: { dependencies.selectedAccount()?.address == selectedAccount.address })
 
         let presenter = InputRewardAmountPresenter(fee: fee,
+                                                   invitationPrice: invitationPrice,
                                                    previousBondedAmount: bondedAmount,
                                                    type: type,
                                                    interactor: interactor,

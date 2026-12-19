@@ -63,15 +63,42 @@ final class RecentActivityItemService {
         let historyService = self.historyService
         let assetId = self.assetId
         loadTask = Task { @MainActor [weak self] in
-            let transactions = ((try? await historyService.getHistory(count: 100, assetId: assetId)) ?? []).prefix(3)
+            let transactions = (try? await historyService.getHistory(count: 100, assetId: assetId)) ?? []
             guard !Task.isCancelled, let self else { return }
-            historyViewModels = transactions.compactMap { viewModelFactory.createActivityViewModel(with: $0) }
+            historyViewModels = recentRows(from: transactions)
             updateHandler?()
         }
+    }
+
+    /// Count only visible, distinct rows. A final receipt later in this
+    /// page may still replace one of the first three pending transfers.
+    private func recentRows(from transactions: [Transaction]) -> [ActivityContentViewModel] {
+        var rows: [ActivityContentViewModel] = []
+        var positions: [String: Int] = [:]
+        for transaction in transactions {
+            let key = transaction.base.hashKey
+            if let index = positions[key] {
+                guard rows[index].status == .pending, transaction.base.status != .pending,
+                      let row = viewModelFactory.createActivityViewModel(with: transaction) else { continue }
+                rows[index] = row
+            } else {
+                guard rows.count < 3,
+                      let row = viewModelFactory.createActivityViewModel(with: transaction) else { continue }
+                if !key.isEmpty { positions[key] = rows.count }
+                rows.append(row)
+            }
+            if rows.count == 3, !rows.contains(where: { $0.status == .pending }) { break }
+        }
+        return rows
     }
 }
 
 extension RecentActivityItemService: EventVisitorProtocol {
+    func processNewTransactionCreated(event: NewTransactionCreatedEvent) {
+        guard HistoryService.containsAsset(assetId, in: event.item) else { return }
+        setup()
+    }
+
     func processNewTransaction(event: WalletNewTransactionInserted) {
         setup()
     }

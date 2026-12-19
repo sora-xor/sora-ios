@@ -77,8 +77,18 @@ extension ConfirmWireframe: ConfirmWireframeProtocol {
             screen?.dismiss(animated: true)
         }
         if !status.transactionHash.isEmpty {
+            let account = SelectedWalletSettings.shared.currentAccount?.address
             screen.onDetails = { [weak screen] in
-                self.showActivityDetails(on: screen, model: details, assetManager: assetManager, completion: nil)
+                guard let screen, let account,
+                      SelectedWalletSettings.shared.currentAccount?.address == account else { return }
+                // The receipt may be opened long after the final event.
+                var receipt = details
+                switch screen.step {
+                case .succeeded: receipt.base.status = .success
+                case .rejected, .expired: receipt.base.status = .failed
+                default: break
+                }
+                self.showActivityDetails(on: screen, model: receipt, assetManager: assetManager, completion: nil)
             }
         }
         if navigation.viewIfLoaded?.window != nil, SacredSendView.moves {

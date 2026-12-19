@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import CryptoKit
 import RobinHood
 import SoraKeystore
 import zlib
@@ -45,6 +46,13 @@ struct PortfolioAssetSource: Equatable {
 struct PortfolioWalletReadState: Equatable {
     var sora2: [String: PortfolioRawBalance]?
     var nexus: [PortfolioNetwork: Decimal] = [:]
+    /// Bind the balance and the current attempt to the actual network address.
+    /// The network store remains the source of addresses on the next launch.
+    var nexusOwners: [PortfolioNetwork: Data] = [:]
+
+    static func owner(_ address: String) -> Data {
+        Data(SHA256.hash(data: Data(address.utf8)))
+    }
     var lastRead: Date?
     var lastAttempt: Date?
     var failed: [PortfolioNetwork] = []
@@ -140,8 +148,9 @@ enum PortfolioSnapshotBuilder {
                                                  isBlacklisted: asset.isBlacklisted))
             }
             if let xor = byId[xorId] {
-                for network in networks where network != .sora2 {
-                    guard wallet.addresses[network] != nil, let amount = read.nexus[network], amount > 0 else { continue }
+                for network in networks where network != .sora2 && settings.liveNetworks.contains(network) {
+                    guard let address = wallet.addresses[network], let amount = read.nexus[network], amount > 0 else { continue }
+                    if let owner = read.nexusOwners[network], owner != PortfolioWalletReadState.owner(address) { continue }
                     holdings.append(PortfolioHolding(walletId: wallet.id, network: network, token: token(xor),
                                                      amount: amount, transferable: amount, isHidden: false))
                 }
@@ -149,10 +158,14 @@ enum PortfolioSnapshotBuilder {
             let walletNetworks = networks.filter { $0 == .sora2 || wallet.addresses[$0] != nil }
             var addresses = wallet.addresses.filter { walletNetworks.contains($0.key) }
             addresses[.sora2] = wallet.id
+            let failed = read.failed.filter { network in
+                guard settings.liveNetworks.contains(network), let address = addresses[network] else { return false }
+                return read.nexusOwners[network].map { $0 == PortfolioWalletReadState.owner(address) } ?? true
+            }
             portfolioWallets.append(PortfolioWallet(
                 id: wallet.id, name: wallet.name.isEmpty ? PortfolioFormat.shortAddress(wallet.id) : wallet.name,
                 isSelected: wallet.isSelected, order: wallet.order, networks: walletNetworks, addresses: addresses,
-                freshness: PortfolioFreshnessPolicy.freshness(lastRead: read.lastRead, failedNetworks: read.failed, now: now)
+                freshness: PortfolioFreshnessPolicy.freshness(lastRead: read.lastRead, failedNetworks: failed, now: now)
             ))
         }
         return PortfolioSnapshot(wallets: portfolioWallets, holdings: holdings, networks: networks,
@@ -224,6 +237,7 @@ final class PortfolioReadStore {
             /// Non-zero balances by asset id: free, reserved, frozen.
             var sora2: [String: [String]]?
             var nexus: [String: String]
+            var nexusOwners: [String: Data]?
             var lastRead: Date?
             /// The networks the latest attempt could not read (absent in what earlier builds saved). Kept
             /// with the figures: a relaunch shows them as they stood ("Partial"), and only a read that
@@ -281,6 +295,9 @@ final class PortfolioReadStore {
                       let value = Decimal(string: amount) else { continue }
                 state.nexus[network] = value
             }
+            for (key, owner) in wallet.nexusOwners ?? [:] {
+                if let network = PortfolioNetwork(rawValue: key) { state.nexusOwners[network] = owner }
+            }
             state.lastRead = wallet.lastRead
             state.failed = (wallet.failed ?? []).compactMap { PortfolioNetwork(rawValue: $0) }
             reads[id] = state
@@ -309,6 +326,8 @@ final class PortfolioReadStore {
                     ["\(balance.free)", "\(balance.reserved)", "\(balance.frozen)"]
                 },
                 nexus: Dictionary(uniqueKeysWithValues: state.nexus.map { ($0.key.rawValue, "\($0.value)") }),
+                nexusOwners: state.nexusOwners.isEmpty ? nil :
+                    Dictionary(uniqueKeysWithValues: state.nexusOwners.map { ($0.key.rawValue, $0.value) }),
                 lastRead: state.lastRead,
                 failed: state.failed.isEmpty ? nil : state.failed.map(\.rawValue)
             )
@@ -369,6 +388,8 @@ final class PortfolioReadStore {
 /// numbers should not blink back to OFFLINE. The shared cache also keeps them across launches.
 final class PortfolioReadCache {
     static let shared = PortfolioReadCache(store: PortfolioReadStore(), preferences: PortfolioPreferences())
+    fileprivate let visibleSources = NSHashTable<LivePortfolioDataSource>.weakObjects()
+    fileprivate var priceRequest: UInt64 = 0
     /// The wallets account storage listed in this process. Empty until it has answered once.
     var wallets: [PortfolioWalletSource] = [] {
         didSet { walletsAreRead = true }
@@ -395,6 +416,17 @@ final class PortfolioReadCache {
             reads = saved.reads
             prices = saved.prices
             savedWallets = saved.wallets
+        }
+    }
+
+    /// Preserve the saved inventory until a read replaces it. Older network
+    /// balances without an address cannot be attributed to the current account.
+    var displayReads: [String: PortfolioWalletReadState] {
+        reads.mapValues { saved in
+            guard !saved.nexus.isEmpty else { return saved }
+            var read = saved
+            read.nexus = saved.nexus.filter { saved.nexusOwners[$0.key] != nil }
+            return read
         }
     }
 
@@ -534,14 +566,12 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         // first frame when it belongs to the selected account, and update the selection immediately.
         let selected = SelectedWalletSettings.shared.currentAccount?.address
         if let selected, cache.wallets.contains(where: { $0.id == selected }) {
-            wallets = cache.wallets.map { wallet in
-                PortfolioWalletSource(id: wallet.id, name: wallet.name, order: wallet.order,
-                                      isSelected: wallet.id == selected,
-                                      visibleAssetIds: wallet.visibleAssetIds,
-                                      orderedAssetIds: wallet.orderedAssetIds, addresses: wallet.addresses)
-            }
+            // A rebuilt tab may already have a different address on another network.
+            let listed = cache.wallets.map { ($0.id, $0.name, $0.visibleAssetIds, $0.orderedAssetIds) }
+            (wallets, self.networkAccounts) = Self.walletSources(listed, selected: selected,
+                stored: (try? networkAccounts()) ?? [], shown: shownNetworks)
             firstPassDone = !wallets.isEmpty && !cache.reads.isEmpty
-        } else {
+        } else if !cache.walletsAreRead {
             // A launch: the wallets the last run listed show their saved balances now, instead of
             // after account storage answers (1 to 10 s after the PIN on a busy phone). Still loading.
             wallets = Self.firstFrameWallets(saved: cache.savedWallets, selected: selected,
@@ -572,6 +602,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     func start() {
         guard !started else { return }
         started = true
+        cache.visibleSources.add(self)
         refresh(force: false)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -581,6 +612,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     func stop() {
         started = false
+        cache.visibleSources.remove(self)
         timer?.invalidate()
         timer = nil
         retryTask?.cancel()
@@ -671,7 +703,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         }
         loadWallets(accounts)
         // Every wallet's saved balances, before anything is read.
-        publish()
+        publishShared(inventoryChanged: true)
         let assets = self.assets
         guard !assets.isEmpty else {
             save()
@@ -681,8 +713,12 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         let readable = assets.map { (id: $0.id, precision: $0.precision) }
         let asked = Self.coverage(assets)
         let now = Date()
+        let live = liveNetworks
         let due = wallets.filter { wallet in
             let state = cache.reads[wallet.id]
+            let unreadNetwork = wallet.addresses.contains { network, address in
+                live.contains(network) && state?.nexusOwners[network] != PortfolioWalletReadState.owner(address)
+            }
             // A token listed since this wallet's last read (or one whose precision changed) has not
             // been read for it: the wallet is due at once, without waiting out its minute, unless
             // its latest attempt already asks about every token. After a failed read its retry
@@ -690,7 +726,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             let unreadTokens = (state?.failedReads ?? 0) == 0 &&
                 (state?.sora2Coverage.map { !asked.isSubset(of: $0) } ?? false) &&
                 !asked.isSubset(of: state?.attemptCoverage ?? [])
-            return force || unreadTokens || (wallet.isSelected && selectedDirty) ||
+            return force || unreadTokens || unreadNetwork || (wallet.isSelected && selectedDirty) ||
                 PortfolioFreshnessPolicy.isDue(lastAttempt: state?.retryCountedFrom,
                                                failedReads: state?.failedReads ?? 0, now: now)
         }
@@ -710,6 +746,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             (0..<Self.parallelReads).forEach { _ in addNext() }
             while await group.next() != nil { addNext() }
         }
+        guard isCurrent else { return }
         if Self.coverage(self.assets).isSubset(of: asked) {
             firstPassDone = true
         } else if started {
@@ -718,7 +755,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             pendingRefresh = true
         }
         save()
-        publish()
+        publishShared(passCompleted: firstPassDone)
         scheduleRetryAfterFailures()
         // A token this pass found held that the price read did not ask about.
         let heldIds = priceIds(assets: assets)
@@ -734,15 +771,16 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     /// One price read at a time; a request made meanwhile runs once it has finished.
     private func readPrices(ids: [String]) {
+        guard !ids.isEmpty, isCurrent else { return }
         guard priceTask == nil else {
             pendingPriceIds = ids
             return
         }
+        cache.priceRequest &+= 1
+        let request = cache.priceRequest
         priceTask = Task { @MainActor [weak self] in
-            await self?.loadPrices(ids: ids)
+            await self?.loadPrices(ids: ids, request: request)
             guard let self, !Task.isCancelled else { return }
-            self.save()
-            self.publish()
             self.priceTask = nil
             if let next = self.pendingPriceIds {
                 self.pendingPriceIds = nil
@@ -766,6 +804,14 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         let attemptStart = Date()
         attempt.lastAttempt = attemptStart
         attempt.attemptCoverage = coverage
+        for (network, account) in networks {
+            let owner = PortfolioWalletReadState.owner(account.address)
+            if attempt.nexusOwners[network] != owner {
+                attempt.nexus[network] = nil
+                attempt.failed.removeAll { $0 == network }
+                attempt.nexusOwners[network] = owner
+            }
+        }
         // A network this attempt does not read (turned off since) is no longer reported as failing.
         attempt.failed = attempt.failed.filter { failed in
             failed == .sora2 || networks.contains { $0.0 == failed }
@@ -839,7 +885,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         if !succeeded { failed.append(network) }
         state.failed = failed.sorted { $0.rank() < $1.rank() }
         cache.reads[id] = state
-        publish()
+        publishShared()
     }
 
     /// The first frame's wallets at a launch: those the last run listed (`PortfolioReadStore`) that the
@@ -918,13 +964,12 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         return assets.map(\.id).filter { held.contains($0) }
     }
 
-    private func loadPrices(ids: [String]) async {
-        guard !ids.isEmpty else { return }
+    private func loadPrices(ids: [String], request: UInt64) async {
         let priceService = self.priceService
         let info = try? await PortfolioReadDeadline.run(seconds: readDeadline) {
             await priceService.getPriceInfo(for: ids)
         }
-        guard isCurrent else { return }
+        guard isCurrent, request == cache.priceRequest else { return }
         var prices = cache.prices
         if let info, !info.fiatData.isEmpty {
             // FiatService returns the complete catalog snapshot. A missing or unpriced asset
@@ -941,17 +986,37 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             prices.asOf = prices.asOf ?? prices.readAt
         }
         cache.prices = prices
+        save()
+        publishShared()
+    }
+
+    /// A replacement tab can reuse a read already in flight. Its owner may
+    /// have left the screen by the time the result reaches the shared cache.
+    private func publishShared(inventoryChanged: Bool = false, passCompleted: Bool = false) {
+        publish()
+        for source in cache.visibleSources.allObjects where source !== self && source.isCurrent {
+            if inventoryChanged { source.wallets = cache.wallets }
+            if passCompleted {
+                source.firstPassDone = true
+                source.scheduleRetryAfterFailures()
+            }
+            source.publish()
+        }
     }
 
     private func publish() {
         guard isCurrent else { return }
+        let assets = self.assets
         var next = PortfolioSnapshotBuilder.build(
-            PortfolioSnapshotBuilder.Sources(wallets: wallets, assets: assets, reads: cache.reads, prices: cache.prices),
+            PortfolioSnapshotBuilder.Sources(wallets: wallets, assets: assets, reads: cache.displayReads, prices: cache.prices),
             settings: PortfolioSnapshotBuilder.Settings(networks: shownNetworks, liveNetworks: liveNetworks,
                                                         swapsAvailable: true,
                                                         disclaimerAccepted: ApplicationConfig.shared.isDisclamerShown),
             now: Date())
-        next.isLoading = !firstPassDone
+        next.isLoading = !firstPassDone || (assets.isEmpty && !wallets.isEmpty) || wallets.contains { wallet in
+            guard let state = cache.reads[wallet.id] else { return true }
+            return state.sora2 == nil && state.failedReads == 0 && !state.failed.contains(.sora2)
+        }
         guard next != snapshot else { return }
         snapshot = next
         onChange?(next)

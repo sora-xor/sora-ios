@@ -435,7 +435,6 @@ extension DetailViewModelFactory: DetailViewModelFactoryProtocol {
         let minMaxReceivedViewModel = minMaxReceivedViewModel(asset: direction == .desiredInput ? toAsset : fromAsset,
                                                               title: direction.title,
                                                               minBuyValue: minMaxValue,
-                                                              roundsUp: direction == .desiredOutput,
                                                               slippage: slippage.percent,
                                                               fiatData: fiatData,
                                                               viewModel: viewModel)
@@ -447,32 +446,37 @@ extension DetailViewModelFactory: DetailViewModelFactoryProtocol {
         let sourceAmount = direction == .desiredInput ? amount : quote.toAmount
         let destinationAmount = direction == .desiredInput ? quote.toAmount : amount
 
-        let fromAssetToAssetAmount = sourceAmount / destinationAmount
-        let fromAssetToAssetAmountText = NumberFormatter.cryptoAssets.stringFromDecimal(fromAssetToAssetAmount) ?? ""
+        // A fixed number of fractional places can turn a small, nonzero rate into zero.
+        func rateText(_ numerator: Decimal, _ denominator: Decimal) -> String {
+            guard numerator > 0, denominator > 0 else { return "—" }
+            let rate = numerator / denominator
+            return rate.formatted(.number.locale(LocalizationManager.shared.selectedLocale)
+                .precision(rate < 1 ? .significantDigits(1...8) : .fractionLength(0...8)))
+        }
+        let fromAssetToAssetAmountText = rateText(sourceAmount, destinationAmount)
         let fromAssetToAssetAmountTextItem = SoramitsuTextItem(text: fromAssetToAssetAmountText,
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
         let fromAssetToAsset = DetailViewModel(title: "\(fromAsset.symbol) / \(toAsset.symbol)",
-                                               assetAmountText: fromAssetToAssetAmountTextItem)
+                                               assetAmountText: fromAssetToAssetAmountTextItem, swapRole: .rate)
         
-        let toAssetFromAssetAmount = destinationAmount / sourceAmount
-        let toAssetFromAssetAmountText = NumberFormatter.cryptoAssets.stringFromDecimal(toAssetFromAssetAmount) ?? ""
+        let toAssetFromAssetAmountText = rateText(destinationAmount, sourceAmount)
         let toAssetFromAssetTextItem = SoramitsuTextItem(text: toAssetFromAssetAmountText,
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
         let toAssetFromAsset = DetailViewModel(title: "\(toAsset.symbol) / \(fromAsset.symbol)",
-                                               assetAmountText: toAssetFromAssetTextItem)
+                                               assetAmountText: toAssetFromAssetTextItem, swapRole: .rate)
         
         let routeTextItem = SoramitsuTextItem(text: route,
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
         let routeModel = DetailViewModel(title: R.string.localizable.route(preferredLanguages: .currentLocale),
-                                         assetAmountText: routeTextItem)
+                                         assetAmountText: routeTextItem, swapRole: .route)
         
-        let feeText = SoramitsuTextItem(text: "\(NumberFormatter.cryptoAssets.stringFromDecimal(swapFee) ?? "") XOR",
+        let feeText = SoramitsuTextItem(text: "\(swapFee.transactionAmountText) XOR",
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
@@ -481,7 +485,7 @@ extension DetailViewModelFactory: DetailViewModelFactoryProtocol {
             $0.id == feeAssetId
         }?.priceUsd?.decimalValue
         // Without a price the fee has no fiat text, not "$0".
-        let fiatFeeText = SoramitsuTextItem(text: WalletUX.fiatText(amount: swapFee, price: usdPrice),
+        let fiatFeeText = SoramitsuTextItem(text: WalletUX.balanceFiatText(amount: swapFee, price: usdPrice),
                                             fontData: FontType.textBoldXS,
                                             textColor: .fgSecondary,
                                             alignment: .right)
@@ -499,7 +503,7 @@ extension DetailViewModelFactory: DetailViewModelFactoryProtocol {
     func createSendingAssetViewModels(fee: Decimal,
                                       fiatData: [PIExactFiatData],
                                       viewModel: ConfirmSendingViewModelProtocol) -> [DetailViewModel] {
-        let feeText = SoramitsuTextItem(text: "\(NumberFormatter.cryptoAssets.stringFromDecimal(fee) ?? "") XOR",
+        let feeText = SoramitsuTextItem(text: "\(fee.transactionAmountText) XOR",
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
@@ -508,7 +512,7 @@ extension DetailViewModelFactory: DetailViewModelFactoryProtocol {
             $0.id == feeAssetId
         }?.priceUsd?.decimalValue
         // Without a price the fee has no fiat text, not "$0".
-        let fiatFeeText = SoramitsuTextItem(text: WalletUX.fiatText(amount: fee, price: usdPrice),
+        let fiatFeeText = SoramitsuTextItem(text: WalletUX.balanceFiatText(amount: fee, price: usdPrice),
                                             fontData: FontType.textBoldXS,
                                             textColor: .fgSecondary,
                                             alignment: .right)
@@ -551,15 +555,11 @@ private extension DetailViewModelFactory {
     func minMaxReceivedViewModel(asset: AssetInfo,
                                  title: String,
                                  minBuyValue: Decimal,
-                                 roundsUp: Bool = false,
                                  slippage: Decimal,
                                  fiatData: [PIExactFiatData],
                                  viewModel: DetailViewModelDelegate) -> DetailViewModel {
         let minBuyToken = asset.symbol
-        // Eight decimals are shown. The most that can be sold is rounded up
-        // to what is shown and the least received down, so the limit shown is
-        // never better than the limit signed.
-        let minBuyText = SwapAmountText.string(minBuyValue, formatter: NumberFormatter.cryptoAssets, roundingUp: roundsUp)
+        let minBuyText = minBuyValue.transactionAmountText
         let minBuyValueText = SoramitsuTextItem(text: "\(minBuyText) \(minBuyToken)",
                                                 fontData: FontType.textS,
                                                 textColor: .fgPrimary,
@@ -568,15 +568,15 @@ private extension DetailViewModelFactory {
         let minBuyUsdPrice = fiatData.first {
             $0.id == asset.identifier
         }?.priceUsd?.decimalValue
-        // Without a price there is no fiat text, not "~$0".
-        let minBuyFiatText = SoramitsuTextItem(text: WalletUX.fiatText(amount: minBuyValue, price: minBuyUsdPrice, prefix: "~$"),
+        let value = WalletUX.balanceFiatText(amount: minBuyValue, price: minBuyUsdPrice)
+        let minBuyFiatText = SoramitsuTextItem(text: value.hasPrefix("$") ? "~" + value : value,
                                                fontData: FontType.textBoldXS,
                                                textColor: .fgSecondary,
                                                alignment: .right)
         
         let minMaxReceivedViewModel = DetailViewModel(title: title,
                                                       assetAmountText: minBuyValueText,
-                                                      fiatAmountText: minBuyFiatText)
+                                                      fiatAmountText: minBuyFiatText, swapRole: .limit)
         
         minMaxReceivedViewModel.infoHandler = { [weak viewModel] in
             viewModel?.minMaxReceivedInfoButtonTapped()

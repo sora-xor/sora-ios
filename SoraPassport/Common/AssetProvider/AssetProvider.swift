@@ -41,6 +41,21 @@ protocol AssetProviderProtocol: AnyObject {
 extension AssetProviderProtocol {
     func unavailableBalanceAssetIds(among _: [String]) -> Set<String> { [] }
     var isAwaitingFirstRead: Bool { false }
+
+    /// A cached row can outlive a failed read. Both the provider and the row
+    /// must agree that there is one usable balance for this asset.
+    func availableBalance(for assetId: String, missingAsZero: Bool = false) -> BalanceData? {
+        guard !assetId.isEmpty, !unavailableBalanceAssetIds(among: [assetId]).contains(assetId) else { return nil }
+        let matches = getBalances(with: [assetId]).filter { $0.identifier == assetId }
+        // Swap can receive a token the wallet has never held. Only a completed read
+        // with no matching entry may stand for zero, never a failed or unread row.
+        if missingAsZero, matches.isEmpty, !isAwaitingFirstRead {
+            return BalanceData(identifier: assetId, balance: AmountDecimal(value: 0))
+        }
+        guard matches.count == 1, let balance = matches.first, !balance.isUnavailable,
+              !balance.balance.decimalValue.isNaN, balance.balance.decimalValue >= 0 else { return nil }
+        return balance
+    }
 }
 
 struct AssetProviderObserver {

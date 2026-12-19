@@ -25,6 +25,14 @@ protocol Transaction {
 }
 
 struct TransactionBase {
+    /// Full extrinsic hashes can arrive with a different prefix or letter case.
+    /// Keep opaque identifiers exact and preserve the original spelling for display.
+    static func hashKey(_ hash: String) -> String {
+        Sora2PendingSubmissionStore.normalizedHash(hash) ?? hash
+    }
+
+    var hashKey: String { Self.hashKey(txHash) }
+
     enum Status: Int16, Codable {
         case pending
         case success

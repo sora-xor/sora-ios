@@ -47,6 +47,37 @@ import XCTest
     f.model.reviewButtonTapped()
     XCTAssertTrue(f.routes.removalReviews.isEmpty)
   }
+  func testMovingFocusWithoutEditingKeepsThePendingFee() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    f.model.updateDetails()
+    f.model.focusedField = .two
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.removalReviews.first?.4, 1)
+  }
+  func testUnavailableFeeBalanceBlocksReviewUntilReadAgain() async {
+    let f = make()
+    await ready(f)
+    f.balances.unavailable = [f.xor]
+    f.model.reviewButtonTapped()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    f.balances.unavailable = []
+    f.model.processBalance(data: [])
+    XCTAssertTrue(f.view.enabled)
+  }
+  func testProviderNotificationUpdatesReviewOnMainThread() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    let model = f.model
+    f.balances.values[f.xor] = 0
+    await Task.detached { model.processBalance(data: []) }.value
+    await wait { !f.view.enabled }
+    XCTAssertTrue(f.view.buttonUpdatedOnMain)
+  }
   func testReviewCarriesExactRemovalAmountsAndFee() async {
     let f = make()
     await ready(f)
@@ -196,6 +227,27 @@ import XCTest
     XCTAssertEqual(f.model.inputedSecondAmount, 0)
     XCTAssertFalse(f.view.enabled)
   }
+  func testUnknownOrNegativeStakeCannotBeOfferedForWithdrawal() async {
+    for stake: Decimal? in [nil, -1] {
+      let f = make()
+      f.pools.pool = RemovalEditorFixture.pool(staked: 1)
+      f.pools.pool?.farms[0].pooledTokens = stake
+      f.model.viewDidLoad()
+      await wait { f.model.poolInfo != nil }
+      f.model.didSelect(variant: 1)
+      XCTAssertEqual(f.model.inputedFirstAmount, 0)
+      XCTAssertEqual(f.model.inputedSecondAmount, 0)
+      XCTAssertFalse(f.view.enabled)
+    }
+  }
+  func testMaxUsesTheRefreshedStakeImmediately() async {
+    let f = make()
+    await ready(f)
+    f.model.poolInfo = RemovalEditorFixture.pool(staked: 4)
+    f.model.didSelect(variant: 1)
+    XCTAssertEqual(f.model.inputedFirstAmount, 10)
+    XCTAssertEqual(f.model.inputedSecondAmount, 20)
+  }
   func testPoolReadFailureLeavesReviewDisabled() async {
     let f = make()
     f.pools.error = NSError(domain: "fixture", code: 1)
@@ -306,6 +358,10 @@ import XCTest
   }
 }
 private final class RemovalEditorBalances: AssetProviderProtocol {
+  var unavailable: Set<String> = []
+  func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
+    unavailable.intersection(assetIds)
+  }
   var values: [String: Decimal] = [
     WalletAssetId.xor.rawValue: 10, WalletAssetId.val.rawValue: 20,
     WalletAssetId.pswap.rawValue: 30,
@@ -350,7 +406,11 @@ private final class RemovalEditorView: UIViewController, LiquidityViewProtocol {
   func updateMiddleButton(isEnabled: Bool) {}
   func set(firstAmountText: String) { firstText = firstAmountText }
   func set(secondAmountText: String) { secondText = secondAmountText }
-  func setupButton(isEnabled: Bool) { enabled = isEnabled }
+  var buttonUpdatedOnMain = true
+  func setupButton(isEnabled: Bool) {
+    buttonUpdatedOnMain = buttonUpdatedOnMain && Thread.isMainThread
+    enabled = isEnabled
+  }
   func setAccessoryView(isHidden: Bool) {}
   func setupMarketButton(isLoadingState: Bool) { marketLoading = isLoadingState }
   func focus(field: FocusedField) { focused = field }
@@ -570,6 +630,14 @@ private final class RemovalEditorFarms: DemeterFarmingServiceProtocol {
         let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
         f.balances.values[f.xor] = 1
         f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.removalReviews.count, 1)
+    }
+    func testNonXORPairCannotUseUnavailableCachedFeeBalance() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue)
+        await ready(f)
+        f.balances.unavailable = [f.xor]
+        f.model.reviewButtonTapped()
+        XCTAssertTrue(f.routes.removalReviews.isEmpty)
+        XCTAssertFalse(f.view.enabled)
     }
     func testNonXORPairMissingFeeBalanceCannotReview() async {
         let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)

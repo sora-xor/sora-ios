@@ -31,6 +31,10 @@ final class AssetListItem: NSObject {
     /// The balance could not be read: the row says "Balance unavailable",
     /// `balance` is a placeholder and no value is worked out from it.
     var balanceUnavailable = false
+    var isCurrentToken = false
+    /// Show a distinguishing ID for shared symbols, or the full ID during an ID lookup.
+    var pickerIdentifier: String?
+    var matchingAssetId = false
     /// The asset is on the Polkaswap token blacklist and the wallet holds some: the row is
     /// listed only so the funds stay in view. It says so and cannot be starred back onto the
     /// home screen.
@@ -77,14 +81,14 @@ final class AssetListItem: NSObject {
 }
 
 extension AssetListItem: SoramitsuTableViewItemProtocol {
-    var cellType: AnyClass { AssetListCell.self }
+    var cellType: AnyClass { assetViewModel.mode == .selection ? TokenPickerCell.self : AssetListCell.self }
 
     var backgroundColor: SoramitsuColor { .custom(uiColor: .clear) }
 
     var clipsToBounds: Bool { false }
 
     var canMove: Bool {
-        assetInfo.symbol != .xor
+        assetViewModel.mode != .selection && assetInfo.symbol != .xor
     }
     
     func itemActionTap(with context: SoramitsuTableViewContext?) {

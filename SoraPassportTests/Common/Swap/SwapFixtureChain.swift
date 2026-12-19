@@ -107,6 +107,11 @@ final class SwapFixtureAssets: AssetManagerProtocol {
 // MARK: - Balances, prices, fees
 
 final class SwapFixtureBalances: AssetProviderProtocol {
+    var isAwaitingFirstRead = false
+    var unavailable: Set<String> = []
+    var unread: Set<String> = []
+    func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> { unavailable.intersection(assetIds) }
+
     /// The amounts on the owner's screenshot of 2026-11-22: 0.468 CERES and 0.899 XOR.
     var values: [String: Decimal] = [
         SwapFixtureChain.ceres: Decimal(string: "0.468")!,
@@ -120,7 +125,8 @@ final class SwapFixtureBalances: AssetProviderProtocol {
 
     func getBalances(with assetIds: [String]) -> [BalanceData] {
         assetIds.compactMap { id in
-            values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) }
+            if unread.contains(id) { return .unavailable(identifier: id) }
+            return values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) }
         }
     }
 

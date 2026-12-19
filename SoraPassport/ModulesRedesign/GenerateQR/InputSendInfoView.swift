@@ -16,41 +16,37 @@
 // limitations under the License.
 
 import SoraUIKit
-import SSFUtils
 import UIKit
 import Combine
 
 final class InputSendInfoView: SoramitsuView {
     
-    private let generator = PolkadotIconGenerator()
     private var cancellables: Set<AnyCancellable> = []
     private let input: PassthroughSubject<InputSendInfoViewModel.Input, Never> = .init()
     
     var viewModel: InputSendInfoViewModel? {
         didSet {
             cancellables.removeAll()
+            if viewModel !== oldValue {
+                let amount = viewModel?.inputedAmount ?? 0
+                assetView.textField.sora.text = amount > 0 ? amount.transactionInputText : ""
+            }
+            updateAmountState()
+            updateWallet()
             guard let viewModel = viewModel else { return }
-            updateButton()
             let output = viewModel.transform(input: input.eraseToAnyPublisher())
             output
                 .receive(on: DispatchQueue.main)
                 .sink { event in }
                 .store(in: &cancellables)
             
-            viewModel.$balanceFiatText
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    guard let self = self else { return }
-                    self.assetView.sora.fullFiatText = viewModel.balanceFiatText
-                }
-                .store(in: &cancellables)
-            
             viewModel.$assetSymbol
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self = self else { return }
-                    self.assetView.sora.assetSymbol = viewModel.assetSymbol
-                    self.updateButton()
+                    self.assetView.sora.assetSymbol = viewModel.assetSymbol ?? self.selectToken
+                    self.updateAmountTitle()
+                    self.updateAmountState()
                 }
                 .store(in: &cancellables)
             
@@ -58,7 +54,7 @@ final class InputSendInfoView: SoramitsuView {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self = self else { return }
-                    self.assetView.sora.assetImage = viewModel.assetImage
+                    self.assetView.sora.assetImage = viewModel.assetImage ?? PortfolioGlyphs.emptyTokenImage()
                 }
                 .store(in: &cancellables)
             
@@ -66,7 +62,7 @@ final class InputSendInfoView: SoramitsuView {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self = self else { return }
-                    self.assetView.sora.inputedFiatAmountText = viewModel.inputedFiatAmountText
+                    self.updateAmountState()
                 }
                 .store(in: &cancellables)
             
@@ -78,51 +74,31 @@ final class InputSendInfoView: SoramitsuView {
                 }
                 .store(in: &cancellables)
             
-            viewModel.$address
+            viewModel.$address.combineLatest(viewModel.$username)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
-                    guard let self = self else { return }
-                    self.updateButton()
-                    self.recipientView.contactView.accountTitle.sora.text = viewModel.address
-                    self.recipientView.contactView.accountImageView.image = try? self.generator.generateFromAddress(viewModel.address ?? "")
-                        .imageWithFillColor(UIColor.white,
-                                            size: CGSize(width: 40.0, height: 40.0),
-                                            contentScale: UIScreen.main.scale)
+                    self?.updateAmountState()
+                    self?.updateWallet()
                 }
                 .store(in: &cancellables)
-            
-            viewModel.$username
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    guard let self = self else { return }
-                    self.recipientView.contactView.usernameTitle.sora.text = viewModel.username
-                    self.recipientView.contactView.usernameTitle.sora.isHidden = viewModel.username?.isEmpty ?? true
-                }
-                .store(in: &cancellables)
-
         }
     }
-    
-    private let mainStackView: SoramitsuStackView = {
-        var mainStackView = SoramitsuStackView()
-        mainStackView.sora.backgroundColor = .custom(uiColor: .clear)
-        mainStackView.sora.axis = .vertical
-        mainStackView.sora.alignment = .fill
-        mainStackView.sora.clipsToBounds = false
-        mainStackView.spacing = 24
-        return mainStackView
-    }()
-    
-    public lazy var recipientView: RecipientAddressView = {
-        let view = RecipientAddressView()
-        view.contactView.button.isHidden = true
-        view.contactView.arrowImageView.isHidden = true
-        view.titleLabel.sora.text = R.string.localizable.receiveOn(preferredLanguages: .currentLocale)
-        return view
-    }()
-    
+
+    private let selectToken = R.string.localizable.chooseToken(preferredLanguages: .currentLocale)
+        .replacingOccurrences(of: "\n", with: " ")
+    private let scrollView = UIScrollView()
+    let recipientView = RecipientAddressView()
+
+    private func updateWallet() {
+        recipientView.show(name: viewModel?.username, address: viewModel?.address)
+    }
+
     public lazy var assetView: InputAssetField = {
         let field = InputAssetField()
+        // A payment request can exceed the receiving wallet's current balance.
+        field.sora.fullFiatText = nil
+        field.textField.accessibilityIdentifier = "request.amount"
+        field.sora.assetChoiceAccessibilityHint = selectToken
         field.sora.assetArrow = R.image.wallet.arrow()
         field.sora.assetImage = PortfolioGlyphs.emptyTokenImage()
         field.textField.sora.placeholder = "0"
@@ -134,9 +110,13 @@ final class InputSendInfoView: SoramitsuView {
         field.textField.keyboardType = .decimalPad
         field.textField.sora.addHandler(for: .editingChanged) { [weak self, weak field] in
             let text = field?.textField.text ?? ""
-            let normalized = text.replacingOccurrences(of: ",", with: ".")
-            self?.viewModel?.inputedAmount = AmountDecimal(string: normalized)?.decimalValue ?? 0
-            self?.updateButton()
+            // Keep the existing comma and point shortcuts alongside the local keyboard separator.
+            let locale = Locale.current
+            let separator = locale.decimalSeparator ?? "."
+            let normalized = text.replacingOccurrences(of: ",", with: separator)
+                .replacingOccurrences(of: ".", with: separator)
+            self?.viewModel?.inputedAmount = Decimal.parseLocalizedAmount(normalized, locale: locale) ?? 0
+            self?.updateAmountState()
         }
         field.sora.assetChoiceHandler = { [weak self] in
             self?.input.send(.choiseAsset)
@@ -144,11 +124,15 @@ final class InputSendInfoView: SoramitsuView {
         return field
     }()
     
-    private lazy var createRequestButton: SoramitsuButton = {
+    private(set) lazy var createRequestButton: SoramitsuButton = {
         let button = SoramitsuButton()
-        button.sora.horizontalOffset = 0
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.sora.isEnabled = false
+        button.accessibilityIdentifier = "request.create"
+        button.sora.horizontalOffset = LayoutCanvas.pageMargin
         button.sora.title = R.string.localizable.commonCreateQrRequest(preferredLanguages: .currentLocale)
-        button.sora.cornerRadius = .circle
+        button.sora.material = .solid
+        button.sora.cornerRadius = .large
         button.sora.backgroundColor = .accentPrimary
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
             self?.input.send(.createQr)
@@ -159,28 +143,77 @@ final class InputSendInfoView: SoramitsuView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         setupSubviews()
-        setupConstrains()
+        setupConstraints()
+        updateAmountTitle()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateAmountTitle()
+        }
+    }
+
+    private func updateAmountTitle() {
+        let title = R.string.localizable.amount(preferredLanguages: .currentLocale)
+        // The token stacks below the amount at accessibility sizes. Keep the field's
+        // spoken description without adding another line above the keyboard.
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            assetView.sora.fieldTitle = nil
+            assetView.textField.accessibilityLabel = [title, assetView.sora.assetSymbol]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        } else {
+            assetView.sora.fieldTitle = title
+        }
     }
     
-    private func updateButton() {
+    private func updateAmountState() {
+        let hint = viewModel?.precisionHint
+        let detail = hint ?? viewModel?.inputedFiatAmountText
+        assetView.sora.inputedFiatAmountText = detail
+        assetView.inputedFiatAmountLabel.isHidden = detail?.isEmpty ?? true
+        assetView.inputedFiatAmountLabel.sora.textColor = hint == nil ? .fgSecondary : .statusError
         createRequestButton.sora.isEnabled = viewModel?.canCreateRequest == true
+    }
+
+    func focusAmount() {
+        scrollView.setContentOffset(.zero, animated: false)
+        assetView.textField.becomeFirstResponder()
     }
 
     private func setupSubviews() {
         translatesAutoresizingMaskIntoConstraints = false
         sora.backgroundColor = .custom(uiColor: .clear)
-        addSubview(mainStackView)
-        mainStackView.addArrangedSubviews(recipientView, assetView, createRequestButton)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.keyboardDismissMode = .onDrag
+        // A short form must still accept the swipe that dismisses the decimal pad.
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        addSubview(scrollView)
+        scrollView.addSubview(assetView)
+        scrollView.addSubview(recipientView)
+        addSubview(createRequestButton)
     }
-    
-    private func setupConstrains() {
-        let bottom = mainStackView.bottomAnchor.constraint(equalTo: bottomAnchor)
-        bottom.priority = UILayoutPriority(999)
+
+    private func setupConstraints() {
+        let content = scrollView.contentLayoutGuide
         NSLayoutConstraint.activate([
-            mainStackView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            mainStackView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            mainStackView.topAnchor.constraint(equalTo: topAnchor),
-            bottom,
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: createRequestButton.topAnchor, constant: -8),
+            content.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            assetView.topAnchor.constraint(equalTo: content.topAnchor),
+            assetView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            assetView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            recipientView.topAnchor.constraint(equalTo: assetView.bottomAnchor, constant: 12),
+            recipientView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            recipientView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            recipientView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            createRequestButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            createRequestButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            createRequestButton.heightAnchor.constraint(greaterThanOrEqualToConstant: LayoutCanvas.primaryButtonHeight),
+            createRequestButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         ])
     }
 }

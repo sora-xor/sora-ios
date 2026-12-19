@@ -148,6 +148,14 @@ final class NavigationRouteFlowTests: XCTestCase {
         GenerateQRWireframe(controller: f.host).showScanQR(on: f.host, networkFacade: f.network, assetManager: f.assets, qrEncoder: f.encoder, sharingFactory: RouteShare(), assetsProvider: f.balances, providerFactory: f.provider, feeProvider: f.fees, marketCapService: f.market) { _ in XCTFail("No scan expected") }
         XCTAssertTrue(f.host.shown.isEmpty)
     }
+    func testInvalidRequestExplainsTheIssueWithoutRetryingTheFee() throws {
+        let f = try make()
+        let message = WalletUX.decimalLimit(6)
+        GenerateQRWireframe(controller: f.host).showScanIssue(on: f.host, message: message)
+        let alert = try XCTUnwrap(f.host.shown.last as? UIAlertController)
+        XCTAssertEqual(alert.message, message)
+        XCTAssertEqual(alert.actions.map(\.style), [.default])
+    }
     func testQRFeeFailurePresentsCancelAndExplicitRetry() throws {
         let f = try make(); var retries = 0; GenerateQRWireframe(controller: f.host).showFeeEstimationError(on: f.host) { retries += 1 }
         let alert = try XCTUnwrap(f.host.shown.last as? UIAlertController); XCTAssertEqual(alert.preferredStyle, .alert); XCTAssertEqual(alert.actions.map(\.style), [.cancel, .default]); XCTAssertFalse(try XCTUnwrap(alert.message).isEmpty); XCTAssertEqual(retries, 0)
@@ -200,8 +208,8 @@ private final class RouteFixture {
     var details: DetailViewModelFactory { .init(assetManager: assets) }
     var farmRoute: FarmDetailsWireframe { .init(feeProvider: fees, walletService: WalletService(operationFactory: network), assetManager: assets) }
     var poolRoute: PoolDetailsWireframe { .init(feeProvider: fees, providerFactory: provider, operationFactory: network, assetsProvider: balances, marketCapService: market) }
-    init() throws {
-        let key = Data(repeating: 0x42, count: 32)
+    init(accountByte: UInt8 = 0x42) throws {
+        let key = Data(repeating: accountByte, count: 32)
         account = AccountItem(address: try SS58AddressFactory().addressFromAccountId(data: key, type: SoraPassport.Chain.sora.addressType()), cryptoType: .sr25519, networkType: SoraPassport.Chain.sora.addressType(), username: "Fixture", publicKeyData: key, settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
         provider = BalanceProviderFactory(accountId: key.toHex(), cacheFacade: CoreDataCacheFacade.shared, networkOperationFactory: network, identifierFactory: SingleProviderIdentifierFactory())
     }
@@ -627,9 +635,10 @@ final class PresentationRouteCoverageTests: XCTestCase {
     }
     func testAmountConfirmationPushesTheExactReviewedAmountRecipientAndFee() async throws {
         let f = try make(); let nav = UINavigationController(rootViewController: f.host); let amount = try XCTUnwrap(Decimal(string: "1.000000000000000001"))
-        InputAssetAmountWireframe().showConfirmSendingAsset(on: nav, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "recipient-address", recipientName: "Savings", firstAssetAmount: amount, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
+        InputAssetAmountWireframe().showConfirmSendingAsset(on: nav, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "recipient-address", recipientName: "Savings", firstAssetAmount: amount, reviewedPrecision: 18, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
         await waitForNavigationUpdate()
         let view = try XCTUnwrap(nav.topViewController as? ConfirmViewController); let model = try XCTUnwrap(view.viewModel as? ConfirmSendingViewModel)
+        XCTAssertEqual(model.reviewedPrecision, 18)
         XCTAssertEqual(model.assetId, WalletAssetId.val.rawValue); XCTAssertEqual(model.firstAssetAmount, amount); XCTAssertEqual(model.recipientAddress, "recipient-address"); XCTAssertEqual(model.recipientName, "Savings"); XCTAssertEqual(model.fee, Decimal(string: "0.002")); XCTAssertTrue(model.view === view)
         XCTAssertEqual(nav.viewControllers.count, 2); XCTAssertTrue(f.host.shown.isEmpty)
     }
@@ -952,8 +961,8 @@ final class SendPreflightRouteCoverageTests: XCTestCase {
     private func send(_ route: GenerateQRWireframe, _ f: RouteFixture) {
         route.showSend(on: f.host, selectedTokenId: WalletAssetId.val.rawValue, selectedAddress: "scanned-recipient", fiatService: f.fiat, assetManager: f.assets, providerFactory: f.provider, networkFacade: f.network, assetsProvider: f.balances, qrEncoder: f.encoder, sharingFactory: RouteShare(), marketCapService: f.market)
     }
-    private func confirm(_ route: GenerateQRWireframe, _ f: RouteFixture) {
-        route.showConfirmSendingAsset(on: f.host, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "scanned-recipient", firstAssetAmount: Decimal(string: "1.000000000000000001")!, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
+    private func confirm(_ route: GenerateQRWireframe, _ f: RouteFixture, amount: Decimal = Decimal(string: "1.000000000000000001")!) {
+        route.showConfirmSendingAsset(on: f.host, assetId: WalletAssetId.val.rawValue, walletService: WalletService(operationFactory: f.network), assetManager: f.assets, fiatService: f.fiat, recipientAddress: "scanned-recipient", firstAssetAmount: amount, reviewedPrecision: 18, fee: Decimal(string: "0.002")!, assetsProvider: f.balances)
     }
     private func asset(_ f: RouteFixture, _ preflight: @escaping WalletAccountCapability.SendPreflight) -> AssetDetailsWireframe {
         let route = AssetDetailsWireframe(accountId: f.account.publicKeyData.toHex(), address: f.account.address, assetManager: f.assets, fiatService: f.fiat, eventCenter: RouteEvents(), assetInfo: f.assets.assets[1], providerFactory: f.provider, networkFacade: f.network, polkaswapNetworkFacade: PolkaswapNetworkOperationFactory(engine: f.engine), assetsProvider: f.balances, marketCapService: f.market, qrEncoder: f.encoder, sharingFactory: RouteShare(), farmingService: f.farms, feeProvider: f.fees, sendPreflight: preflight)
@@ -996,12 +1005,45 @@ final class SendPreflightRouteCoverageTests: XCTestCase {
         let f = try make(); let gate = RouteSendGate(); let route = GenerateQRWireframe(controller: f.host, sendPreflight: gate.check)
         confirm(route, f); XCTAssertEqual(gate.calls, 1); XCTAssertTrue(gate.controller === f.host); XCTAssertTrue(f.host.shown.isEmpty)
     }
+    func testQRConfirmationApprovalRequiresTheSameSelectedSender() throws {
+        let other = try RouteFixture(accountByte: 0x43).account
+        for replacement: AccountItem? in [other, nil] {
+            let f = try make()
+            let gate = RouteSendGate()
+            let route = GenerateQRWireframe(controller: f.host, sendPreflight: gate.check)
+            confirm(route, f)
+            XCTAssertEqual(gate.expectedAddress, f.account.address)
+            let approve = try XCTUnwrap(gate.approve)
+            SelectedWalletSettings.shared.commitInternalValue(replacement)
+            approve()
+            XCTAssertTrue(f.host.shown.isEmpty)
+        }
+    }
     func testApprovedQRConfirmationKeepsExactAmountFeeAndAsset() throws {
         let f = try make(); let gate = RouteSendGate(); let route = GenerateQRWireframe(controller: f.host, sendPreflight: gate.check)
         confirm(route, f); gate.approve?()
         let view = try screen(ConfirmViewController.self, f); let model = try XCTUnwrap(view.viewModel as? ConfirmSendingViewModel)
+        XCTAssertEqual(model.reviewedPrecision, 18)
         XCTAssertEqual(model.assetId, WalletAssetId.val.rawValue); XCTAssertEqual(model.recipientAddress, "scanned-recipient")
         XCTAssertEqual(model.firstAssetAmount, Decimal(string: "1.000000000000000001")); XCTAssertEqual(model.fee, Decimal(string: "0.002")); XCTAssertTrue(model.view === view)
+    }
+    func testQRApprovalCannotRebindTheQuotedAmountToChangedPrecision() throws {
+        let f = try make()
+        let gate = RouteSendGate()
+        let route = GenerateQRWireframe(controller: f.host, sendPreflight: gate.check)
+        f.balances.balances = [WalletAssetId.xor.rawValue, WalletAssetId.val.rawValue].map {
+            BalanceData(identifier: $0, balance: AmountDecimal(value: 10))
+        }
+        confirm(route, f, amount: Decimal(string: "1.25")!)
+        let index = try XCTUnwrap(f.assets.assets.firstIndex { $0.assetId == WalletAssetId.val.rawValue })
+        f.assets.assets[index].precision = 6
+        gate.approve?()
+        let view = try screen(ConfirmViewController.self, f)
+        let model = try XCTUnwrap(view.viewModel as? ConfirmSendingViewModel)
+        XCTAssertEqual(model.reviewedPrecision, 18)
+        model.viewDidLoad()
+        let button = try XCTUnwrap(model.items.compactMap { $0 as? SoramitsuButtonItem }.first)
+        XCTAssertFalse(button.isEnable)
     }
     func testTheDefaultWalletGateRefusesAnAbsentAccount() throws {
         let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil); send(RedesignWalletWireframe(feeProvider: f.fees), f)
@@ -1033,7 +1075,7 @@ final class ReferralFactoryAssemblyCoverageTests: XCTestCase {
     }
     private func reward(_ f: RouteFixture, _ output: ReferralRouteOutput, _ deps: ReferralAssemblyDependencies,
                         type: InputRewardAmountType = .bond) -> UIViewController? {
-        ReferralViewFactory.createInputRewardAmountView(with: Decimal(string: "0.25")!, bondedAmount: Decimal(string: "2.6")!,
+        ReferralViewFactory.createInputRewardAmountView(with: Decimal(string: "0.25")!, invitationPrice: Decimal(string: "0.25")!, bondedAmount: Decimal(string: "2.6")!,
             type: type, walletContext: WalletContextMock(), delegate: output, dependencies: deps)
     }
     func testInputLinkFactoryBindsPresenterInteractorViewAndDelegate() throws {
@@ -1247,6 +1289,54 @@ final class CardPresentationTests: XCTestCase {
         XCTAssertEqual(card.sheetPresentationController?.prefersGrabberVisible, true)
         XCTAssertTrue(try mayBePulledDown(card))
         await close(card)
+    }
+
+    func testPickingTokenDuringSearchClosesThePickerAndReturnsTheChosenID() async throws {
+        let card = BlurViewController()
+        let screen = previewTokenPicker()
+        let model = try XCTUnwrap(screen.viewModel as? SelectAssetViewModel)
+        var selected = [String]()
+        model.selectionCompletion = { selected.append($0) }
+        card.add(UINavigationController(rootViewController: screen))
+        await present(card)
+        let search = try XCTUnwrap(screen.navigationItem.searchController)
+        search.isActive = true
+        for _ in 0..<100 where !model.isActiveSearch || model.assetItems.isEmpty || search.isBeingPresented {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(model.isActiveSearch)
+        search.searchBar.text = "PSWAP"
+        screen.updateSearchResults(for: search)
+        XCTAssertEqual(model.filteredAssetItems.count, 1)
+        try XCTUnwrap(model.filteredAssetItems.first).itemActionTap(with: nil)
+        for _ in 0..<150 where presenter.presentedViewController != nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(selected, [WalletAssetId.pswap.rawValue])
+        XCTAssertNil(presenter.presentedViewController)
+    }
+
+    func testTwoQuickReceiveTapsOpenOnlyTheFirstChosenNetwork() async throws {
+        let card = BlurViewController()
+        let choices = [NetworkId.sora2, .taira].map { id in
+            let account = NetworkAccount(walletId: "fixture", networkId: id, derivationVersion: 1,
+                                         publicKey: Data(repeating: 1, count: 32), address: id.rawValue)
+            return WalletNetworkChoice(account: account, network: WalletNetworkDirectory.current.info(id),
+                                       tag: nil, balance: nil, unavailableReason: nil)
+        }
+        let opened = expectation(description: "Receive screen opened")
+        var selected = [NetworkId]()
+        let screen = WalletNetworkPickerViewController(choices: choices) { choice in
+            selected.append(choice.network.id)
+            opened.fulfill()
+        }
+        card.add(UINavigationController(rootViewController: screen))
+        await present(card)
+        screen.pick(choices[1])
+        screen.pick(choices[0])
+        await fulfillment(of: [opened], timeout: 4)
+        XCTAssertEqual(selected, [.taira])
+        XCTAssertNil(presenter.presentedViewController)
     }
 
     func testAPageThatMustStayHasNoGrabberAndMayNotBePulledDown() async throws {

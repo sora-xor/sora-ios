@@ -401,12 +401,13 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
     }
 
     func showSora2Receive(from controller: UIViewController) {
-        guard let wallet, let account = SelectedWalletSettings.shared.currentAccount else { return }
-        let accountId = try? SS58AddressFactory().accountId(fromAddress: account.address, type: account.addressType)
-            .toHex(includePrefix: true)
+        guard let wallet, let account = SelectedWalletSettings.shared.currentAccount,
+              wallet.address == account.address,
+              let accountId = try? SS58AddressFactory().accountId(fromAddress: account.address, type: account.addressType)
+                .toHex(includePrefix: true) else { return }
         let name = account.username.isEmpty ? account.address : account.username
         wallet.wireframe?.showGenerateQR(on: controller,
-                                         accountId: accountId ?? "",
+                                         accountId: accountId,
                                          address: account.address,
                                          username: name,
                                          qrEncoder: wallet.qrEncoder,

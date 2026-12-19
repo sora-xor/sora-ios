@@ -75,12 +75,12 @@ public actor TairaFaucetClient {
     }
 
     /// Caller must decode the canonical Taira address and supply its matching
-    /// Ed25519 key. App context may be checked again between prepare and submit.
-    public func prepare(account: String, publicKey: Data) async throws -> PreparedClaim {
+    /// public key. App context may be checked again between prepare and submit.
+    public func prepare(account: String, publicKey: Data, signingPolicy: TairaSigningPolicy = .baseline) async throws -> PreparedClaim {
         try Task.checkCancellation()
-        guard account.hasPrefix("test"), account.utf8.count <= 256,
+        guard account.hasPrefix("test"), account.utf8.count <= (publicKey.count > 255 ? 9_600 : 256),
               !account.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
-              publicKey.count == 32, publicKey.contains(where: { $0 != 0 }) else { throw Failure.invalidResponse }
+              NexusKeyAlgorithm.admitsTairaKey(publicKey, policy: signingPolicy) else { throw Failure.invalidResponse }
         let policy = try await get("v1/accounts/faucet/policy")
         guard TairaClient.integer(policy["schema_version"]) == 1,
               policy["network_id"] as? String == TairaClient.networkLiteral,

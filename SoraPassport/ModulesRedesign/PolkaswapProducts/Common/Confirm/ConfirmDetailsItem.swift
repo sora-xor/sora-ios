@@ -22,8 +22,11 @@ final class ConfirmDetailsItem: NSObject {
 
     var detailViewModels: [DetailViewModel] = []
 
-    init(detailViewModels: [DetailViewModel]) {
+    let quoteExpansion: SwapQuoteExpansion
+
+    init(detailViewModels: [DetailViewModel], quoteExpansion: SwapQuoteExpansion = SwapQuoteExpansion()) {
         self.detailViewModels = detailViewModels
+        self.quoteExpansion = quoteExpansion
     }
 }
 

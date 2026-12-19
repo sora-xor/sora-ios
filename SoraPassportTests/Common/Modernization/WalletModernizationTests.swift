@@ -11758,6 +11758,41 @@ final class WalletModernizationTests: XCTestCase {
         }
     }
 
+    func testSr25519JSONPreservesDividerInsideNonceAndRequiresExactFrame() throws {
+        let entropy = Data(repeating: 20, count: 20)
+        let account = try retainedEntropyAccount(entropy: entropy)
+        let pair = try SR25519KeypairFactory().createKeypairFromSeed(retainedEntropySeed(entropy), chaincodeList: [])
+        var secret = pair.privateKey().rawData()
+        let header = SSFUtils.KeystoreConstants.pkcs8Header
+        let divider = SSFUtils.KeystoreConstants.pkcs8Divider
+        secret.replaceSubrange(32..<(32 + divider.count), with: divider)
+        let converted = try SNPrivateKey(rawData: secret).toEd25519Data()
+        let frame = header + converted + divider + account.publicKeyData
+        func definition(_ bytes: Data) -> KeystoreDefinition {
+            KeystoreDefinition(address: account.address, encoded: bytes.base64EncodedString(),
+                encoding: KeystoreEncoding(content: ["pkcs8", "sr25519"], type: [], version: "3"), meta: nil)
+        }
+        func recover(_ bytes: Data) throws -> Data {
+            let json = String(decoding: try JSONEncoder().encode(definition(bytes)), as: UTF8.self)
+            return try WalletCloudBackupRecoveryService.extractJSONSecret(json, password: "", account: account)
+        }
+        let decoded = try KeystoreExtractor().extractFromDefinition(definition(frame), password: nil)
+        XCTAssertEqual(decoded.secretKeyData, secret)
+        XCTAssertEqual(decoded.publicKeyData, account.publicKeyData)
+        XCTAssertEqual(try recover(frame), secret)
+        var badDivider = frame
+        badDivider[header.count + converted.count] ^= 1
+        var badHeader = frame
+        badHeader[0] ^= 1
+        for invalid in [badHeader, badDivider, Data(frame.dropLast()), frame + Data([0])] {
+            XCTAssertThrowsError(try KeystoreExtractor().extractFromDefinition(definition(invalid), password: nil))
+            XCTAssertThrowsError(try recover(invalid))
+        }
+        var wrongAccount = frame
+        wrongAccount[wrongAccount.count - 1] ^= 1
+        XCTAssertThrowsError(try recover(wrongAccount))
+    }
+
     func testCloudRecoveryRejectsWrongIdentityAndUsesIndependentlyProvenFormats() throws {
         let entropy = Data(repeating: 20, count: 20)
         let account = try retainedEntropyAccount(entropy: entropy)

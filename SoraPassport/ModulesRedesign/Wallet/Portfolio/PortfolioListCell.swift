@@ -76,19 +76,33 @@ final class PortfolioLensCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 final class PortfolioSegmentedControl: UIView {
     var onSelect: ((Int) -> Void)?
 
-    private let background = PortfolioPressedWell()
-    private let pill = GlassView()
+    private let background: UIView
+    private let pill: UIView
     private let stack = UIStackView()
     private var buttons: [UIButton] = []
     private var selectedIndex = 0
     private var pillLeading: NSLayoutConstraint?
     private var pillWidth: NSLayoutConstraint?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(material: SoramitsuSurfaceMaterial = .automatic) {
+        if material == .solid {
+            background = UIView()
+            background.backgroundColor = Lit.page
+            background.layer.cornerRadius = Lit.controlRadius + 3
+            background.layer.cornerCurve = .continuous
+            pill = UIView()
+            pill.backgroundColor = .white
+            pill.layer.cornerRadius = Lit.controlRadius
+            pill.layer.cornerCurve = .continuous
+        } else {
+            background = PortfolioPressedWell()
+            let glass = GlassView()
+            glass.shape = .capsule
+            glass.elevation = 6
+            pill = glass
+        }
+        super.init(frame: .zero)
         background.isUserInteractionEnabled = false
-        pill.shape = .capsule
-        pill.elevation = 6
         pill.isUserInteractionEnabled = false
         stack.axis = .horizontal
         stack.distribution = .fillEqually

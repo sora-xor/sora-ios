@@ -33,6 +33,14 @@ enum WalletUX {
         String(format: text(value), arguments: arguments)
     }
 
+    static func decimalLimit(_ places: Int) -> String {
+        switch places {
+        case 0: return text("Whole numbers only")
+        case 1: return text("Up to 1 decimal place")
+        default: return format("Up to %d decimal places", places)
+        }
+    }
+
     /// Shown in place of an amount when the chain's answer for a balance
     /// could not be read. Never "0": the funds are not gone.
     static var balanceUnavailableText: String { text("Balance unavailable") }
@@ -122,6 +130,19 @@ enum WalletUX {
     static func balanceFiatText(amount: Decimal, price: Decimal?) -> String {
         guard let price else { return "" }
         return (amount * price).priceText()
+    }
+
+    /// Use the asset ID for local artwork. Different tokens can share the same symbol.
+    static func amountFieldIcon(for asset: AssetInfo) -> UIImage? {
+        PortfolioIconCache.image(for: asset.icon, size: 28) ?? fallbackIcon(for: asset.assetId)
+    }
+
+    static func fallbackIcon(for assetID: String) -> UIImage? {
+        switch assetID {
+        case WalletAssetId.xor.rawValue: return R.image.soraLogoBig()
+        case WalletAssetId.pswap.rawValue: return PortfolioGlyphs.polkaswapMark
+        default: return UIImage(systemName: "circle.hexagongrid.fill")
+        }
     }
 
     /// The balance written beside an amount field: "0.468 ($0.51)", or the amount alone while its price is
@@ -220,13 +241,16 @@ enum WalletUX {
     }
 
     static func sendError(_ error: Error) -> String {
+        if let failure = error as? TairaKeyAdmission.Failure { return failure.localizedDescription }
         guard let error = error as? NexusToriiError else {
             return text("This send could not be completed. Check Activity before starting another transfer.")
         }
         switch error {
         case .insufficientBalance:
             return text("You need enough XOR for both the amount and the network fee. Reduce the amount or receive more XOR.")
-        case .quoteChanged, .quoteExpired:
+        case .quoteExpired:
+            return text("Quote expired. Review the transfer again.")
+        case .quoteChanged:
             return text("The network fee changed. Edit this send and review the updated fee.")
         case .wrongWalletOrNetwork:
             return text("Your account or network changed. Close this screen and start from the account you want to use.")
@@ -242,6 +266,7 @@ enum WalletUX {
     static func sendOutcomeNeedsChecking(_ error: Error, submissionMayHaveStarted: Bool? = nil) -> Bool {
         if let error = error as? NexusToriiError, case .confirmationAlreadySubmitted = error { return true }
         if let submissionMayHaveStarted { return submissionMayHaveStarted }
+        if error is TairaKeyAdmission.Failure { return false }
         guard let error = error as? NexusToriiError else { return true }
         switch error {
         case .insufficientBalance, .quoteChanged, .quoteExpired, .wrongWalletOrNetwork,

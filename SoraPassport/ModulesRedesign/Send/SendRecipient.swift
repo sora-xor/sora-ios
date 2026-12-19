@@ -37,6 +37,47 @@ enum SendRecipientRow {
     }
 }
 
+/// A tap can finish after a list has been replaced. Bind both row and note
+/// actions to the presentation that created them, even for a repeated query.
+final class SendRecipientActions {
+    private var presentation = UUID()
+    private var scanID: UUID?
+
+    func bind(_ rows: [SendRecipientRow], isCurrent: @escaping () -> Bool = { true }) -> [SendRecipientRow] {
+        let id = UUID()
+        presentation = id
+        func current(_ action: @escaping () -> Void) -> () -> Void {
+            { [weak self] in
+                guard self?.presentation == id, isCurrent() else { return }
+                action()
+            }
+        }
+        return rows.map { row in
+            switch row {
+            case let .choice(choice):
+                return .choice(SendRecipientChoice(address: choice.address, name: choice.name,
+                                                   image: choice.image, select: current(choice.select)))
+            case .note(var note):
+                note.action = note.action.map(current)
+                return .note(note)
+            }
+        }
+    }
+
+    // A background refresh of recents is independent of an open scanner.
+    func scan<Result>(_ receive: @escaping (Result) -> Void) -> (Result) -> Void {
+        let id = UUID()
+        scanID = id
+        return { [weak self] result in
+            guard let self, scanID == id else { return }
+            scanID = nil
+            receive(result)
+        }
+    }
+
+    func cancelScan() { scanID = nil }
+}
+
 /// Where the Send form takes its recipient from. Both SORA2 and the other networks answer to it, so
 /// the form's recipient card is the same one for every network.
 protocol ContactsViewModelProtocol: AnyObject {

@@ -22,17 +22,27 @@ import SoraUIKit
 final class ProductListViewController: SoramitsuViewController {
 
     private let searchController = UISearchController(searchResultsController: nil)
+    private var lastQuery = ""
 
     private lazy var tableView: SoramitsuTableView = {
         let tableView = SoramitsuTableView(type: .plain)
-        tableView.sora.backgroundColor = .bgSurface
+        tableView.sora.backgroundColor = viewModel.mode == .selection ? .custom(uiColor: .white) : .bgSurface
         tableView.sectionHeaderHeight = 0
         tableView.sora.cornerMask = .all
         tableView.sora.cornerRadius = .extraLarge
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
         tableView.sectionHeaderHeight = .zero
         tableView.keyboardDismissMode = .onDrag
-        tableView.contentInset = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
+        if viewModel.mode == .selection {
+            tableView.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
+            tableView.sora.estimatedRowHeight = 66
+            tableView.separatorStyle = .singleLine
+            tableView.separatorColor = Lit.rule
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: 64, bottom: 0, right: 16)
+            tableView.tableFooterView = UIView()
+        } else {
+            tableView.contentInset = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
+        }
         tableView.scrollViewDelegate = self
         return tableView
     }()
@@ -43,9 +53,25 @@ final class ProductListViewController: SoramitsuViewController {
                                                       fontData: FontType.textM,
                                                       textColor: .fgPrimary,
                                                       alignment: .center)
+        label.sora.numberOfLines = 0
         label.sora.isHidden = true
         return label
     }()
+
+    private lazy var clearSearchButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.setTitle(WalletUX.text("Clear search"), for: .normal)
+        button.titleLabel?.font = WalletUX.buttonFont
+        button.tintColor = Lit.lacquerText
+        button.addTarget(self, action: #selector(clearSearch), for: .touchUpInside)
+        let tapHeight = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        tapHeight.priority = .defaultHigh
+        tapHeight.isActive = true
+        button.isHidden = true
+        return button
+    }()
+
+    private lazy var emptyState = UIStackView(arrangedSubviews: [emptyStateLabel, clearSearchButton])
 
     var viewModel: Produtable
 
@@ -68,6 +94,12 @@ final class ProductListViewController: SoramitsuViewController {
         searchController.searchResultsUpdater = self
         searchController.delegate = self
         searchController.obscuresBackgroundDuringPresentation = false
+        if viewModel.mode == .selection {
+            definesPresentationContext = true
+            searchController.searchBar.autocorrectionType = .no
+            searchController.searchBar.autocapitalizationType = .none
+            searchController.searchBar.spellCheckingType = .no
+        }
 
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
@@ -81,12 +113,11 @@ final class ProductListViewController: SoramitsuViewController {
         }
 
         viewModel.setupItems = { [weak self] items in
-            guard let self else { return }
-            DispatchQueue.main.async {
-                UIView.performWithoutAnimation {
-                    self.tableView.sora.sections = [ SoramitsuTableViewSection(rows: items) ]
-                    self.emptyStateLabel.sora.isHidden = !(items.isEmpty && self.viewModel.isActiveSearch)
-                }
+            // Keep the tappable rows in sync with each search edit.
+            if Thread.isMainThread, self?.viewModel.mode == .selection {
+                self?.show(items)
+            } else {
+                DispatchQueue.main.async { self?.show(items) }
             }
         }
 
@@ -99,6 +130,7 @@ final class ProductListViewController: SoramitsuViewController {
                                                                                            style: .plain,
                                                                                            target: self,
                                                                                           action: #selector(self.crossButtonTapped))
+            self.navigationItem.rightBarButtonItem?.accessibilityLabel = R.string.localizable.commonClose(preferredLanguages: .currentLocale)
 
             if mode == .edit || mode == .view {
                 let button = UIBarButtonItem(title: mode == .edit ? R.string.localizable.commonDone(preferredLanguages: .currentLocale) : R.string.localizable.commonEdit(preferredLanguages: .currentLocale),
@@ -115,8 +147,10 @@ final class ProductListViewController: SoramitsuViewController {
         viewModel.dismiss = { [weak self] isNeedForce in
             DispatchQueue.main.async {
                 if self?.presentedViewController == nil || isNeedForce {
-                    self?.navigationItem.searchController?.isActive = false
-                    self?.dismiss(animated: true)
+                    guard let self else { return }
+                    let presenter = self.presentingViewController
+                    self.searchController.isActive = false
+                    (presenter ?? self).dismiss(animated: true)
                 }
             }
         }
@@ -143,9 +177,41 @@ final class ProductListViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = viewModel.mode == .selection ? .bgSurface : .custom(uiColor: .clear)
         view.addSubview(tableView)
-        view.addSubview(emptyStateLabel)
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        emptyState.axis = .vertical
+        view.addSubview(emptyState)
+    }
+
+    private func show(_ items: [SoramitsuTableViewItemProtocol]) {
+        UIView.performWithoutAnimation {
+            tableView.sora.sections = [SoramitsuTableViewSection(rows: items)]
+            updateEmptyState(hasRows: !items.isEmpty)
+            if viewModel.mode == .selection, lastQuery != viewModel.searchText {
+                lastQuery = viewModel.searchText
+                tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+            }
+        }
+    }
+
+    private func updateEmptyState(hasRows: Bool) {
+        let picking = viewModel.mode == .selection
+        let filtering = viewModel.isActiveSearch && !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        emptyStateLabel.sora.isHidden = hasRows || (!picking && !viewModel.isActiveSearch)
+        clearSearchButton.isHidden = hasRows || !picking || !filtering
+        if picking && !hasRows {
+            emptyStateLabel.sora.attributedText = SoramitsuTextItem(
+                text: filtering ? R.string.localizable.searchEmptyState(preferredLanguages: .currentLocale)
+                                : WalletUX.text("No tokens available"),
+                fontData: FontType.textM, textColor: .fgPrimary, alignment: .center)
+        }
+    }
+
+    @objc private func clearSearch() {
+        searchController.searchBar.text = ""
+        viewModel.searchText = ""
+        searchController.searchBar.becomeFirstResponder()
     }
 
     private func setupConstraints() {
@@ -159,8 +225,9 @@ final class ProductListViewController: SoramitsuViewController {
             // be scrolled into view. With no keyboard the guide's top is the safe area's bottom.
             tableView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
 
-            emptyStateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyStateLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            emptyState.leadingAnchor.constraint(equalTo: tableView.leadingAnchor, constant: 16),
+            emptyState.trailingAnchor.constraint(equalTo: tableView.trailingAnchor, constant: -16),
+            emptyState.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
         ])
     }
 }

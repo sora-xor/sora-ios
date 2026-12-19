@@ -108,8 +108,22 @@ actor EthereumRPCClient {
     }
 
     private struct Envelope: Decodable {
+        let id: Int
         let result: JSON?
         let error: RemoteError?
+
+        private enum CodingKeys: String, CodingKey { case jsonrpc, id, result, error }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            guard try fields.decode(String.self, forKey: .jsonrpc) == "2.0",
+                  fields.contains(.result) != fields.contains(.error) else {
+                throw EthereumRPCError.invalidResponse
+            }
+            id = try fields.decode(Int.self, forKey: .id)
+            result = try fields.decodeIfPresent(JSON.self, forKey: .result)
+            error = fields.contains(.error) ? try fields.decode(RemoteError.self, forKey: .error) : nil
+        }
     }
 
     private let endpoints: [URL]
@@ -126,9 +140,11 @@ actor EthereumRPCClient {
 
     private func send(_ method: String, _ params: [Param], to url: URL) async throws -> Envelope {
         nextIdentifier += 1
-        let body = try JSONEncoder().encode(Request(id: nextIdentifier, method: method, params: params))
+        // The actor can serve another request while this one awaits its reply.
+        let id = nextIdentifier
+        let body = try JSONEncoder().encode(Request(id: id, method: method, params: params))
         let data = try await transport.post(url, body: body)
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else {
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.id == id else {
             throw EthereumRPCError.invalidResponse
         }
         return envelope
@@ -168,6 +184,10 @@ actor EthereumRPCClient {
     /// a read or an estimate is the contract's answer and is not retried.
     /// (`eth_sendRawTransaction` has rules of its own: `sendRawTransaction`.)
     func call(_ method: String, _ params: [Param]) async throws -> JSON {
+        try await firstResult(method, params) { $0 }
+    }
+
+    private func firstResult<T>(_ method: String, _ params: [Param], decode: (JSON) throws -> T) async throws -> T {
         var lastError: Error = EthereumRPCError.unavailable
         for url in endpoints {
             do {
@@ -185,8 +205,8 @@ actor EthereumRPCClient {
                     lastError = EthereumRPCError.rejected(code: error.code, message: error.message)
                     continue
                 }
-                // A JSON null result (a receipt not yet mined) decodes as nil.
-                return envelope.result ?? .null
+                // Decode before selecting the endpoint. Only an explicit null can mean pending.
+                return try decode(envelope.result ?? .null)
             } catch let error as EthereumRPCError {
                 switch error {
                 case .reverted, .rejected: throw error
@@ -421,22 +441,27 @@ actor EthereumRPCClient {
     }
 
     func receipt(_ txHash: String) async throws -> EthereumReceipt? {
-        let result = try await call("eth_getTransactionReceipt", [.string(txHash)])
-        if result.isNull { return nil }
-        guard let status = result["status"]?.stringValue, let block = result["blockNumber"]?.stringValue,
-              result["transactionHash"]?.stringValue?.lowercased() == txHash.lowercased() else {
-            throw EthereumRPCError.invalidResponse
+        _ = try EthereumHex.data(txHash, length: 32)
+        return try await firstResult("eth_getTransactionReceipt", [.string(txHash)]) { result in
+            if result.isNull { return nil }
+            guard let status = result["status"]?.stringValue, let block = result["blockNumber"]?.stringValue,
+                  let blockHash = result["blockHash"]?.stringValue, let entries = result["logs"]?.arrayValue,
+                  result["transactionHash"]?.stringValue?.lowercased() == txHash.lowercased() else {
+                throw EthereumRPCError.invalidResponse
+            }
+            let code = try EthereumHex.parseQuantity(status)
+            guard code == 0 || code == 1 else { throw EthereumRPCError.invalidResponse }
+            _ = try EthereumHex.data(blockHash, length: 32)
+            let logs = try entries.map { log -> EthereumLog in
+                guard let address = log["address"]?.stringValue, let data = log["data"]?.stringValue,
+                      let topics = log["topics"]?.arrayValue else { throw EthereumRPCError.invalidResponse }
+                return EthereumLog(address: try EthereumAddress(string: address.lowercased()),
+                                   topics: try topics.map { try EthereumHex.data($0.stringValue ?? "", length: 32) },
+                                   data: try EthereumHex.data(data))
+            }
+            return EthereumReceipt(succeeded: code == 1, blockNumber: try EthereumHex.parseQuantity(block),
+                                   logs: logs, blockHash: blockHash.lowercased())
         }
-        let logs = try (result["logs"]?.arrayValue ?? []).map { log -> EthereumLog in
-            guard let address = log["address"]?.stringValue, let data = log["data"]?.stringValue,
-                  let topics = log["topics"]?.arrayValue else { throw EthereumRPCError.invalidResponse }
-            return EthereumLog(address: try EthereumAddress(string: address.lowercased()),
-                               topics: try topics.map { try EthereumHex.data($0.stringValue ?? "", length: 32) },
-                               data: try EthereumHex.data(data))
-        }
-        return EthereumReceipt(succeeded: try EthereumHex.parseQuantity(status) == 1,
-                               blockNumber: try EthereumHex.parseQuantity(block), logs: logs,
-                               blockHash: result["blockHash"]?.stringValue?.lowercased())
     }
 
     func latestNonce(of address: EthereumAddress) async throws -> BigUInt {

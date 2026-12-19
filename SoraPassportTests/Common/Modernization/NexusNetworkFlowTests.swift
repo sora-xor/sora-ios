@@ -370,6 +370,38 @@ import XCTest
     page.endHostedSend()
     XCTAssertEqual(reported, 1, "The home hears of it once")
   }
+  func testLateReviewCannotOpenOrUnlockAReplacementSend() async throws {
+    let f = try make()
+    let page = NexusNetworkDetailViewController(
+      account: f.account, configuration: NexusNetworkConfiguration.taira!, coordinator: f.model,
+      readClient: f.read, mutationUnavailableReason: nil, networkStore: { f.store })
+    func startForm() -> NexusSendFlow {
+      let flow = page.hostSend {}
+      navigation.setViewControllers([flow.makeForm()], animated: false)
+      flow.attach(to: navigation)
+      flow.amountController?.loadViewIfNeeded()
+      return flow
+    }
+    let original = startForm()
+    await wait { original.amountViewModel.checks == .ready }
+    var replacement: NexusSendFlow?
+    f.finality.onRead = {
+      await MainActor.run {
+        page.endHostedSend()
+        replacement = startForm()
+        replacement?.setBusy(true)
+      }
+    }
+    try await fill(original)
+    await wait { replacement != nil && (!original.busy || replacement?.busy == false) }
+    let current = try XCTUnwrap(replacement)
+    XCTAssertTrue(current.busy)
+    XCTAssertNil(current.confirmViewModel)
+    XCTAssertTrue(navigation.topViewController === current.amountController)
+    XCTAssertEqual(f.sign.signs, 0)
+    f.finality.onRead = nil
+    page.endHostedSend()
+  }
   func testHostedSendSaysWhyItCannotSendAndTriesAgain() async throws {
     let f = try make()
     f.read.balanceError = NetworkUIFailure.injected
@@ -426,6 +458,81 @@ import XCTest
     XCTAssertEqual(flow.amountViewModel.amountText, "99", "The form shows what will be sent")
     XCTAssertEqual(f.sign.signs, 0)
   }
+  func testMaximumCanSpendOneXorLessItsFee() async throws {
+    try await checkMaximum(balance: "1", fee: "0.01", expected: "0.99")
+  }
+  func testMaximumCanSpendLessThanHalfTheBalanceWhenTheFeeIsLarge() async throws {
+    try await checkMaximum(balance: "0.015", fee: "0.01", expected: "0.005")
+  }
+  func testMaximumCanSendTheLastWholeUnitAfterTheFee() async throws {
+    try await checkMaximum(balance: "0.010000001", fee: "0.01", expected: "0.000000001")
+  }
+  func testMaximumRequotesTheRemainderWhenTheFullTransferCostsMoreThanTheProbe() async throws {
+    try await checkMaximum(balance: "100", fee: "2", expected: "98", firstFee: "1")
+  }
+  func testMaximumRequotesTheRemainderWhenTheFullTransferCostsLessThanTheProbe() async throws {
+    try await checkMaximum(balance: "100", fee: "0.000000001", expected: "99.999999999", firstFee: "2")
+  }
+  func testMaximumDoesNotOfferAPartialAmountIfTheFeeNeverSettles() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    f.sign.fees = ["5", "4", "3", "2", "1"]
+    flow.recipientViewModel.search(receiver)
+    let form = flow.amountViewModel
+    form.didSelect(variant: 1)
+    form.reviewButtonTapped()
+    await wait { !flow.busy }
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertNotNil(form.warning)
+    XCTAssertEqual(form.amountText, "100")
+    XCTAssertEqual(form.step, .ready)
+    XCTAssertLessThanOrEqual(f.sign.quotes, 4)
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
+  func testTypedAmountDoesNotFollowAChangingMaximumFee() async throws {
+    let f = try make()
+    f.sign.fees = ["2", "1"]
+    let (_, flow) = try await openForm(f)
+    try await fill(flow, amount: "99")
+    await wait { !flow.busy }
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertNotNil(flow.amountViewModel.warning)
+    XCTAssertEqual(flow.amountViewModel.amountText, "99")
+    XCTAssertEqual(f.sign.quotes, 1)
+  }
+  func testMaximumCannotSendWhenTheFeeConsumesTheBalance() async throws {
+    let f = try make()
+    f.read.quantity = "0.01"
+    f.sign.fee = "0.01"
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    flow.amountViewModel.didSelect(variant: 1)
+    flow.amountViewModel.reviewButtonTapped()
+    await wait { flow.amountViewModel.warning != nil }
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
+  private func checkMaximum(balance: String, fee: String, expected: String, firstFee: String? = nil) async throws {
+    let f = try make()
+    f.read.quantity = balance
+    f.sign.fee = fee
+    if let firstFee { f.sign.fees = [firstFee] }
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    flow.amountViewModel.didSelect(variant: 1)
+    flow.amountViewModel.reviewButtonTapped()
+    await wait { flow.confirmViewModel != nil || flow.amountViewModel.warning != nil }
+    let review = try XCTUnwrap(flow.confirmViewModel, flow.amountViewModel.warning ?? "")
+    XCTAssertEqual(review.prepared.request.amount.rawValue, expected)
+    XCTAssertEqual(review.prepared.quote.amount.rawValue, expected)
+    XCTAssertEqual(review.prepared.quote.fee.rawValue, fee)
+    XCTAssertEqual(NexusExactDecimal(review.total), NexusExactDecimal(balance))
+    XCTAssertEqual(flow.amountViewModel.amountText, expected)
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
   func testTypedAmountIsNeverChangedByTheReview() async throws {
     let f = try make()
     let (_, flow) = try await openForm(f)
@@ -437,15 +544,82 @@ import XCTest
     await wait { flow.amountViewModel.warning != nil }
     XCTAssertNil(flow.confirmViewModel, "100 was typed, and 100 with its fee is not there")
   }
+  func testAChangedDraftBeforeTheReviewTaskRunsDoesNotRequestAQuote() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    flow.recipientViewModel.search(receiver)
+    let form = flow.amountViewModel
+    form.set(amount: 2)
+    form.reviewButtonTapped()
+    form.set(amount: 3)
+    await wait { !flow.busy }
+    XCTAssertEqual(f.sign.quotes, 0)
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertEqual(form.amountText, "3")
+    XCTAssertEqual(form.step, .ready)
+  }
+  func testEditingDuringTheMaximumProbeKeepsTheNewAmountAndStopsFurtherQuotes() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    let form = flow.amountViewModel
+    flow.recipientViewModel.search(receiver)
+    form.didSelect(variant: 1)
+    f.finality.onRead = { await MainActor.run { form.set(amount: 7) } }
+    form.reviewButtonTapped()
+    await wait { !flow.busy }
+    f.finality.onRead = nil
+    XCTAssertEqual(f.sign.quotes, 1)
+    XCTAssertEqual(form.amountText, "7")
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertNil(form.warning)
+    XCTAssertEqual(f.sign.signs, 0)
+  }
+  func testChangingRecipientWhileWaitingForTheQuoteKeepsTheFormOpen() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    f.finality.onRead = { await MainActor.run { flow.amountViewModel.set(recipient: "") } }
+    try await fill(flow)
+    await wait { !flow.busy }
+    f.finality.onRead = nil
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertEqual(flow.amountViewModel.step, .needsRecipient)
+    XCTAssertTrue(flow.navigation?.topViewController === flow.amountController)
+    XCTAssertEqual(f.sign.signs, 0)
+  }
+  func testLateQuoteErrorCannotPutAnOldWarningOnAnEditedAmount() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    f.finality.onRead = { await MainActor.run { flow.amountViewModel.set(amount: 3) } }
+    f.finality.error = NetworkUIFailure.injected
+    try await fill(flow)
+    await wait { !flow.busy }
+    f.finality.onRead = nil
+    XCTAssertNil(flow.amountViewModel.warning)
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertEqual(flow.amountViewModel.amountText, "3")
+  }
+  func testQuoteDoesNotPushAReviewOverTheNextScreenOrChangeItsBackButton() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    let next = UIViewController()
+    next.navigationItem.hidesBackButton = true
+    f.finality.onRead = {
+      await MainActor.run { flow.navigation?.pushViewController(next, animated: false) }
+    }
+    try await fill(flow)
+    await wait { !flow.busy }
+    f.finality.onRead = nil
+    XCTAssertNil(flow.confirmViewModel)
+    XCTAssertTrue(flow.navigation?.topViewController === next)
+    XCTAssertTrue(next.navigationItem.hidesBackButton)
+    XCTAssertFalse(flow.amountController?.navigationItem.hidesBackButton == true)
+  }
   func testAmountsForTheMaximumAreExact() {
     XCTAssertEqual(NexusExactDecimal.remainder(of: "100", after: "0.000000001"), "99.999999999")
     XCTAssertEqual(NexusExactDecimal.remainder(of: "1.50", after: "0.5"), "1")
     XCTAssertNil(NexusExactDecimal.remainder(of: "1", after: "1"))
     XCTAssertNil(NexusExactDecimal.remainder(of: "1", after: "2"))
-    XCTAssertEqual(NexusExactDecimal.half(of: "0.000000003"), "0.000000001")
-    XCTAssertEqual(NexusExactDecimal.half(of: "799994.877"), "399997.438")
-    XCTAssertNil(NexusExactDecimal.half(of: "0.000000001"))
-    XCTAssertNil(NexusExactDecimal.half(of: "0"))
+    XCTAssertEqual(NexusExactDecimal.smallestUnit(for: .taira), "0.000000001")
   }
   func testExactAmountsAreGroupedWithoutLosingADigit() {
     let us = Locale(identifier: "en_US"), german = Locale(identifier: "de_DE")
@@ -580,6 +754,59 @@ import XCTest
     XCTAssertEqual(made, 1)
     XCTAssertNil(sheet.page)
   }
+  func testOnlyTheLatestNetworkCheckCanChooseTheRecipient() async throws {
+    let f = try make()
+    var callbacks: [@MainActor () -> Void] = []
+    let sheet = try sheet(f, preflight: { _, proceed in callbacks.append(proceed) })
+    sheet.present(on: .taira, from: navigation)
+    let form = try XCTUnwrap(sheet.form)
+    await wait { form.view.window != nil }
+    sheet.select(.sora2, recipient: "first")
+    sheet.select(.sora2, recipient: "second")
+    XCTAssertEqual(callbacks.count, 2)
+    try XCTUnwrap(callbacks.last)()
+    let selected = try XCTUnwrap(sheet.form)
+    XCTAssertEqual((selected.viewModel as? SheetSora2Model)?.search.searches, ["second"])
+    try XCTUnwrap(callbacks.first)()
+    XCTAssertTrue(sheet.form === selected)
+    XCTAssertTrue(sheet.navigation?.topViewController === selected)
+  }
+  func testDelayedNetworkCheckCannotReplaceADraftBeingReviewed() async throws {
+    let f = try make()
+    var proceed: (@MainActor () -> Void)?
+    let sheet = try sheet(f, preflight: { _, go in proceed = go })
+    sheet.present(on: .taira, from: navigation)
+    let original = try XCTUnwrap(sheet.form)
+    await wait { original.view.window != nil }
+    sheet.select(.sora2)
+    let flow = try XCTUnwrap(sheet.page?.sendFlow)
+    flow.setBusy(true)
+    try XCTUnwrap(proceed)()
+    XCTAssertTrue(sheet.form === original)
+    XCTAssertEqual(sheet.selected, .taira)
+    XCTAssertTrue(sheet.page?.sendFlow === flow)
+    flow.setBusy(false)
+  }
+  func testEditingWhileChangingNetworksKeepsTheNewDraftAndAllowsAnotherAttempt() async throws {
+    let f = try make()
+    var proceed: (@MainActor () -> Void)?
+    let sheet = try sheet(f, preflight: { _, go in proceed = go })
+    sheet.present(on: .taira, from: navigation)
+    let form = try XCTUnwrap(sheet.form)
+    await wait { form.view.window != nil }
+    form.viewModel.inputedFirstAmount = 2
+    sheet.select(.sora2)
+    form.viewModel.inputedFirstAmount = 3
+    try XCTUnwrap(proceed)()
+    XCTAssertTrue(sheet.form === form)
+    sheet.select(.sora2)
+    form.recipientCard.setText("new search")
+    try XCTUnwrap(proceed)()
+    XCTAssertTrue(sheet.form === form)
+    sheet.select(.sora2)
+    try XCTUnwrap(proceed)()
+    XCTAssertEqual(sheet.selected, .sora2)
+  }
   func testCardLetsEverythingGoWhenItCloses() async throws {
     let f = try make()
     weak var released: WalletSendSheet?
@@ -605,6 +832,38 @@ import XCTest
     XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: both, balances: [.sora2: 0]), .sora2)
     XCTAssertEqual(WalletSendSheet.startingNetwork(main: .sora2, networks: [.taira], balances: [:]), .taira)
     XCTAssertNil(WalletSendSheet.startingNetwork(main: .sora2, networks: [], balances: [:]))
+  }
+  func testBackAndAnotherReviewCannotSubmitTheEarlierQuote() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    try await fill(flow)
+    await wait { flow.confirmViewModel != nil }
+    let old = try XCTUnwrap(flow.confirmViewModel)
+    let card = try XCTUnwrap(flow.navigation)
+    card.popViewController(animated: false)
+    try await fill(flow, amount: "3")
+    await wait { flow.confirmViewModel?.prepared.request.amount.rawValue == "3" }
+    let latest = try XCTUnwrap(flow.confirmViewModel)
+    var submissions: [String] = []
+    flow.onConfirm = { submissions.append($0.request.amount.rawValue) }
+    old.confirm()
+    XCTAssertTrue(submissions.isEmpty)
+    latest.confirm()
+    XCTAssertEqual(submissions, ["3"])
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
+  func testBackToAmountAndEditingClearsThePreviousNetworkFee() async throws {
+    let f = try make()
+    let (_, flow) = try await openForm(f)
+    try await fill(flow)
+    await wait { flow.confirmViewModel != nil }
+    let form = try XCTUnwrap(flow.amountController)
+    XCTAssertFalse(form.feeRow.isHidden)
+    flow.navigation?.popViewController(animated: false)
+    form.assetView.textField.text = "3"
+    form.assetView.textField.sendActions(for: .editingChanged)
+    XCTAssertTrue(form.feeRow.isHidden)
+    XCTAssertEqual(flow.amountViewModel.step, .ready)
   }
   func testValidFormProducesExactReviewWithoutSigning() async throws {
     let f = try make()
@@ -764,6 +1023,7 @@ import XCTest
     try XCTUnwrap(flow.confirmViewModel).confirm()
     await wait { flow.confirmViewModel == nil && flow.amountViewModel.warning != nil }
     XCTAssertEqual(flow.amountViewModel.recipient, receiver, "The draft is kept")
+    XCTAssertTrue(try XCTUnwrap(flow.amountController).feeRow.isHidden, "The rejected fee no longer applies")
     XCTAssertNil(flow.statusController, "Nothing was sent: there is nothing to follow")
     XCTAssertTrue(f.transport.requests.isEmpty)
     XCTAssertEqual(f.sign.signs, 0)
@@ -874,6 +1134,7 @@ private final class NetworkUIRead: NexusToriiReading {
 }
 private final class NetworkUISign: NexusTransactionSigning {
   var qualified = true, quotes = 0, signs = 0
+  var fees: [String] = []
   var hash: String, fee = "1", identity = "reviewed-quote"
   var expiry: Int64? = 100
   var authority: String?, receiver: String?, asset: String?, amount: String?, network: NetworkId?
@@ -886,11 +1147,12 @@ private final class NetworkUISign: NexusTransactionSigning {
     configuration: NexusNetworkConfiguration
   ) async throws -> NexusTransferFeeQuote {
     quotes += 1
+    let quotedFee = fees.isEmpty ? fee : fees.removeFirst()
     return NexusTransferFeeQuote(
       networkId: network ?? request.networkId, authority: authority ?? request.sender,
       receiver: receiver ?? request.receiver,
       assetDefinitionId: asset ?? assetDefinitionID,
-      amount: try amount.map(PIQuantity.init) ?? request.amount, fee: try PIQuantity(fee),
+      amount: try amount.map(PIQuantity.init) ?? request.amount, fee: try PIQuantity(quotedFee),
       quoteIdentity: identity, validUntilBlock: expiry)
   }
   func signTransfer(

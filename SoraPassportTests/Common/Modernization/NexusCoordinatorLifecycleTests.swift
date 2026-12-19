@@ -177,6 +177,23 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     await fails(.wrongWalletOrNetwork) { try await prepare(f) }
     XCTAssertEqual(f.read.definitionReads, 0)
   }
+  func testPrepareDropsAQuoteIfTheWalletDisappearsDuringTheRead() async throws {
+    let f = try make()
+    let selection = f.selection
+    f.sign.onQuote = { await MainActor.run { selection.account = nil } }
+    await fails(.wrongWalletOrNetwork) { try await prepare(f) }
+    XCTAssertEqual(f.sign.quotes, 1)
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
+  func testPrepareDropsAQuoteIfTheNetworkIsDisabledDuringTheRead() async throws {
+    let f = try make()
+    let settings = f.settings
+    f.sign.onQuote = { await MainActor.run { settings.isTairaEnabled = false } }
+    await fails(.sendsDisabled) { try await prepare(f) }
+    XCTAssertEqual(f.sign.signs, 0)
+    XCTAssertTrue(f.transport.requests.isEmpty)
+  }
   func testPrepareRejectsAnUnqualifiedSigner() async throws {
     let f = try make()
     f.sign.qualified = false
@@ -606,16 +623,27 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
   func testAccountsCanChangeWhileTheAnswerIsWaitedFor() async throws {
     let f = try make()
     let p = try await prepare(f)
-    var free = false
-    f.transport.onSubmit = {
-      try await Task.sleep(nanoseconds: 20_000_000)
-      if let lease = try? f.lifecycle.tryAcquireForMutableWalletAccess() {
-        free = true
-        lease.release()
-      }
+    // Hold both possible replies until we check wallet access. The status
+    // reader can otherwise finish the send before the transport runs.
+    let (replies, allowReplies) = AsyncStream<Void>.makeStream()
+    f.read.onStatus = {
+      var wait = replies.makeAsyncIterator()
+      _ = await wait.next()
     }
-    _ = try await send(f, p)
-    XCTAssertTrue(free, "The lifecycle lease is not held for the length of a submission")
+    let sending = expectation(description: "Signed bytes handed to transport")
+    let lifecycle = f.lifecycle
+    f.transport.onSubmit = {
+      defer { allowReplies.finish() }
+      await self.fulfillment(of: [sending], timeout: 2)
+      let lease = try XCTUnwrap(try lifecycle.tryAcquireForMutableWalletAccess(),
+                                "Wallet access must be available while Torii's answer is pending")
+      lease.release()
+    }
+    let result = try await f.model.send(p, selectedAccount: { f.selection.account }) { step in
+      if case .sending = step { sending.fulfill() }
+    }
+    XCTAssertEqual(result.state, .committed)
+    XCTAssertEqual(f.transport.requests.count, 1)
   }
   func testTransportDisconnectRemainsAmbiguousAndCannotBeResubmitted() async throws {
     let f = try make()

@@ -94,6 +94,7 @@ final class ReferralScreenBehaviorTests: XCTestCase {
         presenter.changeBoundedAmount(to: .unbond)
         XCTAssertEqual(route.amounts.count, 2)
         XCTAssertEqual(route.amounts.map(\.fee), [1, 3])
+        XCTAssertEqual(route.amounts.map(\.invitationPrice), [2, 2])
         XCTAssertEqual(route.amounts.map(\.balance), [5, 5])
         presenter.didSelectAction(.enterLink)
         XCTAssertEqual(route.linkEntries, 1)
@@ -107,6 +108,38 @@ final class ReferralScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(route.forwarded, ["Alice"])
         presenter.enterLinkButtonTapped()
         XCTAssertEqual(route.linkEntries, 2)
+    }
+
+    func testOverviewAndUnbondUseTheSameInvitationPriceWhenEstimatesDiffer() async throws {
+        let (presenter, view, _, route) = make()
+        presenter.didReceive(rewards: [], setReferrerFee: 3, bondFee: 5, unbondFee: 2,
+                             referralBalance: 10, referrer: "")
+        await settle()
+        let overview = try XCTUnwrap(view.contentViewModels.first as? AvailableInvitationsViewModel)
+        XCTAssertEqual(overview.invitationCount, 3)
+        presenter.changeBoundedAmount(to: .unbond)
+        let quote = try XCTUnwrap(route.amounts.first)
+        XCTAssertEqual(quote.type, .unbond)
+        XCTAssertEqual(quote.fee, 2)
+        XCTAssertEqual(quote.invitationPrice, 3)
+        let source = RoutedReferralBalanceInput()
+        let asset = AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18,
+                              icon: nil, displayName: "SORA", visible: true)
+        let editor = InputRewardAmountPresenter(fee: quote.fee, invitationPrice: quote.invitationPrice,
+                                                previousBondedAmount: quote.balance,
+                                                type: quote.type, interactor: source, feeAsset: asset)
+        editor.received(2)
+        let row = try XCTUnwrap(editor.viewModel)
+        let cell = InvitationsCell(style: .default, reuseIdentifier: nil)
+        cell.bind(viewModel: row)
+        let amount = try XCTUnwrap(views(AmountView.self, in: cell).first)
+        let networkFee = try XCTUnwrap(views(FeeView.self, in: cell).first)
+        XCTAssertEqual(amount.textField.text, "3")
+        XCTAssertEqual(amount.underMinusLabel.text, "9 XOR")
+        XCTAssertEqual(networkFee.feeLabel.text, "2 XOR")
+        XCTAssertFalse(editor.isPlusEnabled(3))
+        editor.buttonTapped()
+        XCTAssertEqual(source.amounts, [9])
     }
 
     func testInsufficientBondShowsInvitationEntryInsteadOfSummary() async throws {
@@ -165,17 +198,25 @@ private final class ReferralInteractorRecorder: FriendsInteractorInputProtocol {
     func setup() { setups += 1 }
 }
 
+private final class RoutedReferralBalanceInput: InputRewardAmountInteractorInputProtocol {
+    var amounts: [Decimal] = []
+    func getBalance() {}
+    func sendReferralBalanceRequest(with type: InputRewardAmountType, decimalBalance: Decimal) {
+        amounts.append(decimalBalance)
+    }
+}
+
 private final class ReferralRouteRecorder: FriendsWireframeProtocol {
     var transactions = [Transaction]()
     var linkEntries = 0
-    var amounts: [(fee: Decimal, balance: Decimal)] = []
+    var amounts: [(fee: Decimal, invitationPrice: Decimal, balance: Decimal, type: InputRewardAmountType)] = []
     var referrers: [String] = []
     var shared: [String] = []
     var forwarded: [String] = []
     func showLinkInputViewController(from controller: UIViewController, delegate: InputLinkPresenterOutput) { linkEntries += 1 }
-    func showInputRewardAmountViewController(from controller: UIViewController, fee: Decimal, bondedAmount: Decimal,
+    func showInputRewardAmountViewController(from controller: UIViewController, fee: Decimal, invitationPrice: Decimal, bondedAmount: Decimal,
                                              type: InputRewardAmountType, delegate: InputRewardAmountPresenterOutput) {
-        amounts.append((fee, bondedAmount))
+        amounts.append((fee, invitationPrice, bondedAmount, type))
     }
     func showActivityViewController(from controller: UIViewController, shareText: String) { shared.append(shareText) }
     func showReferrerScreen(from controller: UIViewController, referrer: String) { referrers.append(referrer) }

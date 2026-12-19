@@ -303,7 +303,7 @@ final class HashiBridgeServiceTests: XCTestCase {
 
     private func approve(_ transfer: HashiBridgeTransfer, to recipient: EthereumAddress? = nil, amount: BigUInt? = nil) throws {
         harness.sora.approved[requestHash] = HashiBridgeApprovedRequest(
-            currency: .assetId(try EthereumHex.data(transfer.assetId, length: 32)),
+            currency: transfer.assetId == World.val ? .tokenAddress(World.valToken) : .assetId(try EthereumHex.data(transfer.assetId, length: 32)),
             amount: amount ?? BigUInt(transfer.ethAmount) ?? 0, to: recipient ?? World.ethereumAccount,
             from: EthereumAddress(pinned: "0x1ee82c15820c4a6b8ad9751b32d3b0c950d02d00"), txHash: requestHash, networkId: 0,
             signatures: [0, 1, 0].map { .init(rValue: Data(repeating: 1, count: 32), sValue: Data(repeating: 2, count: 32), vValue: $0) })
@@ -509,6 +509,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         await assertHashiThrows(.nonceInUse) { try await service.preview(.claim, of: transfer.id) }
         XCTAssertEqual(harness.ethereum.sent.count, 1)
 
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(sent.hash, succeeded: true, logs: [withdrawalLog()])
         let done = try await service.refresh(transfer.id)
         XCTAssertEqual(done.state, .done)
@@ -647,6 +648,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         let transfer = try await readyToClaim(service)
         _ = try await service.authorizedClaim(transfer.id)
         let claimHash = try XCTUnwrap(harness.ethereum.sent.first?.hash)
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(claimHash, succeeded: true, logs: [withdrawalLog()])
         let claimed = try await service.refresh(transfer.id)
         XCTAssertEqual(claimed.state, .done)
@@ -714,6 +716,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         XCTAssertEqual(harness.ethereum.sent.count, 1, "Not rebroadcast on every look")
         await assertHashiThrows(.nonceInUse) { try await relaunched.authorizedClaim(transfer.id) }
 
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(signed.hash, succeeded: true, logs: [withdrawalLog()])
         let done = try await relaunched.refresh(transfer.id)
         XCTAssertEqual(done.state, .done)
@@ -833,6 +836,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         XCTAssertEqual(second.maxFeePerGas, 21 * World.gwei * 1125 / 1000)
 
         // Either attempt's receipt finishes the transfer.
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(harness.ethereum.sent[0].hash, succeeded: true, logs: [withdrawalLog()])
         let done = try await service.refresh(transfer.id)
         XCTAssertEqual(done.state, .done)
@@ -1410,6 +1414,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         _ = try await service.authorizedClaim(first.id)
         let claim = try XCTUnwrap(try harness.stored(first.id).activeSend)
         XCTAssertEqual(claim.nonce, "8")
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(try XCTUnwrap(claim.hashes.first), succeeded: true, logs: [withdrawalLog()])
         harness.ethereum.confirmLatestNonce(9)
         let settled = try await service.refresh(first.id)
@@ -1909,6 +1914,11 @@ final class HashiBridgeServiceTests: XCTestCase {
         // Mined again, and this time finalized.
         harness.ethereum.setReceipt(hash, succeeded: true, block: 24_000_005, logs: [withdrawalLog()])
         harness.ethereum.finalizedHead = 24_000_005
+        harness.ethereum.usedHashes = [requestHash]
+        harness.ethereum.usedNotFinal = [requestHash]
+        claim = try await service.refresh(transfer.id)
+        XCTAssertEqual(claim.state, .claimSubmitted)
+        harness.ethereum.usedNotFinal = []
         claim = try await service.refresh(transfer.id)
         XCTAssertEqual(claim.state, .done)
     }
@@ -1927,6 +1937,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         claim = try await service.refresh(transfer.id)
         XCTAssertEqual(claim.state, .claimSubmitted, "Its block is not the finalized one at that height")
         XCTAssertEqual(HashiBridgeStatusKind.kind(for: claim), .waitingConfirmations)
+        harness.ethereum.usedHashes = [requestHash]
         harness.ethereum.setReceipt(hash, succeeded: true, block: 24_000_000, logs: [withdrawalLog()])
         claim = try await service.refresh(transfer.id)
         XCTAssertEqual(claim.state, .done)
@@ -1942,6 +1953,9 @@ final class HashiBridgeServiceTests: XCTestCase {
         await assertHashiThrows(.contractMismatch) { try await service.refresh(transfer.id) }
         XCTAssertEqual(try harness.stored(transfer.id).state, .readyToClaim)
         harness.sora.onAnotherChain = false
+        let unpaid = try await service.refresh(transfer.id)
+        XCTAssertEqual(unpaid.state, .readyToClaim)
+        harness.ethereum.usedHashes = [requestHash]
         let finished = try await service.refresh(transfer.id)
         XCTAssertEqual(finished.state, .done)
     }
@@ -1975,6 +1989,7 @@ final class HashiBridgeServiceTests: XCTestCase {
         enum Answer {
             case result(Any)
             case error(Int, String)
+            case changed(Any, String, Any?)
             case silence
         }
 
@@ -1990,6 +2005,9 @@ final class HashiBridgeServiceTests: XCTestCase {
                 switch answer(url.host ?? "", method, request["params"] as? [Any] ?? []) {
                 case let .result(value): reply["result"] = value
                 case let .error(code, message): reply["error"] = ["code": code, "message": message]
+                case let .changed(value, key, change):
+                    reply["result"] = value
+                    reply[key] = change
                 case .silence: throw URLError(.timedOut)
                 }
             }
@@ -2000,6 +2018,121 @@ final class HashiBridgeServiceTests: XCTestCase {
     private func scriptedClient(_ transport: ScriptedEndpoints) -> EthereumRPCClient {
         // Hosts "a", "b", "c": the names the tests' answers are keyed by.
         EthereumRPCClient(endpoints: ["a", "b", "c"].map { URL(string: "https://\($0)")! }, transport: transport)
+    }
+
+    func testReceiptSkipsMalformedAnswersAndKeepsExplicitNullPending() async throws {
+        let query = EthereumHex.string(World.hash(0x32))
+        let valid: [String: Any] = ["transactionHash": query, "status": "0x1", "blockNumber": "0x7",
+                                    "blockHash": EthereumHex.string(World.hash(0x40)), "logs": []]
+        let transport = ScriptedEndpoints()
+        let client = scriptedClient(transport)
+        let changes: [(String, Any?)] = [
+            ("transactionHash", nil), ("transactionHash", EthereumHex.string(World.hash(0x33))),
+            ("blockHash", nil), ("blockHash", "0x01"), ("blockNumber", nil),
+            ("logs", nil), ("logs", "[]"), ("logs", [false]), ("status", "0x2"), ("status", "0x100000001")
+        ]
+        for (key, replacement) in changes {
+            var broken = valid
+            broken[key] = replacement
+            broken["blockNumber"] = key == "blockNumber" ? nil : "0x9"
+            transport.answer = { host, _, _ in .result(host == "a" ? broken : valid) }
+            do {
+                let receipt = try await client.receipt(query)
+                XCTAssertEqual(receipt?.blockNumber, 7, key)
+                XCTAssertEqual(receipt?.succeeded, true, key)
+            } catch {
+                XCTFail("Expected a usable receipt after invalid \(key), got \(error)")
+            }
+        }
+        transport.answer = { host, _, _ in host == "a" ? .result(NSNull()) : .result(valid) }
+        let pending = try await client.receipt(query)
+        XCTAssertNil(pending)
+        var reverted = valid
+        reverted["status"] = "0x0"
+        transport.answer = { _, _, _ in .result(reverted) }
+        let failure = try await client.receipt(query)
+        XCTAssertEqual(failure?.succeeded, false)
+    }
+
+    func testReceiptChecksEnvelopeBeforeTrustingResult() async throws {
+        let query = EthereumHex.string(World.hash(0x32))
+        let value: [String: Any] = ["transactionHash": query, "status": "0x1", "blockNumber": "0x7",
+                                    "blockHash": EthereumHex.string(World.hash(0x40)), "logs": []]
+        let transport = ScriptedEndpoints()
+        let client = scriptedClient(transport)
+        let changes: [(String, Any?)] = [
+            ("id", nil), ("id", -1), ("id", "3"), ("jsonrpc", "1.0"), ("jsonrpc", nil), ("jsonrpc", 2),
+            ("result", nil), ("error", ["code": 3, "message": "revert"]), ("error", NSNull())
+        ]
+        for (key, replacement) in changes {
+            transport.answer = { host, _, _ in
+                guard host == "a" else { return .result(value) }
+                var other = value
+                other["blockNumber"] = "0x8"
+                return .changed(other, key, replacement)
+            }
+            let receipt = try await client.receipt(query)
+            XCTAssertEqual(receipt?.blockNumber, 7, key)
+        }
+    }
+
+    func testIncomingRequiresCurrentMappingAndFinalDeposit() async throws {
+        let service = try harness.makeService()
+        let amount = World.units(1) / 4
+        let started = try await service.authorizedStartIncoming(
+            try await service.quoteIncoming(option: World.option(World.eth), ethAmount: amount))
+        try await harness.waitUntil("the sequence to end") { !service.isRunning(started.id) }
+        let deposit = try XCTUnwrap(harness.ethereum.sent.first)
+        let tx = try EthereumHex.data(deposit.hash, length: 32)
+        let logs = [try depositLog(amount: amount, token: .zero)]
+        harness.ethereum.setReceipt(deposit.hash, succeeded: true, logs: logs)
+        var next = try await service.refresh(started.id)
+        XCTAssertEqual(next.state, .depositConfirmed)
+        let first = World.hash(0xE1)
+        let second = World.hash(0xE2)
+        harness.sora.setIncoming(first, for: tx)
+        harness.sora.set(.pending, for: first)
+        next = try await service.refresh(started.id)
+        XCTAssertEqual(next.requestHash, EthereumHex.string(first))
+        harness.sora.set(.done, for: first)
+        harness.sora.setIncoming(nil, for: tx)
+        next = try await service.refresh(started.id)
+        XCTAssertNil(next.requestHash)
+        XCTAssertEqual(next.state, .depositConfirmed)
+        harness.sora.setIncoming(World.hash(0), for: tx)
+        harness.sora.set(.done, for: World.hash(0))
+        next = try await service.refresh(started.id)
+        XCTAssertNil(next.requestHash)
+        XCTAssertEqual(next.state, .depositConfirmed)
+        harness.sora.setIncoming(second, for: tx)
+        harness.sora.set(.done, for: second)
+        harness.ethereum.finalizedHead = 23_999_999
+        next = try await service.refresh(started.id)
+        XCTAssertNotEqual(next.state, .done)
+        harness.ethereum.finalizedHead = 24_000_000
+        harness.ethereum.orphan(deposit.hash)
+        next = try await service.refresh(started.id)
+        XCTAssertNotEqual(next.state, .done)
+        harness.ethereum.setReceipt(deposit.hash, succeeded: true, logs: [])
+        next = try await service.refresh(started.id)
+        XCTAssertNotEqual(next.state, .done)
+        harness.ethereum.setReceipt(deposit.hash, succeeded: true, logs: logs)
+        next = try await service.refresh(started.id)
+        XCTAssertEqual(next.requestHash, EthereumHex.string(second))
+        XCTAssertEqual(next.state, .done)
+    }
+
+    func testDoneWhileAwaitingApprovalAlsoRequiresFinalizedPayout() async throws {
+        let service = try harness.makeService()
+        let started = try await service.authorizedStartOutgoing(try await outgoingQuote(service))
+        try includeOnSora(started)
+        let included = try await service.refresh(started.id)
+        harness.sora.set(.done, for: requestHash)
+        let waiting = try await service.refresh(started.id)
+        XCTAssertEqual(waiting.state, included.state)
+        harness.ethereum.usedHashes = [requestHash]
+        let received = try await service.refresh(started.id)
+        XCTAssertEqual(received.state, .done)
     }
 
     /// I-E and I-L: a broadcast is "refused" only when every endpoint that could be reached refused the bytes
@@ -2180,6 +2313,73 @@ final class HashiBridgeServiceTests: XCTestCase {
         try EthereumKeyDerivation.withKey(mnemonic: phrase) { key in
             try EthereumTransactionSigner.sign(transaction, privateKey: key.privateKey, expectedSigner: key.address)
         }
+    }
+
+    func testValReplacementChecksTheSenderAfterTheThreeApprovalOffsets() async throws {
+        // VAL withdrawals go to the VAL master contract, whose sender is the last static word.
+        harness.sora.balances[World.val] = World.units(1000)
+        let service = try harness.makeService()
+        let transfer = try await readyToClaim(service, asset: World.val)
+        let pending = try await service.authorizedClaim(transfer.id)
+        let original = try XCTUnwrap(pending.activeSend?.attempts.first)
+        guard case .quote = try await service.preview(.speedUp, of: transfer.id) else { return XCTFail("Valid VAL claim") }
+        let fields = try HashiBridgeRawTransaction.decode(try EthereumHex.data(original.raw))
+        var data = fields.data
+        data.replaceSubrange(4 + 7 * 32 + 12 ..< 4 + 8 * 32, with: World.outsider.data)
+        let tx = EthereumEIP1559Transaction(chainId: fields.chainId, nonce: fields.nonce, maxPriorityFeePerGas: fields.maxPriorityFeePerGas,
+                                           maxFeePerGas: fields.maxFeePerGas, gasLimit: fields.gasLimit, to: fields.to, value: fields.value, data: data)
+        let signed = try signedByTheWallet(tx)
+        var changed = try harness.stored(transfer.id)
+        changed.ethereumSends[changed.ethereumSends.count - 1].attempts = [.init(
+            hash: EthereumHex.string(signed.hash), raw: EthereumHex.string(signed.raw), maxFeePerGas: original.maxFeePerGas,
+            maxPriorityFeePerGas: original.maxPriorityFeePerGas, gasLimit: original.gasLimit)]
+        _ = try harness.store().put(changed)
+        await assertHashiThrows(.approvedRequestMismatch("saved transaction")) { try await service.preview(.speedUp, of: transfer.id) }
+    }
+
+    func testRestartValidatesEverySavedAttemptBeforeRetryReplacementOrReceipt() async throws {
+        let service = try harness.makeService()
+        let transfer = try await readyToClaim(service)
+        let pending = try await service.authorizedClaim(transfer.id)
+        let original = try XCTUnwrap(pending.activeSend?.attempts.first)
+        let fields = try HashiBridgeRawTransaction.decode(try EthereumHex.data(original.raw))
+        let tx = EthereumEIP1559Transaction(chainId: fields.chainId, nonce: fields.nonce, maxPriorityFeePerGas: fields.maxPriorityFeePerGas,
+                                           maxFeePerGas: fields.maxFeePerGas, gasLimit: fields.gasLimit, to: fields.to, value: fields.value, data: fields.data)
+        let other = try signedByTheWallet(tx, phrase: "legal winner thank year wave sausage worth useful legal winner thank yellow")
+        typealias Attempt = HashiBridgeEthereumSend.Attempt
+        func attempt(_ hash: String, _ raw: String, fee: String? = nil) -> Attempt {
+            Attempt(hash: hash, raw: raw, maxFeePerGas: fee ?? original.maxFeePerGas,
+                    maxPriorityFeePerGas: original.maxPriorityFeePerGas, gasLimit: original.gasLimit)
+        }
+        let foreign = attempt(EthereumHex.string(other.hash), EthereumHex.string(other.raw))
+        let restarted = try harness.makeService()
+        let mismatch = HashiBridgeError.approvedRequestMismatch("saved transaction")
+        func save(_ attempts: [Attempt]) throws {
+            var changed = try harness.stored(transfer.id)
+            changed.ethereumSends[changed.ethereumSends.count - 1].attempts = attempts
+            _ = try harness.store().put(changed)
+        }
+        for offset in [0, 35] {
+            var data = fields.data
+            data[offset] ^= 1
+            let wrongCall = EthereumEIP1559Transaction(chainId: fields.chainId, nonce: fields.nonce, maxPriorityFeePerGas: fields.maxPriorityFeePerGas,
+                                                       maxFeePerGas: fields.maxFeePerGas, gasLimit: fields.gasLimit, to: fields.to, value: fields.value, data: data)
+            let altered = try signedByTheWallet(wrongCall)
+            try save([attempt(EthereumHex.string(altered.hash), EthereumHex.string(altered.raw))])
+            await assertHashiThrows(mismatch) { try await restarted.refresh(transfer.id) }
+        }
+        for invalid in [foreign, attempt(foreign.hash, original.raw), attempt(original.hash, original.raw, fee: "1")] {
+            try save([invalid])
+            await assertHashiThrows(mismatch) { try await restarted.refresh(transfer.id) }
+            try save([invalid, original])
+            await assertHashiThrows(mismatch) { try await restarted.preview(.speedUp, of: transfer.id) }
+        }
+        XCTAssertEqual(harness.ethereum.sent.count, 1)
+        try save([foreign, original])
+        harness.ethereum.usedHashes = [requestHash]
+        harness.ethereum.setReceipt(foreign.hash, succeeded: true, logs: [withdrawalLog()])
+        await assertHashiThrows(mismatch) { try await restarted.refresh(transfer.id) }
+        XCTAssertNotNil(try harness.stored(transfer.id).activeSend)
     }
 
     /// I-B: a speed-up signs the destination, value and call again from the saved raw transaction, while the sheet

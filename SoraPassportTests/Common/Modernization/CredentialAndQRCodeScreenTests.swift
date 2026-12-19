@@ -75,6 +75,96 @@ final class CredentialAndQRCodeScreenTests: XCTestCase {
         events.send(.passwordChanged(" public fixture ")); events.send(.confirmPasswordChanged(" public fixture ")); events.send(.checkViewChanged(true)); events.send(.setupPasswordButtonTapped)
         XCTAssertEqual(submitted, [" public fixture "])
     }
+    func testSetupPasswordConfirmationRequiresIdenticalUTF8AfterEitherFieldChanges() {
+        let composed = "public fixture caf\u{e9}"
+        let decomposed = "public fixture cafe\u{301}"
+        XCTAssertEqual(composed, decomposed)
+        XCTAssertFalse(composed.utf8.elementsEqual(decomposed.utf8))
+        let (item, events) = model()
+        var submissions: [[UInt8]] = []
+        item.setupPasswordButtonTapped = { submissions.append(Array($0.utf8)) }
+        events.send(.checkViewChanged(true))
+        events.send(.passwordChanged(composed))
+        events.send(.confirmPasswordChanged(decomposed))
+        XCTAssertFalse(item.isButtonEnable)
+        events.send(.setupPasswordButtonTapped)
+        XCTAssertTrue(submissions.isEmpty)
+
+        events.send(.passwordChanged(decomposed))
+        XCTAssertTrue(item.isButtonEnable)
+        events.send(.setupPasswordButtonTapped)
+        XCTAssertTrue(submissions == [Array(decomposed.utf8)])
+        events.send(.confirmPasswordChanged(composed))
+        events.send(.setupPasswordButtonTapped)
+        XCTAssertFalse(item.isButtonEnable)
+        XCTAssertEqual(submissions.count, 1)
+        events.send(.passwordChanged(composed))
+        events.send(.setupPasswordButtonTapped)
+        XCTAssertTrue(submissions == [Array(decomposed.utf8), Array(composed.utf8)])
+    }
+    func testSetupSubmissionRevalidatesEveryConditionDespiteAStaleEnabledFlag() {
+        let (item, events) = model()
+        var submissions = 0
+        item.setupPasswordButtonTapped = { _ in submissions += 1 }
+        for (password, confirmation, acknowledged) in [
+            ("public fixture caf\u{e9}", "public fixture cafe\u{301}", true),
+            ("short", "short", true),
+            ("public fixture", "public fixture", false)
+        ] {
+            events.send(.passwordChanged(password))
+            events.send(.confirmPasswordChanged(confirmation))
+            events.send(.checkViewChanged(acknowledged))
+            XCTAssertFalse(item.isButtonEnable)
+            item.isButtonEnable = true
+            events.send(.setupPasswordButtonTapped)
+            XCTAssertEqual(submissions, 0)
+        }
+        events.send(.checkViewChanged(true))
+        events.send(.setupPasswordButtonTapped)
+        XCTAssertEqual(submissions, 1)
+    }
+    func testSetupCellRevokesUnicodeMismatchBeforeTheNextButtonRefresh() async throws {
+        let cell = SetupPasswordCell(style: .default, reuseIdentifier: nil)
+        let item = SetupPasswordItem()
+        var submissions: [[UInt8]] = []
+        item.setupPasswordButtonTapped = { submissions.append(Array($0.utf8)) }
+        cell.set(item: item, context: nil)
+        let password = "public fixture cafe\u{301}"
+        try await fill(cell, password: password)
+        XCTAssertTrue(cell.continueButton.isEnabled)
+        let confirm = try XCTUnwrap(descendants(InputField.self, in: cell).last)
+        confirm.textField.text = "public fixture caf\u{e9}"
+        confirm.textField.sendActions(for: .editingChanged)
+        cell.continueButton.sendActions(for: .touchUpInside)
+        XCTAssertTrue(submissions.isEmpty)
+        await settle()
+        XCTAssertFalse(cell.continueButton.isEnabled)
+        XCTAssertEqual(confirm.sora.state, .fail)
+        confirm.textField.text = password
+        confirm.textField.sendActions(for: .editingChanged)
+        await settle()
+        XCTAssertTrue(cell.continueButton.isEnabled)
+        XCTAssertEqual(confirm.sora.state, .success)
+        cell.continueButton.sendActions(for: .touchUpInside)
+        XCTAssertTrue(submissions == [Array(password.utf8)])
+    }
+    func testSetupCellResamplesBothTextFieldsOnTapWithoutAnEditingEvent() async throws {
+        let composed = "public fixture caf\u{e9}"
+        let decomposed = "public fixture cafe\u{301}"
+        for edited in [[0], [1], [0, 1]] {
+            let cell = SetupPasswordCell(style: .default, reuseIdentifier: nil)
+            let item = SetupPasswordItem()
+            var submissions: [[UInt8]] = []
+            item.setupPasswordButtonTapped = { submissions.append(Array($0.utf8)) }
+            cell.set(item: item, context: nil)
+            try await fill(cell, password: composed)
+            let fields = descendants(InputField.self, in: cell)
+            for index in edited { fields[index].textField.text = decomposed }
+            XCTAssertTrue(cell.continueButton.isEnabled)
+            cell.continueButton.sendActions(for: .touchUpInside)
+            XCTAssertTrue(submissions == (edited.count == 2 ? [Array(decomposed.utf8)] : []))
+        }
+    }
     func testReplacingThePasswordInputStreamDisconnectsThePreviousStream() {
         let (item, old) = model(); let current = PassthroughSubject<SetupPasswordItem.Input, Never>()
         item.transform(input: current.eraseToAnyPublisher()).sink { _ in }.store(in: &subscriptions)

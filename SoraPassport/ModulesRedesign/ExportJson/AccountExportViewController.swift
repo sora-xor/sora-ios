@@ -167,11 +167,12 @@ final class AccountExportViewController: SoramitsuViewController, ControllerBack
     }
 
     private func updateState() {
-
-        let violation = BackupPasswordPolicy.violation(for: passwordInputField.sora.text ?? "")
+        let password = passwordInputField.textField.text ?? ""
+        let confirmation = confirmPasswordInputField.textField.text
+        let violation = BackupPasswordPolicy.violation(for: password)
         let isPasswordValid = violation == nil
-        let isConfirmEmpty = confirmPasswordInputField.sora.text?.isEmpty ?? true
-        let isMatching = passwordInputField.sora.text == confirmPasswordInputField.sora.text
+        let isConfirmEmpty = confirmation?.isEmpty ?? true
+        let isMatching = BackupPasswordPolicy.matches(password, confirmation: confirmation)
 
         passwordInputField.sora.descriptionLabelText = BackupPasswordPolicy.guidance(for: violation, preferredLanguages: languages)
         passwordInputField.sora.state = isPasswordValid ? .success : .fail
@@ -185,9 +186,9 @@ final class AccountExportViewController: SoramitsuViewController, ControllerBack
 
     @objc
     func downloadTapped(){
-        guard let password = passwordInputField.sora.text,
+        guard let password = passwordInputField.textField.text,
               BackupPasswordPolicy.violation(for: password) == nil,
-              password == confirmPasswordInputField.sora.text else { return }
+              BackupPasswordPolicy.matches(password, confirmation: confirmPasswordInputField.textField.text) else { return }
         presenter.exportWith(password: password)
     }
 }

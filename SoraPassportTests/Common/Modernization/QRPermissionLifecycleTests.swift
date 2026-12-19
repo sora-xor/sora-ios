@@ -430,6 +430,23 @@ private final class PermissionScannerImageExtraction: WalletQRExtractionServiceP
         let f = make(.authorized); f.model.showMyQrCode()
         XCTAssertTrue(f.route.requests.isEmpty); XCTAssertEqual(f.screen.dismissals, 0)
     }
+    func testScannerCannotOpenANewWalletWithThePreviousWalletsEncoder() {
+        func account(_ byte: UInt8) -> AccountItem {
+            AccountItem(address: "wallet-\(byte)", cryptoType: .sr25519, networkType: 69,
+                        username: "Fixture", publicKeyData: Data(repeating: byte, count: 32),
+                        settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
+        }
+        let owner = account(1)
+        SelectedWalletSettings.shared.commitInternalValue(owner)
+        let f = make(.authorized)
+        let scanner = f.model
+        SelectedWalletSettings.shared.commitInternalValue(account(2))
+        scanner.showMyQrCode()
+        XCTAssertTrue(f.route.requests.isEmpty)
+        SelectedWalletSettings.shared.commitInternalValue(owner)
+        scanner.showMyQrCode()
+        XCTAssertEqual(f.route.requests.map { $0.1 }, [owner.address])
+    }
     func testShowReceiveRoutesTheExactSelectedAccountAndRestartsOnReturn() {
         let f = make(.authorized)
         let account = AccountItem(address: "isolated-public-address", cryptoType: .sr25519, networkType: 69,

@@ -90,7 +90,8 @@ final class RedesignWalletViewModel {
     /// The selected wallet's accounts on other networks, shown as XOR rows in
     /// the assets list. Never another wallet's: see `refreshNetworkRows()`.
     private var networkAccounts: [NetworkAccount] = []
-    private var networkBalances: [String: NetworkRowBalance] = [:]
+    // A wallet/network ID survives an address change. Its balance does not.
+    private var networkBalances: [NetworkAccount: NetworkRowBalance] = [:]
     private var networkRowsTask: Task<Void, Never>?
     private let nexusReadClient: NexusToriiReading
     /// Whether a send can start on a network now, and the check of the account's keys before SORA2's Send opens.
@@ -434,17 +435,21 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
             }
     }
 
+    /// The provider was built for this screen's wallet. Account selection can
+    /// change before the tab and its provider are rebuilt.
+    private func nativeXor(for accounts: [NetworkAccount]) -> AmountDecimal? {
+        guard accounts.first(where: { $0.networkId == .sora2 })?.walletId == address,
+              SelectedWalletSettings.shared.currentAccount?.address == address else { return nil }
+        return assetsProvider.availableBalance(for: WalletAssetId.xor.rawValue)?.balance
+    }
+
     /// The XOR the wallet is known to hold on each network; a network not read yet is not in it.
     @MainActor
     private func xorBalances(for accounts: [NetworkAccount]) -> [NetworkId: Decimal] {
         var balances: [NetworkId: Decimal] = [:]
-        let xor = WalletAssetId.xor.rawValue
-        if !assetsProvider.unavailableBalanceAssetIds(among: [xor]).contains(xor),
-           let value = assetsProvider.getBalances(with: [xor]).first(where: { $0.identifier == xor })?.balance.decimalValue {
-            balances[.sora2] = value
-        }
+        balances[.sora2] = nativeXor(for: accounts)?.decimalValue
         for account in accounts {
-            if case let .loaded(quantity) = networkBalances[account.id] {
+            if case let .loaded(quantity) = networkBalances[account] {
                 balances[account.networkId] = Decimal(string: quantity, locale: Locale(identifier: "en_US_POSIX"))
             }
         }
@@ -574,7 +579,11 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
             account: account,
             configuration: configuration,
             xorAsset: assetManager.assetInfo(for: WalletAssetId.xor.rawValue),
-            from: presenter
+            from: presenter,
+            onKeyChange: { [weak self] next in
+                self?.networkPageDidClose()
+                self?.openNetworkReceive(account: next)
+            }
         )
     }
 
@@ -585,7 +594,7 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     func refreshNetworkRows() {
         networkRowsTask?.cancel()
         let accounts = selectedNetworkAccounts()
-        networkBalances = networkBalances.filter { key, _ in accounts.contains { $0.id == key } }
+        networkBalances = networkBalances.filter { accounts.contains($0.key) }
         networkAccounts = accounts
         applyNetworkRows()
         let liveAccounts = accounts.filter {
@@ -622,7 +631,7 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                 else {
                     return
                 }
-                self.networkBalances[account.id] = balance
+                self.networkBalances[account] = balance
                 self.applyNetworkRows()
             }
         }
@@ -649,7 +658,7 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                     // The "Coming soon" tag says it; a second line repeating it was noise.
                     amount = ""
                 } else {
-                    switch networkBalances[account.id] {
+                    switch networkBalances[account] {
                     case let .loaded(quantity):
                         amount = "\(Self.xorText(quantity)) XOR"
                     case .unavailable:
@@ -679,11 +688,11 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     @MainActor
     private func networkBalanceTexts(for accounts: [NetworkAccount]) -> [NetworkId: String] {
         var texts: [NetworkId: String] = [:]
-        if let sora2 = assetsProvider.getBalances(with: [WalletAssetId.xor.rawValue]).first {
-            texts[.sora2] = Self.xorText(sora2.balance.stringValue)
+        if let sora2 = nativeXor(for: accounts) {
+            texts[.sora2] = Self.xorText(sora2.stringValue)
         }
         for account in accounts {
-            if case let .loaded(quantity) = networkBalances[account.id] {
+            if case let .loaded(quantity) = networkBalances[account] {
                 texts[account.networkId] = Self.xorText(quantity)
             }
         }

@@ -5279,6 +5279,83 @@ final class LocalTransactionHistoryTests: XCTestCase {
         XCTAssertEqual(store.transactions["B"]?.first?.base.status, .failed)
     }
 
+    func testRepeatedCreationAfterConfirmationDoesNotAddAnotherPendingRow() {
+        let store = storage()
+        let event = NewTransactionCreatedEvent(item: transfer(1), accountAddress: "A")
+        store.processNewTransactionCreated(event: event)
+        store.processNewTransaction(event: .init(items: [confirmation(1)]))
+        store.processNewTransactionCreated(event: event)
+        XCTAssertEqual(store.transactions["A"]?.map { $0.base.status }, [.success])
+    }
+
+    func testLocalConfirmationRecognizesBothFullHashFormats() {
+        let store = storage()
+        var tx = transfer(1)
+        tx.base = TransactionBase(txHash: String(repeating: "AB", count: 32), blockHash: "", fee: Amount(value: 0),
+                                  status: .pending, timestamp: "1")
+        store.transactions = ["A": [tx]]
+        let confirmed = TransactionSubscriptionResult(processingResult: confirmation(1).processingResult,
+            extrinsicHash: Data(repeating: 0xab, count: 32), blockNumber: 10, txIndex: 1)
+        store.processNewTransaction(event: .init(items: [confirmed]))
+        XCTAssertEqual(store.transactions["A"]?.first?.base.status, .success)
+    }
+
+    func testConfirmationBeforeCreationResolvesEachTransferInItsOriginalWallet() {
+        let store = storage()
+        let first = TransactionSubscriptionResult(processingResult: confirmation(1).processingResult,
+            extrinsicHash: Data(repeating: 0xab, count: 32), blockNumber: 12, txIndex: 1)
+        let second = TransactionSubscriptionResult(processingResult: confirmation(2, success: false).processingResult,
+            extrinsicHash: Data(repeating: 0xcd, count: 32), blockNumber: 12, txIndex: 2)
+        store.processNewTransaction(event: .init(items: [first, second]))
+        XCTAssertTrue(store.transactions.isEmpty)
+        var sent = transfer(1)
+        sent.base = TransactionBase(txHash: String(repeating: "AB", count: 32), blockHash: "", fee: Amount(value: 0),
+                                    status: .pending, timestamp: "1")
+        var failed = transfer(2)
+        failed.base = TransactionBase(txHash: second.extrinsicHash.toHex(includePrefix: true), blockHash: "",
+                                      fee: Amount(value: 0), status: .pending, timestamp: "2")
+        store.processNewTransactionCreated(event: .init(item: failed, accountAddress: "B"))
+        store.processNewTransactionCreated(event: .init(item: sent, accountAddress: "A"))
+        store.processNewTransactionCreated(event: .init(item: sent, accountAddress: "A"))
+        store.processNewTransactionCreated(event: .init(item: transfer(3), accountAddress: "A"))
+        XCTAssertEqual(store.transactions["A"]?.map { $0.base.status }, [.success, .pending])
+        XCTAssertEqual(store.transactions["B"]?.map { $0.base.status }, [.failed])
+        XCTAssertEqual(store.transactions["A"]?.first?.base.txHash, sent.base.txHash)
+    }
+
+    func testResettingLocalTransactionsForgetsUnmatchedConfirmations() {
+        let store = storage()
+        let confirmed = TransactionSubscriptionResult(processingResult: confirmation(1).processingResult,
+            extrinsicHash: Data(repeating: 0xab, count: 32), blockNumber: 10, txIndex: 1)
+        store.processNewTransaction(event: .init(items: [confirmed]))
+        store.transactions = [:]
+        var sent = transfer(1)
+        sent.base = TransactionBase(txHash: String(repeating: "ab", count: 32), blockHash: "", fee: Amount(value: 0),
+                                    status: .pending, timestamp: "1")
+        store.processNewTransactionCreated(event: .init(item: sent, accountAddress: "A"))
+        XCTAssertEqual(store.transactions["A"]?.first?.base.status, .pending)
+    }
+
+    func testReceiptCanReadAnEarlierBlockResultOnlyForItsOwnWallet() async {
+        let store = LocalTransactionStorage.shared
+        let previous = store.transactions
+        defer { store.transactions = previous }
+        let hash = String(repeating: "be", count: 32)
+        var sent = transfer(1)
+        sent.base = TransactionBase(txHash: hash.uppercased(), blockHash: "", fee: Amount(value: 0),
+                                    status: .pending, timestamp: "1")
+        store.transactions = ["fixture-A": [sent]]
+        store.processNewTransaction(event: .init(items: [TransactionSubscriptionResult(
+            processingResult: confirmation(1).processingResult, extrinsicHash: Data(repeating: 0xbe, count: 32),
+            blockNumber: 10, txIndex: 1)]))
+        let own = ActivityDetailsViewModel.journalReader(for: "fixture-A")
+        let other = ActivityDetailsViewModel.journalReader(for: "fixture-B")
+        let outcomes = await Task.detached { [own, other] in
+            [own("0x" + hash), other("0x" + hash), own(String(repeating: "ca", count: 32))]
+        }.value
+        XCTAssertEqual(outcomes, [.succeeded, nil, nil])
+    }
+
     func testConfirmationDoesNotRequireASelectedWallet() {
         let store = storage()
         store.transactions = ["A": [transfer(1)]]
@@ -5582,4 +5659,34 @@ private final class BoundedRPCHeldProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { Self.onStart?() }
     override func stopLoading() {}
+}
+
+final class OrmlBalanceDecodingTests: XCTestCase {
+    func testFreeReservedFrozenWireOrderAndTruncation() throws {
+        // Three little-endian u128 values. Exercise both ends of each field.
+        var bytes = Data(repeating: 0, count: 48)
+        bytes[0] = 47
+        bytes[15] = 1
+        bytes[16] = 7
+        bytes[31] = 2
+        bytes[32] = 13
+        bytes[47] = 3
+        let token = try OrmlAccountData(scaleDecoder: ScaleDecoder(data: bytes))
+        XCTAssertEqual(token.free.value, (BigUInt(1) << 120) + 47)
+        XCTAssertEqual(token.reserved.value, (BigUInt(2) << 120) + 7)
+        XCTAssertEqual(token.frozen.value, (BigUInt(3) << 120) + 13)
+        for length in 0..<bytes.count {
+            XCTAssertThrowsError(try OrmlAccountData(scaleDecoder: ScaleDecoder(data: Data(bytes.prefix(length)))))
+        }
+    }
+
+    func testBalanceProviderDoesNotReusePreviouslyDecodedBalances() {
+        let factory = SingleProviderIdentifierFactory()
+        let account = String(repeating: "01", count: 32)
+        let other = String(repeating: "02", count: 32)
+        let identifier = factory.balanceIdentifierForAccountId(account)
+        XCTAssertEqual(identifier, account + "#_balance_v2")
+        XCTAssertNotEqual(identifier, account + "#_balance")
+        XCTAssertNotEqual(identifier, factory.balanceIdentifierForAccountId(other))
+    }
 }

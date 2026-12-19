@@ -6,6 +6,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import IrohaCrypto
+import NexusTransferCodec
 import RobinHood
 import SoraKeystore
 import SSFCrypto
@@ -2268,7 +2269,7 @@ struct WalletIdentity: Codable, Equatable, Swift.Identifiable {
     let secretSource: WalletSecretSource
 }
 
-struct NetworkAccount: Codable, Equatable, Swift.Identifiable, Sendable {
+struct NetworkAccount: Codable, Hashable, Swift.Identifiable, Sendable {
     var id: String { "\(walletId):\(networkId.rawValue)" }
 
     let walletId: String
@@ -3236,10 +3237,9 @@ struct NexusNetworkConfiguration: Codable, Equatable {
     }
 
     func validate(address: String) throws {
-        _ = try IrohaAddressCodec.parse(
-            address,
-            expectedDiscriminant: i105Discriminant
-        )
+        // Wire validity is independent of the current network policy. Check
+        // live admission separately at the point of use, including for recipients.
+        _ = try IrohaAddressCodec.parse(address, expectedDiscriminant: i105Discriminant)
     }
 }
 
@@ -4436,9 +4436,14 @@ struct NexusDerivedAccount: Equatable {
     var chainCode: Data
     let publicKey: Data
     let address: String
+
+    mutating func wipe() {
+        privateKey.resetBytes(in: privateKey.startIndex ..< privateKey.endIndex)
+        chainCode.resetBytes(in: chainCode.startIndex ..< chainCode.endIndex)
+    }
 }
 
-/// BIP-39 seed + SLIP-0010 Ed25519 derivation used by Minamoto and Taira.
+/// BIP-39 seed + SLIP-0010 hardened derivation used by Minamoto and Taira.
 /// Private keys are returned only to the immediate signing/migration caller
 /// and are never persisted in the network model or logs.
 enum NexusKeyDerivation {
@@ -4449,19 +4454,22 @@ enum NexusKeyDerivation {
     static func derive(
         mnemonic: String,
         passphrase: String = "",
-        configuration: NexusNetworkConfiguration
+        configuration: NexusNetworkConfiguration,
+        algorithm: NexusKeyAlgorithm = .ed25519
     ) throws -> NexusDerivedAccount {
         try derive(
             mnemonic: mnemonic,
             passphrase: passphrase,
-            profile: configuration.derivationProfile
+            profile: configuration.derivationProfile,
+            algorithm: algorithm
         )
     }
 
     static func derive(
         mnemonic: String,
         passphrase: String = "",
-        profile: NexusDerivationProfile
+        profile: NexusDerivationProfile,
+        algorithm: NexusKeyAlgorithm = .ed25519
     ) throws -> NexusDerivedAccount {
         let words = mnemonic
             .split(whereSeparator: \.isWhitespace)
@@ -4506,7 +4514,8 @@ enum NexusKeyDerivation {
         defer {
             seed.resetBytes(in: seed.startIndex ..< seed.endIndex)
         }
-        let components = try parse(profile.derivationPath)
+        let path = algorithm.path(in: profile)
+        let components = try parse(path)
 
         var digest = hmacSha512(key: ed25519SeedKey, data: seed)
         defer {
@@ -4550,21 +4559,17 @@ enum NexusKeyDerivation {
             chainCode = Data(digest.suffix(32))
         }
 
-        guard let signingKey = try? Curve25519.Signing.PrivateKey(
-            rawRepresentation: privateKey
-        ) else {
-            throw WalletNetworkMigrationError.invalidPrivateKey
-        }
-        let publicKey = signingKey.publicKey.rawRepresentation
-        let publicKeyHex = publicKey.map { String(format: "%02x", $0) }.joined()
+        var signingSeed = try algorithm.signingSeed(from: privateKey)
+        defer { signingSeed.resetBytes(in: signingSeed.startIndex ..< signingSeed.endIndex) }
+        let publicKey = try algorithm.publicKey(seed: signingSeed)
         let address = try IrohaAddressCodec.encode(
-            publicKeyHex: publicKeyHex,
+            publicKey: publicKey,
             chainDiscriminant: profile.i105Discriminant
         )
 
         return NexusDerivedAccount(
-            derivationPath: profile.derivationPath,
-            privateKey: privateKey,
+            derivationPath: path,
+            privateKey: signingSeed,
             chainCode: chainCode,
             publicKey: publicKey,
             address: address
@@ -4645,6 +4650,72 @@ enum NexusKeyDerivation {
             }
         }
         return Data(output)
+    }
+}
+
+/// Switch only the active address. Reprove both children with the wallet's
+/// existing entropy before replacing one public row. No new secret is saved.
+struct NexusKeyChange {
+    let store: WalletNetworkStore
+    let keystore: KeystoreProtocol
+    let journal: () async throws -> [NexusPendingTransaction]
+    var lifecycle: WalletLifecycleCoordinator = .shared
+    var admission = TairaKeyAdmission()
+
+    func apply(_ algorithm: NexusKeyAlgorithm, to account: NetworkAccount,
+               matching preview: NetworkAccount) async throws -> NetworkAccount {
+        try await derive(algorithm, for: account, expected: preview)
+    }
+
+    func preview(_ algorithm: NexusKeyAlgorithm, for account: NetworkAccount) async throws -> NetworkAccount {
+        try await derive(algorithm, for: account, expected: nil)
+    }
+
+    private func derive(_ algorithm: NexusKeyAlgorithm, for account: NetworkAccount,
+                        expected: NetworkAccount?) async throws -> NetworkAccount {
+        guard let previous = account.nexusAlgorithm, previous != algorithm,
+              let profile = NexusDerivationProfile.persisted(networkId: account.networkId)
+        else { throw NexusKeyChangeError.unavailable }
+        guard previous.isSupported, algorithm.isSupported else { throw NexusKeyChangeError.unsupported }
+        // Both the initial address review and the later confirmation require
+        // current admission. Never hold a wallet lease during policy discovery.
+        if account.networkId == .taira { try await admission.require(algorithm) }
+
+        let lease = try await lifecycle.acquireForMutableWalletAccessAsync()
+        defer { lease.release() }
+        guard let current = try store.load(), current.selectedWalletId == account.walletId,
+              current.accounts.contains(account),
+              current.wallets.contains(where: { $0.id == account.walletId && $0.secretSource.supportsNexusDerivation })
+        else { throw NexusKeyChangeError.unavailable }
+        if expected != nil && account.networkId == .taira {
+            let pending = try await journal()
+            guard !pending.contains(where: {
+                $0.walletId == account.walletId && $0.networkId == account.networkId && !$0.state.isTerminal
+            }) else { throw NexusKeyChangeError.pending }
+        }
+
+        try Task.checkCancellation()
+        guard var entropy = try keystore.fetchEntropyForAddress(account.walletId) else {
+            throw NexusKeyChangeError.unavailable
+        }
+        defer { entropy.resetBytes(in: entropy.startIndex ..< entropy.endIndex) }
+        var phrase = try IRMnemonicCreator(language: .english).mnemonic(fromEntropy: entropy).toString()
+        defer { phrase.removeAll(keepingCapacity: false) }
+        func derive(_ choice: NexusKeyAlgorithm) throws -> NetworkAccount {
+            var child = try NexusKeyDerivation.derive(mnemonic: phrase, profile: profile, algorithm: choice)
+            defer { child.wipe() }
+            return NetworkAccount(walletId: account.walletId, networkId: account.networkId,
+                                  derivationVersion: choice.derivationVersion,
+                                  publicKey: child.publicKey, address: child.address)
+        }
+        guard try derive(previous) == account else { throw NexusKeyChangeError.unavailable }
+        let next = try derive(algorithm)
+        try Task.checkCancellation()
+        if let expected {
+            guard next == expected else { throw NexusKeyChangeError.unavailable }
+            try store.activateNexusKey(next, replacing: account, expected: current)
+        }
+        return next
     }
 }
 
@@ -4852,6 +4923,33 @@ final class WalletNetworkStore {
             )
         }
         try stageAndActivateUnlocked(snapshot)
+    }
+
+    /// Only an explicit, phrase-verified selector may replace a Nexus child.
+    /// Keep ordinary snapshot activation append-only and reject stale requests.
+    fileprivate func activateNexusKey(
+        _ next: NetworkAccount, replacing old: NetworkAccount, expected: WalletNetworkSnapshot
+    ) throws {
+        try recoveryGate.requireMutableWalletAccess()
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard let current = try loadUnlocked(), current == expected,
+              current.selectedWalletId == old.walletId,
+              let index = current.accounts.firstIndex(of: old),
+              old.id == next.id, let algorithm = next.nexusAlgorithm,
+              algorithm != old.nexusAlgorithm,
+              admissionPolicy.admittedWalletNetworkIds.contains(next.networkId)
+        else { throw WalletNetworkMigrationError.snapshotVerificationFailed }
+        var accounts = current.accounts
+        accounts[index] = next
+        let updated = WalletNetworkSnapshot(
+            schemaVersion: current.schemaVersion, selectedWalletId: current.selectedWalletId,
+            wallets: current.wallets, accounts: accounts, createdAt: Date(),
+            soraCryptoTypes: current.soraCryptoTypes
+        )
+        try validate(updated)
+        try verifyTopologyAdmission(current: current, proposed: updated)
+        try stageAndActivateUnlocked(updated)
     }
 
     /// Changes only the selected wallet pointer after proving Core Data still
@@ -5811,15 +5909,10 @@ final class WalletNetworkStore {
             snapshot.accounts.allSatisfy({
                 wallets[$0.walletId]?.count == 1 &&
                     !$0.address.isEmpty &&
-                    $0.address.utf8.count <= 512 &&
                     !$0.publicKey.isEmpty &&
-                    $0.publicKey.count <= 128 &&
-                    (
-                        ($0.networkId == .sora2 &&
-                            $0.derivationVersion == 0) ||
-                            ($0.networkId != .sora2 &&
-                                $0.derivationVersion == 1)
-                    )
+                    ($0.networkId == .sora2
+                        ? $0.address.utf8.count <= 512 && $0.publicKey.count <= 128 && $0.derivationVersion == 0
+                        : $0.address.utf8.count <= IrohaAddressCodec.maximumAddressBytes && $0.nexusAlgorithm != nil)
             }),
             snapshot.wallets.allSatisfy({ wallet in
                 let walletAccounts = accountsByWallet[wallet.id] ?? []
@@ -5850,13 +5943,11 @@ final class WalletNetworkStore {
                 let profile = NexusDerivationProfile.persisted(
                     networkId: account.networkId
                 ),
-                let details = try? IrohaAddressCodec.parse(
-                    account.address,
-                    expectedDiscriminant: profile.i105Discriminant
+                let address = try? IrohaAddressCodec.encode(
+                    publicKey: account.publicKey,
+                    chainDiscriminant: profile.i105Discriminant
                 ),
-                details.publicKeyHex == account.publicKey
-                    .map({ String(format: "%02x", $0) })
-                    .joined()
+                address == account.address
             else {
                 throw WalletNetworkMigrationError.snapshotVerificationFailed
             }
@@ -6454,25 +6545,23 @@ final class WalletNetworkModelMigrator {
                 current: current
             )
             for profile in derivationProfiles {
-                var child = try NexusKeyDerivation.derive(
-                    mnemonic: phrase,
-                    profile: profile
-                )
-                defer {
-                    child.privateKey.resetBytes(
-                        in: child.privateKey.startIndex ..<
-                            child.privateKey.endIndex
-                    )
-                    child.chainCode.resetBytes(
-                        in: child.chainCode.startIndex ..<
-                            child.chainCode.endIndex
-                    )
+                let existing = storedChildren.first { $0.networkId == profile.networkId }
+                let algorithm = existing?.nexusAlgorithm ?? .ed25519
+                if !algorithm.isSupported, let existing {
+                    // A snapshot restored on an older OS remains readable.
+                    // Never silently replace its ML-DSA address with Ed25519.
+                    networkAccounts.append(existing)
+                    continue
                 }
+                var child = try NexusKeyDerivation.derive(
+                    mnemonic: phrase, profile: profile, algorithm: algorithm
+                )
+                defer { child.wipe() }
                 networkAccounts.append(
                     NetworkAccount(
                         walletId: walletId,
                         networkId: profile.networkId,
-                        derivationVersion: 1,
+                        derivationVersion: algorithm.derivationVersion,
                         publicKey: child.publicKey,
                         address: child.address
                     )

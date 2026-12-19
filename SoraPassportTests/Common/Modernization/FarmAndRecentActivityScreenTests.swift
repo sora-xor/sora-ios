@@ -100,6 +100,28 @@ final class FarmAndRecentActivityScreenTests: XCTestCase {
         try XCTUnwrap(views(ActivityView.self, in: cell).first).sendActions(for: .touchUpInside); try XCTUnwrap(views(SoramitsuButton.self, in: cell).first).sendActions(for: .touchUpInside)
         XCTAssertEqual(oldCalls, 0); XCTAssertEqual(hashes, ["current"]); XCTAssertEqual(full, 1); withExtendedLifetime((oldSource, currentSource)) {}
     }
+    func testRemovedRecentRowCannotSendItsHashToAReusedCell() async throws {
+        let (old, oldService) = await itemAndService([row("old")])
+        let (current, currentService) = await itemAndService([row("current")])
+        let cell = RecentActivityCell(style: .default, reuseIdentifier: nil)
+        var hashes: [String] = []
+        current.openActivityDetailsHandler = { hashes.append($0) }
+        cell.set(item: old, context: nil)
+        let removed = try XCTUnwrap(views(ActivityView.self, in: cell).first)
+        cell.set(item: current, context: nil)
+        removed.sendActions(for: .touchUpInside)
+        try XCTUnwrap(views(ActivityView.self, in: cell).first).sendActions(for: .touchUpInside)
+        XCTAssertEqual(hashes, ["current"])
+        withExtendedLifetime((oldService, currentService)) {}
+    }
+    func testLoadingPreviewCannotOpenAnEmptyReceipt() async throws {
+        let (item, service) = await itemAndService([ActivityContentViewModel()])
+        let cell = RecentActivityCell(style: .default, reuseIdentifier: nil)
+        item.openActivityDetailsHandler = { _ in XCTFail("Placeholder must not navigate") }
+        cell.set(item: item, context: nil)
+        try XCTUnwrap(views(ActivityView.self, in: cell).first).sendActions(for: .touchUpInside)
+        withExtendedLifetime(service) {}
+    }
     func testRecentActivityCanRecoverFromAnEmptyList() async {
         let (item, source) = await itemAndService([]); let cell = RecentActivityCell(style: .default, reuseIdentifier: nil); cell.set(item: item, context: nil); await pause()
         source.historyViewModels = [row("loaded")]; await pause(); XCTAssertEqual(views(ActivityView.self, in: cell).count, 1)
@@ -110,6 +132,48 @@ final class FarmAndRecentActivityScreenTests: XCTestCase {
         let (source, history, _, _) = service(); history.transactions = (1...5).map { recentTransaction("tx\($0)") }
         source.setup(); await pause(); XCTAssertEqual(history.requests.map(\.0), [100]); XCTAssertEqual(history.requests.map(\.1), ["asset"])
         XCTAssertEqual(source.historyViewModels.map(\.txHash), ["tx1", "tx2", "tx3"])
+    }
+    func testUnsupportedActivityDoesNotUseOneOfTheThreeRecentSlots() async {
+        let (source, history, _, _) = service()
+        history.transactions = [RecentUnsupportedTransaction(base: recentTransaction("unsupported").base),
+                                recentTransaction("one"), recentTransaction("two"), recentTransaction("three")]
+        let updated = expectation(description: "renderable transactions")
+        source.updateHandler = { updated.fulfill() }
+        source.setup()
+        await fulfillment(of: [updated], timeout: 2)
+        XCTAssertEqual(source.historyViewModels.map(\.txHash), ["one", "two", "three"])
+    }
+    func testRecentHistoryResolvesDuplicatesBeforeLimitingTheList() async {
+        let (source, history, _, _) = service()
+        let hash = String(repeating: "ae", count: 32)
+        history.transactions = [recentTransaction(hash.uppercased(), status: .pending),
+                                recentTransaction("two"), recentTransaction("two"),
+                                recentTransaction("three"), recentTransaction("0x" + hash)]
+        let updated = expectation(description: "distinct transactions")
+        source.updateHandler = { updated.fulfill() }
+        source.setup()
+        await fulfillment(of: [updated], timeout: 2)
+        XCTAssertEqual(source.historyViewModels.map(\.txHash), ["0x" + hash, "two", "three"])
+        XCTAssertEqual(source.historyViewModels.first?.status, .success)
+    }
+    func testNewPendingTransferRefreshesRecentActivityBeforeBalanceChanges() async {
+        let (source, history, _, _) = service()
+        let pending = recentTransaction("sent", status: .pending)
+        history.transactions = [pending]
+        let updated = expectation(description: "pending transfer")
+        source.updateHandler = { updated.fulfill() }
+        source.processNewTransactionCreated(event: NewTransactionCreatedEvent(item: pending, accountAddress: "fixture"))
+        await fulfillment(of: [updated], timeout: 2)
+        XCTAssertEqual(history.requests.map(\.1), ["asset"])
+        XCTAssertEqual(source.historyViewModels.map(\.txHash), ["sent"])
+        XCTAssertEqual(source.historyViewModels.first?.status, .pending)
+    }
+    func testUnrelatedPendingTransferDoesNotReloadThisAsset() async {
+        let (source, history, _, _) = service()
+        let other = recentTransaction("sent", status: .pending, assetId: "other")
+        source.processNewTransactionCreated(event: NewTransactionCreatedEvent(item: other, accountAddress: "fixture"))
+        await pause()
+        XCTAssertTrue(history.requests.isEmpty)
     }
     func testRecentHistoryCompletionPublishesOnTheMainThread() async {
         let (source, history, _, _) = service(); history.transactions = [recentTransaction("loaded")]
@@ -140,8 +204,9 @@ final class FarmAndRecentActivityScreenTests: XCTestCase {
         XCTAssertEqual(history.requests.count, 2)
     }
 }
-private func recentTransaction(_ hash: String) -> Transaction {
-    TransferTransaction(base: TransactionBase(txHash: hash, blockHash: "block", fee: Amount(value: 0), status: .success, timestamp: "1700000000"), amount: Amount(value: 1), peer: "peer", transferType: .incoming, tokenId: "asset")
+private struct RecentUnsupportedTransaction: Transaction { var base: TransactionBase }
+private func recentTransaction(_ hash: String, status: TransactionBase.Status = .success, assetId: String = "asset") -> Transaction {
+    TransferTransaction(base: TransactionBase(txHash: hash, blockHash: "block", fee: Amount(value: 0), status: status, timestamp: "1700000000"), amount: Amount(value: 1), peer: "peer", transferType: .incoming, tokenId: assetId)
 }
 private final class RecentScreenHistory: HistoryServiceProtocol {
     var transactions: [Transaction] = []; var failure: Error?; var suspends = false
@@ -163,7 +228,10 @@ private final class RecentScreenFactory: ActivityViewModelFactoryProtocol {
     var currentDate: Date?
     func createActivityViewModels(with transactions: [Transaction], tapHandler: @escaping (Transaction) -> Void) -> [ActivitySection] { [] }
     func createActivityShimmerModels() -> [ActivitySection] { [] }
-    func createActivityViewModel(with transaction: Transaction) -> ActivityContentViewModel? { ActivityContentViewModel(txHash: transaction.base.txHash, title: transaction.base.txHash) }
+    func createActivityViewModel(with transaction: Transaction) -> ActivityContentViewModel? {
+        guard transaction is TransferTransaction else { return nil }
+        return ActivityContentViewModel(txHash: transaction.base.txHash, title: transaction.base.txHash, status: transaction.base.status)
+    }
 }
 private final class RecentScreenEvents: EventCenterProtocol {
     var adds = 0; var removes = 0

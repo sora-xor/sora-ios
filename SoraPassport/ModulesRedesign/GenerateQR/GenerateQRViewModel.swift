@@ -96,11 +96,16 @@ final class GenerateQRViewModel {
                                                                wireframe: wireframe,
                                                                qrEncoder: qrEncoder,
                                                                sharingFactory: sharingFactory,
-                                                               marketCapService: marketCapService)
+                                                               marketCapService: marketCapService,
+                                                               isCurrent: { [weak self] in self?.isCurrent == true })
 
     private var generationID: UUID?
     private var generationOperation: Operation?
+    private var scanID: UUID?
     private var currentImage: UIImage?
+    private var isCurrent: Bool {
+        SelectedWalletSettings.shared.currentAccount?.address == address
+    }
     private let fiatService: FiatServiceProtocol?
     private let assetManager: AssetManagerProtocol?
     private let assetsProvider: AssetProviderProtocol?
@@ -160,12 +165,16 @@ extension GenerateQRViewModel: GenerateQRViewModelProtocol {
         
         guard let controller = view?.controller,
               let assetManager = assetManager,
-              let networkFacade = networkFacade else {
+              let networkFacade = networkFacade,
+              let account = SelectedWalletSettings.shared.currentAccount,
+              account.isSelected, account.address == address else {
             return
         }
-        
+
+        let id = UUID()
+        scanID = id
         let completion: (ScanQRResult) -> Void = { [weak self] result in
-            self?.handle(result)
+            self?.handle(result, from: account, id: id)
         }
         
         wireframe?.showScanQR(on: controller,
@@ -188,6 +197,7 @@ private extension GenerateQRViewModel {
         let requestID = UUID()
         generationID = requestID
         generationOperation?.cancel()
+        generationOperation = nil
         let size = UIScreen.main.bounds.width - 112
         let qrSize = CGSize(width: size, height: size)
         currentImage = nil
@@ -197,23 +207,37 @@ private extension GenerateQRViewModel {
                 // A service may complete synchronously, or after a newer request.
                 DispatchQueue.main.async { [weak self] in
                     guard let self, generationID == requestID else { return }
+                    generationID = nil
                     generationOperation = nil
                     currentImage = try? result?.get()
                     publishReceive(isGenerating: false)
                 }
             }
         } catch {
+            generationID = nil
             publishReceive(isGenerating: false)
         }
     }
 
     func publishReceive(isGenerating: Bool) {
         var model = ReceiveQRViewModel(name: username, address: address, qrImage: currentImage, isGenerating: isGenerating)
-        if currentImage != nil { model.shareHandler = { [weak self] in self?.share() } }
+        if let image = currentImage {
+            model.shareHandler = { [weak self, weak image] in
+                guard let self, let image, image === currentImage, isCurrent else { return }
+                share()
+            }
+        }
+        if !isGenerating, currentImage == nil {
+            model.retryHandler = { [weak self] in
+                guard let self, isCurrent, generationID == nil, currentImage == nil else { return }
+                generateQR()
+            }
+        }
         model.scanQRHandler = { [weak self] in self?.scanQRCodeButtonTapped() }
-        model.accountTapHandler = { [weak self, address] in
+        model.accountTapHandler = { [weak self] in
+            guard let self, isCurrent else { return }
             UIPasteboard.general.string = address
-            self?.view?.didCopyAddress(address)
+            view?.didCopyAddress(address)
         }
         setupReceiveView?(model)
     }
@@ -231,44 +255,47 @@ private extension GenerateQRViewModel {
         showShareContent?(sources)
     }
     
-    func handle(_ result: ScanQRResult) {
-        guard let fiatService = fiatService,
+    func handle(_ result: ScanQRResult, from account: AccountItem, id: UUID) {
+        guard scanID == id, let fiatService = fiatService,
               let assetsProvider = assetsProvider,
               let assetManager = assetManager,
               let networkFacade = networkFacade else { return }
-        
+
+        // Consume each scan or retry once. Starting another scan also supersedes a pending fee.
+        let requestID = UUID()
+        scanID = requestID
+        func senderIsCurrent() -> Bool {
+            guard let current = SelectedWalletSettings.shared.currentAccount else { return false }
+            return current.isSelected && WalletCredentialRepair.sameIdentity(current, account)
+        }
         if let amount = result.receiverInfo?.amount {
             let assetId = result.receiverInfo?.assetId ?? WalletAssetId.xor.rawValue
-            guard amount.decimalValue > 0,
-                  let asset = assetManager.assetInfo(for: assetId),
-                  let precision = Int16(exactly: asset.precision),
-                  let atomic = amount.decimalValue.toSubstrateAmount(precision: precision),
-                  atomic > 0 else {
-                Task { @MainActor [weak self] in
-                    self?.wireframe?.showFeeEstimationError(on: self?.view?.controller, retry: { [weak self] in self?.handle(result) })
-                }
-                return
-            }
             Task { @MainActor [weak self] in
-                guard let self,
-                      let selectedAccount = SelectedWalletSettings.shared
-                        .currentAccount,
-                      selectedAccount.isSelected else {
-                    return
+                guard self?.scanID == requestID else { return }
+                @MainActor func explain(_ message: String) {
+                    self?.wireframe?.showScanIssue(on: self?.view?.controller, message: message)
+                }
+                let walletChanged = WalletUX.text("Wallet changed. Scan the code again.")
+                guard senderIsCurrent() else { return explain(walletChanged) }
+                guard let asset = assetManager.assetInfo(for: assetId),
+                      asset.assetId == assetId,
+                      let precision = Int16(exactly: asset.precision) else {
+                    return explain(WalletUX.text("This token is unavailable."))
+                }
+                guard !amount.decimalValue.isNaN, amount.decimalValue > 0 else {
+                    return explain(WalletUX.text("Ask for a new QR code with a positive amount."))
+                }
+                guard amount.decimalValue.exactTransferUnits(precision: precision) != nil else {
+                    return explain(WalletUX.format("Invalid %@ amount. %@", asset.symbol, WalletUX.decimalLimit(Int(precision))))
+                }
+                let reviewedRecipient = result.firstName
+                let reviewedAmount = amount
+                let addressFactory = SS58AddressFactory()
+                guard let source = try? addressFactory.accountId(fromAddress: account.address, type: account.addressType).toHex(),
+                      let destination = try? addressFactory.accountId(fromAddress: reviewedRecipient, type: account.addressType).toHex() else {
+                    return explain(WalletUX.text("Check the address and scan again."))
                 }
                 do {
-                    let reviewedRecipient = result.firstName
-                    let reviewedAmount = amount
-                    let addressFactory = SS58AddressFactory()
-                    let source = try addressFactory.accountId(
-                        fromAddress: selectedAccount.address,
-                        type: selectedAccount.addressType
-                    ).toHex()
-                    let destination = try addressFactory.accountId(
-                        fromAddress: reviewedRecipient,
-                        type: selectedAccount.addressType
-                    ).toHex()
-                    let assetId = result.receiverInfo?.assetId ?? WalletAssetId.xor.rawValue
                     let info = TransferInfo(
                         source: source,
                         destination: destination,
@@ -277,27 +304,22 @@ private extension GenerateQRViewModel {
                         details: "",
                         fees: [],
                         context: [
+                            TransactionContextKeys.sourcePrecision: String(precision),
                             TransactionContextKeys.transactionType:
                                 TransactionType.outgoing.rawValue
                         ]
                     )
                     let exactFee = try await networkFacade
                         .estimateTransferFee(for: info)
+                    guard let self, self.scanID == requestID else { return }
                     try Task.checkCancellation()
                     guard exactFee > 0 else {
                         throw WalletNetworkOperationFactoryError.invalidFee
                     }
-                    guard
-                        let currentAccount = SelectedWalletSettings.shared
-                            .currentAccount,
-                        currentAccount.isSelected,
-                        currentAccount.address == selectedAccount.address,
-                        currentAccount.publicKeyData ==
-                            selectedAccount.publicKeyData,
-                        currentAccount.cryptoType == selectedAccount.cryptoType,
-                        currentAccount.networkType == selectedAccount.networkType
-                    else {
-                        throw WalletNetworkOperationFactoryError.invalidContext
+                    guard senderIsCurrent() else { return explain(walletChanged) }
+                    guard let current = assetManager.assetInfo(for: assetId),
+                          current.assetId == assetId, current.precision == asset.precision else {
+                        return explain(WalletUX.text("This token is unavailable."))
                     }
                     self.wireframe?.showConfirmSendingAsset(
                         on: self.view?.controller,
@@ -309,20 +331,24 @@ private extension GenerateQRViewModel {
                         fiatService: fiatService,
                         recipientAddress: reviewedRecipient,
                         firstAssetAmount: reviewedAmount.decimalValue,
+                        reviewedPrecision: precision,
                         fee: exactFee,
                         assetsProvider: assetsProvider
                     )
                 } catch {
+                    guard let self, self.scanID == requestID, !Task.isCancelled else { return }
+                    guard senderIsCurrent() else { return explain(walletChanged) }
                     self.wireframe?.showFeeEstimationError(
                         on: self.view?.controller,
                         retry: { [weak self] in
-                            self?.handle(result)
+                            self?.handle(result, from: account, id: requestID)
                         }
                     )
                 }
             }
             return
         }
+        guard senderIsCurrent() else { return }
         wireframe?.showSend(on: view?.controller,
                             selectedTokenId: result.receiverInfo?.assetId ?? WalletAssetId.xor.rawValue,
                             selectedAddress: result.firstName,

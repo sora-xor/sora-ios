@@ -22,38 +22,19 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
     
     private let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .custom(uiColor: .clear)
-        view.sora.axis = .horizontal
-        view.sora.distribution = .fillEqually
+        view.sora.backgroundColor = .custom(uiColor: .white)
+        view.sora.material = .solid
+        view.sora.cornerRadius = .max
+        view.sora.axis = .vertical
+        view.sora.alignment = .fill
         view.spacing = 8
-        view.sora.clipsToBounds = false
-        return view
-    }()
-    
-    private let firstAsset: ConfirmAssetView = {
-        let view = ConfirmAssetView()
-        view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
-        view.sora.shadow = .small
-        return view
-    }()
-    
-    private let secondAsset: ConfirmAssetView = {
-        let view = ConfirmAssetView()
-        view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
-        view.sora.shadow = .small
         return view
     }()
 
-    private let operationImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.isUserInteractionEnabled = false
-        view.sora.backgroundColor = .bgSurface
-        return view
-    }()
-    
+    private let firstAsset = ConfirmAssetView()
+    private let secondAsset = ConfirmAssetView()
+    private let operationImageView = UIImageView()
+    private var bindingID = UUID()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -64,9 +45,23 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func willMeasure(forWidth width: CGFloat) {
+        firstAsset.prepare(forWidth: width - 32)
+        secondAsset.prepare(forWidth: width - 32)
+    }
+
     private func setupView() {
-        stackView.addArrangedSubviews(firstAsset, secondAsset)
+        let divider = UIView()
+        divider.backgroundColor = Lit.rule
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        stackView.addArrangedSubviews(firstAsset, divider, secondAsset)
+        operationImageView.translatesAutoresizingMaskIntoConstraints = false
+        operationImageView.contentMode = .center
+        operationImageView.backgroundColor = .white
+        operationImageView.tintColor = Lit.inkSecondary
+        operationImageView.isAccessibilityElement = false
         contentView.addSubviews(stackView, operationImageView)
+        operationImageView.centerYAnchor.constraint(equalTo: divider.centerYAnchor).isActive = true
     }
 
     private func setupConstraints() {
@@ -77,8 +72,7 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
             stackView.topAnchor.constraint(equalTo: contentView.topAnchor),
             
             operationImageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            operationImageView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            operationImageView.widthAnchor.constraint(equalToConstant: 24),
+            operationImageView.widthAnchor.constraint(equalToConstant: 44),
             operationImageView.heightAnchor.constraint(equalToConstant: 24)
         ])
     }
@@ -91,21 +85,26 @@ extension ConfirmAssetsCell: SoramitsuTableViewCellProtocol {
             return
         }
         
-        item.firstAssetImageModel.imageViewModel?.loadImage { [weak self] (icon, _) in
-            self?.firstAsset.imageView.image = icon
+        let binding = UUID()
+        bindingID = binding
+        for (view, model) in [(firstAsset, item.firstAssetImageModel), (secondAsset, item.secondAssetImageModel)] {
+            view.imageView.image = model.imageViewModel?.image ?? PortfolioGlyphs.emptyTokenImage()
+            model.imageViewModel?.loadImage { [weak self, weak view] icon, _ in
+                guard self?.bindingID == binding, let icon else { return }
+                view?.imageView.image = icon
+            }
+            view.symbolLabel.sora.text = model.symbol
+            view.amountLabel.sora.text = model.amountText
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = "\(model.amountText) \(model.symbol)"
         }
-        
-        item.secondAssetImageModel.imageViewModel?.loadImage { [weak self] (icon, _) in
-            self?.secondAsset.imageView.image = icon
-        }
-
-        firstAsset.symbolLabel.sora.text = item.firstAssetImageModel.symbol
-        firstAsset.amountLabel.sora.text = item.firstAssetImageModel.amountText
-        
-        secondAsset.symbolLabel.sora.text = item.secondAssetImageModel.symbol
-        secondAsset.amountLabel.sora.text = item.secondAssetImageModel.amountText
-        
-        operationImageView.image = UIImage(named: item.operationImageName)
+        let isSwap = item.operationImageName == "Wallet/swapArrow"
+        operationImageView.image = isSwap ? UIImage(systemName: "arrow.down") : UIImage(named: item.operationImageName)
+        operationImageView.isHidden = operationImageView.image == nil
+        firstAsset.accessibilityLabel = [isSwap ? R.string.localizable.swapWantFrom(preferredLanguages: .currentLocale) : nil,
+                                         firstAsset.accessibilityLabel].compactMap { $0 }.joined(separator: ", ")
+        secondAsset.accessibilityLabel = [isSwap ? R.string.localizable.swapWantTo(preferredLanguages: .currentLocale) : nil,
+                                          secondAsset.accessibilityLabel].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

@@ -12,6 +12,7 @@ enum IrohaConnectError: LocalizedError, Equatable {
     case expired
     case authenticationFailed
     case walletUnavailable
+    case requiresEd25519
     case connectionFailed
 
     var errorDescription: String? {
@@ -26,6 +27,8 @@ enum IrohaConnectError: LocalizedError, Equatable {
             return "This IrohaConnect request expired. Scan a new code."
         case .authenticationFailed:
             return "Wallet authentication was not completed."
+        case .requiresEd25519:
+            return WalletUX.text("Iroha Connect requires Ed25519. Open Taira, choose Signing key, then switch to Ed25519 before connecting.")
         case .walletUnavailable:
             return "A verified SORA 3 signing account is not available."
         case .connectionFailed:

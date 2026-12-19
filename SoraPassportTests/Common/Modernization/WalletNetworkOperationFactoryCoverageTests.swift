@@ -120,7 +120,7 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
             engine: engine ?? FactoryNoEngine(),
             requestFactory: StorageRequestFactory(remoteFactory: StorageKeyFactory(), operationManager: OperationManager()),
             runtimeService: runtime ?? FactoryNoRuntime(),
-            accountSettings: WalletAccountSettings(accountId: receiver, assets: assets ?? [asset(xor), asset(val, precision: 6)]),
+            accountSettings: WalletAccountSettings(accountId: receiver, assets: assets ?? [asset(xor), asset(val, precision: 6), asset(token6, precision: 6)]),
             cryptoType: .sr25519, accountSigner: signer, extrinsicService: service, dummySigner: signer,
             chainStorage: storage ?? AnyDataProviderRepository(FactoryEmptyStorage()),
             localStorageIdFactory: try ChainStorageIdFactory(chain: .sora)), service)
@@ -129,18 +129,25 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
                           type: TransactionType = .outgoing) -> TransferInfo {
         TransferInfo(source: "sender", destination: destination ?? receiver, amount: AmountDecimal(value: amount),
                      asset: asset ?? val, details: "", fees: [],
-                     context: [TransactionContextKeys.transactionType: type.rawValue])
+                     context: [TransactionContextKeys.transactionType: type.rawValue,
+                               TransactionContextKeys.sourcePrecision: asset == token6 ? "6" : "18"])
     }
     private func liquidity(_ type: TransactionType = .liquidityAdd, changes: [String: String] = [:],
-                           source: String? = nil, destination: String? = nil) -> TransferInfo {
+                           source: String? = nil, destination: String? = nil, omitting: String? = nil) -> TransferInfo {
+        let base = source ?? xor
+        let target = destination ?? token6
         var context = [TransactionContextKeys.transactionType: type.rawValue,
+                       TransactionContextKeys.sourcePrecision: base == token6 ? "6" : "18",
+                       TransactionContextKeys.destinationPrecision: target == token6 ? "6" : "18",
                        TransactionContextKeys.firstAssetAmount: "1.234567890123456789",
                        TransactionContextKeys.secondAssetAmount: "2.345678",
                        TransactionContextKeys.slippage: "0.5", TransactionContextKeys.dex: "0",
                        TransactionContextKeys.firstReserves: "10", TransactionContextKeys.totalIssuances: "30"]
         context.merge(changes) { _, new in new }
-        return TransferInfo(source: source ?? xor, destination: destination ?? val,
-                            amount: AmountDecimal(value: 1), asset: xor, details: "", fees: [], context: context)
+        if let omitting { context.removeValue(forKey: omitting) }
+        let amount = AmountDecimal(string: context[TransactionContextKeys.firstAssetAmount] ?? "") ?? AmountDecimal(value: 1)
+        return TransferInfo(source: base, destination: target,
+                            amount: amount, asset: base, details: "", fees: [], context: context)
     }
     private func run<T>(_ wrapper: CompoundOperationWrapper<T>) async throws -> T {
         let done = expectation(description: "factory operation completed")
@@ -156,6 +163,51 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         catch let error as WalletNetworkOperationFactoryError {
             XCTAssertEqual(String(describing: error), String(describing: expected), file: file, line: line)
         } catch { XCTFail("Unexpected \(error)", file: file, line: line) }
+    }
+
+    func testTransferRequiresTheReviewedPrecisionBeforeFeeEstimationOrSigning() async throws {
+        let (factory, service) = try make(assets: [asset(xor), asset(token6, precision: 6)])
+        let original = transfer(amount: Decimal(string: "1.25")!, asset: token6)
+        for precision: String? in [nil, "2", "7", "-1", "6.0", "invalid", ""] {
+            var context = try XCTUnwrap(original.context)
+            context[TransactionContextKeys.sourcePrecision] = precision
+            let info = TransferInfo(source: original.source, destination: original.destination,
+                                    amount: original.amount, asset: original.asset, details: "", fees: [], context: context)
+            await expectFailure(.invalidContext) { try await factory.estimateTransferFee(for: info) }
+            await expectFailure(.invalidContext) { try await factory.prepareTransferSubmission(for: info) {} }
+        }
+        XCTAssertEqual(service.estimateCount, 0)
+        XCTAssertEqual(service.prepareCount, 0)
+    }
+
+    func testTransferRejectsPartialUnitsAndOverflowBeforeFeeEstimationOrSigning() async throws {
+        let (factory, service) = try make(assets: [asset(xor), asset(token6, precision: 6)])
+        for text in ["1.2345679", "1e33"] {
+            let info = transfer(amount: try XCTUnwrap(Decimal(string: text)), asset: token6)
+            await expectFailure(.invalidAmount) { try await factory.estimateTransferFee(for: info) }
+            await expectFailure(.invalidAmount) { try await factory.prepareTransferSubmission(for: info) {} }
+        }
+        XCTAssertEqual(service.estimateCount, 0)
+        XCTAssertEqual(service.prepareCount, 0)
+    }
+
+    func testTransferRejectsOutOfRangeFeesAndDiscardsPreparedBytes() async throws {
+        let (factory, service) = try make()
+        service.rawFee = String(BigUInt(1) << 128)
+        await expectFailure(.invalidFee) { try await factory.estimateTransferFee(for: transfer()) }
+        await expectFailure(.invalidFee) { try await factory.prepareTransferSubmission(for: transfer()) {} }
+        let prepared = try XCTUnwrap(service.prepared)
+        XCTAssertThrowsError(try prepared.consumeForTransport())
+    }
+
+    func testTransferFeeAlwaysUsesTheFixedXorPrecision() async throws {
+        let (factory, _) = try make(assets: [asset(xor, precision: 6), asset(val)])
+        let estimated = try await factory.estimateTransferFee(for: transfer())
+        let prepared = try await factory.prepareTransferSubmission(for: transfer()) {}
+        defer { prepared.discard() }
+        XCTAssertEqual(estimated, Decimal(string: "0.000000000000000007"))
+        XCTAssertEqual(prepared.fee, estimated)
+        XCTAssertEqual(prepared.rawFee, "7")
     }
 
     func testTransferFeeUsesTheAssetPrecisionAndCanonicalXorFee() async throws {
@@ -225,6 +277,107 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         XCTAssertEqual(service.submitCount, 0)
     }
 
+    private func rejectsLiquidityBeforeService(_ info: TransferInfo, error: WalletNetworkOperationFactoryError,
+                                                assets: [WalletAsset]? = nil, file: StaticString = #filePath,
+                                                line: UInt = #line) async throws {
+        let (factory, service) = try make(assets: assets)
+        await expectFailure(error, { try await factory.estimateLiquidityFee(for: info) }, file: file, line: line)
+        await expectFailure(error, { try await factory.prepareLiquiditySubmission(for: info) {} }, file: file, line: line)
+        XCTAssertEqual(service.estimateCount, 0, file: file, line: line)
+        XCTAssertEqual(service.prepareCount, 0, file: file, line: line)
+    }
+
+    func testLiquidityRequiresBothCanonicalReviewedPrecisionsBeforeEstimatingOrSigning() async throws {
+        for type in [TransactionType.liquidityAdd, .liquidityRemoval] {
+            for (key, invalid) in [(TransactionContextKeys.sourcePrecision, "018"),
+                                   (TransactionContextKeys.destinationPrecision, "06")] {
+                try await rejectsLiquidityBeforeService(liquidity(type, omitting: key), error: .invalidContext)
+                for value in [invalid, "7"] {
+                    try await rejectsLiquidityBeforeService(liquidity(type, changes: [key: value]), error: .invalidContext)
+                }
+            }
+        }
+    }
+
+    func testLiquidityRejectsDuplicateBaseOrTargetRowsBeforeSigning() async throws {
+        let base = asset(xor), target = asset(token6, precision: 6)
+        for type in [TransactionType.liquidityAdd, .liquidityRemoval] {
+            for duplicate in [base, target] {
+                try await rejectsLiquidityBeforeService(liquidity(type), error: .invalidAsset,
+                                                       assets: [base, target, duplicate])
+            }
+        }
+    }
+
+    func testLiquidityRejectsFractionalDepositUnitsAndU128Overflow() async throws {
+        let first = TransactionContextKeys.firstAssetAmount
+        let second = TransactionContextKeys.secondAssetAmount
+        for changes in [[first: "1.0000000000000000001"], [second: "2.3456789"], [first: "1e21"]] {
+            try await rejectsLiquidityBeforeService(liquidity(changes: changes), error: .invalidAmount)
+        }
+        let overflow = liquidity(.liquidityRemoval, changes: [first: "2",
+            TransactionContextKeys.firstReserves: "1", TransactionContextKeys.totalIssuances: "2e20"])
+        try await rejectsLiquidityBeforeService(overflow, error: .invalidAmount)
+    }
+
+    func testLiquidityRejectsU128FeeOverflowAndDiscardsPreparedBytes() async throws {
+        let (factory, service) = try make()
+        service.rawFee = String(BigUInt(1) << 128)
+        await expectFailure(.invalidFee) { try await factory.estimateLiquidityFee(for: liquidity()) }
+        await expectFailure(.invalidFee) { try await factory.prepareLiquiditySubmission(for: liquidity()) {} }
+        let bytes = try XCTUnwrap(service.prepared)
+        XCTAssertThrowsError(try bytes.consumeForTransport())
+    }
+
+    func testLiquidityRemovalMultipliesBeforeDividingAndAllowsFractionalOutputs() async throws {
+        let (factory, service) = try make()
+        let info = liquidity(.liquidityRemoval, changes: [
+            TransactionContextKeys.firstAssetAmount: "1", TransactionContextKeys.secondAssetAmount: "2.3456789",
+            TransactionContextKeys.firstReserves: "3", TransactionContextKeys.totalIssuances: "3"])
+        _ = try await factory.estimateLiquidityFee(for: info)
+        let prepared = try await factory.prepareLiquiditySubmission(for: info) {}
+        defer { prepared.discard() }
+        XCTAssertEqual(service.builders.count, 2)
+        for builder in service.builders {
+            let args = try XCTUnwrap(builder.calls.first).map(to: RuntimeCall<WithdrawLiquidityCall>.self).args
+            XCTAssertEqual(args.assetDesired, BigUInt(10).power(18))
+            XCTAssertEqual(args.minA, BigUInt("995000000000000000"))
+            XCTAssertEqual(args.minB, 2_333_950)
+        }
+    }
+
+    func testLiquidityDepositHonorsPinnedScaleAndOneUnitMinimums() async throws {
+        let (factory, service) = try make()
+        let info = liquidity(changes: [TransactionContextKeys.firstAssetAmount: "0.000000000000000002",
+                                       TransactionContextKeys.secondAssetAmount: "0.000000000000000002"], destination: val)
+        _ = try await factory.estimateLiquidityFee(for: info)
+        let args = try XCTUnwrap(service.builders.first?.calls.first).map(to: RuntimeCall<DepositLiquidityCall>.self).args
+        XCTAssertEqual(args.desiredA, 2)
+        XCTAssertEqual(args.desiredB, 2)
+        XCTAssertEqual(args.minA, 1)
+        XCTAssertEqual(args.minB, 1)
+    }
+
+    func testWithdrawalFloorsBurnAndMinimaAtZeroAndOneDecimals() async throws {
+        let base = "0x" + String(repeating: "aa", count: 32)
+        let target = "0x" + String(repeating: "bb", count: 32)
+        let assets = [asset(xor), asset(base, precision: 0), asset(target, precision: 1)]
+        let (factory, service) = try make(assets: assets)
+        let values = [TransactionContextKeys.firstAssetAmount: "2.25", TransactionContextKeys.secondAssetAmount: "4.125",
+                      TransactionContextKeys.sourcePrecision: "0", TransactionContextKeys.destinationPrecision: "1",
+                      TransactionContextKeys.firstReserves: "3", TransactionContextKeys.totalIssuances: "3"]
+        let info = liquidity(.liquidityRemoval, changes: values, source: base, destination: target)
+        _ = try await factory.estimateLiquidityFee(for: info)
+        let args = try XCTUnwrap(service.builders.first?.calls.first).map(to: RuntimeCall<WithdrawLiquidityCall>.self).args
+        XCTAssertEqual(args.assetDesired, 2)
+        XCTAssertEqual(args.minA, 2)
+        XCTAssertEqual(args.minB, 41)
+        var dust = values
+        dust[TransactionContextKeys.totalIssuances] = "1"
+        let tinyBurn = liquidity(.liquidityRemoval, changes: dust, source: base, destination: target)
+        try await rejectsLiquidityBeforeService(tinyBurn, error: .invalidAmount, assets: assets)
+    }
+
     func testLiquidityDepositPreservesIndependentAssetPrecisionAndFloorsMinimums() async throws {
         let (factory, service) = try make()
         let fee = try await factory.estimateLiquidityFee(for: liquidity())
@@ -237,7 +390,7 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         XCTAssertEqual(call.args.minA, BigUInt("1228395050672839505"))
         XCTAssertEqual(call.args.minB, 2_333_949)
         XCTAssertEqual(call.args.assetA.value, xor)
-        XCTAssertEqual(call.args.assetB.value, val)
+        XCTAssertEqual(call.args.assetB.value, token6)
     }
     func testFirstDepositIntoAnExistingPairUsesAtomicInitializeThenDeposit() async throws {
         let (factory, service) = try make()
@@ -328,8 +481,8 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         XCTAssertEqual(service.estimateCount, 0)
     }
     func testLiquidityFeeRequiresAnUnambiguousCanonicalFeeAsset() async throws {
-        let (factory, _) = try make(assets: [asset(xor), asset(xor), asset(val)])
-        await expectFailure(.invalidFee) { try await factory.estimateLiquidityFee(for: liquidity()) }
+        let (factory, _) = try make(assets: [asset(xor), asset(xor), asset(val), asset(token6, precision: 6)])
+        await expectFailure(.invalidFee) { try await factory.estimateLiquidityFee(for: liquidity(source: val)) }
     }
     func testLiquidityFeeRejectsMalformedAndZeroFees() async throws {
         for raw in ["0", "-1", "bad", "1.5"] {
@@ -363,8 +516,8 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         XCTAssertEqual(service.prepareCount, 0)
     }
     func testPrepareLiquidityRejectsDuplicateFeeAssetsBeforeSigning() async throws {
-        let (factory, service) = try make(assets: [asset(xor), asset(xor), asset(val)])
-        await expectFailure(.invalidFee) { try await factory.prepareLiquiditySubmission(for: liquidity()) {} }
+        let (factory, service) = try make(assets: [asset(xor), asset(xor), asset(val), asset(token6, precision: 6)])
+        await expectFailure(.invalidFee) { try await factory.prepareLiquiditySubmission(for: liquidity(source: val)) {} }
         XCTAssertEqual(service.prepareCount, 0)
     }
     func testPrepareTransferDoesNotAcceptSwapContext() async throws {

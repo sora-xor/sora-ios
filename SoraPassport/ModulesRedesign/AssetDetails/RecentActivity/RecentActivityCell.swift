@@ -139,7 +139,7 @@ final class RecentActivityCell: SoramitsuTableViewCell {
         
         let activityViews = viewModels.map { model -> ActivityView in
             let view = ActivityView()
-            view.isUserInteractionEnabled = true
+            view.isUserInteractionEnabled = !model.txHash.isEmpty
             
             if let image = model.firstAssetImageViewModel {
                 view.firstCurrencyImageView.sora.picture = .logo(image: image)
@@ -176,8 +176,9 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             view.statusImageView.sora.isHidden = model.status.image == nil
             
 
-            view.sora.addHandler(for: .touchUpInside) { [weak self] in
-                self?.activityItem?.openActivityDetailsHandler?(model.txHash)
+            view.sora.addHandler(for: .touchUpInside) { [weak self, weak view] in
+                guard let self, !model.txHash.isEmpty, view?.superview === self.fullStackView else { return }
+                self.activityItem?.openActivityDetailsHandler?(model.txHash)
             }
             view.isRightToLeft = localizationManager.isRightToLeft
             return view

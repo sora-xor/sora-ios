@@ -15,6 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import BigInt
 import Foundation
 import SoraUIKit
 import UIKit
@@ -99,23 +100,49 @@ struct PolkaswapSlippage: Equatable, Sendable {
         amount * Decimal(10_000 + Int(basisPoints)) / 10_000
     }
 
-    /// The limits as the chain holds them for an asset with `precision`
-    /// decimals: the minimum received rounded down and the maximum sold
-    /// rounded up to whole units, which is how a swap signs them. A screen
-    /// shows these, so the limit it shows is the limit that is signed.
+    struct SwapLimit {
+        let amount: Decimal
+        let units: BigUInt
+        let numerator: BigUInt
+        let precision: Int16
+
+        /// Legacy reviews can contain the unrounded value. Compare it at
+        /// four extra decimal places, one for each digit of the bps scale.
+        func matches(_ reviewed: Decimal) -> Bool {
+            reviewed == amount || reviewed.exactSubstrateAmount(precision: precision + 4) == numerator
+        }
+    }
+
+    /// Keep the full product until division. A Decimal product can lose
+    /// the remainder that distinguishes a ceiling from a floor.
+    func swapLimit(for quote: Decimal, precision: Int16, direction: SwapVariant) -> SwapLimit? {
+        guard (0...18).contains(precision),
+              let raw = quote.exactSubstrateAmount(precision: precision),
+              raw.bitWidth <= 128 else { return nil }
+
+        let numerator: BigUInt
+        let units: BigUInt
+        switch direction {
+        case .desiredInput:
+            numerator = raw * BigUInt(10_000 - Int(basisPoints))
+            units = numerator / 10_000
+        case .desiredOutput:
+            numerator = raw * BigUInt(10_000 + Int(basisPoints))
+            units = (numerator + 9_999) / 10_000
+        }
+        guard units > 0, units.bitWidth <= 128,
+              let amount = Decimal.fromSubstrateAmount(units, precision: precision),
+              amount.exactSubstrateAmount(precision: precision) == units else { return nil }
+        return SwapLimit(amount: amount, units: units, numerator: numerator, precision: precision)
+    }
+
+    // A zero limit disables confirmation, including for dust and overflow.
     func minimumAmount(for amount: Decimal, precision: Int16) -> Decimal {
-        Self.wholeUnits(minimumAmount(for: amount), precision: precision, mode: .down)
+        swapLimit(for: amount, precision: precision, direction: .desiredInput)?.amount ?? .zero
     }
 
     func maximumAmount(for amount: Decimal, precision: Int16) -> Decimal {
-        Self.wholeUnits(maximumAmount(for: amount), precision: precision, mode: .up)
-    }
-
-    private static func wholeUnits(_ value: Decimal, precision: Int16, mode: NSDecimalNumber.RoundingMode) -> Decimal {
-        var input = value
-        var output = Decimal()
-        NSDecimalRound(&output, &input, Int(precision), mode)
-        return output
+        swapLimit(for: amount, precision: precision, direction: .desiredOutput)?.amount ?? .zero
     }
 
     private init(uncheckedBasisPoints: UInt16) {
@@ -133,15 +160,15 @@ final class SlippageToleranceView: SoramitsuView {
 
     let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .bgSurface
+        view.sora.backgroundColor = .custom(uiColor: .white)
         view.sora.axis = .vertical
         view.sora.alignment = .fill
         view.sora.distribution = .fill
         view.sora.cornerRadius = .max
-        view.sora.shadow = .small
+        view.sora.material = .solid
         view.spacing = 16
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.layoutMargins = UIEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        view.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         view.isLayoutMarginsRelativeArrangement = true
         return view
     }()
@@ -191,7 +218,8 @@ final class SlippageToleranceView: SoramitsuView {
         let button = SoramitsuButton()
         button.sora.backgroundColor = .additionalPolkaswap
         button.sora.horizontalOffset = 12
-        button.sora.cornerRadius = .circle
+        button.sora.cornerRadius = .large
+        button.sora.material = .solid
         button.sora.title = R.string.localizable.commonDone(preferredLanguages: .currentLocale)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.sora.addHandler(for: .touchUpInside) { [weak self] in

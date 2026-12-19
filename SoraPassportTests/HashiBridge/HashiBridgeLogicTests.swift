@@ -258,6 +258,88 @@ final class HashiBridgeLogicTests: XCTestCase {
         XCTAssertEqual(try HashiBridgeScale.u128(try EthereumHex.data("0x0000000040228a097ac4865aa84c3b4b")), BigUInt(10).power(38))
     }
 
+    private final class SnapshotProtocol: URLProtocol {
+        static let lock = NSLock()
+        static var calls: [String] = []
+        static let head = EthereumHex.string(Data(repeating: 0x21, count: 32))
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        static func takeCalls() -> [String] {
+            lock.lock()
+            defer { calls = []; lock.unlock() }
+            return calls
+        }
+
+        override func startLoading() {
+            do {
+                var data = request.httpBody ?? Data()
+                if data.isEmpty, let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while stream.hasBytesAvailable {
+                        let count = stream.read(&buffer, maxLength: buffer.count)
+                        if count <= 0 { break }
+                        data.append(buffer, count: count)
+                    }
+                }
+                let call = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                let method = try XCTUnwrap(call["method"] as? String)
+                let params = call["params"] as? [String] ?? []
+                Self.lock.lock()
+                Self.calls.append(([method] + params).joined(separator: " "))
+                Self.lock.unlock()
+                let result: String
+                if method == "chain_getFinalizedHead" {
+                    result = Self.head
+                } else {
+                    let hash = EthereumHex.string(Data(repeating: 0xAB, count: 32))
+                    let statusKey = HashiBridgeContract.requestStatusKey(requestHash: Data(repeating: 0xAB, count: 32))
+                    let zero = EthereumHex.string(Data(repeating: 0, count: 32))
+                    result = params.first == EthereumHex.string(statusKey) ? "0x04" : (request.url?.host == "absent.invalid" ? zero : hash)
+                }
+                let body = try JSONSerialization.data(withJSONObject: ["id": call["id"] ?? 1, "jsonrpc": "2.0", "result": result])
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                            headerFields: ["Content-Type": "application/json"]))
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: body)
+                client?.urlProtocolDidFinishLoading(self)
+            } catch {
+                client?.urlProtocol(self, didFailWithError: error)
+            }
+        }
+    }
+
+    func testIncomingStatusUsesTheSameFinalizedBlockAsItsMapping() async throws {
+        let tx = Data(repeating: 0x41, count: 32)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SnapshotProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        func reader(_ host: String) throws -> HashiBridgeSoraRPC {
+            let url = try XCTUnwrap(URL(string: "https://" + host + ".invalid"))
+            return HashiBridgeSoraRPC(engine: Sora2BoundedHTTPJSONRPCEngine(nodeURL: url, session: session), runtime: nil)
+        }
+
+        _ = SnapshotProtocol.takeCalls()
+        let result = try await reader("present").incomingRequest(ethereumTxHash: tx)
+        XCTAssertEqual(result?.0, requestHash)
+        XCTAssertEqual(result?.1?.status, .done)
+        let mapping = EthereumHex.string(HashiBridgeContract.loadToIncomingRequestHashKey(ethereumTxHash: tx))
+        let status = EthereumHex.string(HashiBridgeContract.requestStatusKey(requestHash: requestHash))
+        let head = SnapshotProtocol.head
+        let readMapping = "state_getStorage \(mapping) \(head)"
+        XCTAssertEqual(SnapshotProtocol.takeCalls(), ["chain_getFinalizedHead", readMapping, "state_getStorage \(status) \(head)"])
+
+        let absent = try await reader("absent").incomingRequest(ethereumTxHash: tx)
+        XCTAssertNil(absent)
+        XCTAssertEqual(SnapshotProtocol.takeCalls(), ["chain_getFinalizedHead", readMapping])
+    }
+
     /// A read that fails is "cannot continue", never "open".
     func testOverviewFailsClosedWhenReadsFail() async throws {
         final class DeadEngine: JSONRPCEngine {
@@ -559,6 +641,23 @@ final class HashiBridgeLogicTests: XCTestCase {
             XCTAssertThrowsError(try HashiBridgeAvailabilityRule.verifyGenesis(other), other ?? "nil") { error in
                 XCTAssertEqual(error as? HashiBridgeError, .contractMismatch)
             }
+        }
+    }
+
+    func testSavedTransactionHasOneEncodingAndAnEthereumSignature() throws {
+        func raw(_ access: EthereumRLP.Item = .list([]), nonce: EthereumRLP.Item = .uint(0),
+                 parity: BigUInt = 0, r: BigUInt = 1, s: BigUInt = 1) -> Data {
+            let fields: [EthereumRLP.Item] = [.uint(1), nonce, .uint(2), .uint(3), .uint(21000), .bytes(recipient.data),
+                                             .uint(0), .bytes(Data()), access, .uint(parity), .uint(r), .uint(s)]
+            return Data([0x02]) + EthereumRLP.encode(.list(fields))
+        }
+        XCTAssertEqual(try HashiBridgeRawTransaction.decode(raw()).to, recipient)
+        XCTAssertNoThrow(try HashiBridgeRawTransaction.signer(of: raw(s: Secp256k1.halfOrder)))
+        for invalid in [raw(.bytes(Data())), raw(.list([.uint(1)])), raw(nonce: .bytes(Data([0]))),
+                        raw(nonce: .list([])), raw(parity: 2), raw(r: 0), raw(r: Secp256k1.order),
+                        raw(s: 0), raw(s: Secp256k1.halfOrder + 1)] {
+            XCTAssertThrowsError(try HashiBridgeRawTransaction.decode(invalid))
+            XCTAssertThrowsError(try HashiBridgeRawTransaction.signer(of: invalid))
         }
     }
 

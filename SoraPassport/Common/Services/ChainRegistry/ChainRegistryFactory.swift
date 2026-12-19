@@ -124,10 +124,12 @@ final class ChainRegistryFactory {
             logger: Logger.shared
         )
 
-        let window = UIApplication.shared.soraStatusPresentableWindow
-        let networkStatusPresenter = NetworkAvailabilityLayerPresenter()
+        // A fee lookup can create the registry on a worker thread. Its status callbacks
+        // run on the main queue, where the current wallet window can be resolved safely.
+        let networkStatusPresenter = NetworkAvailabilityLayerPresenter {
+            UIApplication.shared.soraStatusPresentableWindow
+        }
         networkStatusPresenter.localizationManager = LocalizationManager.shared
-        networkStatusPresenter.view = window
 
         return ChainRegistry(
             snapshotHotBootBuilder: snapshotHotBootBuilder,

@@ -1,7 +1,6 @@
 // This file is part of the SORA network and Polkaswap app.
 // SPDX-License-Identifier: Apache-2.0
 
-import BigInt
 import IrohaCrypto
 import RobinHood
 import SoraUIKit
@@ -70,6 +69,7 @@ final class WalletSendSheet {
     private(set) weak var form: InputAssetAmountViewController?
     private(set) var page: NexusNetworkDetailViewController?
     private var isSwitching = false
+    private var pendingPreflight: UUID?
 
     init(networks: [Network],
          makeSora2Form: @escaping @MainActor () -> InputAssetAmountViewController,
@@ -102,13 +102,14 @@ final class WalletSendSheet {
     /// Another pill, or an address of another network taken there: the form is swapped in place. The amount
     /// stays, the recipient does not: no address is good on two networks.
     func select(_ network: NetworkId, recipient: String? = nil) {
-        guard network != selected, !isSwitching, let navigation, navigation.topViewController === form else { return }
+        guard network != selected, !isSwitching, let navigation, let old = form,
+              navigation.topViewController === old, old.step != .reviewing else { return }
         isSwitching = true
         let amount = carriedAmount
-        let old = form, oldPage = page
+        let oldPage = page
         withForm(for: network, over: navigation) { [self] form in
             isSwitching = false
-            old?.onClosed = nil
+            old.onClosed = nil
             oldPage?.endHostedSend()
             page?.sendFlow?.attach(to: navigation)
             let swap = { navigation.setViewControllers([form], animated: false) }
@@ -141,12 +142,26 @@ final class WalletSendSheet {
     private func withForm(for network: NetworkId, over presenter: UIViewController,
                           ready: @escaping @MainActor (InputAssetAmountViewController) -> Void,
                           cancelled: (@MainActor () -> Void)? = nil) {
+        pendingPreflight = nil
         guard network != .sora2 else {
-            // SORA2 is opened only for an account whose keys are here, as everywhere else.
+            // A failed check has no callback. Allow another attempt, but only the latest
+            // check may replace the original draft, and only while it is unchanged.
+            let request = UUID()
+            pendingPreflight = request
+            let original = form
+            let amount = original?.viewModel.inputedFirstAmount
+            let recipient = original?.recipientCard.address
+            let search = original?.recipientCard.textField.text
             cancelled?()
             preflight(presenter) { [self] in
-                // The card may have been closed, or another pill chosen, while the keys were looked at.
-                guard selected == nil || navigation?.topViewController === form else { return }
+                guard pendingPreflight == request else { return }
+                pendingPreflight = nil
+                if let original {
+                    guard self.form === original, navigation?.topViewController === original,
+                          original.step != .reviewing, original.viewModel.inputedFirstAmount == amount,
+                          original.recipientCard.address == recipient,
+                          original.recipientCard.textField.text == search else { return }
+                }
                 let form = makeSora2Form()
                 (form.viewModel as? InputAssetAmountViewModel)?.otherNetworkNote = { [weak self] in self?.note(for: $0, on: .sora2) }
                 prepare(form, page: nil, network: network)
@@ -200,41 +215,10 @@ final class WalletSendSheet {
     }
 
     private func finish() {
+        pendingPreflight = nil
         page?.endHostedSend()
         page = nil
         form?.onClosed = nil
         form = nil
-    }
-}
-
-extension NexusExactDecimal {
-    /// What is left of a balance after a fee, or nil when nothing is.
-    static func remainder(of balance: String, after fee: String) -> String? {
-        guard let balance = NexusExactDecimal(balance), let fee = NexusExactDecimal(fee) else { return nil }
-        let scale = max(balance.scale, fee.scale)
-        let left = balance.scaled(to: scale) - fee.scaled(to: scale)
-        return left > 0 ? text(unscaled: left, scale: scale) : nil
-    }
-
-    /// Half of a balance, for asking what sending about this much costs. Nil when it is too small to halve.
-    static func half(of balance: String) -> String? {
-        guard let balance = NexusExactDecimal(balance) else { return nil }
-        let half = balance.unscaled / 2
-        return half > 0 ? text(unscaled: half, scale: balance.scale) : nil
-    }
-
-    private func scaled(to scale: Int) -> BigInt {
-        unscaled * BigInt(10).power(scale - self.scale)
-    }
-
-    private static func text(unscaled: BigInt, scale: Int) -> String {
-        let digits = String(unscaled)
-        guard scale > 0 else { return digits }
-        let padded = String(repeating: "0", count: max(0, scale + 1 - digits.count)) + digits
-        let point = padded.index(padded.endIndex, offsetBy: -scale)
-        var fraction = String(padded[point...])
-        while fraction.hasSuffix("0") { fraction.removeLast() }
-        let whole = String(padded[..<point])
-        return fraction.isEmpty ? whole : whole + "." + fraction
     }
 }

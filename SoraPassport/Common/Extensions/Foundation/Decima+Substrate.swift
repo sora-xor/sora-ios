@@ -19,6 +19,14 @@ import Foundation
 import BigInt
 
 extension Decimal {
+    /// Fixed amounts must survive conversion to whole token units and back without changing.
+    func exactSubstrateAmount(precision: Int16) -> BigUInt? {
+        guard !isNaN, self > 0, precision >= 0,
+              let units = toSubstrateAmount(precision: precision),
+              Decimal.fromSubstrateAmount(units, precision: precision) == self else { return nil }
+        return units
+    }
+
     func toSubstrateAmountRoundingDown(precision: Int16) -> BigUInt? {
         let handler = NSDecimalNumberHandler(roundingMode: .down,
                                scale: 0,

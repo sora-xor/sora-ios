@@ -19,8 +19,15 @@ import UIKit
 import SoraFoundation
 
 final class NetworkAvailabilityLayerPresenter {
-    var view: ApplicationStatusPresentable!
+    var view: ApplicationStatusPresentable?
+    private let windowProvider: () -> ApplicationStatusPresentable?
     weak var interactor: NetworkAvailabilityLayerInteractorInputProtocol!
+
+    init(windowProvider: @escaping () -> ApplicationStatusPresentable? = { nil }) {
+        self.windowProvider = windowProvider
+    }
+
+    private var statusView: ApplicationStatusPresentable? { view ?? windowProvider() }
 
     var unavailbleStyle: ApplicationStatusStyle {
         return ApplicationStatusStyle(backgroundColor: R.color.statusError()!,
@@ -41,25 +48,23 @@ extension NetworkAvailabilityLayerPresenter: NetworkAvailabilityLayerInteractorO
 
         // A disconnected node does not mean an account was just created.
         // Keep navigation and retry controls usable while failover continues.
-        view.presentStatus(title: WalletUX.text("Network unavailable. Retrying connection…"),
-                           style: unavailbleStyle,
-                           animated: true)
+        statusView?.presentStatus(title: WalletUX.text("Network unavailable. Retrying connection…"),
+                                  style: unavailbleStyle,
+                                  animated: true)
     }
 
     func didDecideUnreachableStatusPresentation() {
         let languages = localizationManager?.preferredLocalizations
-        view.presentStatus(title: R.string.localizable
-            .networkUnavailable(preferredLanguages: languages),
-                           style: unavailbleStyle,
-                           animated: true)
+        statusView?.presentStatus(title: R.string.localizable.networkUnavailable(preferredLanguages: languages),
+                                  style: unavailbleStyle,
+                                  animated: true)
     }
 
     func didDecideReachableStatusPresentation() {
         let languages = localizationManager?.preferredLocalizations
-        view.dismissStatus(title: R.string.localizable
-            .networkAvailable(preferredLanguages: languages),
-                           style: availableStyle,
-                           animated: true)
+        statusView?.dismissStatus(title: R.string.localizable.networkAvailable(preferredLanguages: languages),
+                                  style: availableStyle,
+                                  animated: true)
     }
 }
 

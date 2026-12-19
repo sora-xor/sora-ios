@@ -7,8 +7,8 @@ import UIKit
 public final class InputAssetField: UIControl, Molecule {
     
     private struct Constants {
-        static let assetImageSize: CGFloat = 32
-        static let padHeight: CGFloat = 48
+        static let assetImageSize: CGFloat = 28
+        static let padHeight: CGFloat = 44
         static let side: CGFloat = 16
     }
 
@@ -17,7 +17,9 @@ public final class InputAssetField: UIControl, Molecule {
     let containerView: SoramitsuView = {
         let view = SoramitsuView()
         view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
+        view.sora.material = .solid
+        view.sora.backgroundColor = .custom(uiColor: .white)
+        view.layer.cornerCurve = .continuous
         view.sora.borderWidth = 1
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
@@ -60,24 +62,22 @@ public final class InputAssetField: UIControl, Molecule {
         return button
     }()
     
-    /// The token on a light raised pad: its icon, its symbol in ink and a chevron. Tapping it opens the
-    /// token picker.
+    /// The icon, symbol and chevron share one tap target.
     public let tokenPad = InputAssetTokenPad()
 
     /// The balance held, after its label: "Balance 0.468 ($0.51)".
     public let fullFiatAmountLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.textColor = .fgSecondary
-        label.sora.font = FontType.textBoldXS
+        label.sora.font = FontType.textXS
         label.sora.alignment = .right
         label.sora.dynamicTextStyle = .footnote
         label.sora.dynamicTextMaximumPointSize = 22
         label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // A long balance gets smaller before it is cut: what is held matters. Beside the card's title and Max
-        // on a 375-point phone, eight digits with six decimals and their dollar value need six tenths.
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.6
+        // Let the fiat equivalent wrap below the balance before the digits become too small to read.
+        label.sora.numberOfLines = 0
+        label.sora.lineBreakMode = .byWordWrapping
         return label
     }()
 
@@ -92,10 +92,14 @@ public final class InputAssetField: UIControl, Molecule {
         let textField = SoramitsuTextField()
         textField.translatesAutoresizingMaskIntoConstraints = false
         textField.sora.textColor = .fgPrimary
-        textField.sora.font = FontType.displayS
+        textField.sora.font = FontType.displayL
+        textField.sora.placeholderFont = FontType.displayL
+        textField.sora.placeholderColor = .custom(uiColor: Lit.inkTertiary)
+        textField.adjustsFontSizeToFitWidth = true
+        textField.minimumFontSize = 12
         textField.sora.dynamicTextStyle = .title2
         textField.sora.dynamicTextMaximumPointSize = 34
-        textField.textAlignment = .right
+        textField.textAlignment = .left
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -112,8 +116,8 @@ public final class InputAssetField: UIControl, Molecule {
         let label = SoramitsuLabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.sora.textColor = .fgSecondary
-        label.sora.font = FontType.textBoldXS
-        label.sora.alignment = .right
+        label.sora.font = FontType.textXS
+        label.sora.alignment = .left
         label.sora.dynamicTextStyle = .footnote
         label.sora.dynamicTextMaximumPointSize = 22
         label.adjustsFontSizeToFitWidth = true
@@ -198,7 +202,7 @@ private extension InputAssetField {
         let padHeight = tokenPad.heightAnchor.constraint(equalToConstant: Constants.padHeight)
         padHeight.priority = UILayoutPriority(995)
         // The symbol ends before the pad does, or where the pad is as wide as its row, stays at its start.
-        let padEnd = choiceButton.trailingAnchor.constraint(equalTo: tokenPad.trailingAnchor, constant: -14)
+        let padEnd = choiceButton.trailingAnchor.constraint(equalTo: tokenPad.trailingAnchor, constant: -10)
         padEnd.priority = UILayoutPriority(760)
         NSLayoutConstraint.activate([
             padHeight,
@@ -209,7 +213,7 @@ private extension InputAssetField {
             choiceButton.leadingAnchor.constraint(equalTo: assetImageView.trailingAnchor, constant: 8),
             choiceButton.topAnchor.constraint(equalTo: tokenPad.topAnchor),
             choiceButton.bottomAnchor.constraint(equalTo: tokenPad.bottomAnchor),
-            choiceButton.trailingAnchor.constraint(lessThanOrEqualTo: tokenPad.trailingAnchor, constant: -14),
+            choiceButton.trailingAnchor.constraint(lessThanOrEqualTo: tokenPad.trailingAnchor, constant: -10),
             padEnd
         ])
 
@@ -233,17 +237,17 @@ private extension InputAssetField {
         headerRow.addArrangedSubview(balanceRow)
 
         mainRow.spacing = 8
-        mainRow.addArrangedSubview(tokenPad)
         mainRow.addArrangedSubview(textField)
+        mainRow.addArrangedSubview(tokenPad)
 
         column.axis = .vertical
         column.alignment = .fill
-        column.spacing = 6
+        column.spacing = 2
         column.translatesAutoresizingMaskIntoConstraints = false
         column.addArrangedSubview(headerRow)
         column.addArrangedSubview(mainRow)
         column.addArrangedSubview(inputedFiatAmountLabel)
-        column.setCustomSpacing(8, after: headerRow)
+        column.setCustomSpacing(6, after: headerRow)
         containerView.addSubview(column)
 
         // The header and the value keep their line when they have nothing to say, so a card without a
@@ -252,6 +256,7 @@ private extension InputAssetField {
         // Below required: a header hidden in its stack is made zero high.
         headerLine.priority = UILayoutPriority(999)
         let valueLine = inputedFiatAmountLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 14)
+        valueLine.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
             containerView.topAnchor.constraint(equalTo: topAnchor),
@@ -284,22 +289,19 @@ private extension InputAssetField {
         mainRow.axis = stacked ? .vertical : .horizontal
         mainRow.alignment = stacked ? .fill : .center
         fullFiatAmountLabel.sora.alignment = stacked ? .left : .right
-        fullFiatAmountLabel.sora.numberOfLines = stacked ? 0 : 1
         inputedFiatAmountLabel.sora.numberOfLines = stacked ? 0 : 1
         titleLabel.sora.numberOfLines = stacked ? 0 : 1
         setNeedsLayout()
     }
 }
 
-/// The pad a token stands on in its card: light, raised, as tall as a finger needs.
+/// The token selector shares its background with the field when the token is fixed.
 public final class InputAssetTokenPad: UIControl {
-    private let plate = LitPlateLayer()
-
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        plate.material = .pad
-        plate.elevation = 6
-        layer.insertSublayer(plate, at: 0)
+        backgroundColor = Lit.surface
+        layer.cornerCurve = .continuous
+        layer.cornerRadius = Lit.controlRadius
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -307,19 +309,9 @@ public final class InputAssetTokenPad: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        plate.cornerRadiusValue = min(24, bounds.height / 2)
-        plate.frame = bounds
-        CATransaction.commit()
-    }
-
     public override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
-            plate.isPressedIn = isHighlighted
             LitMotion.press(self, pressed: isHighlighted)
         }
     }
@@ -346,9 +338,7 @@ public final class InputAssetMaxButton: UIControl {
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = Lit.padLit
-        layer.borderWidth = 1
-        layer.borderColor = Lit.lacquerText.withAlphaComponent(0.35).cgColor
+        backgroundColor = Lit.lacquerText.withAlphaComponent(0.07)
         addSubview(label)
         // Below required where a hidden Max, which its stack makes zero high, would otherwise disagree.
         let top = label.topAnchor.constraint(equalTo: topAnchor, constant: 4)
@@ -371,7 +361,7 @@ public final class InputAssetMaxButton: UIControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func applyFont() {
-        let base = UIFont.systemFont(ofSize: 12, weight: .bold)
+        let base = UIFont.systemFont(ofSize: 12, weight: .semibold)
         label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: base, maximumPointSize: 22,
                                                                        compatibleWith: traitCollection)
     }

@@ -42,7 +42,98 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     func testOpaqueTransactionRemainsUnsignable() throws { let f = try make(); try f.approve(permissions: .init(methods: ["sign_transaction"], events: [], resources: nil)); try f.send(.signRequest(.transaction(bytes: Data([1, 2, 3])))); XCTAssertTrue(f.text.contains("Cannot review request")); XCTAssertFalse(try f.button("Cannot sign this request").isEnabled); XCTAssertEqual(f.signatures.count, 1) }
     func testUnreadableMessageRemainsUnsignable() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data([0xff])))); XCTAssertTrue(f.text.contains("Signing unavailable")); XCTAssertFalse(try f.button("Cannot sign this request").isEnabled); XCTAssertEqual(f.signatures.count, 1) }
     func testDiagnosticDisclosureStartsCollapsedAndContainsExactDigest() throws { let f = try make(); try f.approve(); let bytes = Data("Review me".utf8); try f.send(.signRequest(.raw(domain: "example.app", bytes: bytes))); let button = try f.button("Technical details"); XCTAssertEqual(button.accessibilityValue, "Collapsed"); button.sendActions(for: .touchUpInside); XCTAssertEqual(button.accessibilityValue, "Expanded"); let digest = Data(SHA256.hash(data: bytes)).map { String(format: "%02x", $0) }.joined(); XCTAssertTrue(f.visibleText.contains(digest)); button.sendActions(for: .touchUpInside); XCTAssertEqual(button.accessibilityValue, "Collapsed"); XCTAssertFalse(f.visibleText.contains(digest)) }
-    func testDecliningSignatureReturnsEncryptedRejectionAndKeepsConnectionOpen() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Decline signature").sendActions(for: .touchUpInside); XCTAssertTrue(f.text.contains("connection remains open")); XCTAssertEqual(f.signatures.count, 1); guard case .signError = try f.lastPayload() else { return XCTFail("Expected encrypted signature rejection") }; XCTAssertEqual(f.socket.cancels, 0) }
+    func testDecliningSignatureReturnsEncryptedRejectionAndKeepsConnectionOpen() throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        try f.button("Decline signature").sendActions(for: .touchUpInside)
+        XCTAssertTrue(f.text.contains("connection remains open"))
+        try f.checkRejection("USER_REJECTED")
+    }
+
+    func testAuthenticationAtDeadlineOrAfterClockRollbackCannotReportSuccess() throws {
+        for elapsed in [IrohaConnectSessionEngine.requestLifetime, -1] {
+            let f = try make()
+            try f.approve()
+            try f.request()
+            try f.button("Sign message").sendActions(for: .touchUpInside)
+            f.now = f.now.addingTimeInterval(elapsed)
+            f.auth.finish(.success(()))
+            try f.checkRejection("REQUEST_EXPIRED")
+            f.screen.expirePendingSignature(sequence: 2)
+            XCTAssertEqual(f.socket.sent.count, 2)
+        }
+    }
+
+    func testDeclineAfterDeadlineDisplaysTheEncryptedExpiryOutcome() throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        f.now = f.now.addingTimeInterval(IrohaConnectSessionEngine.requestLifetime + 1)
+        try f.button("Decline signature").sendActions(for: .touchUpInside)
+        try f.checkRejection("REQUEST_EXPIRED")
+        XCTAssertFalse(f.text.contains("Signature declined"))
+    }
+
+    func testOldTimerAndLateAuthenticationCannotAffectAnIdenticalNewReview() throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        let late = try f.auth.takeCompletion()
+        f.now = f.now.addingTimeInterval(IrohaConnectSessionEngine.requestLifetime)
+        f.screen.expirePendingSignature(sequence: 2)
+        try f.checkRejection("REQUEST_EXPIRED")
+
+        try f.request()
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        let current = try f.auth.takeCompletion()
+        f.screen.expirePendingSignature(sequence: 2)
+        late(.success(()))
+        late(.failure(IrohaConnectError.authenticationFailed))
+        XCTAssertTrue(f.text.contains("Authenticating signature…"))
+        XCTAssertFalse(f.text.contains("Signature returned securely"))
+        XCTAssertEqual(f.socket.sent.count, 2)
+        XCTAssertEqual(f.signatures.count, 1)
+        XCTAssertEqual(f.socket.cancels, 0)
+        current(.success(()))
+        try f.checkSigned(frameCount: 3)
+    }
+
+    func testDuplicateAuthenticationCompletionCannotUseRetryOrSignTwice() throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        let cancelled = try f.auth.takeCompletion()
+        cancelled(.failure(IrohaConnectError.authenticationFailed))
+        try f.button("Authenticate & sign").sendActions(for: .touchUpInside)
+        let retry = try f.auth.takeCompletion()
+        cancelled(.success(()))
+        XCTAssertEqual(f.socket.sent.count, 1)
+        XCTAssertEqual(f.signatures.count, 1)
+        XCTAssertTrue(f.text.contains("Authenticating signature…"))
+        retry(.success(()))
+        retry(.success(()))
+        try f.checkSigned(frameCount: 2)
+    }
+
+    func testThrowingSignatureProviderClosesWithoutReportingSuccess() throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        f.rejectSigning = true
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        let finish = try f.auth.takeCompletion()
+        finish(.success(()))
+        finish(.success(()))
+        XCTAssertTrue(f.text.contains("Request blocked"))
+        XCTAssertFalse(f.text.contains("Signature returned securely"))
+        XCTAssertEqual(f.socket.sent.count, 2)
+        XCTAssertEqual(f.signatures.count, 2)
+        XCTAssertGreaterThan(f.socket.cancels, 0)
+        guard case .close = try f.lastPayload() else { return XCTFail("Expected encrypted close") }
+    }
     func testDecliningSignatureHidesItsDiagnosticDisclosure() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); try f.button("Decline signature").sendActions(for: .touchUpInside); XCTAssertTrue(try f.button("Technical details").isHidden); XCTAssertFalse(f.visibleText.contains("SHA-256")) }
     func testSignatureAuthenticationCancellationDoesNotSign() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.failure(IrohaConnectError.authenticationFailed)); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("request remains unsigned")); XCTAssertTrue(try f.button("Authenticate & sign").isEnabled) }
     func testSigningReturnsARealSignatureForTheReviewedRequest() throws { let f = try make(); try f.approve(); let bytes = Data("Review me".utf8); try f.send(.signRequest(.raw(domain: "example.app", bytes: bytes))); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.success(())); XCTAssertEqual(f.signatures.count, 2); XCTAssertTrue(f.text.contains("Signature returned securely")); guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Expected signature") }; XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: try XCTUnwrap(f.signatures.last))) }
@@ -66,10 +157,22 @@ private final class ConnectScreenFixture {
     var signatures: [Data] = [], rejectSigning = false
     var transportURL: URL?, transportProtocol: String?
     var keys: IrohaConnectDirectionKeys?
+    var now: Date
     var sequence: UInt64 = 2
     lazy var screen: IrohaConnectViewController = {
         let provider = try! IrohaConnectWalletProvider(store: WalletNetworkStore(baseURL: directory), selectedAccount: { nil })
-        return IrohaConnectViewController(launch: launch, account: account, walletProvider: provider, authenticator: auth, socketFactory: { [unowned self] url, proto in self.transportURL = url; self.transportProtocol = proto; return self.socket }, signer: { [unowned self] bytes, _ in self.signatures.append(bytes); if self.rejectSigning { throw IrohaConnectError.authenticationFailed }; return try self.signingKey.signature(for: bytes) })
+        return IrohaConnectViewController(
+            launch: launch, account: account, walletProvider: provider, authenticator: auth,
+            socketFactory: { [unowned self] url, proto in
+                self.transportURL = url
+                self.transportProtocol = proto
+                return self.socket
+            }, signer: { [unowned self] bytes, _ in
+                self.signatures.append(bytes)
+                if self.rejectSigning { throw IrohaConnectError.authenticationFailed }
+                return try self.signingKey.signature(for: bytes)
+            }, now: { [unowned self] in self.now }
+        )
     }()
     init(age: TimeInterval) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
@@ -81,10 +184,34 @@ private final class ConnectScreenFixture {
         let sid = try (Data("iroha-connect|sid|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
         var url = URLComponents(); url.scheme = "irohaconnect"; url.host = "connect"
         url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: "https://taira.sora.org"), URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)]
-        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), receivedAt: Date().addingTimeInterval(-age))
+        let start = Date()
+        now = start
+        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), receivedAt: start.addingTimeInterval(-age))
         window.rootViewController = UIViewController()
     }
     deinit { keys?.wipe(); try? FileManager.default.removeItem(at: directory) }
+    func request() throws {
+        try send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8))))
+    }
+    func checkRejection(_ expected: String) throws {
+        XCTAssertEqual(socket.sent.count, 2)
+        XCTAssertEqual(socket.cancels, 0)
+        XCTAssertEqual(signatures.count, 1)
+        XCTAssertFalse(text.contains("Signature returned securely"))
+        XCTAssertEqual(text.contains("Signature request expired"), expected == "REQUEST_EXPIRED")
+        guard case let .signError(code, _) = try lastPayload() else { return XCTFail("Expected encrypted error") }
+        XCTAssertEqual(code, expected)
+    }
+    func checkSigned(frameCount: Int) throws {
+        XCTAssertEqual(socket.sent.count, frameCount)
+        XCTAssertEqual(socket.cancels, 0)
+        XCTAssertEqual(signatures.count, 2)
+        let bytes = Data("Review me".utf8)
+        XCTAssertEqual(signatures.last, bytes)
+        XCTAssertTrue(text.contains("Signature returned securely"))
+        guard case let .signResult(signature) = try lastPayload() else { return XCTFail("Expected encrypted signature") }
+        XCTAssertTrue(signingKey.publicKey.isValidSignature(signature, for: bytes))
+    }
     func open(metadata: IrohaConnectAppMetadata? = .init(name: "Fixture app", url: "https://example.app", iconHash: nil), permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { socket.onData?(IrohaConnectWire.encodeOpenForTesting(sid: launch.sid, appPublicKey: launch.appPublicKey, network: launch.network, metadata: metadata, permissions: permissions)) }
     func approve(permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { try open(permissions: permissions); try button("Authenticate & connect").sendActions(for: .touchUpInside); auth.finish(.success(())); let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.first)); guard case let .control(.approve(walletPublicKey, _, _, _, _)) = frame.kind else { throw IrohaConnectError.authenticationFailed }; keys = try IrohaConnectCrypto.directionKeys(walletPrivateKey: appPrivate, appPublicKey: walletPublicKey, sid: launch.sid) }
     func send(_ payload: IrohaConnectEnvelopePayload) throws { let envelope = try IrohaConnectWire.encodeEnvelope(sequence: sequence, payload: payload); let cipher = try IrohaConnectCrypto.encrypt(envelope: envelope, key: XCTUnwrap(keys).appToWallet, sid: launch.sid, direction: 0, sequence: sequence); socket.onData?(IrohaConnectWire.encodeCiphertext(sid: launch.sid, direction: 0, sequence: sequence, bytes: cipher)); sequence += 1 }
@@ -98,6 +225,12 @@ private final class ConnectScreenAuth: IrohaConnectAuthenticating {
     var completions: [(Result<Void, Error>) -> Void] = []; var reasons: [String] = []
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void) { reasons.append(reason); completions.append(completion) }
     func finish(_ result: Result<Void, Error>) { completions.removeFirst()(result) }
+    func takeCompletion() throws -> (Result<Void, Error>) -> Void {
+        XCTAssertEqual(completions.count, 1)
+        let completion = try XCTUnwrap(completions.first)
+        completions.removeFirst()
+        return completion
+    }
 }
 private final class ConnectScreenSocket: IrohaConnectTransport {
     var onOpen: (() -> Void)?, onData: ((Data) -> Void)?, onClosed: ((String) -> Void)?, onFailure: ((Error) -> Void)?

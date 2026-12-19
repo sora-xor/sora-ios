@@ -25,7 +25,7 @@ root="$(
 #   Info.plist phase order, ReachabilityManager listener locking, the retained
 #   15/18/21-word phrase policy, the scope of the startup-lease regressions, a
 #   Swift parse of the pinned sources, and the migration test inventory
-#   (WalletModernizationTests 237, WalletRecoveryCapabilityGateTests 11,
+#   (WalletModernizationTests 238, WalletRecoveryCapabilityGateTests 11,
 #   WalletRecoveryExporterTests 12 test methods);
 # - reviewed dependencies: exact requirements in the vendored manifests,
 #   Package.resolved by SHA-256 and pin count (ModernizationDependencies.conf),
@@ -1169,10 +1169,10 @@ run_release_source_gate() {
     fi
 
     # The wallet-opening regressions: deleting one must be a reviewed change here.
-    if [ "$(count_test_methods "${modernization_tests}")" != "237" ] ||
+    if [ "$(count_test_methods "${modernization_tests}")" != "238" ] ||
        [ "$(count_test_methods "${recovery_gate_tests}")" != "11" ] ||
        [ "$(count_test_methods "${recovery_export_tests}")" != "12" ]; then
-        echo "error: the migration test inventory (237 + 11 + 12 test methods) changed" >&2
+        echo "error: the migration test inventory (238 + 11 + 12 test methods) changed" >&2
         return 1
     fi
 
@@ -1182,7 +1182,7 @@ run_release_source_gate() {
         return 1
     fi
 
-    /usr/bin/printf 'iOS release source gate: OK (lints, migration test inventory 260, reviewed dependencies, binary scan)\n'
+    /usr/bin/printf 'iOS release source gate: OK (lints, migration test inventory 261, reviewed dependencies, binary scan)\n'
 }
 
 if [ "$#" -eq 2 ] && [ "$1" = "--lint-ios-google-signin-phase-dependencies" ]; then

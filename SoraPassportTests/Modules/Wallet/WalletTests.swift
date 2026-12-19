@@ -86,7 +86,28 @@ final class SwapAmountPrecisionTests: XCTestCase {
         }
     }
 
+    func testRawSwapQuoteAmountsRejectOverflowBeforeDecimalConversion() {
+        let firstOverflow = String(BigUInt(1) << 128)
+        for variant in [SwapVariant.desiredInput, .desiredOutput] {
+            for precision: UInt32 in [0, 6, 18] {
+                XCTAssertNil(quoteAmounts(variant, entered: firstOverflow, quoted: "1",
+                                          sourcePrecision: precision, destinationPrecision: precision))
+                XCTAssertNil(quoteAmounts(variant, entered: "1", quoted: firstOverflow,
+                                          sourcePrecision: precision, destinationPrecision: precision))
+            }
+        }
+    }
+
     // MARK: Rates shown on the swap and review screens
+
+    func testSmallPositiveRateNeverDisplaysAsZeroInEitherDirection() {
+        for direction in [SwapVariant.desiredInput, .desiredOutput] {
+            let details = swapDetails(direction, entered: 1, quoted: 1_000_000_000)
+            let inverse = direction == .desiredInput ? 1 : 2
+            XCTAssertEqual(details[inverse].assetAmountText.text, "0.000000001")
+        }
+        XCTAssertEqual(swapDetails(.desiredInput, entered: 1, quoted: 3)[1].assetAmountText.text, "0.33333333")
+    }
 
     func testFixedOutputDetailsShowSourcePerDestinationRatesAndTheMaximumSold() throws {
         let details = swapDetails(.desiredOutput, entered: Decimal(string: "2.5")!, quoted: 10)
@@ -131,30 +152,23 @@ final class SwapAmountPrecisionTests: XCTestCase {
         XCTAssertEqual(slippage.minimumAmount(for: Decimal(string: "0.01")!, precision: 2), 0, "Less than one unit")
     }
 
-    /// The rate labels were also reversed for a fixed output between two
-    /// assets with 18 decimals each.
-    /// NumberFormatter writes fifteen significant digits at most and rounds to the nearest there, whatever its
-    /// rounding mode. Amounts are first rounded in exact decimal arithmetic: sold up, received down.
     func testWrittenAmountsAreNeverBetterThanTheSignedOnes() {
-        func kept(_ value: String, _ fractionDigits: Int, up: Bool) -> Decimal {
-            SwapAmountText.displayed(Decimal(string: value)!, fractionDigits: fractionDigits, roundingUp: up)
+        func shown(_ raw: String, _ precision: Int, up: Bool) -> String {
+            SwapAmountText.string(Decimal(string: raw)!, precision: precision, roundingUp: up)
         }
-        XCTAssertEqual(kept("1.000000000000000001", 18, up: true), Decimal(string: "1.00000000000001"))
-        XCTAssertEqual(kept("1.23456789012345678", 18, up: false), Decimal(string: "1.23456789012345"))
-        XCTAssertEqual(kept("12345678.123456789", 8, up: false), Decimal(string: "12345678.1234567"))
-        XCTAssertEqual(kept("1.005000000000000002", 8, up: true), Decimal(string: "1.00500001"))
-        XCTAssertEqual(kept("123456789012.123456789", 18, up: true), Decimal(string: "123456789012.124"))
-        XCTAssertEqual(kept("0.0123456789012345678", 18, up: false), Decimal(string: "0.0123456789012345"))
-        XCTAssertEqual(kept("0.000000000000000001", 18, up: false), Decimal(string: "0.000000000000000001"))
-        XCTAssertEqual(kept("10.07", 8, up: true), Decimal(string: "10.07"))
-        // Far beyond any chain amount, the search for the magnitude still ends.
-        XCTAssertEqual(kept("1e100", 8, up: false), Decimal(string: "1e100"))
-        XCTAssertEqual(kept("1e-100", 18, up: false), 0)
-        let formatter = NumberFormatter.inputedAmoutFormatter(with: 18); formatter.locale = Locale(identifier: "en_US")
-        XCTAssertEqual(SwapAmountText.string(Decimal(string: "1.000000000000000001")!, formatter: formatter, roundingUp: true), "1.00000000000001")
-        XCTAssertEqual(SwapAmountText.string(Decimal(string: "1.23456789012345678")!, formatter: formatter, roundingUp: false), "1.23456789012345")
+        for raw in ["1.000000000000000001", "1.23456789012345678", "123456789012.123456789",
+                    "0.000000000000000001", "10.07"] {
+            let expected = Decimal(string: raw)!.transactionAmountText
+            XCTAssertEqual(shown(raw, 18, up: true), expected)
+            XCTAssertEqual(shown(raw, 18, up: false), expected)
+        }
+        XCTAssertEqual(shown("12345678.123456789", 8, up: false), Decimal(string: "12345678.12345678")!.transactionAmountText)
+        XCTAssertEqual(shown("1.005000000000000002", 8, up: true), Decimal(string: "1.00500001")!.transactionAmountText)
+        XCTAssertEqual(shown("0.0123456789012345678", 18, up: false), Decimal(string: "0.012345678901234567")!.transactionAmountText)
+        XCTAssertEqual(shown("1e-100", 18, up: false), Decimal.zero.transactionAmountText)
     }
 
+    /// The rate labels also keep their direction for a fixed output between two assets with 18 decimals each.
     func testRatesKeepTheirDirectionWhenBothAssetsHaveEighteenDecimals() throws {
         for (variant, entered, quoted) in [(SwapVariant.desiredInput, Decimal(10), Decimal(string: "2.5")!),
                                            (.desiredOutput, Decimal(string: "2.5")!, Decimal(10))] {
@@ -174,6 +188,78 @@ final class SwapAmountPrecisionTests: XCTestCase {
     }
 
     // MARK: Signed amounts
+
+    // Construct the decimal fixture by placing the decimal point in the integer
+    // digits. This keeps the expected limit independent of Decimal arithmetic.
+    private func unitsText(_ units: BigUInt, precision: Int16) -> String {
+        let digits = String(units)
+        guard precision > 0 else { return digits }
+        let split = digits.index(digits.endIndex, offsetBy: -Int(precision))
+        return String(digits[..<split]) + "." + String(digits[split...])
+    }
+
+    func testOneBasisPointReviewRoundsLargeQuotesInWholeAssetUnits() throws {
+        let slippage = try XCTUnwrap(PolkaswapSlippage(basisPoints: 1))
+        let units = BigUInt(10).power(35) + 1
+        let floor = units * 9_999 / 10_000
+        let ceiling = (units * 10_001 + 9_999) / 10_000
+        for precision: Int16 in [0, 6, 18] {
+            let quote = try XCTUnwrap(Decimal(string: unitsText(units, precision: precision)))
+            XCTAssertEqual(slippage.minimumAmount(for: quote, precision: precision),
+                           Decimal(string: unitsText(floor, precision: precision)), "Scale \(precision)")
+            XCTAssertEqual(slippage.maximumAmount(for: quote, precision: precision),
+                           Decimal(string: unitsText(ceiling, precision: precision)), "Scale \(precision)")
+        }
+    }
+
+    func testOneBasisPointSwapSignsTheExactLargeMinimumAndMaximum() {
+        let units = BigUInt(10).power(35) + 1
+        let floor = units * 9_999 / 10_000
+        let ceiling = (units * 10_001 + 9_999) / 10_000
+        for precision: Int16 in [0, 6, 18] {
+            let quoted = unitsText(units, precision: precision)
+            let input = swapInfo(.desiredInput, amount: "2.5", estimated: quoted,
+                                 limit: unitsText(floor, precision: precision), slippage: "0.01",
+                                 reviewed: (1, Int(precision)))
+            let minimum = input.amountCall(sourcePrecision: 1, destinationPrecision: precision)?[.desiredInput]
+            XCTAssertEqual(minimum?.desired, BigUInt(25))
+            XCTAssertEqual(minimum?.slip, floor, "Scale \(precision)")
+            let output = swapInfo(.desiredOutput, amount: quoted, estimated: "2.5",
+                                  limit: unitsText(ceiling, precision: precision), slippage: "0.01",
+                                  reviewed: (Int(precision), 1))
+            let maximum = output.amountCall(sourcePrecision: precision, destinationPrecision: 1)?[.desiredOutput]
+            XCTAssertEqual(maximum?.desired, BigUInt(25))
+            XCTAssertEqual(maximum?.slip, ceiling, "Scale \(precision)")
+        }
+    }
+
+    func testRoundedDownLargeMaximumIsNotAnExactLegacyLimit() {
+        let units = BigUInt(10).power(35) + 1
+        // The exact product retains one ten-thousandth of a unit above this integer.
+        let tooLow = units * 10_001 / 10_000
+        for precision: Int16 in [0, 6, 18] {
+            let output = swapInfo(.desiredOutput, amount: unitsText(units, precision: precision), estimated: "2.5",
+                                  limit: unitsText(tooLow, precision: precision), slippage: "0.01",
+                                  reviewed: (Int(precision), 1))
+            XCTAssertNil(output.amountCall(sourcePrecision: precision, destinationPrecision: 1), "Scale \(precision)")
+        }
+    }
+
+    func testSwapRejectsOverflowInEitherFixedSideOrTheRoundedMaximum() {
+        let tooMany = String(BigUInt(10).power(39))
+        let quoted = BigUInt(34_026) * BigUInt(10).power(34)
+        let maximum = quoted * 10_001 / 10_000
+        XCTAssertLessThan(quoted, BigUInt(1) << 128)
+        XCTAssertGreaterThanOrEqual(maximum, BigUInt(1) << 128)
+        let cases = [
+            swapInfo(.desiredInput, amount: tooMany, estimated: "10000", limit: "9999", slippage: "0.01", reviewed: (0, 0)),
+            swapInfo(.desiredOutput, amount: "10000", estimated: tooMany, limit: "10001", slippage: "0.01", reviewed: (0, 0)),
+            swapInfo(.desiredOutput, amount: String(quoted), estimated: "1", limit: String(maximum), slippage: "0.01", reviewed: (0, 0))
+        ]
+        for info in cases {
+            XCTAssertNil(info.amountCall(sourcePrecision: 0, destinationPrecision: 0))
+        }
+    }
 
     func testFixedInputSignsTheInputInSourceUnitsAndTheMinimumOutputInDestinationUnits() throws {
         let info = swapInfo(.desiredInput, amount: "10.01", estimated: "2.5", limit: "2.4875")
@@ -278,6 +364,24 @@ final class SwapAmountPrecisionTests: XCTestCase {
         XCTAssertNil(info.amountCall(sourcePrecision: 2, destinationPrecision: -1))
     }
 
+    func testSwapRequiresOneAccountRowForEachReviewedAsset() {
+        let source = walletAsset(fromAssetId, precision: 2)
+        let destination = walletAsset(toAssetId, precision: 4)
+        let info = swapInfo(.desiredInput, amount: "1", estimated: "2", limit: "1.99")
+        for duplicate in [source, destination, walletAsset(fromAssetId, precision: 4), walletAsset(toAssetId, precision: 2)] {
+            XCTAssertNil(SwapAssetPrecisions(info: info, assets: [source, destination, duplicate]))
+        }
+    }
+
+    func testOverflowingMaximumIsUnavailableForReview() throws {
+        let slippage = try XCTUnwrap(PolkaswapSlippage(basisPoints: 1))
+        let quoted = BigUInt(34_026) * BigUInt(10).power(34)
+        for precision: Int16 in [0, 6, 18] {
+            let value = try XCTUnwrap(Decimal(string: unitsText(quoted, precision: precision)))
+            XCTAssertEqual(slippage.maximumAmount(for: value, precision: precision), 0)
+        }
+    }
+
     func testSwapDecimalsComeFromTheAccountAssetsWithPredefinedAssetsPinned() throws {
         let xor = WalletAssetId.xor.rawValue
         let assets = [walletAsset(fromAssetId, precision: 2), walletAsset(toAssetId, precision: 4),
@@ -356,6 +460,7 @@ final class SwapAmountPrecisionTests: XCTestCase {
         amount: String,
         estimated: String,
         limit: String,
+        slippage: String = "0.5",
         source: String? = nil,
         destination: String? = nil,
         reviewed: (Int, Int)? = (2, 4)
@@ -364,7 +469,7 @@ final class SwapAmountPrecisionTests: XCTestCase {
             TransactionContextKeys.transactionType: TransactionType.swap.rawValue,
             TransactionContextKeys.estimatedAmount: estimated,
             TransactionContextKeys.marketType: LiquiditySourceType.smart.rawValue,
-            TransactionContextKeys.slippage: "0.5",
+            TransactionContextKeys.slippage: slippage,
             TransactionContextKeys.desire: variant.rawValue,
             TransactionContextKeys.minMaxValue: limit,
             TransactionContextKeys.dex: "0"

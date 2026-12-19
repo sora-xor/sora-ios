@@ -56,66 +56,17 @@ extension TransferInfo {
            let minMaxAmount = AmountDecimal(string: minMax),
            let rawSlippage = context[TransactionContextKeys.slippage],
            let slippage = PolkaswapSlippage(contextValue: rawSlippage) {
-            let desired: BigUInt
-            let slip: BigUInt
-            switch desire {
-            case .desiredInput:
-                let expectedMinimum = slippage.minimumAmount(for: estimatedAmount.decimalValue)
-                // The review states the limit in whole units of the asset;
-                // either form of it names the same signed units.
-                let signedMinimum = slippage.minimumAmount(for: estimatedAmount.decimalValue,
-                                                          precision: destinationPrecision)
-                guard self.amount.decimalValue > 0,
-                      minMaxAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue == expectedMinimum || minMaxAmount.decimalValue == signedMinimum,
-                      let desiredValue = Self.exactSubstrateAmount(
-                        self.amount.decimalValue,
-                        precision: sourcePrecision
-                      ),
-                      let slipValue = expectedMinimum.toSubstrateAmountRoundingDown(precision: destinationPrecision),
-                      desiredValue > 0,
-                      slipValue > 0 else {
-                    return nil
-                }
-                desired = desiredValue
-                slip = slipValue
-            case .desiredOutput:
-                let expectedMaximum = slippage.maximumAmount(for: self.amount.decimalValue)
-                let signedMaximum = slippage.maximumAmount(for: self.amount.decimalValue,
-                                                          precision: sourcePrecision)
-                guard estimatedAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue == expectedMaximum || minMaxAmount.decimalValue == signedMaximum,
-                      let desiredValue = Self.exactSubstrateAmount(
-                        estimatedAmount.decimalValue,
-                        precision: destinationPrecision
-                      ),
-                      let slipValue = expectedMaximum.toSubstrateAmountRoundingUp(precision: sourcePrecision),
-                      desiredValue > 0,
-                      slipValue > 0 else {
-                    return nil
-                }
-                desired = desiredValue
-                slip = slipValue
-            }
-
-            return [desire: SwapAmount(type: desire, desired: desired, slip: slip)]
+            let fixedInput = desire == .desiredInput
+            let fixed = fixedInput ? amount.decimalValue : estimatedAmount.decimalValue
+            let quote = fixedInput ? estimatedAmount.decimalValue : amount.decimalValue
+            let fixedPrecision = fixedInput ? sourcePrecision : destinationPrecision
+            let quotePrecision = fixedInput ? destinationPrecision : sourcePrecision
+            guard let desired = fixed.exactSubstrateAmount(precision: fixedPrecision),
+                  desired.bitWidth <= 128,
+                  let limit = slippage.swapLimit(for: quote, precision: quotePrecision, direction: desire),
+                  limit.matches(minMaxAmount.decimalValue) else { return nil }
+            return [desire: SwapAmount(type: desire, desired: desired, slip: limit.units)]
         }
         return nil
-    }
-
-    /// The fixed side of a swap in chain units, or nil when the asset cannot
-    /// hold the amount exactly. A reviewed 10.015 of an asset with two
-    /// decimals must not be signed as 10.01.
-    private static func exactSubstrateAmount(
-        _ value: Decimal,
-        precision: Int16
-    ) -> BigUInt? {
-        guard value > 0,
-              let units = value.toSubstrateAmount(precision: precision),
-              Decimal.fromSubstrateAmount(units, precision: precision) == value else {
-            return nil
-        }
-        return units
     }
 }

@@ -53,6 +53,7 @@ protocol InputAssetAmountWireframeProtocol: AlertPresentable {
                                  recipientAddress: String,
                                  recipientName: String?,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?)
 }
@@ -130,6 +131,7 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
                                  recipientAddress: String,
                                  recipientName: String?,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?) {
         let viewModel = ConfirmSendingViewModel(wireframe: ConfirmWireframe(),
@@ -140,6 +142,7 @@ final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
                                                 recipientAddress: recipientAddress,
                                                 recipientName: recipientName,
                                                 firstAssetAmount: firstAssetAmount,
+                                                reviewedPrecision: reviewedPrecision,
                                                 transactionType: .outgoing,
                                                 fee: fee,
                                                 walletService: walletService,

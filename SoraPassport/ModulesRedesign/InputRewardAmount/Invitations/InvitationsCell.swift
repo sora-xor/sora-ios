@@ -38,12 +38,13 @@ final class InvitationsCell: SoramitsuTableViewCell {
     
     private weak var delegate: InvitationsCellDelegate?
     
-    private var fee: Decimal = Decimal(0)
+    private var invitationPrice: Decimal = 0
     private var feeSymbol = "XOR"
     private var currentInvitationCount: Decimal = Decimal(0) {
         didSet {
             amountView.textField.sora.text =  "\(currentInvitationCount)"
-            amountView.underMinusLabel.sora.text =  "\(currentInvitationCount * fee) \(feeSymbol)"
+            let amount = ReferralAmounts.amount(currentInvitationCount, price: invitationPrice)
+            amountView.underMinusLabel.sora.text = amount.map { "\($0) \(feeSymbol)" } ?? ""
             delegate?.userChanged(currentInvitationCount)
         }
     }
@@ -178,18 +179,17 @@ final class InvitationsCell: SoramitsuTableViewCell {
     
     private func plusTapped() {
         guard delegate?.isPlusEnabled(currentInvitationCount) == true else { return }
-        currentInvitationCount += 1
+        if let next = ReferralAmounts.step(currentInvitationCount, increment: true) { currentInvitationCount = next }
     }
 
     private func minusTapped() {
         guard delegate?.isMinusEnabled(currentInvitationCount) == true else { return }
-        currentInvitationCount -= 1
+        if let next = ReferralAmounts.step(currentInvitationCount, increment: false) { currentInvitationCount = next }
     }
 
     private func textFieldChanged() {
         let text = amountView.textField.sora.text ?? "0"
-        let isWholeNumber = text.range(of: #"[0-9]+\z"#, options: [.regularExpression, .anchored]) != nil
-        currentInvitationCount = isWholeNumber ? (AmountDecimal(string: text)?.decimalValue ?? 0) : 0
+        currentInvitationCount = ReferralAmounts.parsedCount(text)
     }
     
     private func networkFeeInfoButtonTapped() {
@@ -210,9 +210,8 @@ extension InvitationsCell: Reusable {
         amountView.underMinusLabel.sora.text = "\(viewModel.bondedAmount) \(viewModel.feeSymbol)"
         amountView.underPlusLabel.sora.text = R.string.localizable.commonBalance(preferredLanguages: .currentLocale) + ":\(viewModel.balance)"
         
-        let invitationCount = viewModel.fee > 0 && viewModel.bondedAmount >= 0
-            ? (viewModel.bondedAmount / viewModel.fee).rounded(mode: .down) : 0
-        self.fee = viewModel.fee
+        let invitationCount = ReferralAmounts.available(reserved: viewModel.bondedAmount, price: viewModel.invitationPrice)
+        self.invitationPrice = viewModel.invitationPrice
         self.feeSymbol = viewModel.feeSymbol
         self.delegate = viewModel.delegate
         self.viewModel = viewModel

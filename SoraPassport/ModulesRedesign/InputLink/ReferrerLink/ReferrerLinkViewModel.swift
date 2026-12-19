@@ -29,6 +29,8 @@ final class ReferrerLinkViewModel: ReferrerLinkViewModelProtocol {
     @Published var isEnabled: Bool?
     weak var interactor: InputLinkInteractorInputProtocol?
     var address: String = ""
+    private var submittedAddress: String?
+    private var completed = false
 
     init(isEnabled: Bool?,
          interactor: InputLinkInteractorInputProtocol?) {
@@ -38,19 +40,26 @@ final class ReferrerLinkViewModel: ReferrerLinkViewModelProtocol {
     
     func userChangeTextField(with text: String) {
         address = text.components(separatedBy: "/").last ?? ""
-        let isCurrentUser = interactor?.isCurrentUserAddress(with: address) ?? false
-        let isEnableButton = !isCurrentUser && (interactor?.getAccountId(from: address) != nil)
-        isEnabled = isEnableButton
+        isEnabled = !completed && submittedAddress == nil && interactor?.referrerId(for: address) != nil
     }
-    
+
     func userTappedOnActivate() {
-        guard let interactor,
-              !interactor.isCurrentUserAddress(with: address),
-              let accountId = interactor.getAccountId(from: address)?.toHex(includePrefix: true) else {
+        guard submittedAddress == nil, !completed, isEnabled == true,
+              let interactor, let peer = interactor.referrerId(for: address) else {
             isEnabled = false
             return
         }
-        interactor.sendSetReferrerRequest(with: accountId)
+        submittedAddress = address
+        isEnabled = false
+        interactor.sendSetReferrerRequest(with: peer.toHex(includePrefix: true))
+    }
+
+    func finishActivation(success: Bool) -> String? {
+        guard let submittedAddress else { return nil }
+        self.submittedAddress = nil
+        completed = success
+        isEnabled = !success && interactor?.referrerId(for: address) != nil
+        return submittedAddress
     }
 }
 

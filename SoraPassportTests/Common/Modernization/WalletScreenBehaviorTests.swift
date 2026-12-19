@@ -445,6 +445,59 @@ extension WalletScreenBehaviorTests {
         XCTAssertEqual(calls.count, 3, "Reused views must not call the previous account's action")
     }
 
+    func testReceiveCardShowsRetryOnlyAfterFailureAndRetainsTheAddress() throws {
+        let card = ReceiveQRView()
+        let address = WalletScreenTestAddresses.mainId
+        var retries = 0
+        card.viewModel = ReceiveQRViewModel(name: address, address: address, qrImage: nil,
+                                            accountTapHandler: {}, isGenerating: true)
+        let spinner = try XCTUnwrap(all(UIActivityIndicatorView.self, in: card).first { $0.accessibilityIdentifier == "receive.generating" })
+        let retry = try XCTUnwrap(all(UIButton.self, in: card).first { $0.accessibilityIdentifier == "receive.retry" })
+        XCTAssertTrue(spinner.isAnimating)
+        XCTAssertTrue(retry.isHidden)
+        card.viewModel = ReceiveQRViewModel(name: address, address: address, qrImage: nil,
+                                            accountTapHandler: {}, retryHandler: { retries += 1 })
+        XCTAssertFalse(spinner.isAnimating)
+        XCTAssertFalse(retry.isHidden)
+        XCTAssertTrue(all(UILabel.self, in: card).contains { $0.text == address })
+        retry.sendActions(for: .touchUpInside)
+        XCTAssertEqual(retries, 1)
+        card.viewModel = ReceiveQRViewModel(name: address, address: address, qrImage: UIImage(), shareHandler: {})
+        XCTAssertTrue(retry.isHidden)
+        retry.sendActions(for: .touchUpInside)
+        XCTAssertEqual(retries, 1)
+    }
+
+    func testReceiveCopyFeedbackFollowsConfirmedAddressAndClearsOnReuse() async throws {
+        let card = ReceiveQRView()
+        let address = WalletScreenTestAddresses.mainId
+        var taps = 0
+        var model = ReceiveQRViewModel(name: "Savings", address: address, qrImage: nil,
+                                       accountTapHandler: { taps += 1 }, isGenerating: true)
+        card.viewModel = model
+        let copy = try XCTUnwrap(all(UIControl.self, in: card).first { $0.accessibilityIdentifier == "receive.account" })
+        let title = try XCTUnwrap(all(UILabel.self, in: card).first { $0.accessibilityIdentifier == "receive.copy-title" })
+        copy.sendActions(for: .touchUpInside)
+        XCTAssertEqual(taps, 1)
+        card.addressCopied("stale")
+        XCTAssertEqual(title.text, WalletUX.text("Copy address"))
+        card.addressCopied(address)
+        XCTAssertEqual(title.text, WalletUX.text("Copied"))
+        model.isGenerating = false
+        model.retryHandler = {}
+        card.viewModel = model
+        XCTAssertEqual(title.text, WalletUX.text("Copied"))
+        card.viewModel = ReceiveQRViewModel(name: "", address: "replacement", qrImage: nil, accountTapHandler: {})
+        card.addressCopied(address)
+        XCTAssertEqual(title.text, WalletUX.text("Copy address"))
+        XCTAssertEqual(copy.accessibilityLabel, "replacement")
+        XCTAssertEqual(copy.accessibilityHint, WalletUX.text("Copy address"))
+        card.addressCopied("replacement", resetAfter: 0)
+        XCTAssertEqual(title.text, WalletUX.text("Copied"))
+        await settle()
+        XCTAssertEqual(title.text, WalletUX.text("Copy address"))
+    }
+
     func testReceiveScreenSwitchesRequestAndReceiveWithoutShowingBoth() async throws {
         let model = ScreenReceiveRecorder()
         let view = GenerateQRViewController(viewModel: model)
@@ -567,11 +620,15 @@ extension WalletScreenBehaviorTests {
         XCTAssertEqual(view.assetView.sora.assetSymbol, "XOR")
         XCTAssertEqual(view.assetView.sora.fullFiatText, "100 XOR")
         XCTAssertEqual(view.recipientCard.address, WalletScreenTestAddresses.savingsId)
-        XCTAssertFalse(view.recipientCard.chosenView.isHidden)
+        XCTAssertFalse(view.recipientCard.selectedRow.isHidden)
         view.recipientCard.chosenView.sendActions(for: .touchUpInside)
+        XCTAssertEqual(model.addressRequests, 0)
+        XCTAssertTrue(view.recipientCard.chosenView.isShowingAddress)
+        XCTAssertEqual(view.assetView.textField.text, "5")
+        view.recipientCard.clearRecipientButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(model.addressRequests, 1)
         view.updateRecipientView(with: "")
-        XCTAssertTrue(view.recipientCard.chosenView.isHidden)
+        XCTAssertTrue(view.recipientCard.selectedRow.isHidden)
         view.set(firstAmountText: "0")
         await settle()
         XCTAssertEqual(view.assetView.textField.text, "")
@@ -820,6 +877,34 @@ final class PolkaswapScreenInteractionCoverageTests: RootActionFixtureTests {
         let row = try XCTUnwrap(all(DetailView.self, controller.view).first)
         XCTAssertTrue(row.assetImageView.isHidden); XCTAssertTrue(row.fiatValueLabel.isHidden); XCTAssertTrue(row.infoButton.isHidden)
     }
+    func testFeeCanBeInspectedAnywhereInTheRowAndIsSpokenAsOneValue() throws {
+        let (controller, _) = open()
+        let fee = detail("Network fee", fiat: "$1")
+        var calls = 0
+        fee.infoHandler = { calls += 1 }
+        controller.update(details: [fee])
+        let row = try XCTUnwrap(all(DetailView.self, controller.view).first)
+        XCTAssertEqual(row.accessibilityLabel, "Network fee")
+        XCTAssertEqual(row.accessibilityValue, "2 XOR, $1")
+        XCTAssertTrue(row.accessibilityTraits.contains(.button))
+        row.sendActions(for: .touchUpInside)
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testSettingsUseOneLineOnlyWhenBothValuesFit() throws {
+        let (controller, _) = open()
+        let settings = try options(controller)
+        settings.marketButton.sora.title = "Smart"
+        settings.slipageButton.sora.title = "0.5%"
+        settings.prepare(forWidth: 528)
+        XCTAssertEqual(settings.stackView.axis, .horizontal)
+        settings.marketButton.sora.title = "A market with a very long name"
+        settings.prepare(forWidth: 320)
+        XCTAssertEqual(settings.stackView.axis, .vertical)
+        settings.showsMarket = false
+        settings.prepare(forWidth: 528)
+        XCTAssertEqual(settings.stackView.axis, .vertical)
+    }
     func testDetailWithRewardImageAndFiatDisplaysBoth() throws {
         let (controller, _) = open(); let model = detail("Reward", icon: UIImage(), fiat: "$1")
         model.infoHandler = {}; controller.update(details: [model])
@@ -827,6 +912,29 @@ final class PolkaswapScreenInteractionCoverageTests: RootActionFixtureTests {
         XCTAssertFalse(row.assetImageView.isHidden); XCTAssertFalse(row.fiatValueLabel.isHidden); XCTAssertFalse(row.infoButton.isHidden)
         XCTAssertEqual(row.fiatValueLabel.attributedText?.string, "$1")
     }
+    func testQuoteDetailsKeepLimitAndFeesVisibleWhenCollapsedAndRefreshInPlace() throws {
+        let (controller, _) = open()
+        let limit = detail("Minimum received")
+        let fee = detail("Network fee")
+        func rate(_ name: String) -> DetailViewModel {
+            DetailViewModel(title: name, assetAmountText: fee.assetAmountText, swapRole: .rate)
+        }
+        controller.update(details: [limit, rate("XOR / VAL"), fee])
+        let toggle = try XCTUnwrap(all(UIButton.self, controller.view).first { $0.accessibilityIdentifier == "swap.details" })
+        func titles() -> [String] {
+            all(DetailView.self, controller.view).compactMap { $0.titleLabel.text }
+        }
+        XCTAssertEqual(titles(), ["Minimum received", "Network fee"])
+        toggle.sendActions(for: .touchUpInside)
+        XCTAssertEqual(titles(), ["Minimum received", "Network fee", "XOR / VAL"])
+        controller.update(details: [limit, rate("VAL / XOR"), fee])
+        XCTAssertEqual(titles(), ["Minimum received", "Network fee", "VAL / XOR"])
+        toggle.sendActions(for: .touchUpInside)
+        XCTAssertEqual(titles(), ["Minimum received", "Network fee"])
+        controller.update(details: [])
+        XCTAssertFalse(toggle.isDescendant(of: controller.view))
+    }
+
     func testEmptyDetailRefreshRemovesAllPriorRows() {
         let (controller, _) = open(); controller.update(details: [detail("Old"), detail("Second")]); controller.update(details: [])
         XCTAssertTrue(all(DetailView.self, controller.view).isEmpty)

@@ -40,6 +40,10 @@ final class ConfirmOptionsCell: SoramitsuTableViewCell {
         contentView.addSubview(optionsView)
     }
 
+    override func willMeasure(forWidth width: CGFloat) {
+        optionsView.prepare(forWidth: width - 32)
+    }
+
     private func setupConstraints() {
         // The card of rows is as wide as the column and as tall as its rows.
         let bottom = optionsView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
@@ -61,8 +65,9 @@ extension ConfirmOptionsCell: SoramitsuTableViewCellProtocol {
         }
         
         optionsView.slipageButton.sora.title = item.toleranceText
-        optionsView.marketButton.sora.title = item.market?.titleForLocale(.current)
+        optionsView.marketButton.sora.title = item.market?.displayTitle
         optionsView.showsMarket = item.market != nil
+        willMeasure(forWidth: bounds.width)
     }
 }
 

@@ -41,7 +41,7 @@ protocol LiquidityViewProtocol: ControllerBackedProtocol, Warningable {
     func update(isNeedLoadingState: Bool)
     func updateReviewButton(title: String)
     func updateFirstLiquidityWarinignView(model: WarningViewModel)
-    /// Why Review cannot be used, written under it and read by VoiceOver; nil while it can.
+    /// Why Review cannot be used, written above it and read by VoiceOver; nil while it can.
     /// `isWaiting`: the screen waits for the node, not the owner. `isProblem`: typing will not fix it.
     /// `isRenewal`: the same swap is being quoted again (a new block), nothing the owner did changed.
     func updateReviewHint(_ text: String?, isWaiting: Bool, isProblem: Bool, isRenewal: Bool)
@@ -74,7 +74,7 @@ final class PolkaswapViewController: SoramitsuViewController {
         let view = ScrollableContainerView()
         view.stackView.topInset = 16
         view.stackView.bottomInset = 16
-        view.stackView.spacing = 16
+        view.stackView.spacing = 12
         view.scrollView.keyboardDismissMode = .onDrag
         view.scrollView.showsVerticalScrollIndicator = false
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -83,11 +83,11 @@ final class PolkaswapViewController: SoramitsuViewController {
     
     private lazy var assetsView: InputAssetsView = {
         let view = InputAssetsView()
-        view.middleButton.glyph = viewModel.actionButtonImage
-        view.middleButton.glyphView.tintColor = SoramitsuUI.shared.theme.palette.color(.additionalPolkaswap)
+        view.middleButton.glyphView.image = viewModel.isSwap
+            ? UIImage(systemName: "arrow.up.arrow.down", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
+            : viewModel.actionButtonImage
         view.middleButton.accessibilityIdentifier = "swap.switch"
         if viewModel.isSwap {
-            view.middleButton.title = WalletUX.text("Switch")
             view.middleButton.accessibilityLabel = WalletUX.text("Switch the token you pay with the token you receive")
         } else {
             // Between the two tokens of a pool the mark is a plus sign, not a button.
@@ -178,10 +178,9 @@ final class PolkaswapViewController: SoramitsuViewController {
         let button = SoramitsuButton()
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
         button.sora.title = R.string.localizable.review(preferredLanguages: .currentLocale)
-        button.sora.cornerRadius = .circle
+        button.sora.cornerRadius = .large
         button.sora.backgroundColor = .additionalPolkaswap
-        // The one screen-level CTA here: static glow, no pulse (spec §4.5).
-        button.sora.glows = true
+        button.sora.material = .solid
         button.sora.isEnabled = false
         button.accessibilityIdentifier = "swap.review"
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
@@ -190,8 +189,7 @@ final class PolkaswapViewController: SoramitsuViewController {
         return button
     }()
 
-    /// Under Review: why it cannot be used yet. It keeps its line when it has nothing to say, so the
-    /// button does not move the moment it can be pressed.
+    /// Above the pinned action so a changing hint cannot shift its tap target.
     private lazy var reviewHintLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textS
@@ -208,9 +206,8 @@ final class PolkaswapViewController: SoramitsuViewController {
     /// Review and its hint, kept at the bottom of the screen and above the keyboard: the cards and the
     /// swap's details scroll in the room above it.
     private lazy var actionBar: UIStackView = {
-        // The reason line is the swap's; the pool screens do not give one and keep no empty line for it.
-        reviewHintLabel.isHidden = !viewModel.isSwap
-        let bar = UIStackView(arrangedSubviews: [reviewLiquidity, reviewHintLabel])
+        reviewHintLabel.isHidden = true
+        let bar = UIStackView(arrangedSubviews: [reviewHintLabel, reviewLiquidity])
         bar.axis = .vertical
         bar.alignment = .fill
         bar.spacing = 6
@@ -219,10 +216,20 @@ final class PolkaswapViewController: SoramitsuViewController {
         return bar
     }()
 
+    private let quoteDetails = SwapQuoteDetailsView()
+    private let summaryLayout = ReviewSummaryLayout()
+    private let quoteSummary: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.accessibilityIdentifier = "swap.quote-summary"
+        return stack
+    }()
+
     private var actionBarBottom: NSLayoutConstraint?
     private var reviewHint: String?
     /// "Getting a quote…" for a renewal, waiting out its grace: a quote renewed on a new block is in within a
-    /// moment, and the line under Review stays as it was meanwhile.
+    /// moment, and the line above Review stays as it was meanwhile.
     private var pendingReviewHint: DispatchWorkItem?
     static let waitingHintGrace: TimeInterval = 1.0
     
@@ -257,6 +264,7 @@ final class PolkaswapViewController: SoramitsuViewController {
             navigationItem.title = title
         }
 
+        navigationItem.backButtonDisplayMode = .minimal
         addCloseButton()
         
         if !viewModel.isSwap {
@@ -268,6 +276,29 @@ final class PolkaswapViewController: SoramitsuViewController {
         }
 
         viewModel.viewDidLoad()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        prepareQuoteRows()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        summaryLayout.update(quoteSummary, after: warningView, in: containerView.stackView,
+                             scroll: containerView.scrollView, bar: actionBar) { [weak self] in
+            self?.showFocusedField()
+        }
+    }
+
+    // The scroll view sizes its content before individual rows receive layoutSubviews.
+    private func prepareQuoteRows() {
+        let width = LayoutCanvas.columnWidth(forWidth: view.bounds.width)
+        optionsView.prepare(forWidth: width)
+        for case let row as DetailView in containerView.stackView.arrangedSubviews + quoteSummary.arrangedSubviews {
+            row.prepareTransactionRow(forWidth: width)
+        }
+        quoteDetails.prepareRows(forWidth: width)
     }
 
     private func updateNavigationLogo() {
@@ -308,7 +339,7 @@ final class PolkaswapViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubview(containerView)
         view.addSubview(actionBar)
 
@@ -345,27 +376,10 @@ final class PolkaswapViewController: SoramitsuViewController {
 
     private func rotateAnimation() {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
-        // The flower turns half over on a spring, and the two cards pass each other for a moment.
+        // Keep both amounts legible while the direction changes.
         assetsView.middleButton.turnGlyph()
-        let first = assetsView.firstAsset
-        let second = assetsView.secondAsset
-        let shift = max(0, second.frame.minY - first.frame.minY) * 0.22
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) {
-            first.transform = CGAffineTransform(translationX: 0, y: shift).scaledBy(x: 0.97, y: 0.97)
-            second.transform = CGAffineTransform(translationX: 0, y: -shift).scaledBy(x: 0.97, y: 0.97)
-            first.alpha = 0.55
-            second.alpha = 0.55
-        } completion: { _ in
-            UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction]) {
-                first.transform = .identity
-                second.transform = .identity
-                first.alpha = 1
-                second.alpha = 1
-            }
-        }
     }
-    
+
     private func addObservers() {
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(keyboardWillShow),
@@ -426,23 +440,24 @@ final class PolkaswapViewController: SoramitsuViewController {
         }
     }
 
-    /// The amount being typed is scrolled into the room left above Review and the keyboard: the amount itself,
-    /// which a card taller than that room (the largest text on a small phone) could otherwise leave out of view.
+    /// Keep the token and fiat estimate with the active amount whenever the whole card fits.
     private func showFocusedField() {
-        let field: UITextField
+        let card: InputAssetField
         if assetsView.firstAsset.textField.isFirstResponder {
-            field = assetsView.firstAsset.textField
+            card = assetsView.firstAsset
         } else if assetsView.secondAsset.textField.isFirstResponder {
-            field = assetsView.secondAsset.textField
+            card = assetsView.secondAsset
         } else {
             return
         }
-        // After this pass of layout: the scroll area has its new height by then.
-        DispatchQueue.main.async { [weak self, weak field] in
-            guard let self, let field, field.window != nil else { return }
+        DispatchQueue.main.async { [weak self, weak card] in
+            guard let self, let card, card.window != nil, card.textField.isFirstResponder else { return }
             let scrollView = self.containerView.scrollView
             scrollView.layoutIfNeeded()
-            let frame = field.convert(field.bounds, to: scrollView).insetBy(dx: 0, dy: -8)
+            let room = scrollView.bounds.inset(by: scrollView.adjustedContentInset).height
+            let frame = card.bounds.height <= room
+                ? card.convert(card.bounds, to: scrollView)
+                : card.textField.convert(card.textField.bounds, to: scrollView).insetBy(dx: 0, dy: -8)
             scrollView.scrollRectToVisible(frame, animated: UIView.areAnimationsEnabled)
         }
     }
@@ -456,53 +471,50 @@ extension PolkaswapViewController: SoramitsuObserver {
 
 extension PolkaswapViewController: LiquidityViewProtocol {
     func update(details: [DetailViewModel]) {
-        containerView.stackView.arrangedSubviews.filter { $0 is DetailView || $0.tag == 1 }.forEach { subview in
-            containerView.stackView.removeArrangedSubview(subview)
-            subview.removeFromSuperview()
+        containerView.stackView.arrangedSubviews.compactMap { $0 as? DetailView }.forEach { $0.removeFromSuperview() }
+        quoteSummary.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        quoteDetails.removeFromSuperview()
+        let hasQuote = viewModel.isSwap && details.contains { $0.swapRole == .limit }
+        if hasQuote {
+            if quoteSummary.superview == nil { containerView.addArrangedSubview(quoteSummary) }
+        } else {
+            quoteSummary.removeFromSuperview()
         }
-
-        
-        let detailsViews = details.map { detailModel -> DetailView in
-            let view = DetailView()
-
-            view.assetImageView.isHidden = detailModel.rewardAssetImage == nil
-            
-            if let image = detailModel.rewardAssetImage {
-                view.assetImageView.sora.picture = .logo(image: image)
+        for model in details where !model.isSecondaryQuoteDetail {
+            let row = DetailView(transaction: model)
+            if hasQuote {
+                quoteSummary.addArrangedSubview(row)
+            } else {
+                containerView.addArrangedSubview(row)
             }
-
-            view.titleLabel.sora.text = detailModel.title
-            view.valueLabel.sora.attributedText = detailModel.assetAmountText
-            view.fiatValueLabel.sora.attributedText = detailModel.fiatAmountText
-            view.fiatValueLabel.sora.isHidden = detailModel.fiatAmountText == nil
-            view.infoButton.sora.isHidden = detailModel.infoHandler == nil
-            view.infoButton.sora.addHandler(for: .touchUpInside) { [weak detailModel] in
-                detailModel?.infoHandler?()
-            }
-            return view
         }
-        
-        detailsViews.forEach { detailView in
-            containerView.addArrangedSubview(detailView)
-        }
+        let secondary = details.filter(\.isSecondaryQuoteDetail)
+        quoteDetails.set(secondary)
+        if !secondary.isEmpty { containerView.addArrangedSubview(quoteDetails) }
+        prepareQuoteRows()
+        viewIfLoaded?.setNeedsLayout()
     }
-    
+
     func updateFirstAsset(balance: String) {
         DispatchQueue.main.async {
-            self.assetsView.firstAsset.sora.fullFiatText = balance
-            if self.assetsView.firstAsset.sora.balanceTapHandler == nil {
-                self.assetsView.firstAsset.sora.balanceTapHandler = { [weak self] in self?.useWholeBalance(of: .one) }
-            }
+            self.showBalance(balance, in: self.assetsView.firstAsset, field: .one)
         }
     }
     
     func updateSecondAsset(balance: String) {
         DispatchQueue.main.async {
-            self.assetsView.secondAsset.sora.fullFiatText = balance
-            // In a swap the second card is what you get: all of its balance means nothing there.
-            if !self.viewModel.isSwap, self.assetsView.secondAsset.sora.balanceTapHandler == nil {
-                self.assetsView.secondAsset.sora.balanceTapHandler = { [weak self] in self?.useWholeBalance(of: .two) }
-            }
+            self.showBalance(balance, in: self.assetsView.secondAsset, field: .two)
+        }
+    }
+
+    private func showBalance(_ text: String, in card: InputAssetField, field: FocusedField) {
+        let unavailable = text == WalletUX.balanceUnavailableText
+        card.sora.balanceTitle = unavailable ? nil : R.string.localizable.commonBalance(preferredLanguages: .currentLocale)
+        card.sora.fullFiatText = text
+        if unavailable || text == "…" || text.isEmpty || (field == .two && viewModel.isSwap) {
+            card.sora.balanceTapHandler = nil
+        } else if card.sora.balanceTapHandler == nil {
+            card.sora.balanceTapHandler = { [weak self] in self?.useWholeBalance(of: field) }
         }
     }
 
@@ -578,12 +590,14 @@ extension PolkaswapViewController: LiquidityViewProtocol {
     func update(slippageTolerance: String) {
         DispatchQueue.main.async {
             self.optionsView.slipageButton.sora.title = slippageTolerance
+            self.viewIfLoaded?.setNeedsLayout()
         }
     }
     
     func update(selectedMarket: String) {
         DispatchQueue.main.async {
             self.optionsView.marketButton.sora.title = selectedMarket
+            self.viewIfLoaded?.setNeedsLayout()
         }
     }
     
@@ -633,6 +647,7 @@ extension PolkaswapViewController: LiquidityViewProtocol {
         reviewHint = text
         reviewHintLabel.sora.textColor = isProblem ? .statusError : .fgSecondary
         reviewHintLabel.sora.text = text ?? ""
+        reviewHintLabel.isHidden = text?.isEmpty ?? true
         reviewHintLabel.isAccessibilityElement = text != nil
         // The dimmed button says why when VoiceOver lands on it, and a reason that is not just
         // "waiting" is spoken when it appears.

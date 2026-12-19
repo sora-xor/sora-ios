@@ -53,7 +53,7 @@ enum SendStatusStep: Equatable {
         case .succeeded: return R.string.localizable.commonSent(preferredLanguages: .currentLocale)
         case .rejected: return WalletUX.text("Not sent")
         case .expired: return WalletUX.text("Expired")
-        case .unknown: return WalletUX.text("Checking send status")
+        case .unknown: return WalletUX.text("Unconfirmed")
         }
     }
 

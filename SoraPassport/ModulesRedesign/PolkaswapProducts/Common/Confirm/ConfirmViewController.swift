@@ -41,15 +41,19 @@ final class ConfirmViewController: SoramitsuViewController {
     private(set) lazy var confirmButton: SoramitsuButton = {
         let button = SoramitsuButton()
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
-        button.sora.cornerRadius = .circle
+        button.sora.cornerRadius = .large
+        button.sora.material = .solid
         button.sora.backgroundColor = .additionalPolkaswap
         button.sora.isHidden = true
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
-            self?.confirmItem?.handler?()
+            guard let item = self?.confirmItem, item.isEnable else { return }
+            item.handler?()
         }
         return button
     }()
     private var confirmItem: SoramitsuButtonItem?
+    private var sendReview: SendReviewItem?
+    private var lastButtonWidth: CGFloat = 0
     private lazy var tableEndsAtScreen = tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     private lazy var tableEndsAtButton = tableView.bottomAnchor.constraint(equalTo: confirmButton.topAnchor, constant: -8)
 
@@ -70,10 +74,11 @@ final class ConfirmViewController: SoramitsuViewController {
         setupView()
         setupConstraints()
         
-        if let imageName = viewModel.imageName {
-            let logo = UIImage(named: imageName)
-            let imageView = UIImageView(image: logo)
-            navigationItem.titleView = imageView
+        if viewModel.imageName == "Wallet/polkaswapLogo" {
+            navigationItem.titleView = PolkaswapTitleView()
+            tableView.contentInset.top = 12
+        } else if let imageName = viewModel.imageName {
+            navigationItem.titleView = UIImageView(image: UIImage(named: imageName))
         }
         
         if let title = viewModel.title {
@@ -90,7 +95,15 @@ final class ConfirmViewController: SoramitsuViewController {
         
         viewModel.reloadItems = { [weak self] items in
             DispatchQueue.main.async {
-                self?.tableView.reloadItems(items: items)
+                guard let self else { return }
+                guard let pinned = self.confirmItem else {
+                    self.tableView.reloadItems(items: items)
+                    return
+                }
+                if items.contains(where: { ($0 as? SoramitsuButtonItem) === pinned }) {
+                    self.configureButton(pinned)
+                }
+                self.tableView.reloadItems(items: items.filter { !($0 is SoramitsuButtonItem) })
             }
         }
         
@@ -104,7 +117,7 @@ final class ConfirmViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubview(tableView)
         view.addSubview(confirmButton)
     }
@@ -113,18 +126,46 @@ final class ConfirmViewController: SoramitsuViewController {
         var rows = items
         let pinned = viewModel.keepsConfirmInReach ? rows.last as? SoramitsuButtonItem : nil
         if pinned != nil { rows.removeLast() }
+        sendReview = rows.first as? SendReviewItem
         confirmItem = pinned
         confirmButton.sora.isHidden = pinned == nil
-        if let pinned {
-            confirmButton.sora.isEnabled = pinned.isEnable
-            if pinned.isEnable { confirmButton.sora.backgroundColor = pinned.buttonBackgroudColor ?? .additionalPolkaswap }
-            confirmButton.sora.attributedText = pinned.title.attributedString
-            confirmButton.accessibilityLabel = pinned.title.attributedString.string
-        }
+        if let pinned { configureButton(pinned) }
         tableEndsAtScreen.isActive = false
         tableEndsAtButton.isActive = false
         (pinned == nil ? tableEndsAtScreen : tableEndsAtButton).isActive = true
         tableView.sora.sections = [ SoramitsuTableViewSection(rows: rows) ]
+    }
+
+    private func configureButton(_ item: SoramitsuButtonItem) {
+        confirmButton.sora.isEnabled = item.isEnable
+        if item.isEnable { confirmButton.sora.backgroundColor = item.buttonBackgroudColor ?? .accentPrimary }
+        updateButtonTitle(item)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let confirmItem, lastButtonWidth != confirmButton.bounds.width {
+            updateButtonTitle(confirmItem)
+        }
+    }
+
+    private func updateButtonTitle(_ item: SoramitsuButtonItem) {
+        lastButtonWidth = confirmButton.bounds.width
+        let room = lastButtonWidth - 2 * LayoutCanvas.pageMargin
+        let full = item.title.attributedString
+        var title = full
+        // Never put an ellipsis inside the amount on an action that sends funds.
+        // The review and the spoken button label retain the full amount at every width.
+        if let review = sendReview, room > 0, full.size().width * 0.85 > room,
+           full.string == WalletUX.format("Send %@", "\(review.amount) \(review.symbol)") {
+            let short = SoramitsuTextItem(text: WalletUX.format("Send %@", review.symbol), attributes: item.title.attributes)
+            if short.attributedString.size().width * 0.85 > room {
+                short.text = R.string.localizable.commonSend(preferredLanguages: .currentLocale)
+            }
+            title = short.attributedString
+        }
+        confirmButton.sora.attributedText = title
+        confirmButton.accessibilityLabel = full.string
     }
 
     private func setupConstraints() {

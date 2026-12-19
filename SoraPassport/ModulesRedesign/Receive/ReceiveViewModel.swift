@@ -41,9 +41,13 @@ final class ReceiveViewModel {
     private var accountName = ""
 
     private var currentImage: UIImage?
+    private var isCurrent: Bool {
+        SelectedWalletSettings.shared.currentAccount?.address == address
+    }
     private var generationID: UUID?
     private var amount: AmountDecimal?
     private var qrOperation: Operation?
+    private var loadTask: Task<Void, Never>?
     private var fiatData: [PIExactFiatData] = []
     private weak var fiatService: FiatServiceProtocol?
     private weak var assetManager: AssetManagerProtocol?
@@ -78,6 +82,7 @@ final class ReceiveViewModel {
     }
     
     deinit {
+        loadTask?.cancel()
         cancelQRGeneration()
     }
 }
@@ -88,20 +93,24 @@ extension ReceiveViewModel: ReceiveViewModelProtocol {
         // for them. Prices only add a fiat text to a requested amount: they
         // are read after the code has been asked for, and the item is built
         // again when they arrive.
-        Task { @MainActor [weak self] in
-            let size = UIScreen.main.bounds.width - 112
-            self?.generateQR(with: CGSize(width: size, height: size) )
+        loadTask?.cancel()
+        loadTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            self?.generateQR()
 
             guard self?.amount != nil else { return }
             let loaded = await self?.fiatService?.getFiat() ?? []
+            guard !Task.isCancelled else { return }
             self?.show(fiatData: loaded)
         }
     }
 }
 
 private extension ReceiveViewModel {
-    func generateQR(with size: CGSize) {
+    func generateQR() {
         cancelQRGeneration()
+        let side = UIScreen.main.bounds.width - 112
+        let size = CGSize(width: side, height: side)
         let id = UUID()
         generationID = id
         currentImage = nil
@@ -174,10 +183,22 @@ private extension ReceiveViewModel {
     func publishReceive() {
         let item = ReceiveItem(name: accountName, address: address, qrImage: currentImage, sendAssetViewModel: setupSendAsset(),
                                isGenerating: generationID != nil)
-        if currentImage != nil { item.shareHandler = { [weak self] in self?.share() } }
-        item.accountTapHandler = { [weak self, address] in
+        if let image = currentImage {
+            item.shareHandler = { [weak self, weak image] in
+                guard let self, let image, image === currentImage, isCurrent else { return }
+                share()
+            }
+        }
+        if currentImage == nil, generationID == nil {
+            item.retryHandler = { [weak self] in
+                guard let self, isCurrent, generationID == nil, currentImage == nil else { return }
+                generateQR()
+            }
+        }
+        item.accountTapHandler = { [weak self] in
+            guard let self, isCurrent else { return }
             UIPasteboard.general.string = address
-            self?.view?.didCopyAddress(address)
+            view?.didCopyAddress(address)
         }
         setupItems?([item])
     }
@@ -189,19 +210,12 @@ private extension ReceiveViewModel {
                                   amount: amount.stringValue,
                                   balance: nil,
                                   fiat: setupFiatText(from: amount.decimalValue, assetId: selectedAsset.assetId, fiatData: fiatData),
-                                  svgString: selectedAsset.icon)
+                                  svgString: selectedAsset.icon, assetID: selectedAsset.identifier)
     }
     
     func setupFiatText(from amount: Decimal, assetId: String, fiatData: [PIExactFiatData]) -> String {
         guard let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = amount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        return fiatText
+        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        return WalletUX.balanceFiatText(amount: amount, price: price)
     }
 }

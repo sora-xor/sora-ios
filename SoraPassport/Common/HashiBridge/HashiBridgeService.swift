@@ -1225,24 +1225,22 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
     /// `ceiling`: the max fee per gas the owner saw for this speed-up (nil for the preview itself).
     private func speedUpTransaction(for transfer: HashiBridgeTransfer,
                                     ceiling: BigUInt? = nil) async throws -> (EthereumEIP1559Transaction, EthereumAddress) {
-        guard let send = transfer.activeSend, let last = send.attempts.last, let nonce = BigUInt(send.nonce),
-              let rawData = try? EthereumHex.data(last.raw) else {
-            throw HashiBridgeError.nonceInUse
-        }
+        guard let send = transfer.activeSend else { throw HashiBridgeError.nonceInUse }
         let signer = try requireEthereumAccount()
         guard signer.checksummed == transfer.ethereumAccount else { throw HashiBridgeError.noEthereumAccount }
-        let decoded = try HashiBridgeRawTransaction.decode(rawData)
-        guard decoded.chainId == HashiBridgeContract.ethereumChainId, decoded.nonce == nonce else {
-            throw HashiBridgeError.wrongEthereumChain
+        let decoded = try checkedAttempts(send, in: transfer)
+        let nonce = decoded.nonce
+        if send.intent == .claim {
+            let (plan, _, _) = try await claimPlan(for: transfer)
+            // Approval arrays may grow. Check every fixed payment field, including the sender
+            // in the last static word of a VAL mint.
+            let words = plan.method == .mintTokensByPeers ? [0, 1, 2, 3, 7] : [0, 1, 2, 3, 4]
+            guard decoded.to == plan.contract, decoded.data.prefix(4) == plan.calldata.prefix(4),
+                  plan.calldata.count >= 4 + 8 * 32, words.allSatisfy({ index in
+                      let start = 4 + 32 * index
+                      return decoded.data.dropFirst(start).prefix(32) == plan.calldata.dropFirst(start).prefix(32)
+                  }) else { throw HashiBridgeError.approvedRequestMismatch("saved transaction") }
         }
-        // What is signed again comes from the saved bytes, and what the sheet shows from the transfer's record:
-        // the two must be one transaction. The bytes must be the attempt they are saved as, signed by this
-        // wallet's account, and pay exactly what the record says (contract, ETH value and call).
-        guard try rawData.keccak256() == (try EthereumHex.data(last.hash, length: 32)),
-              try HashiBridgeRawTransaction.signer(of: rawData) == signer else {
-            throw HashiBridgeError.approvedRequestMismatch("saved transaction")
-        }
-        try await requireMatchesRecord(decoded, intent: send.intent, of: transfer)
         let previous = HashiBridgeGasRule.Fees(maxPriorityFeePerGas: decoded.maxPriorityFeePerGas, maxFeePerGas: decoded.maxFeePerGas)
         let raised = HashiBridgeGasRule.speedUp(previous, current: try await currentFees())
         // Never above what the owner saw, and never below the +12.5 % a replacement needs.
@@ -1252,34 +1250,63 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
                                            value: decoded.value, data: decoded.data), signer)
     }
 
-    /// The pending transaction's destination, ETH value and call must be what `transfer`'s record stands for:
-    /// an approval of the bridge on the saved token for the saved amount (or the reset to 0), the deposit of the
-    /// saved amount to this SORA account, or the claim of the request as SORA has approved it.
-    private func requireMatchesRecord(_ fields: HashiBridgeRawTransaction.Fields, intent: HashiBridgeEthereumSend.Intent,
-                                      of transfer: HashiBridgeTransfer) async throws {
+    /// Any attempt can be mined, including one replaced with a higher fee. Check the entire
+    /// send before consulting its hashes or reusing its bytes. This also runs for a sibling
+    /// SORA account sharing the same Ethereum address when choosing the next nonce.
+    private func checkedAttempts(_ send: HashiBridgeEthereumSend, in transfer: HashiBridgeTransfer) throws -> EthereumEIP1559Transaction {
         let mismatch = HashiBridgeError.approvedRequestMismatch("saved transaction")
+        guard let signer = try? EthereumAddress(string: transfer.ethereumAccount), let nonce = BigUInt(send.nonce) else { throw mismatch }
+        var last: EthereumEIP1559Transaction?
+        for attempt in send.attempts {
+            guard let raw = try? EthereumHex.data(attempt.raw), let saved = try? HashiBridgeRawTransaction.read(raw),
+                  saved.signer == signer, try raw.keccak256() == (try EthereumHex.data(attempt.hash, length: 32)) else { throw mismatch }
+            let fields = saved.fields
+            guard fields.chainId == HashiBridgeContract.ethereumChainId, fields.nonce == nonce else {
+                throw HashiBridgeError.wrongEthereumChain
+            }
+            guard fields.maxFeePerGas == BigUInt(attempt.maxFeePerGas), fields.maxPriorityFeePerGas == BigUInt(attempt.maxPriorityFeePerGas),
+                  fields.gasLimit == BigUInt(attempt.gasLimit) else { throw mismatch }
+            if let last {
+                guard fields.to == last.to, fields.value == last.value, fields.data == last.data,
+                      fields.gasLimit == last.gasLimit else { throw mismatch }
+            }
+            last = fields
+        }
+        guard let fields = last else { throw mismatch }
+        let intent = send.intent
         let token = try EthereumAddress(string: transfer.ethToken)
         let amount = BigUInt(transfer.ethAmount) ?? 0
         switch intent {
         case .approve, .approveZero:
             let expected = try HashiBridgeABI.approveCall(spender: HashiBridgeContract.bridge, amount: intent == .approveZero ? 0 : amount)
-            guard transfer.direction == .incoming, !token.isZero, fields.to == token, fields.value.isZero, fields.data == expected else {
+            guard transfer.direction == .incoming, !token.isZero, !amount.isZero, fields.to == token, fields.value.isZero, fields.data == expected else {
                 throw mismatch
             }
         case .deposit:
-            guard transfer.direction == .incoming, transfer.recipient == account.address, !amount.isZero else { throw mismatch }
-            let accountId = try SS58AddressFactory().accountId(fromAddress: account.address, type: account.networkType)
+            guard transfer.direction == .incoming, transfer.recipient == transfer.soraAccount, !amount.isZero else { throw mismatch }
+            let accountId = try SS58AddressFactory().accountId(fromAddress: transfer.soraAccount, type: account.networkType)
             guard fields.to == HashiBridgeContract.bridge, fields.value == (token.isZero ? amount : 0),
                   fields.data == (try depositCall(token: token, amount: amount, accountId: accountId)) else { throw mismatch }
         case .claim:
-            guard transfer.direction == .outgoing else { throw mismatch }
-            let (plan, _, _) = try await claimPlan(for: transfer)
-            // The peers' signatures may come back in another order or number; what the call pays, to whom and
-            // for which request is in its first five words, which must be the plan's.
-            let head = 4 + 5 * 32
-            guard fields.to == plan.contract, fields.value.isZero, fields.data.count >= head, plan.calldata.count >= head,
-                  fields.data.prefix(head) == plan.calldata.prefix(head) else { throw mismatch }
+            let contract = Self.claimContract(of: transfer)
+            let mint = contract == HashiBridgeContract.valMaster
+            let requestOffset = 4 + 32 * (mint ? 3 : 4)
+            let selector = fields.data.prefix(4)
+            let asset: Data
+            if !mint, selector == (try EthereumABI.selector(HashiBridgeABI.receiveBySidechainAssetId)) {
+                asset = try EthereumHex.data(transfer.assetId, length: 32)
+            } else {
+                let method = mint ? HashiBridgeABI.mintTokensByPeers : HashiBridgeABI.receiveByEthereumAssetAddress
+                guard selector == (try EthereumABI.selector(method)) else { throw mismatch }
+                asset = Data(repeating: 0, count: 12) + token.data
+            }
+            guard transfer.direction == .outgoing, fields.data.dropFirst(4).prefix(32) == asset, fields.to == contract, fields.value.isZero, fields.data.count >= 4 + 8 * 32,
+                  let request = transfer.requestHash, let hash = try? EthereumHex.data(request, length: 32),
+                  fields.data.dropFirst(requestOffset).prefix(32) == hash,
+                  let recipient = try? EthereumAddress(string: transfer.recipient),
+                  fields.data.dropFirst(4 + 2 * 32).prefix(32) == Data(repeating: 0, count: 12) + recipient.data else { throw mismatch }
         }
+        return fields
     }
 
     // MARK: Previews (never sign)
@@ -1471,6 +1498,10 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
     private func refreshOutgoingRequest(_ transfer: HashiBridgeTransfer) async throws -> HashiBridgeTransfer {
         guard let hex = transfer.requestHash else { return transfer }
         let state = try await sora.requestState(try EthereumHex.data(hex, length: 32))
+        // SORA completion alone cannot attest to the payout on Ethereum.
+        if state?.status == .done {
+            guard try await isUsed(transfer, contract: Self.claimContract(of: transfer), finalized: true) else { return transfer }
+        }
         var next = try HashiBridgeStateMachine.apply(.requestStatus(state?.status), to: transfer)
         next.bridgeErrors = state.flatMap { $0.errors.isEmpty ? nil : $0.errors.joined(separator: ", ") }
         if next.state == .readyToClaim, transfer.state != .readyToClaim {
@@ -1503,6 +1534,7 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
         guard let hex = transfer.requestHash, let state = try await sora.requestState(try EthereumHex.data(hex, length: 32)) else {
             return transfer
         }
+        guard state.status != .done else { return transfer } // The finalized payout read above was negative.
         var next = try HashiBridgeStateMachine.apply(.requestStatus(state.status), to: transfer)
         next.bridgeErrors = state.errors.isEmpty ? nil : state.errors.joined(separator: ", ")
         return next == Self.touched(transfer, like: next) ? transfer : next
@@ -1510,7 +1542,8 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
 
     private func refreshEthereumSend(_ watched: HashiBridgeTransfer) async throws -> HashiBridgeTransfer {
         var transfer = watched
-        guard let send = transfer.activeSend, let nonce = BigUInt(send.nonce) else { return transfer }
+        guard let send = transfer.activeSend else { return transfer }
+        let nonce = try checkedAttempts(send, in: transfer).nonce
         for attempt in send.attempts.reversed() {
             guard let receipt = try await ethereum.receipt(attempt.hash) else { continue }
             let good = try receipt.succeeded && verify(receipt, of: send, in: transfer)
@@ -1533,6 +1566,11 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
                 // Mined with status 1 but without the bridge's own log: not the bridge's doing.
                 if receipt.succeeded { next.error = "receiptMismatch" }
                 return next
+            }
+            if send.intent == .claim {
+                guard try await isUsed(transfer, contract: Self.claimContract(of: transfer), finalized: true) else {
+                    return Self.notingBlock(of: transfer, hash: attempt.hash, block: receipt.blockNumber)
+                }
             }
             return try HashiBridgeStateMachine.apply(.ethereumSucceeded(hash: attempt.hash, block: String(receipt.blockNumber)), to: transfer)
         }
@@ -1733,22 +1771,35 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
     private func refreshIncoming(_ transfer: HashiBridgeTransfer) async throws -> HashiBridgeTransfer {
         guard let ethHex = transfer.ethTxHash, let ethHash = try? EthereumHex.data(ethHex, length: 32) else { return transfer }
         var next = transfer
-        if next.requestHash == nil, let other = await remined(next, instead: ethHex) {
-            // The deposit is in the chain under another attempt of the same nonce: follow that one.
-            next = other
-            return next
+        if let deposit = transfer.ethereumSends.last(where: { $0.intent == .deposit }) {
+            _ = try checkedAttempts(deposit, in: transfer)
+            guard deposit.hashes.contains(ethHex) else { throw HashiBridgeError.approvedRequestMismatch("saved transaction") }
         }
-        if next.requestHash == nil {
-            guard let requestHash = try await sora.incomingRequestHash(ethereumTxHash: ethHash) else {
-                // Not imported yet: the peers read Ethereum 30 blocks behind its head.
+        // Recheck even an imported request. A saved mapping may predate a reorganization.
+        if var other = await remined(next, instead: ethHex) {
+            other.requestHash = nil
+            other.bridgeErrors = nil
+            other.ethereumConfirmations = nil
+            return try HashiBridgeStateMachine.apply(.incomingStatus(nil), to: other)
+        }
+        guard let (requestHash, state) = try await sora.incomingRequest(ethereumTxHash: ethHash) else {
+            next.requestHash = nil
+            next.bridgeErrors = nil
+            next = try HashiBridgeStateMachine.apply(.incomingStatus(nil), to: next)
+            next.ethereumConfirmations = await confirmations(of: ethHex, in: transfer) ?? transfer.ethereumConfirmations
+            return next == Self.touched(transfer, like: next) ? transfer : next
+        }
+        next = try HashiBridgeStateMachine.apply(.incomingRequest(hash: EthereumHex.string(requestHash)), to: next)
+        if state?.status == .done || state?.status == .failed {
+            // Deposits are watched as soon as mined. Revalidate before a terminal transition.
+            guard let send = transfer.ethereumSends.last(where: { $0.intent == .deposit }),
+                  let receipt = try await ethereum.receipt(ethHex), receipt.succeeded,
+                  try verify(receipt, of: send, in: transfer), try await ethereum.isFinal(receipt) else {
+                next.bridgeErrors = nil
                 next = try HashiBridgeStateMachine.apply(.incomingStatus(nil), to: next)
-                next.ethereumConfirmations = await confirmations(of: ethHex, in: transfer) ?? transfer.ethereumConfirmations
                 return next == Self.touched(transfer, like: next) ? transfer : next
             }
-            next = try HashiBridgeStateMachine.apply(.incomingRequest(hash: EthereumHex.string(requestHash)), to: next)
         }
-        guard let requestHex = next.requestHash else { return next }
-        let state = try await sora.requestState(try EthereumHex.data(requestHex, length: 32))
         next = try HashiBridgeStateMachine.apply(.incomingStatus(state?.status), to: next)
         next.bridgeErrors = state.flatMap { $0.errors.isEmpty ? nil : $0.errors.joined(separator: ", ") }
         return next == Self.touched(transfer, like: next) ? transfer : next
@@ -1908,48 +1959,36 @@ final class HashiBridgeSigningGate: @unchecked Sendable {
 
 /// Reads back the fields of a signed type-2 transaction the app made, for a speed-up at the same nonce.
 enum HashiBridgeRawTransaction {
-    struct Fields: Equatable {
-        let chainId: BigUInt
-        let nonce: BigUInt
-        let maxPriorityFeePerGas: BigUInt
-        let maxFeePerGas: BigUInt
-        let gasLimit: BigUInt
-        let to: EthereumAddress
-        let value: BigUInt
-        let data: Data
-    }
+    typealias Fields = EthereumEIP1559Transaction
 
-    static func decode(_ raw: Data) throws -> Fields {
-        let items = try listItems(of: raw)
-        func uint(_ index: Int) -> BigUInt { BigUInt(Data(items[index])) }
-        return Fields(chainId: uint(0), nonce: uint(1), maxPriorityFeePerGas: uint(2), maxFeePerGas: uint(3),
-                      gasLimit: uint(4), to: try EthereumAddress(data: Data(items[5])), value: uint(6), data: Data(items[7]))
-    }
+    static func decode(_ raw: Data) throws -> Fields { try read(raw).fields }
 
-    private static func listItems(of raw: Data) throws -> [[UInt8]] {
+    static func signer(of raw: Data) throws -> EthereumAddress { try read(raw).signer }
+
+    /// Only accept the precise type-2 encoding the wallet signs. Re-encoding checks the item
+    /// kinds (including an empty list, not an empty string), minimal integers and RLP lengths.
+    static func read(_ raw: Data) throws -> (fields: Fields, signer: EthereumAddress) {
         guard raw.first == 0x02 else { throw EthereumCodingError.invalidHex }
         var reader = Reader(bytes: [UInt8](raw.dropFirst()))
         let items = try reader.list()
-        guard items.count == 12 else { throw EthereumCodingError.invalidHex }
-        return items
-    }
-
-    /// The account whose key signed these bytes: the unsigned transaction is built again from the fields, and
-    /// the signature (yParity, r, s) recovered against its hash. Public data only.
-    static func signer(of raw: Data) throws -> EthereumAddress {
-        let items = try listItems(of: raw)
-        let fields = try decode(raw)
-        // An access list other than the empty one the app signs is not one of its transactions.
-        guard items[8].isEmpty, items[9].count <= 1, items[10].count <= 32, items[11].count <= 32 else {
+        guard items.count == 12, items[8].isEmpty, items[9].count <= 1,
+              items[10].count <= 32, items[11].count <= 32 else { throw EthereumCodingError.invalidHex }
+        func uint(_ index: Int) -> BigUInt { BigUInt(Data(items[index])) }
+        let fields = Fields(chainId: uint(0), nonce: uint(1), maxPriorityFeePerGas: uint(2), maxFeePerGas: uint(3),
+                            gasLimit: uint(4), to: try EthereumAddress(data: Data(items[5])), value: uint(6), data: Data(items[7]))
+        let parity = items[9].first ?? 0
+        let r = uint(10)
+        let s = uint(11)
+        guard !fields.chainId.isZero, !fields.gasLimit.isZero, fields.maxPriorityFeePerGas <= fields.maxFeePerGas,
+              parity <= 1, !r.isZero, r < Secp256k1.order, !s.isZero, s <= Secp256k1.halfOrder else {
             throw EthereumCodingError.invalidHex
         }
-        let unsigned = EthereumEIP1559Transaction(chainId: fields.chainId, nonce: fields.nonce,
-                                                  maxPriorityFeePerGas: fields.maxPriorityFeePerGas, maxFeePerGas: fields.maxFeePerGas,
-                                                  gasLimit: fields.gasLimit, to: fields.to, value: fields.value, data: fields.data)
         func word(_ bytes: [UInt8]) -> Data { Data(repeating: 0, count: 32 - bytes.count) + Data(bytes) }
-        let recovered = try HashiBridgeOwnedKeys.recover(hash: try unsigned.signingHash(), rs: word(items[10]) + word(items[11]),
-                                                         recovery: items[9].first ?? 0)
-        return try Secp256k1.address(uncompressedPublicKey: recovered)
+        let signature = EthereumSignature(rValue: word(items[10]), sValue: word(items[11]), yParity: parity)
+        guard fields.serialized(signature: signature) == raw else { throw EthereumCodingError.invalidHex }
+        let recovered = try HashiBridgeOwnedKeys.recover(hash: try fields.signingHash(),
+                                                         rs: signature.rValue + signature.sValue, recovery: parity)
+        return (fields, try Secp256k1.address(uncompressedPublicKey: recovered))
     }
 
     private struct Reader {
@@ -1966,7 +2005,7 @@ enum HashiBridgeRawTransaction {
             return value
         }
 
-        /// The top-level list's items, each as raw string bytes (nested lists returned encoded).
+        /// Item payloads only. The caller checks their types by re-encoding the entire transaction.
         mutating func list() throws -> [[UInt8]] {
             guard offset < bytes.count, bytes[offset] >= 0xC0 else { throw EthereumCodingError.invalidHex }
             let prefix = bytes[offset]
@@ -1975,7 +2014,10 @@ enum HashiBridgeRawTransaction {
             guard length == bytes.count - offset else { throw EthereumCodingError.invalidHex }
             let end = bytes.count
             var items: [[UInt8]] = []
-            while offset < end { items.append(try item()) }
+            while offset < end {
+                guard items.count < 12 else { throw EthereumCodingError.invalidHex }
+                items.append(try item())
+            }
             return items
         }
 

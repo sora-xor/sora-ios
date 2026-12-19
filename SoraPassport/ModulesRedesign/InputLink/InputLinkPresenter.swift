@@ -37,6 +37,7 @@ final class InputLinkPresenter {
 
 extension InputLinkPresenter: InputLinkViewOutput {
     func willMove() {
+        guard viewModel == nil else { return }
         let item = ReferrerLinkViewModel(isEnabled: actionButtonIsEnabled,
                                          interactor: interactor)
         items.append(item)
@@ -52,15 +53,16 @@ extension InputLinkPresenter: InputLinkViewOutput {
 extension InputLinkPresenter: InputLinkInteractorOutputProtocol {
     func setReferralRequestReceived(with result: Result<String, Error>) {
         DispatchQueue.main.async {
-            guard let viewModel = self.viewModel else { return }
-            
-            if case .success = result {
-                self.output?.setupReferrer(viewModel.address)
+            let success: Bool
+            if case .success = result { success = true } else { success = false }
+            guard let address = self.viewModel?.finishActivation(success: success) else { return }
+            if success {
+                self.output?.setupReferrer(address)
             }
-            
+
             self.output?.showTransactionDetails(from: self.view?.controller,
                                                 result: result,
-                                                peerAddress: viewModel.address,
+                                                peerAddress: address,
                                                 completion: {
                 self.handleCompletion(result)
             })

@@ -118,6 +118,7 @@ enum SwapReviewBlocker: Equatable {
     case enterAmount
     /// The amount is less than one unit of its token, or its limit rounds to nothing.
     case amountTooSmall
+    case invalidPrecision(Int)
     /// The node answered that it cannot quote the pair for this amount.
     case noLiquidity
     /// A quote, or the fee that belongs to it, is on its way.
@@ -141,8 +142,9 @@ enum SwapReviewBlocker: Equatable {
         var isUnroutable: Bool
         /// The amount the owner fixed (sold or received, by `funds.direction`).
         var enteredAmount: Decimal
-        /// That amount is at least one unit of its token.
+        /// The fixed amount converts to a positive whole number of token units.
         var isEnteredAmountRepresentable: Bool
+        var enteredPrecision: Int? = nil
         /// The node was asked for this pair and amount and gave no quote.
         var quoteFailed: Bool
         /// A quote for this pair and amount is on screen.
@@ -155,7 +157,9 @@ enum SwapReviewBlocker: Equatable {
         guard facts.sourceId != facts.targetId else { return .sameToken }
         guard !facts.isUnroutable else { return .noRoute }
         guard facts.enteredAmount > 0 else { return .enterAmount }
-        guard facts.isEnteredAmountRepresentable else { return .amountTooSmall }
+        guard facts.isEnteredAmountRepresentable else {
+            return facts.enteredPrecision.map(Self.invalidPrecision) ?? .amountTooSmall
+        }
         // The amount typed to be sold is known before any quote: more than is held is said at once.
         if facts.funds.direction == .desiredInput, facts.funds.sourceBalanceKnown, facts.funds.sold > facts.funds.sourceBalance {
             return .insufficientBalance(symbol: facts.sourceSymbol)
@@ -194,7 +198,7 @@ enum SwapReviewBlocker: Equatable {
         switch self {
         case .chooseToken, .enterAmount, .fetchingQuote:
             return false
-        case .sameToken, .noRoute, .amountTooSmall, .noLiquidity, .feeUnavailable, .insufficientBalance,
+        case .sameToken, .noRoute, .amountTooSmall, .invalidPrecision, .noLiquidity, .feeUnavailable, .insufficientBalance,
              .insufficientFeeBalance, .balanceUnavailable:
             return true
         }
@@ -214,6 +218,8 @@ enum SwapReviewBlocker: Equatable {
             return R.string.localizable.commonEnterAmount(preferredLanguages: .currentLocale)
         case .amountTooSmall:
             return WalletUX.text("Amount too small")
+        case let .invalidPrecision(precision):
+            return WalletUX.decimalLimit(precision)
         case .fetchingQuote:
             return WalletUX.text("Getting a quote…")
         case .feeUnavailable:

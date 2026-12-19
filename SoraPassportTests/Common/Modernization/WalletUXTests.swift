@@ -512,15 +512,15 @@ final class WalletUXTests: XCTestCase {
         controller.loadViewIfNeeded()
         let card = controller.recipientCard
         controller.updateRecipientView(with: "")
-        XCTAssertTrue(card.chosenView.isHidden)
+        XCTAssertTrue(card.selectedRow.isHidden)
         let address = try SS58AddressFactory().address(fromAccountId: Data(repeating: 0x42, count: 32), type: SNAddressType(chain: .sora))
         controller.updateRecipientView(with: address)
-        XCTAssertFalse(card.chosenView.isHidden)
+        XCTAssertFalse(card.selectedRow.isHidden)
         XCTAssertEqual(card.chosenView.titleLabel.text, SendAddress.short(address))
         XCTAssertEqual(card.chosenView.accessibilityLabel, address)
         XCTAssertNotNil(card.chosenView.avatarView.image)
         controller.updateRecipientView(with: "")
-        XCTAssertTrue(card.chosenView.isHidden)
+        XCTAssertTrue(card.selectedRow.isHidden)
     }
 
     /// The button is the form's one action: what is missing is done by tapping it, and what cannot be done
@@ -1573,6 +1573,27 @@ final class WalletUXTests: XCTestCase {
         if let walletScene = UIApplication.shared.soraWindowScene {
             XCTAssertEqual(walletScene.session.role, .windowApplication)
         }
+    }
+
+    @MainActor
+    func testNetworkStatusLooksUpTheCurrentWindowOnlyWhenPresenting() {
+        var window: WalletUXNetworkStatusSpy?
+        var lookups = 0
+        let presenter = NetworkAvailabilityLayerPresenter {
+            lookups += 1
+            return window
+        }
+        XCTAssertEqual(lookups, 0)
+        presenter.didDecideUnreachableNodesAllertPresentation()
+        XCTAssertEqual(lookups, 1)
+        let first = WalletUXNetworkStatusSpy()
+        window = first
+        presenter.didDecideUnreachableNodesAllertPresentation()
+        let second = WalletUXNetworkStatusSpy()
+        window = second
+        presenter.didDecideUnreachableNodesAllertPresentation()
+        XCTAssertEqual(first.statuses.count, 1)
+        XCTAssertEqual(second.statuses.count, 1)
     }
 
     @MainActor
@@ -3413,13 +3434,20 @@ private final class StoreReceivePresentation: GenerateQRViewModelProtocol {
     var showShareContent: (([Any]) -> Void)?
     var closeHadler: (() -> Void)?
     let address: String
-    let image: UIImage
-    init(address: String, image: UIImage) { self.address = address; self.image = image }
+    let image: UIImage?
+    let generating: Bool
+    init(address: String, image: UIImage?, generating: Bool = false) {
+        self.address = address
+        self.image = image
+        self.generating = generating
+    }
     func viewDidLoad() {
         setupSwicherView?(SwitcherViewModel(buttonViewModels: [
             SwitcherButtonViewModel(title: R.string.localizable.commonReceive(preferredLanguages: .currentLocale), isSelected: true),
             SwitcherButtonViewModel(title: R.string.localizable.commonRequest(preferredLanguages: .currentLocale), isSelected: false)]))
-        setupReceiveView?(ReceiveQRViewModel(name: "Public demo wallet", address: address, qrImage: image))
+        setupReceiveView?(ReceiveQRViewModel(name: "Public demo wallet", address: address, qrImage: image,
+                                              shareHandler: image == nil ? nil : {}, scanQRHandler: {}, accountTapHandler: {},
+                                              isGenerating: generating, retryHandler: image == nil && !generating ? {} : nil))
         updateContent?(.receive)
     }
 }
@@ -3428,8 +3456,8 @@ private final class StoreSwapPresentation: LiquidityViewModelProtocol {
     weak var view: PolkaswapViewController?
     var title: String? { nil }
     var imageName: String? { "Wallet/polkaswapLogo" }
-    var firstFieldEmptyStateFullFiatText: String? { R.string.localizable.swapWantFrom(preferredLanguages: ["en"]) }
-    var secondFieldEmptyStateFullFiatText: String? { R.string.localizable.swapWantTo(preferredLanguages: ["en"]) }
+    var firstFieldEmptyStateFullFiatText: String? { R.string.localizable.swapWantFrom(preferredLanguages: .currentLocale) }
+    var secondFieldEmptyStateFullFiatText: String? { R.string.localizable.swapWantTo(preferredLanguages: .currentLocale) }
     var isSwap: Bool { true }
     var actionButtonImage: UIImage? { R.image.wallet.swapButton() }
     var inputedFirstAmount: Decimal = 0
@@ -4101,39 +4129,52 @@ final class ScreenFitTests: XCTestCase {
         return container
     }
 
-    private static func detail(_ title: String, _ value: String) -> DetailViewModel {
-        DetailViewModel(title: title,
-                        assetAmountText: SoramitsuTextItem(text: value, fontData: FontType.textS, textColor: .fgPrimary, alignment: .right),
-                        fiatAmountText: SoramitsuTextItem(text: "$1,234.56", fontData: FontType.textBoldXS, textColor: .fgSecondary, alignment: .right))
-    }
-
     private static func swap(filled: Bool) -> UIViewController {
         let model = StoreSwapPresentation()
         let swap = PolkaswapViewController(viewModel: model)
         model.view = swap
         swap.loadViewIfNeeded()
         if filled {
-            let icon = R.image.wallet.emptyToken()
-            swap.updateFirstAsset(symbol: "XOR", image: icon)
-            swap.updateSecondAsset(symbol: "PSWAP", image: icon)
+            swap.updateFirstAsset(symbol: "XOR", image: R.image.soraLogoBig())
+            swap.updateSecondAsset(symbol: "PSWAP", image: PortfolioGlyphs.flowerImage(size: 28))
+            swap.updateMiddleButton(isEnabled: true)
             swap.updateFirstAsset(balance: "799,994.877 ($1,234,567.89)")
             swap.updateSecondAsset(balance: "12,345,678.123456 ($98,765.43)")
             swap.set(firstAmountText: "123456.123456789")
             swap.set(secondAmountText: "98765432.123456789")
             swap.updateFirstAsset(fiatText: "$1,234,567.89")
             swap.updateSecondAsset(fiatText: "$1,234,560.12")
-            swap.update(selectedMarket: "SMART")
-            swap.update(details: [detail(R.string.localizable.polkaswapMinimumReceived(preferredLanguages: .currentLocale), "98,765,000.123456 PSWAP"),
-                                  detail(R.string.localizable.networkFee(preferredLanguages: .currentLocale), "0.0007 XOR"),
-                                  detail(R.string.localizable.polkaswapLiquidityTotalFee(preferredLanguages: .currentLocale), "370.368 XOR")])
-            swap.updateWarinignView(model: WarningViewModelFactory().insufficientBalanceViewModel(feeAssetSymbol: "XOR", feeAmount: 0.0007, isHidden: false))
+            swap.update(selectedMarket: LiquiditySourceType.smart.displayTitle)
+            swap.update(details: FitSwapQuote().details(large: true))
+            swap.updateWarinignView(model: WarningViewModelFactory().insufficientBalanceViewModel(feeAssetSymbol: "XOR", feeAmount: FitSwapQuote.largeFee, isHidden: false))
             swap.setupButton(isEnabled: true)
         }
         return presented(swap)
     }
 
-    private static func sendAmount() -> UIViewController {
-        let screen = InputAssetAmountViewController(viewModel: StoreAmountPresentation())
+    private static func swapQuote() -> UIViewController {
+        let model = StoreSwapPresentation()
+        let swap = PolkaswapViewController(viewModel: model)
+        model.view = swap
+        swap.loadViewIfNeeded()
+        swap.updateFirstAsset(symbol: "XOR", image: R.image.soraLogoBig())
+        swap.updateSecondAsset(symbol: "PSWAP", image: PortfolioGlyphs.flowerImage(size: 28))
+        swap.updateFirstAsset(balance: "2,540 ($254.00)")
+        swap.updateSecondAsset(balance: "800 ($10.00)")
+        swap.set(firstAmountText: "125")
+        swap.set(secondAmountText: "1000")
+        swap.updateFirstAsset(fiatText: "$12.50")
+        swap.updateSecondAsset(fiatText: "$12.50")
+        swap.updateMiddleButton(isEnabled: true)
+        swap.update(selectedMarket: LiquiditySourceType.smart.displayTitle)
+        swap.update(details: FitSwapQuote().details())
+        swap.setupButton(isEnabled: true)
+        return presented(swap)
+    }
+
+    private static func sendAmount(showRecipient: Bool = false) -> UIViewController {
+        let model = StoreAmountPresentation()
+        let screen = InputAssetAmountViewController(viewModel: model)
         screen.loadViewIfNeeded()
         screen.updateFirstAsset(symbol: "XOR", image: R.image.soraLogoBig())
         screen.updateFirstAsset(balance: "799,994.877 ($1,234,567.89)")
@@ -4142,10 +4183,14 @@ final class ScreenFitTests: XCTestCase {
         screen.set(firstAmountText: "123456.123456789")
         screen.show(fee: "0.0007 XOR")
         screen.show(step: .ready)
+        if showRecipient {
+            model.inputedFirstAmount = Decimal(string: "123456.123456789")!
+            screen.recipientCard.chosenView.sendActions(for: .touchUpInside)
+        }
         return presented(screen)
     }
 
-    private enum SendForm { case empty, networks, otherNetwork, checking, short }
+    private enum SendForm { case empty, networks, otherNetwork, checking, short, similar }
 
     private static func sendForm(_ form: SendForm) -> UIViewController {
         let search = StoreContactsPresentation()
@@ -4154,7 +4199,6 @@ final class ScreenFitTests: XCTestCase {
         fixtures.append(search)
         let recents: [SendRecipientRow] = [
             .choice(SendRecipientChoice(address: address, name: "Savings") {}),
-            .choice(SendRecipientChoice(address: "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm", name: nil) {}),
             .choice(SendRecipientChoice(address: "cnUVLAjzRsrXrzEiqjxMpBwvb6YgdBy8DKibonvZgtcQY5ZKe", name: nil) {})
         ]
         search.rows = form == .otherNetwork
@@ -4165,6 +4209,11 @@ final class ScreenFitTests: XCTestCase {
         screen.updateFirstAsset(balance: form == .checking ? WalletUX.text("Loading…") : "12,345.678 ($1,234.56)")
         screen.updateFirstAsset(fiatText: "$0")
         switch form {
+        case .similar:
+            let similar = String(address.prefix(8)) + "1284Bx79sqy11eWhwJmG2WpFmQgYk32Lp" + address.suffix(8)
+            search.setupItems?([.choice(SendRecipientChoice(address: address, name: "Savings") {}),
+                                .choice(SendRecipientChoice(address: similar, name: "Savings") {})])
+            screen.show(step: .needsRecipient)
         case .empty:
             screen.show(step: .needsRecipient)
         case .networks:
@@ -4185,7 +4234,7 @@ final class ScreenFitTests: XCTestCase {
             screen.updateFirstAsset(state: .fail, amountColor: .statusError, fiatColor: .statusError)
             screen.show(step: .notEnough("XOR"))
         }
-        if form != .empty, form != .short {
+        if form != .empty, form != .short, form != .similar {
             let taira = WalletNetworkDirectory.current.tag(for: .taira, main: .sora2)?.title
             screen.networkPills.show([SendNetworkOption(network: .sora2, title: "SORA2", tag: nil),
                                       SendNetworkOption(network: .taira, title: "Taira", tag: taira)],
@@ -4194,8 +4243,17 @@ final class ScreenFitTests: XCTestCase {
         return presented(screen)
     }
 
-    private static func sendReview() -> UIViewController {
-        presented(ConfirmViewController(viewModel: FitSendReviewModel(address: address)))
+    private static func sendReview(precise: Bool = false) -> UIViewController {
+        presented(ConfirmViewController(viewModel: FitSendReviewModel(address: address, precise: precise)))
+    }
+
+    private static func sendStatus(_ step: SendStatusStep, precise: Bool = false) -> UIViewController {
+        let value = precise ? "123,456.123456789123456789 XOR" : "12.5 XOR"
+        let content = SendStatusContent(amount: value, tokenImage: R.image.soraLogoBig(), recipient: address)
+        let screen = SendStatusViewController(content: content, sendSound: SendSound(play: { _ in }))
+        screen.onDetails = {}
+        screen.show(step)
+        return presented(screen)
     }
 
     private static func choice(_ network: NetworkId, balance: String?) -> WalletNetworkChoice {
@@ -4206,10 +4264,21 @@ final class ScreenFitTests: XCTestCase {
                                    balance: balance, unavailableReason: nil)
     }
 
-    private static func receiveCode() throws -> UIViewController {
+    private static func receiveCode(request: Bool = false) throws -> UIViewController {
         let publicKey = Data(repeating: 0x42, count: 32)
         let address = try SS58AddressFactory().address(fromAccountId: publicKey, type: SNAddressType(chain: .sora))
         let encoder = WalletQREncoder(networkType: SNAddressType(chain: .sora), publicKey: publicKey, username: "Public demo wallet")
+        if request {
+            let model = ReceiveViewModel(
+                qrService: WalletQRService(operationFactory: WalletQROperationFactory(), encoder: encoder),
+                sharingFactory: AccountShareFactory(address: address, assets: [], localizationManager: LocalizationManager.shared),
+                accountId: publicKey.toHex(), address: address, selectedAsset: SwapReviewAssets().assets[0],
+                amount: AmountDecimal(value: Decimal(string: "12.500000000000000001")!),
+                fiatService: nil, assetProvider: nil, assetManager: nil)
+            let screen = ReceiveViewController(viewModel: model)
+            model.view = screen
+            return presented(screen)
+        }
         let payload = try encoder.encode(receiverInfo: ReceiveInfo(accountId: publicKey.toHex(),
             assetId: WalletAssetId.xor.rawValue, amount: nil, details: ""))
         let operation = WalletQROperationFactory().createCreationOperation(for: payload, qrSize: CGSize(width: 300, height: 300))
@@ -4218,8 +4287,13 @@ final class ScreenFitTests: XCTestCase {
         return presented(GenerateQRViewController(viewModel: StoreReceivePresentation(address: address, image: image)))
     }
 
-    private static func confirm() -> UIViewController {
-        let model = FitConfirmModel()
+    private static func quoteToggle(in view: UIView) -> UIButton? {
+        if view.accessibilityIdentifier == "swap.details" { return view as? UIButton }
+        return view.subviews.lazy.compactMap { quoteToggle(in: $0) }.first
+    }
+
+    private static func confirm(large: Bool = false) -> UIViewController {
+        let model = FitConfirmModel(large: large)
         return presented(ConfirmViewController(viewModel: model))
     }
 
@@ -4339,6 +4413,14 @@ final class ScreenFitTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         screen.view.layoutIfNeeded()
         for table in visibleTables(in: screen.view) where table.contentSize.height > table.bounds.height {
+            if screen is ProductListViewController, table.numberOfSections == 1, table.numberOfRows(inSection: 0) > 0 {
+                // Estimated heights are replaced as rows appear. Go to the actual last row.
+                let end = IndexPath(row: table.numberOfRows(inSection: 0) - 1, section: 0)
+                table.scrollToRow(at: end, at: .bottom, animated: false)
+                table.layoutIfNeeded()
+                table.scrollToRow(at: end, at: .bottom, animated: false)
+                continue
+            }
             let end = table.contentSize.height + table.adjustedContentInset.bottom - table.bounds.height
             table.setContentOffset(CGPoint(x: 0, y: max(-table.adjustedContentInset.top, end)), animated: false)
         }
@@ -4357,7 +4439,16 @@ final class ScreenFitTests: XCTestCase {
         var all: [Screen] = [
             Screen(name: "swap") { swap(filled: false) },
             Screen(name: "swap-filled") { swap(filled: true) },
+            Screen(name: "swap-quote") { swapQuote() },
+            Screen(name: "swap-typing", make: { swapQuote() }, onScreen: { root in
+                let input = descendants(UITextField.self, of: root.view).first {
+                    $0.accessibilityIdentifier == "swap.second.amount"
+                }
+                XCTAssertTrue(input?.becomeFirstResponder() == true)
+            }),
             Screen(name: "send-amount") { sendAmount() },
+            Screen(name: "send-recipient") { sendAmount(showRecipient: true) },
+            Screen(name: "send-similar") { sendForm(.similar) },
             Screen(name: "swap-slippage") {
                 let model = SlippageToleranceViewModel(value: .defaultValue)
                 let screen = SlippageToleranceViewController(viewModel: model)
@@ -4371,19 +4462,77 @@ final class ScreenFitTests: XCTestCase {
                 return presented(screen)
             },
             Screen(name: "confirm") { confirm() },
-            Screen(name: "token-picker") { presented(ProductListViewController(viewModel: StoreAssetPresentation())) },
+            Screen(name: "confirm-large") { confirm(large: true) },
+            Screen(name: "confirm-short") {
+                let (screen, fixture) = SwapConfirmationBehaviorTests.shortfallScreen()
+                fixtures.append(fixture)
+                return presented(screen)
+            },
+            Screen(name: "confirm-expanded", make: { confirm() }, onScreen: { root in
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                root.view.layoutIfNeeded()
+                guard let toggle = quoteToggle(in: root.view) else { return XCTFail("Missing quote details") }
+                toggle.sendActions(for: .touchUpInside)
+            }),
+            Screen(name: "token-picker") { presented(previewTokenPicker()) },
+            Screen(name: "token-picker-matches", make: {
+                presented(previewTokenPicker(many: true))
+            }, onScreen: { root in
+                guard let screen = controller(ProductListViewController.self, in: root),
+                      let search = screen.navigationItem.searchController else { return }
+                search.isActive = true
+                search.searchBar.becomeFirstResponder()
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                search.searchBar.text = "DAI"
+                screen.updateSearchResults(for: search)
+            }),
+            Screen(name: "token-picker-empty", make: {
+                presented(previewTokenPicker())
+            }, onScreen: { root in
+                guard let screen = controller(ProductListViewController.self, in: root),
+                      let search = screen.navigationItem.searchController else { return }
+                search.isActive = true
+                search.searchBar.becomeFirstResponder()
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                search.searchBar.text = "Unknown"
+                screen.updateSearchResults(for: search)
+            }),
             Screen(name: "send-empty") { sendForm(.empty) },
             Screen(name: "send-networks") { sendForm(.networks) },
             Screen(name: "send-other-network") { sendForm(.otherNetwork) },
             Screen(name: "send-checking") { sendForm(.checking) },
             Screen(name: "send-short") { sendForm(.short) },
             Screen(name: "send-review") { sendReview() },
+            Screen(name: "send-precise") { sendReview(precise: true) },
+            Screen(name: "send-sent") { sendStatus(.succeeded) },
+            Screen(name: "send-uncertain") { sendStatus(.unknown(WalletUX.statusDetail(.submissionUnknown)), precise: true) },
             Screen(name: "network-picker") {
                 presented(WalletNetworkPickerViewController(
                     choices: [choice(.sora2, balance: "0"), choice(.minamoto, balance: nil), choice(.taira, balance: "799,994.877")],
                     onPick: { _ in }))
             },
             Screen(name: "receive-code") { try receiveCode() },
+            Screen(name: "receive-copied", make: { try receiveCode() }, onScreen: { root in
+                // GenerateQRViewController binds on the next main-queue turn.
+                for _ in 0..<50 {
+                    if let card = descendants(ReceiveQRView.self, of: root.view).first,
+                       let value = card.viewModel?.address {
+                        // Keep the confirmation visible while the screenshot driver responds.
+                        card.addressCopied(value, resetAfter: 30)
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+                XCTFail("No address ready to copy")
+            }),
+            Screen(name: "receive-retry") {
+                presented(GenerateQRViewController(viewModel: StoreReceivePresentation(address: address, image: nil)))
+            },
+            Screen(name: "receive-loading") {
+                presented(GenerateQRViewController(viewModel: StoreReceivePresentation(address: address, image: nil, generating: true)))
+            },
+            Screen(name: "request-code") { try receiveCode(request: true) },
+            Screen(name: "request") { presented(GenerateQRViewController(viewModel: RequestScreenFixture(address: address))) },
             Screen(name: "welcome") {
                 let onboarding = WelcomeViewController()
                 onboarding.presenter = RecoveryOnboardingVisualPresenter()
@@ -4414,7 +4563,7 @@ final class ScreenFitTests: XCTestCase {
                 if let screen = controller(ExploreViewController.self, in: root) { await searchToTheEnd(of: screen) }
             }),
             Screen(name: "token-picker-search", make: {
-                presented(ProductListViewController(viewModel: StoreAssetPresentation(many: true)))
+                presented(previewTokenPicker(many: true))
             }, onScreen: { root in
                 if let screen = controller(ProductListViewController.self, in: root) { await searchToTheEnd(of: screen) }
             }),
@@ -4498,23 +4647,364 @@ final class ScreenFitTests: XCTestCase {
     /// Swap and Send, empty and filled, at every size in both languages: nothing on them is cut or out of
     /// place, a long balance beside the card's title and Max included ("Balance 12,345,678.123456 ($…)").
     func testSwapAndSendFitEverySize() throws {
+        try checkFit(["swap", "swap-filled", "send-amount", "send-empty", "send-networks",
+                      "send-other-network", "send-checking", "send-short", "send-review",
+                      "send-precise", "confirm-large"])
+    }
+
+    func testTokenPickerFitsEverySize() throws {
+        try checkFit(["token-picker", "token-picker-search"])
+    }
+
+    func testRecipientsAndNetworkChoicesFitEverySize() throws {
+        try checkFit(["send-recipient", "send-similar", "network-picker"])
+    }
+
+    func testFeesAndLimitsStayInViewAboveReviewOnShortScreens() throws {
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            // The space left above a software keyboard, then the full SE and a tall phone.
+            for height in [CGFloat(395), 667, 852] {
+                let size = CGSize(width: 375, height: height)
+                WalletDisplay.canvasOverride = LayoutCanvas(size: size)
+                for screen in Self.screens where ["send-recipient", "swap-filled", "swap-quote"].contains(screen.name) {
+                    let root = try screen.make()
+                    let window = show(root, size: size, insets: nil)
+                    defer { close(window) }
+                    let isSend = screen.name == "send-recipient"
+                    let button = try XCTUnwrap(Self.descendants(SoramitsuButton.self, of: window).first {
+                        $0.accessibilityIdentifier == (isSend ? "send.step" : "swap.review")
+                    })
+                    let summary = try XCTUnwrap(Self.descendants(UIView.self, of: window).first {
+                        $0.accessibilityIdentifier == (isSend ? "send.network-fee" : "swap.quote-summary")
+                    })
+                    func checkPosition() {
+                        settle(window)
+                        let frame = summary.convert(summary.bounds, to: window)
+                        let review = button.convert(button.bounds, to: window)
+                        let context = "\(screen.name) \(language) at \(height)"
+                        XCTAssertFalse(summary.isHidden, context)
+                        XCTAssertGreaterThan(frame.height, 0, context)
+                        XCTAssertLessThanOrEqual(frame.maxY, review.minY - 4, context)
+                        XCTAssertLessThanOrEqual(review.maxY, window.bounds.maxY, context)
+                        var ancestor = summary.superview
+                        while let view = ancestor {
+                            if let scroll = view as? UIScrollView {
+                                let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+                                XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(frame), "\(frame) outside \(viewport) \(context)")
+                            }
+                            ancestor = view.superview
+                        }
+                    }
+                    checkPosition()
+                    if isSend {
+                        let form = try XCTUnwrap(Self.controller(InputAssetAmountViewController.self, in: root))
+                        form.recipientCard.chosenView.sendActions(for: .touchUpInside)
+                        checkPosition()
+                        form.recipientCard.chosenView.sendActions(for: .touchUpInside)
+                        checkPosition()
+                        form.show(fee: nil)
+                        XCTAssertTrue(summary.isHidden)
+                        form.show(fee: "123,456,789,123,456.123456789123456789 XOR")
+                        checkPosition()
+                        assertLabelShowsAllItsText(form.feeRow.valueLabel)
+                    } else {
+                        let swap = try XCTUnwrap(Self.controller(PolkaswapViewController.self, in: root))
+                        XCTAssertEqual(Self.descendants(DetailView.self, of: summary).count, 2)
+                        if height == 667 {
+                            let keyboard = CGRect(x: 0, y: height - 272, width: size.width, height: 272)
+                            let frame = window.convert(keyboard, to: window.screen.coordinateSpace)
+                            let info = [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame)]
+                            let inputs = try XCTUnwrap(Self.descendants(InputAssetsView.self, of: window).first)
+                            let card = inputs.secondAsset
+                            XCTAssertTrue(card.textField.becomeFirstResponder())
+                            settle(window, seconds: 0.15)
+                            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification,
+                                                            object: nil, userInfo: info)
+                            settle(window, seconds: 0.15)
+                            checkPosition()
+                            XCTAssertLessThanOrEqual(button.convert(button.bounds, to: window).maxY, keyboard.minY)
+                            let scroll = try XCTUnwrap(Self.descendants(ScrollableContainerView.self, of: window).first?.scrollView)
+                            let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
+                            XCTAssertTrue(visible.insetBy(dx: -1, dy: -1).contains(card.convert(card.bounds, to: scroll)))
+                            window.endEditing(true)
+                            NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification,
+                                                            object: nil, userInfo: info)
+                            checkPosition()
+                        }
+                        swap.update(details: FitSwapQuote().details())
+                        checkPosition()
+                        XCTAssertEqual(Self.descendants(DetailView.self, of: window).count, 2)
+                        swap.update(details: [])
+                        XCTAssertNil(summary.superview)
+                    }
+                }
+            }
+        }
+    }
+
+    func testTransactionResultsAndRecoveryFitEverySize() throws {
+        try checkFit(["send-sent", "send-uncertain", "confirm-short", "request-code", "receive-code",
+                      "receive-loading", "receive-retry"])
+    }
+
+    func testReceiveKeepsAddressAndActionsStableThroughGenerationAndRetry() throws {
+        let compact = Device(name: "320x568", size: CGSize(width: 320, height: 568), insets: Self.devices[0].insets)
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            for device in [compact, Self.devices[0], Self.devices[1], Self.devices[4]] {
+                WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
+                let controller = try Self.receiveCode()
+                let window = show(controller, size: device.size, insets: device.insets)
+                defer { close(window) }
+                let context = "\(device.name) \(language)"
+                let card = try XCTUnwrap(findReceiveCard(in: window))
+                let ready = try XCTUnwrap(card.viewModel)
+                let code = try XCTUnwrap(Self.descendants(UIImageView.self, of: card).first {
+                    $0.accessibilityIdentifier == "receive.code"
+                })
+                let address = try XCTUnwrap(Self.descendants(UILabel.self, of: card).first {
+                    $0.accessibilityIdentifier == "receive.address"
+                })
+                let scan = try XCTUnwrap(Self.descendants(UIControl.self, of: card).first {
+                    $0.accessibilityIdentifier == "receive.scan"
+                })
+                let share = card.shareButton
+                let retry = try XCTUnwrap(Self.descendants(UIButton.self, of: card).first {
+                    $0.accessibilityIdentifier == "receive.retry"
+                })
+                func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+                let initial = (frame(address), frame(scan), frame(share))
+                let safe = window.bounds.inset(by: device.insets)
+                XCTAssertTrue(safe.contains(initial.2), context)
+                XCTAssertTrue(safe.contains(initial.1), context)
+                XCTAssertGreaterThanOrEqual(initial.1.width, 44, context)
+                XCTAssertEqual(code.bounds.height, code.bounds.width, accuracy: 0.5)
+                XCTAssertGreaterThan(code.bounds.width, 200, context)
+                XCTAssertGreaterThanOrEqual(initial.0.minY - frame(code).maxY, 24, context)
+                XCTAssertEqual(address.text, ready.address)
+                assertLabelShowsAllItsText(address, context)
+                let pending = ReceiveQRViewModel(name: ready.name, address: ready.address, qrImage: nil,
+                                                 scanQRHandler: ready.scanQRHandler,
+                                                 accountTapHandler: ready.accountTapHandler,
+                                                 isGenerating: true)
+                var failure = pending
+                failure.isGenerating = false
+                failure.retryHandler = {}
+                for state in [pending, failure, pending, ready] {
+                    card.viewModel = state
+                    settle(window)
+                    XCTAssertEqual(code.image == nil, state.qrImage == nil)
+                    XCTAssertEqual(frame(address), initial.0, context)
+                    XCTAssertEqual(frame(scan), initial.1, context)
+                    XCTAssertEqual(frame(state.retryHandler == nil ? share : retry), initial.2, context)
+                    XCTAssertEqual(share.isEnabled, state.shareHandler != nil)
+                    XCTAssertEqual(retry.isHidden, state.retryHandler == nil)
+                }
+                card.addressCopied(ready.address)
+                settle(window)
+                XCTAssertEqual(frame(address), initial.0, context)
+                XCTAssertEqual(frame(share), initial.2, context)
+            }
+        }
+    }
+
+    func testReceiveAndRequestOnASmallPhoneAtTheLargestTextSize() throws {
+        guard #available(iOS 17.0, *) else { throw XCTSkip("Requires per-window text size") }
+        let device = Self.devices[0]
+        WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            for request in [false, true] {
+                let window = show(try Self.receiveCode(request: request), size: device.size, insets: device.insets)
+                defer { close(window) }
+                window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+                settle(window)
+                let card = try XCTUnwrap(findReceiveCard(in: window))
+                let address = try XCTUnwrap(Self.descendants(UILabel.self, of: card).first {
+                    $0.accessibilityIdentifier == "receive.address"
+                })
+                XCTAssertEqual(address.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
+                assertLabelShowsAllItsText(address)
+                for item in [address, card.shareButton] as [UIView] {
+                    XCTAssertTrue(window.bounds.contains(item.convert(item.bounds, to: window)), language)
+                }
+                if request {
+                    let amount = try XCTUnwrap(Self.descendants(UILabel.self, of: card).first {
+                        $0.accessibilityIdentifier == "request.code.amount"
+                    })
+                    XCTAssertEqual(amount.text, "12.500000000000000001")
+                    assertLabelShowsAllItsText(amount)
+                    XCTAssertLessThanOrEqual(amount.bounds.height, ceil(amount.font.lineHeight) + 2)
+                }
+            }
+            let editor = GenerateQRViewController(viewModel: RequestScreenFixture(address: Self.address))
+            let window = show(Self.presented(editor), size: device.size, insets: device.insets)
+            defer { close(window) }
+            window.endEditing(true)
+            // The SE's portrait decimal pad uses 216 points. Exercise the taller
+            // keyboard below as well, where the wallet may need to scroll.
+            editor.additionalSafeAreaInsets.bottom = 216
+            window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            settle(window, seconds: 0.15)
+            let form = try XCTUnwrap(Self.descendants(InputSendInfoView.self, of: window).first)
+            let scroll = try XCTUnwrap(form.assetView.superview as? UIScrollView)
+            let label = form.recipientView.contactView.accountTitle
+            assertLabelShowsAllItsText(label)
+            let frame = label.convert(label.bounds, to: scroll)
+            XCTAssertTrue(scroll.bounds.contains(frame), "\(language) address \(frame) in \(scroll.bounds)")
+            XCTAssertTrue(form.assetView.textField.accessibilityLabel?.contains("XOR") == true)
+            XCTAssertTrue(form.assetView.titleLabel.isHidden)
+            editor.additionalSafeAreaInsets.bottom = 288
+            settle(window)
+            scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)),
+                                    animated: false)
+            let bottom = label.convert(label.bounds, to: scroll)
+            XCTAssertTrue(scroll.bounds.contains(bottom), "\(language) address \(bottom) after scrolling \(scroll.bounds)")
+            XCTAssertLessThanOrEqual(form.createRequestButton.convert(form.createRequestButton.bounds, to: window).maxY,
+                                     window.bounds.height - 288)
+            window.traitOverrides.preferredContentSizeCategory = .large
+            settle(window)
+            XCTAssertFalse(form.assetView.titleLabel.isHidden)
+            XCTAssertFalse(form.recipientView.contactView.accountImageView.isHidden)
+        }
+    }
+
+    private func checkFit(_ names: Set<String>) throws {
         var report: [String] = []
         var checked = 0
         for language in ["en", "ja"] {
             LocalizationManager.shared.selectedLocalization = language
             for device in Self.devices {
                 WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
-                for screen in Self.screens where ["swap", "swap-filled", "send-amount", "send-empty", "send-networks",
-                                                  "send-other-network", "send-checking", "send-short", "send-review"].contains(screen.name) {
+                for screen in Self.screens where names.contains(screen.name) {
                     let window = show(try screen.make(), size: device.size, insets: device.insets)
+                    if screen.name == "network-picker" {
+                        let controls = Self.descendants(WalletNetworkChoiceControl.self, of: window)
+                        XCTAssertEqual(controls.count, 3)
+                        let balance = try XCTUnwrap(controls.first { $0.balance.text == "799,994.877 XOR" }?.balance)
+                        assertLabelShowsAllItsText(balance)
+                        XCTAssertLessThanOrEqual(balance.bounds.height, ceil(balance.font.lineHeight) + 1)
+                    }
+                    if screen.name == "send-recipient" || screen.name == "send-similar" {
+                        let rows = Self.descendants(SendRecipientRowView.self, of: window).filter(\.isShowingAddress)
+                        XCTAssertEqual(rows.count, screen.name == "send-recipient" ? 1 : 2)
+                        for row in rows {
+                            assertLabelShowsAllItsText(row.fullAddress)
+                            XCTAssertNotNil(row.avatarView.image)
+                        }
+                    }
+                    if screen.name == "token-picker" || screen.name == "token-picker-search" {
+                        let rows = Self.descendants(TokenPickerCell.self, of: window)
+                        XCTAssertFalse(rows.isEmpty)
+                        XCTAssertTrue(rows.contains { $0.accessibilityTraits.contains(.selected) })
+                    }
+                    if screen.name == "receive-retry" {
+                        let card = try XCTUnwrap(findReceiveCard(in: window))
+                        let readable = min(device.size.width - 2 * LayoutCanvas.pageMargin, LayoutCanvas.readableWidth)
+                        XCTAssertEqual(card.bounds.width, readable, accuracy: 1)
+                    }
                     ScreenFit.problems(in: window).forEach { report.append("\(screen.name) \(device.name) \(language) — \($0)") }
                     checked += 1
                     close(window)
                 }
             }
         }
-        XCTAssertEqual(checked, 2 * Self.devices.count * 9)
+        XCTAssertEqual(checked, 2 * Self.devices.count * names.count)
         XCTAssertTrue(report.isEmpty, report.joined(separator: "\n"))
+    }
+
+    private func findReceiveCard(in view: UIView) -> ReceiveQRView? {
+        if let card = view as? ReceiveQRView { return card }
+        for child in view.subviews {
+            if let card = findReceiveCard(in: child) { return card }
+        }
+        return nil
+    }
+
+    func testRequestKeepsItsAmountAndCreateActionInReachWhileTheWalletScrolls() throws {
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            for device in [Self.devices[0], Self.devices[2], Self.devices[4]] {
+                WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
+                let fixture = RequestScreenFixture(address: Self.address)
+                fixture.request.username = String(repeating: "Personal savings ", count: 6)
+                let screen = GenerateQRViewController(viewModel: fixture)
+                let window = show(Self.presented(screen), size: device.size, insets: device.insets)
+                defer { close(window) }
+                let form = try XCTUnwrap(screen.view.subviews.compactMap { $0 as? InputSendInfoView }.first)
+                let scroller = try XCTUnwrap(form.assetView.superview as? UIScrollView)
+                let button = form.createRequestButton
+                XCTAssertTrue(button.isEnabled)
+                XCTAssertFalse(form.isHidden)
+                XCTAssertEqual(form.recipientView.accessibilityValue, Self.address)
+                XCTAssertTrue(form.assetView.textField.isFirstResponder)
+                XCTAssertEqual(scroller.keyboardDismissMode, .onDrag)
+                XCTAssertTrue(scroller.alwaysBounceVertical)
+                UIView.performWithoutAnimation { _ = window.endEditing(true) }
+                settle(window, seconds: 0.12)
+                // A simulated tablet window can extend below the host phone. UIKit
+                // can clamp the keyboard guide to the visible screen in that case.
+                let hostHeight = window.windowScene?.screen.bounds.height ?? device.size.height
+                let overhang = max(0, device.size.height - hostHeight)
+                var reducedHeight: CGFloat = 0
+                for height in [overhang + 288, 0] {
+                    // Use the same viewport as a docked keyboard even when the host has a hardware keyboard.
+                    screen.additionalSafeAreaInsets.bottom = height
+                    settle(window)
+                    if height > 0 {
+                        reducedHeight = scroller.bounds.height
+                        XCTAssertGreaterThan(reducedHeight, 0)
+                    } else {
+                        XCTAssertGreaterThan(scroller.bounds.height, reducedHeight + 200, "\(device.name) \(language)")
+                    }
+                    let action = button.convert(button.bounds, to: screen.view)
+                    let amount = form.assetView.textField.convert(form.assetView.textField.bounds, to: screen.view)
+                    XCTAssertGreaterThanOrEqual(action.height, LayoutCanvas.primaryButtonHeight - 0.5)
+                    XCTAssertEqual(action.maxY, screen.view.keyboardLayoutGuide.layoutFrame.minY - 12, accuracy: 1)
+                    XCTAssertLessThanOrEqual(amount.maxY, action.minY)
+                    XCTAssertGreaterThanOrEqual(amount.minY, screen.view.safeAreaLayoutGuide.layoutFrame.minY)
+                    XCTAssertEqual(action.width, form.assetView.bounds.width, accuracy: 1)
+                    let issues = ScreenFit.problems(in: window)
+                    XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"))
+                    scroller.setContentOffset(CGPoint(x: 0, y: max(0, scroller.contentSize.height - scroller.bounds.height)), animated: false)
+                    XCTAssertEqual(button.convert(button.bounds, to: screen.view), action)
+                    XCTAssertLessThanOrEqual(form.recipientView.convert(form.recipientView.bounds, to: screen.view).maxY, action.minY + 1)
+                    scroller.setContentOffset(.zero, animated: false)
+                }
+            }
+        }
+    }
+
+    func testSwapReviewResizesWhenRatesAndRouteAreToggled() throws {
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            for device in Self.devices {
+                WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
+                let window = show(Self.confirm(large: true), size: device.size, insets: device.insets)
+                settle(window)
+                let toggle = try XCTUnwrap(Self.quoteToggle(in: window))
+                let cell = try XCTUnwrap(toggle.superview?.superview)
+                let initial = cell.bounds.height
+                let rows = Self.descendants(DetailView.self, of: cell)
+                XCTAssertEqual(rows.count, 2)
+                for row in rows {
+                    let line = row.valueLabel.sizeThatFits(CGSize(width: 10_000, height: 10_000))
+                    XCTAssertGreaterThanOrEqual(row.valueLabel.bounds.width + 1, line.width,
+                                                "\(row.titleLabel.text ?? "") on \(device.name) in \(language)")
+                }
+                toggle.sendActions(for: .touchUpInside)
+                settle(window, seconds: 0.12)
+                XCTAssertGreaterThan(cell.bounds.height, initial + 60)
+                XCTAssertTrue(toggle.accessibilityTraits.contains(.selected))
+                let issues = ScreenFit.problems(in: window)
+                XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"))
+                toggle.sendActions(for: .touchUpInside)
+                settle(window, seconds: 0.12)
+                XCTAssertEqual(cell.bounds.height, initial, accuracy: 1)
+                close(window)
+            }
+        }
     }
 
     /// Review on Swap and on Send is exactly as wide as the content column, enabled or not, at every size.
@@ -4572,7 +5062,7 @@ final class ScreenFitTests: XCTestCase {
             }
             return false
         }
-        let picker = ProductListViewController(viewModel: StoreAssetPresentation(many: true))
+        let picker = previewTokenPicker(many: true)
         picker.loadViewIfNeeded()
         let table = try XCTUnwrap(Self.visibleTables(in: picker.view).first)
         XCTAssertTrue(tied(table, to: picker.view.keyboardLayoutGuide, .top), "the token picker's list")
@@ -4740,44 +5230,77 @@ private final class FitSendReviewModel: ConfirmViewModelProtocol {
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
     var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
     private let address: String
-    init(address: String) { self.address = address }
+    private let precise: Bool
+    init(address: String, precise: Bool) {
+        self.address = address
+        self.precise = precise
+    }
     func viewDidLoad() {
         func detail(_ title: String, _ value: String) -> DetailViewModel {
             DetailViewModel(title: title, assetAmountText: SoramitsuTextItem(text: value, fontData: FontType.textS, textColor: .fgPrimary, alignment: .right))
         }
-        let review = SendReviewItem(imageViewModel: FitImage(), symbol: "XOR", amount: "1,250.5", fiat: "$1,234.56", recipient: address, recipientName: "Savings")
+        let amount = Decimal(string: precise ? "1.000000000000000001" : "1250.5")!
+        let fee = Decimal(string: "0.0007")!
+        let review = SendReviewItem(imageViewModel: FitImage(), symbol: "XOR", amount: amount.transactionAmountText,
+                                    fiat: precise ? "" : "$1,234.56", recipient: address, recipientName: "Savings")
         let details = ConfirmDetailsItem(detailViewModels: [
-            detail(R.string.localizable.networkFee(preferredLanguages: .currentLocale), "0.0007 XOR"),
-            detail(WalletUX.text("Total including fee"), "1,250.5007 XOR")])
+            detail(R.string.localizable.networkFee(preferredLanguages: .currentLocale), "\(fee.transactionAmountText) XOR"),
+            detail(WalletUX.text("Total including fee"), "\((amount + fee).transactionAmountText) XOR")])
         let button = SoramitsuButtonItem(
-            title: SoramitsuTextItem(text: WalletUX.format("Send %@", "1,250.5 XOR"), fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center), handler: nil)
+            title: SoramitsuTextItem(text: WalletUX.format("Send %@", "\(amount.transactionAmountText) XOR"), fontData: FontType.buttonM, textColor: .bgSurface, alignment: .center), handler: nil)
         let space = { SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)) }
         setupItems?([review, space(), details, space(), button])
     }
 }
 
 private final class FitImage: WalletImageViewModelProtocol {
-    var image: UIImage? { R.image.soraLogoBig() }
+    let image: UIImage?
+    init(_ image: UIImage? = R.image.soraLogoBig()) { self.image = image }
     func loadImage(with completionBlock: @escaping (UIImage?, Error?) -> Void) { completionBlock(image, nil) }
     func cancel() {}
 }
 
-/// A swap about to be signed: the two amounts, the route's settings and the button that signs.
+/// Generate the same rows, in the same order, as a live quote, including its info controls.
+private final class FitSwapQuote: DetailViewModelDelegate {
+    static let largeFee = Decimal(string: "0.000700000000000001")!
+    func networkFeeInfoButtonTapped() {}
+    func swapFeeInfoButtonTapped() {}
+    func minMaxReceivedInfoButtonTapped() {}
+
+    func details(large: Bool = false) -> [DetailViewModel] {
+        let manager = SwapReviewAssets()
+        let paid: Decimal = large ? Decimal(string: "123456.123456789")! : 125
+        let received: Decimal = large ? Decimal(string: "98765432.123456789")! : 1000
+        let quote = SwapQuoteAmounts(fromAmount: paid, toAmount: received, sourcePrecision: 18, destinationPrecision: 18)
+        return DetailViewModelFactory(assetManager: manager).createSwapViewModels(
+            fromAsset: manager.assetInfo(for: WalletAssetId.xor.rawValue)!,
+            toAsset: manager.assetInfo(for: WalletAssetId.pswap.rawValue)!,
+            slippage: .defaultValue, amount: paid, quote: quote, direction: .desiredInput, fiatData: [],
+            swapFee: large ? Self.largeFee : Decimal(string: "0.0007")!, route: "XOR → PSWAP", viewModel: self)
+    }
+}
+
 private final class FitConfirmModel: ConfirmViewModelProtocol {
-    var title: String? { R.string.localizable.review(preferredLanguages: .currentLocale) }
-    var imageName: String? { nil }
+    private let large: Bool
+    init(large: Bool) { self.large = large }
+
+    var keepsConfirmInReach: Bool { true }
+    var title: String? { nil }
+    var imageName: String? { "Wallet/polkaswapLogo" }
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
     var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
     func viewDidLoad() {
         let assets = ConfirmAssetsItem(
-            firstAssetImageModel: ConfirmAssetViewModel(imageViewModel: nil, amountText: "123456.123456789", symbol: "XOR"),
-            secondAssetImageModel: ConfirmAssetViewModel(imageViewModel: nil, amountText: "98765432.123456789", symbol: "PSWAP"),
-            operationImageName: "")
+            firstAssetImageModel: ConfirmAssetViewModel(imageViewModel: FitImage(), amountText: large ? "123,456.123456789" : "125", symbol: "XOR"),
+            secondAssetImageModel: ConfirmAssetViewModel(imageViewModel: FitImage(PortfolioGlyphs.flowerImage(size: 28)), amountText: large ? "98,765,432.123456789" : "1,000", symbol: "PSWAP"),
+            operationImageName: "Wallet/swapArrow")
         let button = SoramitsuButtonItem(
-            title: SoramitsuTextItem(text: R.string.localizable.commonConfirm(preferredLanguages: .currentLocale),
+            title: SoramitsuTextItem(text: WalletUX.text("Confirm swap"),
                                      fontData: FontType.buttonM, textColor: .custom(uiColor: .white), alignment: .center),
             isEnable: true, handler: nil)
-        setupItems?([assets, ConfirmOptionsItem(toleranceText: "0.5%", market: .smart), button])
+        let details = ConfirmDetailsItem(detailViewModels: FitSwapQuote().details(large: large))
+        let gap = { SoramitsuTableViewSpacerItem(space: 12, color: .custom(uiColor: .clear)) }
+        setupItems?([assets, gap(), details, gap(), ConfirmOptionsItem(toleranceText: "0.5%", market: .smart), button])
     }
 }
 

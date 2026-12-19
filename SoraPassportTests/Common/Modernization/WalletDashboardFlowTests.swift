@@ -87,6 +87,16 @@ final class WalletDashboardFlowTests: XCTestCase {
     func testPortfolioRouterForwardsSendToTheWalletNetworkChoice() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSend(from: f.view); XCTAssertEqual(f.route.calls, ["showSend"]) }
     func testPortfolioReceiveForwardsTheSelectedAddressAndName() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view); XCTAssertEqual(f.route.qrAddress, owner.address); XCTAssertEqual(f.route.qrName, owner.username) }
     func testPortfolioReceiveWithNoAccountDoesNotOpenAnEmptyQR() { let f = make(); SelectedWalletSettings.shared.commitInternalValue(nil); PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view); XCTAssertTrue(f.route.calls.isEmpty) }
+    func testRetainedDashboardCannotCombineNewWalletWithOldReceiveServices() throws {
+        let f = make()
+        let key = Data(repeating: 11, count: 32)
+        let other = AccountItem(address: try SS58AddressFactory().address(fromAccountId: key, type: SNAddressType(chain: .sora)),
+                                cryptoType: .sr25519, networkType: 69, username: "Other wallet", publicKeyData: key,
+                                settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 1, isSelected: true)
+        SelectedWalletSettings.shared.commitInternalValue(other)
+        PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view)
+        XCTAssertTrue(f.route.calls.isEmpty)
+    }
 }
 
 @MainActor private final class DashboardSource: PortfolioDataSource {
@@ -516,6 +526,62 @@ extension WalletDashboardFlowTests {
         accounts = []; fixture.model.refreshNetworkRows()
         XCTAssertTrue(networkRows(fixture).isEmpty)
     }
+    private func receiveChoice(_ fixture: Fixture, network: NetworkId) throws -> WalletNetworkChoice {
+        fixture.model.receive { XCTFail("Expected a choice of networks") }
+        let container = try XCTUnwrap(fixture.view.presentations.last as? BlurViewController)
+        let navigation = try XCTUnwrap(container.children.first as? UINavigationController)
+        let picker = try XCTUnwrap(navigation.topViewController as? WalletNetworkPickerViewController)
+        picker.loadViewIfNeeded()
+        return try XCTUnwrap(picker.item?.rows.first { $0.choice.network.id == network }?.choice)
+    }
+
+    func testReceiveDoesNotShowACachedXorBalanceFlaggedUnavailable() throws {
+        let accounts = [try networkAccount(.sora2), try networkAccount(.taira)]
+        let fixture = make(networkAccounts: { accounts })
+        let provider = try XCTUnwrap(fixture.model.assetsProvider as? DashboardBalances)
+        let xor = WalletAssetId.xor.rawValue
+        provider.balances = [BalanceData(identifier: xor, balance: AmountDecimal(value: 8))]
+        provider.unavailable = [xor]
+        XCTAssertNil(try receiveChoice(fixture, network: .sora2).balance)
+    }
+
+    func testReceiveCannotAttachAnOldWalletsXorToTheNewWalletsAddress() throws {
+        let accounts = try [NetworkId.sora2, .taira].map { network in
+            let original = try networkAccount(network)
+            return NetworkAccount(walletId: "other", networkId: network, derivationVersion: 1,
+                                  publicKey: original.publicKey, address: "other-\(network.rawValue)")
+        }
+        let fixture = make(networkAccounts: { accounts })
+        let provider = try XCTUnwrap(fixture.model.assetsProvider as? DashboardBalances)
+        provider.balances = [BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 8))]
+        let choice = try receiveChoice(fixture, network: .sora2)
+        XCTAssertEqual(choice.account.walletId, "other")
+        XCTAssertNil(choice.balance)
+    }
+
+    func testChangingOnlyTheNetworkAddressClearsOldBalanceFromPickerAndCard() async throws {
+        let primary = try networkAccount(.sora2)
+        var other = try networkAccount(.taira)
+        let reader = DashboardNetworkReader()
+        let fixture = make(networkAccounts: { [primary, other] }, reader: reader)
+        load(fixture)
+        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        XCTAssertEqual(try receiveChoice(fixture, network: .taira).balance, "12.5")
+        let config = try XCTUnwrap(NexusNetworkConfiguration.taira)
+        let address = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "04", count: 32),
+                                                   chainDiscriminant: config.i105Discriminant)
+        other = NetworkAccount(walletId: primary.walletId, networkId: .taira, derivationVersion: 1,
+                               publicKey: Data(repeating: 4, count: 32), address: address)
+        XCTAssertNil(try receiveChoice(fixture, network: .taira).balance)
+        reader.hold = true
+        reader.quantity = "27"
+        fixture.model.refreshNetworkRows()
+        XCTAssertEqual(networkRows(fixture).first?.amount, "")
+        await waitForNetwork { reader.pending.count == 1 }
+        reader.release()
+        await waitForNetwork { networkRows(fixture).first?.amount == "27 XOR" }
+    }
+
     func testReceiveShowsNetworkChoicesWhenTheWalletHasMultipleNetworkAddresses() throws {
         let accounts = [try networkAccount(.sora2), try networkAccount(.taira)]
         let fixture = make(networkAccounts: { accounts })
@@ -624,6 +690,23 @@ extension WalletDashboardFlowTests {
         XCTAssertEqual(form.networkPills.selected, .sora2)
         XCTAssertTrue(form.viewModel is InputAssetAmountViewModel)
         XCTAssertTrue(fixture.route.calls.isEmpty)
+    }
+    func testConflictingNativeBalancesCannotAutomaticallySwitchTheSendNetwork() async throws {
+        let previousTaira = SettingsManager.shared.isTairaEnabled
+        SettingsManager.shared.nexusEnabled = true
+        SettingsManager.shared.isTairaEnabled = true
+        defer { SettingsManager.shared.isTairaEnabled = previousTaira }
+        let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.taira)])
+        let provider = try XCTUnwrap(fixture.model.assetsProvider as? DashboardBalances)
+        provider.balances = [0, 8].map {
+            BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: Decimal($0)))
+        }
+        load(fixture)
+        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        fixture.model.sendFromWallet()
+        let (_, form) = try card(fixture)
+        form.loadViewIfNeeded()
+        XCTAssertEqual(form.networkPills.selected, .sora2)
     }
     func testSendStartsOnTheOtherNetworkWhenOnlyThatOneHoldsXor() async throws {
         let previousTaira = SettingsManager.shared.isTairaEnabled

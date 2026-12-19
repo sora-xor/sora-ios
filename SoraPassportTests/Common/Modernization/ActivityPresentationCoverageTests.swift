@@ -60,6 +60,20 @@ final class ActivityPresentationCoverageTests: XCTestCase {
         XCTAssertEqual(try header(model).details.count, 2)
         XCTAssertEqual(try details(model).detailViewModels.map(\.value), ["0x01", "block", "selected", "peer"])
     }
+    func testRebuildingReceiptsAfterChangingWalletKeepsTheOriginalParticipants() throws {
+        let sent = model(transfer(.outcoming))
+        let received = model(transfer(.incoming))
+        let swap = model(Swap(base: base(), fromTokenId: WalletAssetId.xor.rawValue,
+                              toTokenId: WalletAssetId.val.rawValue, fromAmount: Amount(value: 2),
+                              toAmount: Amount(value: 7), market: .xyk))
+        SelectedWalletSettings.shared.commitInternalValue(AccountItem(address: "another", cryptoType: .sr25519,
+            networkType: 69, username: "Other", publicKeyData: Data(repeating: 2, count: 32),
+            settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 1, isSelected: true))
+        for receipt in [sent, received, swap] { receipt.updateContent { _ in } }
+        XCTAssertEqual(try details(sent).detailViewModels.map(\.value), ["0x01", "block", "peer", "selected"])
+        XCTAssertEqual(try details(received).detailViewModels.map(\.value), ["0x01", "block", "selected", "peer"])
+        XCTAssertEqual(try details(swap).detailViewModels.map(\.value), ["0x01", "block", "selected"])
+    }
     func testAbsentHashesAreOmittedFromDetails() throws {
         let model = model(transfer(.outcoming, hash: "", block: ""))
         XCTAssertEqual(try details(model).detailViewModels.map(\.value), ["peer", "selected"])
@@ -143,6 +157,61 @@ final class ActivityPresentationCoverageTests: XCTestCase {
         XCTAssertEqual(try header(model).details.first?.assetAmountText.text, TransactionBase.Status.failed.title)
         XCTAssertEqual(view.updates, 1)
     }
+    func testLiveConfirmationUpdatesTheSubmittedExplanationAndRebuiltReceipt() throws {
+        for outcome in [SubmittedTransaction.Outcome.succeeded, .failed] {
+            let receipt = model(SubmittedTransaction(base: base(status: .pending), outcome: .pending))
+            receipt.processNewTransaction(event: .init(items: [confirmation(1, success: outcome == .succeeded)]))
+            XCTAssertEqual((receipt.model as? SubmittedTransaction)?.outcome, outcome)
+            XCTAssertEqual(try header(receipt).firstBalanceText.string, outcome.explanation)
+            receipt.updateContent { _ in }
+            XCTAssertEqual(try header(receipt).firstBalanceText.string, outcome.explanation)
+            XCTAssertEqual(try header(receipt).details.first?.assetAmountText.text, outcome.status.title)
+        }
+    }
+    func testLiveConfirmationMatchesAnUnprefixedHash() throws {
+        let hash = Data(repeating: 0xab, count: 32)
+        let receipt = model(transfer(.outcoming, status: .pending, hash: String(repeating: "AB", count: 32)))
+        let event = TransactionSubscriptionResult(processingResult: confirmation(1).processingResult,
+            extrinsicHash: hash, blockNumber: 10, txIndex: 1)
+        receipt.processNewTransaction(event: .init(items: [event]))
+        XCTAssertEqual(receipt.model.base.status, .success)
+    }
+    func testConfirmationFromTheEventCenterUpdatesTheReceiptOnMain() async {
+        let receipt = model(transfer(.outcoming, status: .pending))
+        let view = PresentationView()
+        receipt.view = view
+        let delivered = expectation(description: "confirmation delivered")
+        EventCenter.shared.notify(with: WalletNewTransactionInserted(items: [confirmation(1)])) {
+            delivered.fulfill()
+        }
+        await fulfillment(of: [delivered], timeout: 3)
+        XCTAssertEqual(receipt.model.base.status, .success)
+        XCTAssertEqual(view.updatedOnMain, true)
+    }
+    func testLateJournalReadCannotOverwriteALiveConfirmation() async throws {
+        let read = expectation(description: "journal read started")
+        let resume = DispatchSemaphore(value: 0)
+        let completed = expectation(description: "old read finished")
+        let receipt = ActivityDetailsViewModel(model: transfer(.outcoming, status: .pending), wireframe: nil,
+            assetManager: manager, detailsFactory: ActivityDetailsViewModelFactory(assetManager: manager),
+            historyService: PresentationHistory(), lpServiceFee: PresentationLPFee(), journalOutcome: { _ in
+                read.fulfill()
+                _ = resume.wait(timeout: .now() + 3)
+                completed.fulfill()
+                return .notIncluded
+            })
+        receipt.updateContent { _ in }
+        let view = PresentationView()
+        receipt.view = view
+        receipt.processPendingSubmissionsResolved(event: Sora2PendingSubmissionsResolved())
+        await fulfillment(of: [read], timeout: 2)
+        receipt.processNewTransaction(event: .init(items: [confirmation(1)]))
+        resume.signal()
+        await fulfillment(of: [completed], timeout: 2)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(receipt.model.base.status, .success)
+        XCTAssertEqual(view.updates, 1)
+    }
     func testConfirmedStatusSurvivesAContentRebuild() throws {
         let model = model(transfer(.outcoming, status: .pending))
         model.processNewTransaction(event: .init(items: [confirmation(1)]))
@@ -173,7 +242,11 @@ final class ActivityPresentationCoverageTests: XCTestCase {
 private final class PresentationView: UIViewController, ActivityDetailsViewProtocol {
     var controller: UIViewController { self }
     var updates = 0
-    func update(items: [SoramitsuTableViewItemProtocol]) { updates += 1 }
+    var updatedOnMain: Bool?
+    func update(items: [SoramitsuTableViewItemProtocol]) {
+        updatedOnMain = Thread.isMainThread
+        updates += 1
+    }
 }
 private final class PresentationAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
@@ -282,6 +355,17 @@ final class ActivityDetailsInteractionCoverageTests: RootActionFixtureTests {
         await wait { model.model.base.status == .failed }
         XCTAssertEqual(model.items.count, 1); XCTAssertEqual(view.updates, 0)
     }
+    func testOpeningAPendingReceiptFindsTheResultEvenWhenTheEventAlreadyPassed() async {
+        let pending = SubmittedTransaction(base: base(status: .pending), outcome: .pending)
+        let (receipt, _, view) = model(pending, outcome: { hash in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(hash, pending.base.txHash)
+            return .notIncluded
+        })
+        await wait { receipt.model.base.status == .failed }
+        XCTAssertEqual((receipt.model as? SubmittedTransaction)?.outcome, .notIncluded)
+        XCTAssertEqual(view.updates, 1)
+    }
     func testAlreadyFinalTransactionDoesNotConsultThePendingJournal() async {
         var reads = 0
         let (model, _, view) = model(transfer(), outcome: { _ in reads += 1; return .failed })
@@ -298,7 +382,8 @@ final class ActivityDetailsInteractionCoverageTests: RootActionFixtureTests {
         let prior = SelectedWalletSettings.shared.currentAccount
         defer { SelectedWalletSettings.shared.commitInternalValue(prior) }
         SelectedWalletSettings.shared.commitInternalValue(nil)
-        XCTAssertNil(ActivityDetailsViewModel.journalOutcome(transactionHash: "public-no-account-fixture"))
+        let readOutcome = ActivityDetailsViewModel.journalReader()
+        XCTAssertNil(readOutcome("public-no-account-fixture"))
     }
 }
 
@@ -395,6 +480,143 @@ final class ActivityListInteractionCoverageTests: XCTestCase {
     }
     private func fixture(_ pages: [HistoryPage]) -> ActivityListFixture {
         ActivityListFixture(pages: pages)
+    }
+    private func transfer(hash: String, status: TransactionBase.Status, timestamp: String = "1700000000") -> Transaction {
+        TransferTransaction(base: TransactionBase(txHash: hash, blockHash: "block", fee: Amount(value: 1),
+            status: status, timestamp: timestamp), amount: Amount(value: 2), peer: "recipient",
+            transferType: .outcoming, tokenId: WalletAssetId.xor.rawValue)
+    }
+    func testConfirmationMovesToItsIndexedDayAndKeepsOtherPendingRowsAddressable() async throws {
+        let f = fixture([
+            HistoryPage(transactions: [transfer(hash: "moved", status: .pending),
+                                       transfer(hash: "stays", status: .pending)], endReached: false),
+            HistoryPage(transactions: [transfer(hash: "stays", status: .success),
+                                       transfer(hash: "moved", status: .success, timestamp: "1699800000")], endReached: true)
+        ])
+        f.model.viewModelFactory = ActivityViewModelFactory(walletAssets: f.assets.assets, assetManager: f.assets)
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let originalDay = try XCTUnwrap(f.model.sections.first)
+        f.model.updateContent()
+        await wait { f.model.pageNumber == 2 }
+        XCTAssertTrue(f.model.sections.first === originalDay)
+        XCTAssertEqual(f.model.sections.map { $0.items.count }, [1, 1])
+        XCTAssertEqual(f.model.sections.last?.date, DateFormatter.activityDate.string(from: Date(timeIntervalSince1970: 1699800000)))
+        f.model.snapshot.itemIdentifiers.forEach { f.model.didSelect(with: $0) }
+        XCTAssertEqual(f.routes.transactions.map { $0.base.txHash }, ["stays", "moved"])
+        XCTAssertTrue(f.routes.transactions.allSatisfy { $0.base.status == .success })
+    }
+    func testMovingTheOnlyPendingRowRemovesItsDayAndContinuesPagination() async {
+        let f = fixture([
+            HistoryPage(transactions: [transfer(hash: "moved", status: .pending)], endReached: false),
+            HistoryPage(transactions: [transfer(hash: "moved", status: .success, timestamp: "1699800000")], endReached: false),
+            HistoryPage(transactions: [transfer(hash: "older", status: .success, timestamp: "1699799999")], endReached: true)
+        ])
+        f.model.viewModelFactory = ActivityViewModelFactory(walletAssets: f.assets.assets, assetManager: f.assets)
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        f.model.updateContent()
+        await wait { f.model.pageNumber == 3 }
+        XCTAssertEqual(f.model.sections.map { $0.items.count }, [2])
+        XCTAssertEqual(f.model.sections.first?.date, DateFormatter.activityDate.string(from: Date(timeIntervalSince1970: 1699800000)))
+    }
+    func testReplacedPendingRowCannotOpenAnObsoleteReceipt() async throws {
+        let f = fixture([
+            HistoryPage(transactions: [transfer(hash: "tx", status: .pending)], endReached: false),
+            HistoryPage(transactions: [transfer(hash: "tx", status: .success)], endReached: true)
+        ])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let pending = try XCTUnwrap(f.model.snapshot.itemIdentifiers.first)
+        f.model.updateContent()
+        await wait { f.model.pageNumber == 2 }
+        f.model.didSelect(with: pending)
+        XCTAssertTrue(f.routes.transactions.isEmpty)
+        f.model.didSelect(with: try XCTUnwrap(f.model.snapshot.itemIdentifiers.first))
+        XCTAssertEqual(f.routes.transactions.map { $0.base.status }, [.success])
+    }
+    func testPreviousListCannotOpenAReceiptOrRetryDuringReload() async throws {
+        let f = fixture([HistoryPage(transactions: [transaction()], endReached: true, errorMessage: "partial")])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let oldRows = f.model.snapshot.itemIdentifiers
+        guard case let .error(button) = oldRows.first else { return XCTFail("Missing retry") }
+        let oldRow = try XCTUnwrap(oldRows.first(where: \.isActivity))
+        f.model.resetPagination()
+        f.model.didSelect(with: oldRow)
+        button.handler?()
+        await wait { f.model.pageNumber == 1 }
+        f.model.didSelect(with: oldRow)
+        button.handler?()
+        XCTAssertTrue(f.routes.transactions.isEmpty)
+        XCTAssertEqual(f.view.resets, 0)
+        f.model.didSelect(with: try XCTUnwrap(f.model.snapshot.itemIdentifiers.first(where: \.isActivity)))
+        XCTAssertEqual(f.routes.transactions.count, 1)
+    }
+    func testAnOverlappingPageReplacesPendingRowsAndContinuesToOlderActivity() async {
+        let hash = String(repeating: "ab", count: 32)
+        let f = fixture([
+            HistoryPage(transactions: [transfer(hash: hash.uppercased(), status: .pending)], endReached: false),
+            HistoryPage(transactions: [transfer(hash: "0x" + hash, status: .success)], endReached: false),
+            HistoryPage(transactions: [transaction(3)], endReached: true)
+        ])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        f.model.updateContent()
+        await wait { f.model.pageNumber >= 2 }
+        await wait { f.model.pageNumber == 3 }
+        let rows = f.model.snapshot.itemIdentifiers.filter(\.isActivity)
+        XCTAssertEqual(rows.count, 2)
+        rows.forEach { f.model.didSelect(with: $0) }
+        XCTAssertEqual(f.routes.transactions.map { $0.base.txHash }, ["0x" + hash, "hash-3"])
+        XCTAssertEqual(f.routes.transactions.first?.base.status, .success)
+    }
+    func testDuplicateHashSpellingsOnOnePageDoNotRepeatTheTransfer() async {
+        let hash = String(repeating: "bc", count: 32)
+        let f = fixture([HistoryPage(transactions: [
+            transfer(hash: "0x" + hash, status: .success),
+            transfer(hash: hash.uppercased(), status: .pending), transaction(2)
+        ], endReached: true)])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let rows = f.model.snapshot.itemIdentifiers.filter(\.isActivity)
+        XCTAssertEqual(rows.count, 2)
+        rows.forEach { f.model.didSelect(with: $0) }
+        XCTAssertEqual(f.routes.transactions.map { $0.base.txHash }, ["0x" + hash, "hash-2"])
+    }
+    func testPageWithoutRenderableRowsContinuesToTheFirstVisibleTransfer() async {
+        let f = fixture([
+            HistoryPage(transactions: [ActivityUnknownTransaction(base: transaction().base)], endReached: false),
+            HistoryPage(transactions: [transaction(2)], endReached: true)
+        ])
+        f.model.viewModelFactory = ActivityViewModelFactory(walletAssets: f.assets.assets, assetManager: f.assets)
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 2 }
+        XCTAssertEqual(f.history.requests, [1, 2])
+        XCTAssertEqual(f.model.snapshot.itemIdentifiers.filter(\.isActivity).count, 1)
+    }
+    func testOnlyOnePaginationLoadStartsForRepeatedLastRowNotifications() async {
+        let f = fixture([HistoryPage(transactions: [transaction()], endReached: false),
+                         HistoryPage(transactions: [transaction(2)], endReached: true)])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        f.model.updateContent()
+        f.model.updateContent()
+        XCTAssertEqual(f.view.paginationStarts, 1)
+        await wait { f.model.pageNumber == 2 }
+        XCTAssertEqual(f.history.requests, [1, 2])
+    }
+    func testAppendingToAnExistingDayKeepsItsSnapshotIdentifierStable() async throws {
+        let f = fixture([HistoryPage(transactions: [transaction()], endReached: false),
+                         HistoryPage(transactions: [transaction(2)], endReached: true)])
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let day = try XCTUnwrap(f.model.snapshot.sectionIdentifiers.first)
+        let originalHash = day.hashValue
+        f.model.updateContent()
+        await wait { f.model.pageNumber == 2 }
+        XCTAssertTrue(f.model.snapshot.sectionIdentifiers.first === day)
+        XCTAssertEqual(day.hashValue, originalHash)
     }
     func testErrorOnlyFirstPageClearsShimmersAndShowsRetryContent() async {
         let f = fixture([HistoryPage(transactions: [], endReached: true, errorMessage: "offline")])
@@ -538,7 +760,7 @@ private final class ActivityListFactory: ActivityViewModelFactoryProtocol {
     var currentDate: Date?
     func createActivityViewModels(with transactions: [Transaction], tapHandler: @escaping (Transaction) -> Void) -> [ActivitySection] {
         transactions.isEmpty ? [] : [ActivitySection(date: "1700000000", items: transactions.map { tx in
-            let item = ActivityItem(model: ActivityContentViewModel(txHash: tx.base.txHash))
+            let item = ActivityItem(model: ActivityContentViewModel(txHash: tx.base.txHash, status: tx.base.status))
             item.handler = { tapHandler(tx) }; return .activity(item)
         })]
     }
@@ -553,9 +775,10 @@ private final class ActivityListEvents: EventCenterProtocol {
 }
 private final class ActivityListView: UIViewController, ActivityViewProtocol {
     var resets = 0, animationStops = 0
+    var paginationStarts = 0
     func stopAnimating() { animationStops += 1 }
     func resetPagination() { resets += 1 }
-    func startPaginationLoader() {}
+    func startPaginationLoader() { paginationStarts += 1 }
     func stopPaginationLoader() {}
 }
 private final class ActivityListRoutes: ActivityWireframeProtocol {

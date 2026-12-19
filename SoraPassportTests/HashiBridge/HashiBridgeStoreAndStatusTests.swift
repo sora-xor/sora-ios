@@ -160,6 +160,94 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
         XCTAssertTrue(kept.contains { $0.id == unfinished.id })
     }
 
+    // Seed the file directly to control its order and exercise histories already above the soft limit.
+    private func seededStore(_ records: [HashiBridgeTransfer], opaque: [Any] = []) throws -> HashiBridgeStore {
+        let store = try HashiBridgeStore(directory: directory)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(records)) as? [Any])
+        try JSONSerialization.data(withJSONObject: rows + opaque).write(to: store.fileURL(account: "acc"))
+        return store
+    }
+
+    private func assertRefused(_ item: HashiBridgeTransfer, in store: HashiBridgeStore,
+                               error: HashiBridgeStore.StoreError) throws {
+        let url = store.fileURL(account: item.soraAccount)
+        let original = try Data(contentsOf: url)
+        XCTAssertThrowsError(try store.put(item)) { XCTAssertEqual($0 as? HashiBridgeStore.StoreError, error) }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    func testFinishingLastRowAboveLimitKeepsSignedPendingAndOpaqueRowsAndRejectsStaleRetry() throws {
+        var signed = transfer(state: .claimSubmitted)
+        signed.ethereumSends = [.init(intent: .claim, nonce: "7", attempts: [
+            .init(hash: "0xc1", raw: "0x02f8", maxFeePerGas: "2", maxPriorityFeePerGas: "1", gasLimit: "120000")
+        ])]
+        let pending = (1 ..< HashiBridgeStore.maximumKept).map { _ in transfer(state: .soraSubmitted) }
+        let last = transfer(.incoming, state: .waitingSora)
+        let future = ["state": "future", "requestHash": "0xf00d"]
+        let store = try seededStore(pending + [signed, last], opaque: [future, 42])
+        var finished = last
+        finished.state = .done
+        finished.updatedAt.addTimeInterval(10.25)
+        let saved = try store.put(finished)
+        XCTAssertEqual(saved.revision, last.revision + 1)
+        XCTAssertEqual(saved.state, .done)
+        XCTAssertEqual(saved.updatedAt, last.updatedAt.addingTimeInterval(10))
+
+        let reopened = try HashiBridgeStore(directory: directory)
+        let kept = try reopened.transfers(account: "acc")
+        XCTAssertEqual(kept.count, HashiBridgeStore.maximumKept + 1)
+        XCTAssertEqual(kept.filter { $0.id == last.id }, [saved])
+        XCTAssertTrue(kept.contains(signed))
+        XCTAssertTrue(Set(pending.map(\.id)).isSubset(of: Set(kept.map(\.id))))
+        let data = try Data(contentsOf: reopened.fileURL(account: "acc"))
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [Any])
+        XCTAssertEqual(rows.count, kept.count + 2)
+        XCTAssertTrue(rows.contains { $0 as? [String: String] == future })
+        XCTAssertTrue(rows.contains { $0 as? Int == 42 })
+        try assertRefused(last, in: reopened, error: .stale)
+    }
+
+    func testTrimmingSkipsSavedLastRowAndRemovesEarlierFinishedRows() throws {
+        let pending = (1 ..< HashiBridgeStore.maximumKept).map { _ in transfer(state: .readyToClaim) }
+        var last = transfer(state: .soraSubmitted)
+        let store = try seededStore(pending + [transfer(state: .done), transfer(state: .failed), last])
+        last.state = .failed
+        let saved = try store.put(last)
+        let kept = try store.everyTransfer(account: "acc")
+        XCTAssertEqual(kept.count, HashiBridgeStore.maximumKept)
+        XCTAssertEqual(kept.filter { $0.state.isTerminal }, [saved])
+        XCTAssertEqual(Set(kept.map(\.id)), Set((pending + [last]).map(\.id)))
+    }
+
+    func testFinishedInsertionAboveLimitKeepsTheNewRecordAndEveryPendingRow() throws {
+        let pending = (0 ..< HashiBridgeStore.maximumKept).map { _ in transfer(state: .waitingApprovals) }
+        let store = try seededStore(pending + [transfer(state: .done)])
+        let inserted = transfer(state: .done)
+        XCTAssertEqual(try store.put(inserted), inserted)
+        let kept = try store.everyTransfer(account: "acc")
+        XCTAssertEqual(kept.count, HashiBridgeStore.maximumKept + 1)
+        XCTAssertEqual(kept.filter { $0.state.isTerminal }, [inserted])
+        XCTAssertEqual(Set(kept.map(\.id)), Set((pending + [inserted]).map(\.id)))
+    }
+
+    func testDuplicateTargetUUIDIsUnreadableAndLeavesFileIntact() throws {
+        let target = transfer(state: .readyToClaim)
+        var duplicate = target
+        duplicate.state = .done
+        let store = try seededStore([target, transfer(state: .soraSubmitted), duplicate])
+        try assertRefused(target, in: store, error: .unreadable(store.fileURL(account: "acc").lastPathComponent))
+    }
+
+    func testMatchingMaximumRevisionIsUnreadableAndLeavesFileIntact() throws {
+        var target = transfer(state: .readyToClaim)
+        target.revision = Int.max
+        let store = try seededStore([target])
+        XCTAssertEqual(try store.transfer(id: target.id, account: "acc"), target)
+        try assertRefused(target, in: store, error: .unreadable(store.fileURL(account: "acc").lastPathComponent))
+    }
+
     // MARK: Status in one line
 
     /// Review e #5: a transfer the app signed but did not send that a node included anyway is an ordinary transfer

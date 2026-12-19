@@ -36,14 +36,17 @@ final class InputRewardAmountInteractor {
 
     private var networkFacade: WalletNetworkOperationFactoryProtocol?
     private let operationFactory: ReferralsOperationFactoryProtocol
-    private var feeAsset: AssetInfo
+    private let feeAsset: AssetInfo
+    private let isSelected: () -> Bool
 
     init(networkFacade: WalletNetworkOperationFactoryProtocol,
          operationFactory: ReferralsOperationFactoryProtocol,
-         feeAsset: AssetInfo) {
+         feeAsset: AssetInfo,
+         isSelected: @escaping () -> Bool = { true }) {
         self.networkFacade = networkFacade
         self.operationFactory = operationFactory
         self.feeAsset = feeAsset
+        self.isSelected = isSelected
     }
 }
 
@@ -60,20 +63,17 @@ extension InputRewardAmountInteractor: InputRewardAmountInteractorInputProtocol 
     }
 
     func sendReferralBalanceRequest(with type: InputRewardAmountType, decimalBalance: Decimal) {
-        guard decimalBalance > 0,
-              let balance = decimalBalance.toSubstrateAmount(precision: 18),
-              balance > 0 else {
+        guard isSelected(), feeAsset.precision == 18,
+              let balance = decimalBalance.exactTransferUnits(precision: 18) else {
             presenter?.referralBalanceOperationReceived(
                 with: .failure(WalletNetworkOperationFactoryError.invalidAmount)
             )
             return
         }
 
-        var operation = operationFactory.createExtrinsicReserveReferralBalanceOperation(with: balance)
-
-        if type == .unbond {
-            operation = operationFactory.createExtrinsicUnreserveReferralBalanceOperation(with: balance)
-        }
+        let operation = type == .unbond
+            ? operationFactory.createExtrinsicUnreserveReferralBalanceOperation(with: balance)
+            : operationFactory.createExtrinsicReserveReferralBalanceOperation(with: balance)
 
         operation.completionBlock = { [weak self] in
             guard let result = operation.result else {

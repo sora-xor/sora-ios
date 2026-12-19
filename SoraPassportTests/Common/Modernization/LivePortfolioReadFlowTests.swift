@@ -259,6 +259,243 @@ final class LivePortfolioReadFlowTests: XCTestCase {
 
     // MARK: Two Wallet tabs (a tab rebuilt while the first one reads)
 
+    private func replacementTab(_ f: LiveReadFixture, reader: LiveReadBalances = LiveReadBalances(),
+                                prices: LiveReadPrices = LiveReadPrices()) -> LivePortfolioDataSource {
+        LivePortfolioDataSource(assetManager: f.assets, sora2Reader: reader, nexusReader: f.nexus,
+                                accountRepository: AnyDataProviderRepository(f.repository), cache: f.cache,
+                                priceService: prices, networkAccounts: { [] })
+    }
+
+    func testReplacementTabStaysLoadingUntilTheSharedFirstReadArrives() async {
+        let f = make()
+        f.reader.held = true
+        f.subject.start()
+        await wait { f.reader.calls.count == 1 }
+        f.subject.stop()
+        let reader = LiveReadBalances()
+        let next = replacementTab(f, reader: reader)
+        defer { next.stop() }
+        XCTAssertTrue(next.snapshot.isLoading)
+        next.start()
+        await wait { next.finishedPasses == 1 }
+        XCTAssertTrue(reader.calls.isEmpty)
+        XCTAssertTrue(next.snapshot.isLoading)
+        f.reader.release()
+        await wait { f.subject.finishedPasses == 1 }
+        XCTAssertEqual(next.snapshot.holdings.first?.amount, 10)
+        XCTAssertFalse(next.snapshot.isLoading)
+    }
+
+    func testReplacementTabReceivesSharedReadFailureInsteadOfShowingAnEmptyWallet() async {
+        let f = make()
+        f.reader.value = .failure(LiveReadError.offline)
+        f.reader.held = true
+        f.subject.start()
+        await wait { f.reader.calls.count == 1 }
+        f.subject.stop()
+        let next = replacementTab(f)
+        defer { next.stop() }
+        next.start()
+        await wait { next.finishedPasses == 1 }
+        f.reader.release()
+        await wait { f.subject.finishedPasses == 1 }
+        XCTAssertFalse(next.snapshot.isLoading)
+        XCTAssertEqual(next.snapshot.wallets.first?.freshness.unreachable, [.sora2])
+    }
+
+    func testSupersededInventoryDoesNotLeaveVisibleWalletLoading() async {
+        let f = make()
+        let gate = BlockOperation {}
+        f.repository.fetchDependency = gate
+        f.subject.start()
+        await wait { f.repository.fetches == 1 }
+        f.repository.fetchDependency = nil
+        let other = replacementTab(f, reader: f.reader)
+        other.refreshAll()
+        await wait { other.finishedPasses == 1 }
+        OperationQueue.main.addOperation(gate)
+        await wait { f.subject.finishedPasses == 1 }
+        XCTAssertFalse(f.subject.snapshot.isLoading)
+        XCTAssertEqual(f.subject.snapshot.holdings.first?.amount, 10)
+        XCTAssertEqual(f.reader.calls.count, 1)
+    }
+
+    func testMissingTokenCatalogDoesNotTurnACachedPortfolioIntoAnEmptyWallet() async {
+        let f = make(cached: true)
+        let tokens = f.assets.items
+        f.assets.items = []
+        f.subject.start()
+        await wait { f.subject.finishedPasses == 1 }
+        XCTAssertTrue(f.subject.snapshot.isLoading)
+        XCTAssertTrue(f.reader.calls.isEmpty)
+        XCTAssertEqual(f.cache.reads["wallet-a"]?.sora2?[f.xor]?.free, 5)
+        f.assets.items = tokens
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses == 2 }
+        XCTAssertFalse(f.subject.snapshot.isLoading)
+        XCTAssertEqual(f.subject.snapshot.holdings.first?.amount, 10)
+    }
+
+    func testAnAlreadyVisibleTabReceivesTheReplacementTabsBalanceAndInventory() async {
+        let f = make()
+        f.repository.accounts.append(LiveReadFixture.account("wallet-b", order: 1))
+        f.subject.start()
+        await settled(f)
+        f.repository.accounts = [LiveReadFixture.account("wallet-b")]
+        SelectedWalletSettings.shared.commitInternalValue(f.repository.accounts[0])
+        let reader = LiveReadBalances()
+        reader.value = .success([f.xor: PortfolioRawBalance(free: 42, reserved: 0, frozen: 0)])
+        let next = replacementTab(f, reader: reader)
+        next.refreshAll()
+        await wait { next.finishedPasses == 1 }
+        XCTAssertEqual(f.subject.snapshot.wallets.map(\.id), ["wallet-b"])
+        XCTAssertEqual(f.subject.snapshot.wallets.first?.isSelected, true)
+        XCTAssertEqual(f.subject.snapshot.holdings.map(\.amount), [42])
+    }
+
+    private func checkLateQuote(_ quote: String?, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        if let quote {
+            f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity(quote))], marketCapInfo: [])
+        }
+        f.prices.held = true
+        f.subject.start()
+        await wait { f.prices.waiting == 1 && f.subject.finishedPasses == 1 }
+        f.subject.stop()
+        let fresh = LiveReadPrices()
+        fresh.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3"))], marketCapInfo: [])
+        let next = replacementTab(f, prices: fresh)
+        defer { next.stop() }
+        next.start()
+        await wait { next.snapshot.holdings.first?.token.priceUSD == 3 }
+        let expected = f.cache.prices
+        f.prices.release()
+        await wait { f.prices.answered == 1 }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(f.cache.prices, expected, file: file, line: line)
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.prices, expected, file: file, line: line)
+        XCTAssertEqual(next.snapshot.holdings.first?.token.priceUSD, 3, file: file, line: line)
+        XCTAssertNil(next.snapshot.pricesAsOf, file: file, line: line)
+    }
+
+    func testLatePriceFromPreviousTabCannotReplaceTheNewerQuote() async throws {
+        try await checkLateQuote("2")
+    }
+
+    func testLatePriceFailureFromPreviousTabCannotMarkTheNewerQuoteStale() async throws {
+        try await checkLateQuote(nil)
+    }
+
+    func testDisabledNetworkFailureDoesNotMakeTheCurrentWalletPartial() {
+        let f = make(cached: true)
+        f.cache.reads["wallet-a"]?.failed = [.minamoto]
+        XCTAssertEqual(f.subject.snapshot.wallets.first?.freshness.state, .live)
+        XCTAssertEqual(f.subject.snapshot.wallets.first?.freshness.unreachable, [])
+    }
+
+    func testEnablingAnAccountOnAnotherNetworkReadsItBeforeTheNextMinute() async {
+        let f = make(cached: true)
+        SettingsManager.shared.nexusEnabled = true
+        SettingsManager.shared.isTairaEnabled = true
+        let account = NetworkAccount(walletId: "wallet-a", networkId: .taira, derivationVersion: 1,
+                                     publicKey: Data(repeating: 3, count: 32), address: "taira-a")
+        let nexus = LiveReadNexusRecorder()
+        let source = LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: nexus,
+                                             accountRepository: AnyDataProviderRepository(f.repository), cache: f.cache,
+                                             priceService: f.prices, networkAccounts: { [account] })
+        defer { source.stop() }
+        source.start()
+        await wait { source.finishedPasses == 1 }
+        XCTAssertEqual(nexus.addresses, ["taira-a"])
+        XCTAssertEqual(source.snapshot.holdings.first { $0.network == .taira }?.amount, 7)
+    }
+
+    func testReplacedNetworkAddressNeverInheritsThePreviousAddressBalance() async {
+        let f = make()
+        SettingsManager.shared.nexusEnabled = true
+        SettingsManager.shared.isTairaEnabled = true
+        func account(_ address: String, byte: UInt8) -> NetworkAccount {
+            NetworkAccount(walletId: "wallet-a", networkId: .taira, derivationVersion: 1,
+                           publicKey: Data(repeating: byte, count: 32), address: address)
+        }
+        var current = account("taira-old", byte: 3)
+        let nexus = LiveReadNexusRecorder()
+        let source = LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: nexus,
+                                             accountRepository: AnyDataProviderRepository(f.repository), cache: f.cache,
+                                             priceService: f.prices, networkAccounts: { [current] })
+        defer { source.stop() }
+        source.start()
+        await wait { source.finishedPasses == 1 }
+        XCTAssertEqual(source.snapshot.holdings.first { $0.network == .taira }?.amount, 7)
+        source.stop()
+        current = account("taira-new", byte: 4)
+        nexus.amount = 19
+        var displayed = [Decimal]()
+        source.onChange = { snapshot in
+            if snapshot.wallets.first?.addresses[.taira] == "taira-new",
+               let holding = snapshot.holdings.first(where: { $0.network == .taira }) {
+                displayed.append(holding.amount)
+            }
+        }
+        source.start()
+        await wait { source.finishedPasses == 2 }
+        XCTAssertEqual(nexus.addresses, ["taira-old", "taira-new"])
+        XCTAssertFalse(displayed.contains(7))
+        XCTAssertEqual(displayed.last, 19)
+    }
+
+    func testSavedNetworkBalanceIsOnlyShownForTheAddressThatWasRead() async {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        SettingsManager.shared.nexusEnabled = true
+        SettingsManager.shared.isTairaEnabled = true
+        func account(_ address: String) -> NetworkAccount {
+            NetworkAccount(walletId: "wallet-a", networkId: .taira, derivationVersion: 1,
+                           publicKey: Data(repeating: 3, count: 32), address: address)
+        }
+        func source(_ cache: PortfolioReadCache, _ address: String) -> LivePortfolioDataSource {
+            LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: LiveReadNexusRecorder(),
+                                    accountRepository: AnyDataProviderRepository(f.repository), cache: cache,
+                                    priceService: f.prices, networkAccounts: { [account(address)] })
+        }
+        let first = source(f.cache, "taira-old")
+        first.refreshAll()
+        await wait { first.finishedPasses == 1 }
+        let rebuilt = source(f.cache, "taira-new")
+        XCTAssertEqual(rebuilt.snapshot.wallets.first?.addresses[.taira], "taira-new")
+        XCTAssertNil(rebuilt.snapshot.holdings.first { $0.network == .taira })
+        func saved(_ address: String) -> PortfolioSnapshot {
+            source(PortfolioReadCache(store: PortfolioReadStore(defaults: defaults)), address).snapshot
+        }
+        XCTAssertEqual(saved("taira-old").holdings.first { $0.network == .taira }?.amount, 7)
+        let changed = saved("taira-new")
+        XCTAssertEqual(changed.holdings.first { $0.network == .sora2 }?.amount, 10)
+        XCTAssertNil(changed.holdings.first { $0.network == .taira })
+    }
+
+    func testOlderNetworkCacheWithoutAnAddressKeepsOnlyTheWalletsNativeBalance() {
+        SettingsManager.shared.nexusEnabled = true
+        SettingsManager.shared.isTairaEnabled = true
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PortfolioReadStore(defaults: defaults)
+        let f = make()
+        let wallet = PortfolioWalletSource(id: "wallet-a", name: "First", order: 0, isSelected: true,
+                                           visibleAssetIds: nil, orderedAssetIds: nil, addresses: [:])
+        let read = PortfolioWalletReadState(sora2: [f.xor: PortfolioRawBalance(free: 5, reserved: 0, frozen: 0)],
+                                            nexus: [.taira: 7], lastRead: Date())
+        store.save(reads: ["wallet-a": read], prices: PortfolioPriceSource(), wallets: [wallet])
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        let account = NetworkAccount(walletId: "wallet-a", networkId: .taira, derivationVersion: 1,
+                                     publicKey: Data(repeating: 3, count: 32), address: "taira-new")
+        let source = LivePortfolioDataSource(assetManager: f.assets, sora2Reader: f.reader, nexusReader: f.nexus,
+                                             accountRepository: AnyDataProviderRepository(f.repository), cache: cache,
+                                             priceService: f.prices, networkAccounts: { [account] })
+        XCTAssertEqual(cache.reads["wallet-a"]?.nexus[.taira], 7)
+        XCTAssertEqual(source.snapshot.holdings.first { $0.network == .sora2 }?.amount, 5)
+        XCTAssertNil(source.snapshot.holdings.first { $0.network == .taira })
+    }
+
     /// Five wallets on a cold start; this tab reads four at once and queues the fifth, which a
     /// newer tab begins reading meanwhile. Each tab still reads it when its turn comes (as on
     /// master): a tab never ends its first pass on a read it does not wait for.
@@ -965,11 +1202,12 @@ private final class LiveReadBalances: PortfolioSora2BalanceReading {
 }
 private final class LiveReadNexus: PortfolioNexusBalanceReading { var calls = 0; func xorBalance(account:NetworkAccount) async throws->Decimal { calls += 1; XCTFail("No Nexus read expected"); throw LiveReadError.offline } }
 private final class LiveReadNexusRecorder: PortfolioNexusBalanceReading {
+    var amount: Decimal = 7
     private let lock = NSLock()
     private var recorded = [String]()
     var addresses: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
     private func record(_ address: String) { lock.lock(); recorded.append(address); lock.unlock() }
-    func xorBalance(account: NetworkAccount) async throws -> Decimal { record(account.address); return 7 }
+    func xorBalance(account: NetworkAccount) async throws -> Decimal { record(account.address); return amount }
 }
 private final class LiveReadPrices: PriceInfoServiceProtocol {
     private let lock = NSLock()

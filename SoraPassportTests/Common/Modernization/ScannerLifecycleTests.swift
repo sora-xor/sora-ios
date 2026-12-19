@@ -114,6 +114,18 @@ final class ScannerLifecycleTests: XCTestCase {
         XCTAssertEqual(network.queries, ["first"])
         XCTAssertEqual(network.calls.first?.cancellations, 0)
     }
+    func testQueuedCameraMatchKeepsTheRecipientOfItsOwnFrame() async {
+        create(local: ScannerLocal())
+        await activate()
+        // The camera may have decoded another frame before the first callback reaches the main queue.
+        XCTAssertEqual(capture.matcher?.match(code: "first"), true)
+        XCTAssertEqual(capture.matcher?.match(code: "second"), true)
+        capture.delegate?.qrCapture(service: capture, didMatch: "first")
+        capture.delegate?.qrCapture(service: capture, didMatch: "second")
+        await settle()
+        XCTAssertEqual(results.compactMap { $0.receiverInfo?.accountId }, ["first"])
+        XCTAssertEqual(screen.dismissals, 1)
+    }
     func testNewScanCancelsThePreviousLookup() async {
         await activate(); await scan("first"); await scan("second")
         XCTAssertEqual(network.queries, ["first", "second"])
@@ -162,6 +174,61 @@ final class ScannerLifecycleTests: XCTestCase {
         await settle()
         XCTAssertEqual(screen.alerts.count, 1); XCTAssertTrue(results.isEmpty)
         guard case .active = model.scanState else { return XCTFail("Empty result left scanner processing") }
+    }
+    func testFallbackLookupUsesTheScannedAccountEvenWhenANameMatchesFirst() async {
+        await activate(); await scan("abc")
+        let peer = SearchData(accountId: "def", firstName: "other", lastName: "abc")
+        let exact = SearchData(accountId: "abc", firstName: "intended", lastName: "")
+        network.completions[0](.success([peer, exact]))
+        await settle()
+        XCTAssertEqual(results.map(\.firstName), ["intended"])
+        XCTAssertEqual(results.first?.receiverInfo?.accountId, "abc")
+    }
+    func testScanningOwnDecodedAccountIdStopsBeforeContactLookup() async {
+        SelectedWalletSettings.shared.commitInternalValue(
+            AccountItem(address: "own", cryptoType: .sr25519, networkType: 69, username: "Current",
+                        publicKeyData: Data(repeating: 0xab, count: 32),
+                        settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true))
+        await activate()
+        await scan(String(repeating: "ab", count: 32))
+        await scan("0x" + String(repeating: "AB", count: 32))
+        XCTAssertEqual(screen.alerts.count, 2)
+        XCTAssertTrue(network.queries.isEmpty)
+        XCTAssertTrue(results.isEmpty)
+        await scan("next")
+        XCTAssertEqual(network.queries, ["next"])
+    }
+    func testLocalLookupCannotReplaceTheScannedRecipientWithAnotherAccount() async {
+        create(local: UnrelatedScannerContact())
+        await activate()
+        await scan("scanned")
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(network.queries, ["scanned"])
+        network.completions.first?(.success([found("scanned")]))
+        await settle()
+        XCTAssertEqual(results.map(\.firstName), ["scanned"])
+    }
+    func testScanningOwnAddressStopsThePreviousLookupBeforeReportingTheError() async {
+        SelectedWalletSettings.shared.commitInternalValue(
+            AccountItem(address: "own", cryptoType: .sr25519, networkType: 69, username: "Current",
+                        publicKeyData: Data(repeating: 3, count: 32),
+                        settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true))
+        await activate(); await scan("previous"); await scan("own")
+        XCTAssertEqual(network.calls.first?.cancellations, 1)
+        XCTAssertEqual(screen.alerts.count, 1)
+        network.completions[0](.success([found("previous")]))
+        await settle()
+        XCTAssertTrue(results.isEmpty)
+        guard case .active = model.scanState else { return XCTFail("Scanner should be ready to retry") }
+    }
+    func testPartialFallbackMatchNeverSelectsARecipientAndAllowsAnotherScan() async {
+        await activate(); await scan("abc")
+        network.completions[0](.success([found("abc-extra")]))
+        await settle()
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(screen.alerts.count, 1)
+        await scan("next")
+        XCTAssertEqual(network.queries, ["abc", "next"])
     }
     func testSearchFailureEndsProcessingAndAllowsRetry() async {
         await activate(); await scan("first")
@@ -238,6 +305,11 @@ private final class ScannerCoder: WalletQRCoderFactoryProtocol, WalletQRDecoderP
     func createDecoder() -> WalletQRDecoderProtocol { self }
     func encode(receiverInfo: ReceiveInfo) throws -> Data { Data(receiverInfo.accountId.utf8) }
     func decode(data: Data) throws -> ReceiveInfo { ReceiveInfo(accountId: String(decoding: data, as: UTF8.self), assetId: nil, amount: nil, details: nil) }
+}
+private struct UnrelatedScannerContact: InvoiceLocalSearchEngineProtocol {
+    func searchByAccountId(_ accountId: String) -> SearchData? {
+        SearchData(accountId: "another", firstName: "another", lastName: "")
+    }
 }
 private struct ScannerLocal: InvoiceLocalSearchEngineProtocol {
     func searchByAccountId(_ accountId: String) -> SearchData? { SearchData(accountId: accountId, firstName: "Local recipient", lastName: "") }

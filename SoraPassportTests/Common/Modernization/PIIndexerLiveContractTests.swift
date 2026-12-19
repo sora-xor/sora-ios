@@ -2236,8 +2236,10 @@ private final class PriceTestPriceInfo: PriceInfoServiceProtocol {
     }
 }
 
-private final class PriceTestSendingViewModel: ConfirmSendingViewModelProtocol {
+private final class PriceTestSendingViewModel: ConfirmSendingViewModelProtocol, DetailViewModelDelegate {
     func networkFeeInfoButtonTapped() {}
+    func swapFeeInfoButtonTapped() {}
+    func minMaxReceivedInfoButtonTapped() {}
 }
 
 private final class PriceTestExplorePools: ExplorePoolsServiceInputProtocol {
@@ -2400,6 +2402,24 @@ final class PIPriceDisplayTests: XCTestCase {
             ).first
         )
         XCTAssertEqual(known.fiatAmountText?.attributedString.string, "$0.7")
+    }
+
+    func testSubcentFeesAndSwapLimitRetainTheirValueInReview() throws {
+        let tokens = assets()
+        let factory = DetailViewModelFactory(assetManager: PriceTestAssetManager(assets: tokens))
+        let model = PriceTestSendingViewModel()
+        let prices = try tokens.map { PIExactFiatData(id: $0.assetId, priceUsd: try PIQuantity("1")) }
+        let fee = try XCTUnwrap(Decimal(string: "0.0007"))
+        let send = factory.createSendingAssetViewModels(fee: fee, fiatData: prices, viewModel: model)
+        XCTAssertEqual(send.first?.fiatAmountText?.attributedString.string, "<$0.01")
+        XCTAssertEqual(send.first?.assetAmountText.attributedString.string, "0.0007 XOR")
+
+        let quote = SwapQuoteAmounts(fromAmount: 1, toAmount: fee, sourcePrecision: 18, destinationPrecision: 18)
+        let swap = factory.createSwapViewModels(
+            fromAsset: tokens[0], toAsset: tokens[1], slippage: .defaultValue, amount: 1, quote: quote,
+            direction: .desiredInput, fiatData: prices, swapFee: fee, route: "XOR → VAL", viewModel: model)
+        XCTAssertEqual(swap.first?.fiatAmountText?.attributedString.string, "<$0.01")
+        XCTAssertEqual(swap.last?.fiatAmountText?.attributedString.string, "<$0.01")
     }
 
     /// Explore, currencies: without any price every row shows no price;
@@ -6732,6 +6752,7 @@ final class PIActivityRefreshTests: XCTestCase {
 
         var gate = history.hold()
         viewModel.resetPagination()
+        await wait("the first load is in flight") { history.requests == [1] }
         viewModel.resetPagination()
         await wait("both asked") { history.requests == [1, 1] }
         gate.open()
@@ -6742,11 +6763,11 @@ final class PIActivityRefreshTests: XCTestCase {
         XCTAssertEqual(ActivityTestList.rows(viewModel), ["a1", "a2"])
         XCTAssertEqual(viewModel.pageNumber, 1)
 
-        // The end of the list is shown twice before page 2 arrives.
+        // Repeated last-row notifications share the outstanding request.
         gate = history.hold()
         viewModel.updateContent()
         viewModel.updateContent()
-        await wait("both asked") { history.requests == [1, 1, 2, 2] }
+        await wait("page 2 requested") { history.requests.contains(2) }
         gate.open()
         await wait("page 2") {
             ActivityTestList.drawnRows(viewModel) == ["a1", "a2", "b1"]
@@ -6754,6 +6775,7 @@ final class PIActivityRefreshTests: XCTestCase {
         await settle()
         XCTAssertEqual(ActivityTestList.rows(viewModel), ["a1", "a2", "b1"])
         XCTAssertEqual(viewModel.pageNumber, 2)
+        XCTAssertEqual(history.requests, [1, 1, 2])
     }
 
     // MARK: The end of the list

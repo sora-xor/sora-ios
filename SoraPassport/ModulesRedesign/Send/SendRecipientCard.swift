@@ -7,17 +7,19 @@ import UIKit
 
 /// Who the money goes to, in one card of the Send form. Empty, it is a field with Paste and Scan and,
 /// under it, the user's other accounts and recent recipients. With a recipient it folds to their
-/// picture and address; tapping that, or its clear button, opens the field again.
+/// picture and address. The row reveals the full address. Only the clear button removes it.
 final class SendRecipientCard: SoramitsuView {
     /// The text of the field changed.
     var onText: ((String) -> Void)?
     var onScan: (() -> Void)?
     /// The chosen recipient was taken back.
     var onClear: (() -> Void)?
+    var copyAddress: (String) -> Void = { UIPasteboard.general.string = $0 }
     /// The card's height changes; the form animates it.
     var onLayoutChange: ((_ changes: @escaping () -> Void) -> Void)?
 
     private(set) var address = ""
+    private var pendingPaste: UUID?
 
     private let titleLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
@@ -25,7 +27,7 @@ final class SendRecipientCard: SoramitsuView {
         label.sora.textColor = .fgSecondary
         label.sora.dynamicTextStyle = .footnote
         label.sora.dynamicTextMaximumPointSize = 24
-        label.sora.text = R.string.localizable.recipientAddress(preferredLanguages: .currentLocale)
+        label.sora.text = R.string.localizable.commonRecipient(preferredLanguages: .currentLocale)
         return label
     }()
 
@@ -57,10 +59,12 @@ final class SendRecipientCard: SoramitsuView {
         let configuration = UIPasteControl.Configuration()
         configuration.displayMode = .iconOnly
         configuration.cornerStyle = .capsule
-        // The pad under it is the button's body, as under Scan.
-        configuration.baseBackgroundColor = Lit.padLit
+        configuration.baseBackgroundColor = .clear
         configuration.baseForegroundColor = Lit.lacquerText
         let control = UIPasteControl(configuration: configuration)
+        // The icon shares a 44-point target with the adjacent scan button.
+        // At accessibility sizes the system glyph otherwise outgrows its frame.
+        control.maximumContentSizeCategory = .large
         control.target = self
         control.translatesAutoresizingMaskIntoConstraints = false
         control.accessibilityIdentifier = "send.recipient.paste"
@@ -75,29 +79,49 @@ final class SendRecipientCard: SoramitsuView {
         return button
     }()
 
-    private(set) lazy var pastePad: SendPadView = {
-        let pad = SendPadView()
-        pad.addSubview(pasteButton)
-        NSLayoutConstraint.activate([
-            pad.widthAnchor.constraint(equalToConstant: 48),
-            pad.heightAnchor.constraint(equalToConstant: 48),
-            pasteButton.leadingAnchor.constraint(equalTo: pad.leadingAnchor, constant: 3),
-            pasteButton.trailingAnchor.constraint(equalTo: pad.trailingAnchor, constant: -3),
-            pasteButton.topAnchor.constraint(equalTo: pad.topAnchor, constant: 3),
-            pasteButton.bottomAnchor.constraint(equalTo: pad.bottomAnchor, constant: -3)
-        ])
-        return pad
-    }()
-
     private let fieldRow = UIStackView()
-    private let well = SendWellView()
     private let column = UIStackView()
     private let rowsStack = UIStackView()
     private(set) lazy var chosenView: SendRecipientRowView = {
-        let view = SendRecipientRowView(trailing: .clear)
+        let view = SendRecipientRowView(trailing: .disclosure)
         view.accessibilityIdentifier = "send.recipient.chosen"
         view.addTarget(self, action: #selector(chosenTapped), for: .touchUpInside)
         return view
+    }()
+
+    private(set) lazy var clearRecipientButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 19), forImageIn: .normal)
+        button.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        button.imageView?.contentMode = .scaleAspectFit
+        button.tintColor = Lit.inkTertiary
+        button.accessibilityIdentifier = "send.recipient.remove"
+        button.accessibilityLabel = WalletUX.text("Clear recipient")
+        button.addTarget(self, action: #selector(clearRecipient), for: .touchUpInside)
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        return button
+    }()
+
+    private(set) lazy var selectedRow = UIStackView(arrangedSubviews: [chosenView, clearRecipientButton])
+    private var copyReset: DispatchWorkItem?
+    private(set) lazy var copyButton: UIButton = {
+        var configuration = UIButton.Configuration.plain()
+        configuration.imagePadding = 6
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 14)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var styled = attributes
+            styled.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: FontType.textM.font, maximumPointSize: 24)
+            return styled
+        }
+        let button = UIButton(configuration: configuration)
+        button.tintColor = Lit.lacquerText
+        button.accessibilityIdentifier = "send.recipient.copy"
+        button.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
+        let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimum.priority = .defaultHigh
+        minimum.isActive = true
+        button.isHidden = true
+        return button
     }()
 
     private(set) var rows: [SendRecipientRow] = []
@@ -112,43 +136,42 @@ final class SendRecipientCard: SoramitsuView {
 
     private func setUp() {
         translatesAutoresizingMaskIntoConstraints = false
-        sora.backgroundColor = .bgSurface
+        sora.material = .solid
+        sora.backgroundColor = .custom(uiColor: .white)
         sora.cornerRadius = .max
-        sora.shadow = .small
-        clipsToBounds = false
-
-        well.translatesAutoresizingMaskIntoConstraints = false
-        well.addSubview(textField)
-        NSLayoutConstraint.activate([
-            well.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            textField.leadingAnchor.constraint(equalTo: well.leadingAnchor, constant: 14),
-            textField.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -10),
-            textField.topAnchor.constraint(equalTo: well.topAnchor),
-            textField.bottomAnchor.constraint(equalTo: well.bottomAnchor)
-        ])
-        well.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(wellTapped)))
+        layer.cornerCurve = .continuous
 
         fieldRow.axis = .horizontal
         fieldRow.alignment = .center
-        fieldRow.spacing = 8
-        fieldRow.addArrangedSubview(well)
-        fieldRow.addArrangedSubview(pastePad)
+        fieldRow.spacing = 0
+        fieldRow.addArrangedSubview(textField)
+        fieldRow.addArrangedSubview(pasteButton)
         fieldRow.addArrangedSubview(fieldAction)
+        let pasteWidth = pasteButton.widthAnchor.constraint(equalToConstant: 44)
+        pasteWidth.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            pasteWidth, pasteButton.heightAnchor.constraint(equalToConstant: 44),
+            textField.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
 
         rowsStack.axis = .vertical
         rowsStack.spacing = 2
         rowsStack.isHidden = true
-        chosenView.isHidden = true
+        // Hide the whole horizontal row. Hiding a child as well would give it
+        // zero width while its avatar and the clear button still need room.
+        selectedRow.isHidden = true
+        setCopyFeedback(false)
 
         column.axis = .vertical
-        column.spacing = 10
+        column.spacing = 4
         column.translatesAutoresizingMaskIntoConstraints = false
         column.addArrangedSubview(titleLabel)
         column.addArrangedSubview(fieldRow)
-        column.addArrangedSubview(chosenView)
+        column.addArrangedSubview(selectedRow)
+        column.addArrangedSubview(copyButton)
         column.addArrangedSubview(rowsStack)
         addSubview(column)
-        let bottom = column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16)
+        let bottom = column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
         // A card folding while its rows leave is for a moment shorter than they are.
         bottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
@@ -158,6 +181,7 @@ final class SendRecipientCard: SoramitsuView {
             bottom
         ])
 
+        textField.addTarget(self, action: #selector(updateFocus), for: [.editingDidBegin, .editingDidEnd])
         textField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
         textField.addTarget(self, action: #selector(doneTapped), for: .editingDidEndOnExit)
     }
@@ -173,16 +197,21 @@ final class SendRecipientCard: SoramitsuView {
         textChanged()
     }
 
-    @objc private func wellTapped() { textField.becomeFirstResponder() }
+    @objc private func updateFocus() {
+        layer.borderWidth = textField.isFirstResponder ? 1 : 0
+        layer.borderColor = Lit.outline.cgColor
+    }
     @objc private func doneTapped() { textField.resignFirstResponder() }
 
     @objc private func textChanged() {
+        pendingPaste = nil
         errorText = nil
         updateFieldAction()
         onText?(textField.text ?? "")
     }
 
     @objc private func fieldActionTapped() {
+        pendingPaste = nil
         if textField.text?.isEmpty ?? true {
             textField.resignFirstResponder()
             onScan?()
@@ -198,16 +227,22 @@ final class SendRecipientCard: SoramitsuView {
         fieldAction.accessibilityLabel = isEmpty
             ? R.string.localizable.commonScanQr(preferredLanguages: .currentLocale) : WalletUX.text("Clear search")
         // Nothing to paste over: with text in the field the room is the text's.
-        pastePad.isHidden = !isEmpty
+        pasteButton.isHidden = !isEmpty
     }
 
     // MARK: Paste
 
     override func paste(itemProviders: [NSItemProvider]) {
+        let id = UUID()
+        pendingPaste = id
         guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
         _ = provider.loadObject(ofClass: NSString.self) { [weak self] value, _ in
             guard let text = value as? String else { return }
-            DispatchQueue.main.async { self?.pasted(text) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, pendingPaste == id else { return }
+                pendingPaste = nil
+                pasted(text)
+            }
         }
     }
 
@@ -222,18 +257,27 @@ final class SendRecipientCard: SoramitsuView {
     /// Folds the card to a recipient, or opens the field when there is none.
     func show(address: String, name: String?, image: UIImage?) {
         let changed = address != self.address
+        if changed {
+            pendingPaste = nil
+            copyReset?.cancel()
+            setCopyFeedback(false)
+        }
         self.address = address
         let chosen = !address.isEmpty
+        let expanded = chosen && !changed && chosenView.isShowingAddress
         if chosen {
-            chosenView.set(address: address, name: name, image: image)
+            chosenView.set(address: address, name: name, image: image, showFullAddress: expanded)
             textField.resignFirstResponder()
             textField.text = ""
             errorText = nil
             updateFieldAction()
+        } else {
+            chosenView.showAddress(false)
         }
         let layout = { [self] in
             fieldRow.isHidden = chosen
-            chosenView.isHidden = !chosen
+            selectedRow.isHidden = !chosen
+            copyButton.isHidden = !expanded
             rowsStack.isHidden = chosen || rowsStack.arrangedSubviews.isEmpty
             fieldRow.alpha = chosen ? 0 : 1
             chosenView.alpha = chosen ? 1 : 0
@@ -248,7 +292,37 @@ final class SendRecipientCard: SoramitsuView {
     }
 
     @objc private func chosenTapped() {
+        guard isUserInteractionEnabled, !address.isEmpty else { return }
+        let expand = !chosenView.isShowingAddress
+        if expand { window?.endEditing(true) }
+        let changes = { [self] in
+            chosenView.showAddress(expand)
+            copyButton.isHidden = !expand
+        }
+        if let onLayoutChange { onLayoutChange(changes) } else { changes() }
+    }
+
+    @objc private func clearRecipient() {
+        guard isUserInteractionEnabled, !address.isEmpty else { return }
         onClear?()
+    }
+
+    @objc private func copyTapped() {
+        guard isUserInteractionEnabled, !address.isEmpty, chosenView.isShowingAddress else { return }
+        copyAddress(address)
+        copyReset?.cancel()
+        setCopyFeedback(true)
+        UIAccessibility.post(notification: .announcement, argument: WalletUX.text("Copied"))
+        let reset = DispatchWorkItem { [weak self] in self?.setCopyFeedback(false) }
+        copyReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: reset)
+    }
+
+    private func setCopyFeedback(_ copied: Bool) {
+        var configuration = copyButton.configuration
+        configuration?.title = WalletUX.text(copied ? "Copied" : "Copy address")
+        configuration?.image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc")
+        copyButton.configuration = configuration
     }
 
     // MARK: Rows
@@ -271,11 +345,21 @@ final class SendRecipientCard: SoramitsuView {
         if let errorText {
             views.append(SendRecipientNoteView(SendRecipientNote(text: errorText, isError: true)))
         }
+        if !rows.isEmpty && errorText == nil {
+            let divider = UIView()
+            divider.backgroundColor = Lit.rule
+            divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            views.append(divider)
+        }
+        // Different recipients can have the same first and last eight characters.
+        let addresses = Set(rows.compactMap { $0.choice?.address })
+        let byPreview = Dictionary(grouping: addresses, by: SendAddress.short)
         for row in rows {
             switch row {
             case let .choice(choice):
                 let view = SendRecipientRowView(trailing: .none)
-                view.set(address: choice.address, name: choice.name, image: choice.image)
+                let matches = byPreview[SendAddress.short(choice.address)]?.count ?? 0
+                view.set(address: choice.address, name: choice.name, image: choice.image, showFullAddress: matches > 1)
                 view.accessibilityIdentifier = "send.recipient.row"
                 view.addAction(UIAction { _ in choice.select() }, for: .touchUpInside)
                 views.append(view)
@@ -296,106 +380,29 @@ final class SendRecipientCard: SoramitsuView {
     }
 }
 
-/// A round soft pad with a glyph: Scan, clear.
-final class SendRoundButton: UIControl {
-    private let plate = LitPlateLayer()
-    private let imageView = UIImageView()
-
+/// Scan and clear use the same target at the end of the input.
+final class SendRoundButton: UIButton {
     var image: UIImage? {
-        didSet { imageView.image = image }
+        didSet { setImage(image, for: .normal) }
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        plate.material = .pad
-        plate.elevation = 5
-        layer.insertSublayer(plate, at: 0)
-        imageView.tintColor = Lit.lacquerText
-        imageView.contentMode = .center
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(imageView)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
+        tintColor = Lit.lacquerText
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 48),
-            heightAnchor.constraint(equalToConstant: 48),
-            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            imageView.centerYAnchor.constraint(equalTo: centerYAnchor)
+            widthAnchor.constraint(equalToConstant: 44),
+            heightAnchor.constraint(equalToConstant: 44)
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        plate.cornerRadiusValue = bounds.height / 2
-        plate.frame = bounds
-        CATransaction.commit()
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            guard isHighlighted != oldValue else { return }
-            plate.isPressedIn = isHighlighted
-            LitMotion.press(self, pressed: isHighlighted, scale: 0.94)
-        }
-    }
-}
-
-/// A round soft pad under something that takes the taps itself.
-final class SendPadView: UIView {
-    private let plate = LitPlateLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        plate.material = .pad
-        plate.elevation = 5
-        layer.insertSublayer(plate, at: 0)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        plate.cornerRadiusValue = bounds.height / 2
-        plate.frame = bounds
-        CATransaction.commit()
-    }
-}
-
-/// The let-in bed an address is typed in.
-final class SendWellView: UIView {
-    private let well = LitWellLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        layer.insertSublayer(well, at: 0)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        well.cornerRadiusValue = bounds.height / 2
-        well.frame = bounds
-        CATransaction.commit()
-    }
 }
 
 /// A recipient: their picture, their name when it is one of the user's own accounts, and the address.
 final class SendRecipientRowView: UIControl {
-    enum Trailing { case none, clear }
+    enum Trailing { case none, disclosure }
 
     private static let generator = PolkadotIconGenerator()
 
@@ -430,33 +437,52 @@ final class SendRecipientRowView: UIControl {
         return label
     }()
 
-    private let clearView: UIImageView = {
-        let view = UIImageView(image: UIImage(systemName: "xmark.circle.fill"))
+    private let disclosure: UIImageView = {
+        let view = UIImageView()
         view.tintColor = Lit.inkTertiary
-        view.contentMode = .center
+        view.contentMode = .scaleAspectFit
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
 
+    let fullAddress: UILabel = {
+        let label = UILabel()
+        label.font = UIFontMetrics(forTextStyle: .footnote)
+            .scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .medium), maximumPointSize: 24)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = WalletUX.foreground
+        label.semanticContentAttribute = .forceLeftToRight
+        label.textAlignment = .left
+        label.numberOfLines = 0
+        label.lineBreakMode = .byCharWrapping
+        label.isHidden = true
+        return label
+    }()
+
+    private var hasName = false
+    var isShowingAddress: Bool { !fullAddress.isHidden }
+
     init(trailing: Trailing) {
         super.init(frame: .zero)
-        let texts = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        let texts = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, fullAddress])
         texts.axis = .vertical
         texts.spacing = 1
         texts.isUserInteractionEnabled = false
         let row = UIStackView(arrangedSubviews: [avatarView, texts])
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = trailing == .disclosure ? 8 : 12
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
-        if trailing == .clear {
-            row.addArrangedSubview(clearView)
-            clearView.widthAnchor.constraint(equalToConstant: 28).isActive = true
-            accessibilityHint = WalletUX.text("Clear search")
+        if trailing == .disclosure {
+            row.addArrangedSubview(disclosure)
+            row.setCustomSpacing(4, after: texts)
+            disclosure.widthAnchor.constraint(equalToConstant: 14).isActive = true
         }
         addSubview(row)
         let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
         height.priority = UILayoutPriority(998)
+        // Centering gives both edges the same inset. Let the inset collapse
+        // when the form hides the selected recipient.
         let bottom = row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4)
         bottom.priority = UILayoutPriority(998)
         NSLayoutConstraint.activate([
@@ -465,7 +491,6 @@ final class SendRecipientRowView: UIControl {
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
             bottom,
             height
         ])
@@ -476,15 +501,27 @@ final class SendRecipientRowView: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    func set(address: String, name: String?, image: UIImage?) {
+    func set(address: String, name: String?, image: UIImage?, showFullAddress: Bool = false) {
         let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let short = SendAddress.short(address)
+        hasName = !name.isEmpty
         titleLabel.sora.text = name.isEmpty ? short : name
         titleLabel.semanticContentAttribute = name.isEmpty ? .forceLeftToRight : .unspecified
         subtitleLabel.sora.text = short
-        subtitleLabel.isHidden = name.isEmpty
-        avatarView.image = image ?? Self.identicon(address)
+        fullAddress.text = address
+        showAddress(showFullAddress)
+        avatarView.image = image ?? Self.identicon(address) ?? UIImage(systemName: "person.crop.circle")
         accessibilityLabel = name.isEmpty ? address : "\(name), \(address)"
+    }
+
+    func showAddress(_ show: Bool) {
+        fullAddress.isHidden = !show
+        subtitleLabel.isHidden = !hasName || show
+        titleLabel.isHidden = !hasName && show
+        guard disclosure.superview != nil else { return }
+        disclosure.image = UIImage(systemName: show ? "chevron.up" : "chevron.down")
+        accessibilityValue = WalletUX.text(show ? "Expanded" : "Collapsed")
+        accessibilityHint = WalletUX.text(show ? "Hide full address" : "Show full address")
     }
 
     static func identicon(_ address: String, side: CGFloat = 36) -> UIImage? {
@@ -519,7 +556,7 @@ final class SendRecipientNoteView: UIView {
         row.spacing = 12
         row.translatesAutoresizingMaskIntoConstraints = false
         if let title = note.actionTitle, let action = note.action {
-            let button = SoramitsuButton(size: .small, type: .bleached(.primary))
+            let button = SoramitsuButton(size: .small, type: .text(.primary))
             button.sora.title = title
             button.sora.cornerRadius = .circle
             button.sora.horizontalOffset = 16

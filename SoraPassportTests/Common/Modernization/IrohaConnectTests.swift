@@ -75,11 +75,14 @@ final class IrohaConnectTests: XCTestCase {
             let encrypted = try IrohaConnectCrypto.encrypt(envelope: envelope, key: keys.appToWallet,
                 sid: launch.sid, direction: 0, sequence: 2)
             _ = try engine.receive(IrohaConnectWire.encodeCiphertext(sid: launch.sid, direction: 0, sequence: 2, bytes: encrypted), now: fixture.receivedAt)
-            let result = try engine.approvePendingSignature(account: account, signer: { _ in
+            XCTAssertEqual(engine.pendingRequestSequence, 2)
+            let result = try engine.approvePendingSignature(sequence: 2, account: account, signer: { _ in
                 XCTFail("An uninterpretable request must not reach private-key signing")
                 return Data()
             }, now: fixture.receivedAt)
-            let frame = try IrohaConnectWire.decodeFrame(result)
+            XCTAssertEqual(result.outcome, .unreadable)
+            XCTAssertNil(engine.pendingRequestSequence)
+            let frame = try IrohaConnectWire.decodeFrame(result.frame)
             guard case let .ciphertext(_, ciphertext) = frame.kind else { return XCTFail("Expected encrypted rejection") }
             let plain = try IrohaConnectCrypto.decrypt(ciphertext: ciphertext, key: keys.walletToApp,
                 sid: launch.sid, direction: 1, sequence: 2)
@@ -292,11 +295,14 @@ final class IrohaConnectTests: XCTestCase {
         )
 
         let resultFrame = try engine.approvePendingSignature(
+            sequence: 2,
             account: account,
             signer: { try signingPrivate.signature(for: $0) },
             now: fixture.receivedAt
         )
-        let decodedResultFrame = try IrohaConnectWire.decodeFrame(resultFrame)
+        XCTAssertEqual(resultFrame.outcome, .signed)
+        XCTAssertNil(engine.pendingRequestSequence)
+        let decodedResultFrame = try IrohaConnectWire.decodeFrame(resultFrame.frame)
         guard case let .ciphertext(direction, resultCiphertext) =
             decodedResultFrame.kind else {
             return XCTFail("Expected an encrypted signature result")
@@ -355,6 +361,7 @@ final class IrohaConnectTests: XCTestCase {
             ))
         )
         let expiredResultFrame = try engine.approvePendingSignature(
+            sequence: 3,
             account: account,
             signer: { _ in
                 XCTFail("An expired request must never invoke the signer")
@@ -362,8 +369,10 @@ final class IrohaConnectTests: XCTestCase {
             },
             now: fixture.receivedAt.addingTimeInterval(241)
         )
+        XCTAssertEqual(expiredResultFrame.outcome, .expired)
+        XCTAssertNil(engine.pendingRequestSequence)
         let decodedExpiredResult = try
-            IrohaConnectWire.decodeFrame(expiredResultFrame)
+            IrohaConnectWire.decodeFrame(expiredResultFrame.frame)
         guard case let .ciphertext(_, expiredResultCiphertext) =
             decodedExpiredResult.kind else {
             return XCTFail("Expected an encrypted expiration result")

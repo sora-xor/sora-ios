@@ -103,11 +103,13 @@ final class SwapEditorFlowTests: XCTestCase {
     let f = make()
     f.model.choiсeBaseAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.last, [f.xor, f.pswap])
+    XCTAssertEqual(f.routes.currentAssetId, f.xor)
   }
   func testOutputAssetSelectionExcludesTheCurrentInput() {
     let f = make()
     f.model.choiсeTargetAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.last, [f.val, f.pswap])
+    XCTAssertEqual(f.routes.currentAssetId, f.val)
   }
   func testSelectingAnInputAssetUpdatesThePairAndRequestsAPath() {
     let f = make()
@@ -199,6 +201,22 @@ final class SwapEditorFlowTests: XCTestCase {
     f.model.reviewButtonTapped()
     XCTAssertTrue(f.routes.reviews.isEmpty)
     XCTAssertFalse(f.view.enabled)
+  }
+  func testMalformedReplacementClearsReviewAndRecoversOnTheNextQuote() async {
+    let f = make()
+    await quoted(f)
+    XCTAssertTrue(f.view.enabled)
+    f.view.loading = true
+    f.model.didLoadQuote(SwapValues(amount: "invalid", route: [f.xor, f.val]), dexId: 0, params: f.params)
+    await settle()
+    XCTAssertEqual(f.view.loading, false)
+    XCTAssertNil(f.model.amounts)
+    XCTAssertFalse(f.view.enabled)
+    f.model.reviewButtonTapped()
+    XCTAssertTrue(f.routes.reviews.isEmpty)
+    await quoted(f)
+    XCTAssertTrue(f.view.enabled)
+    XCTAssertEqual(f.model.amounts?.toAmount, 2)
   }
   func testOlderFeeCompletionCannotReplaceTheNewerQuote() async {
     let f = make()
@@ -480,6 +498,7 @@ private final class SwapEditorRoutes: LiquidityWireframeProtocol {
   func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?) {
     alerts.append((message, title, closeAction)); alertHosts.append(view?.controller)
   }
+  var currentAssetId: String?
   var assetLists = [[String]](), assetCompletion: ((String) -> Void)?,
     reviews = [(String, String, Decimal, Decimal, Decimal)]()
   func showChoiсeBaseAsset(
@@ -492,6 +511,7 @@ private final class SwapEditorRoutes: LiquidityWireframeProtocol {
     marketCapService: MarketCapServiceProtocol,
     completion: @escaping (String) -> Void
   ) {
+    currentAssetId = assetViewModelFactory.selectedAssetId
     assetLists.append(assetIds)
     assetCompletion = completion
   }
@@ -795,18 +815,34 @@ extension SwapEditorFlowTests {
         let review = f.routes.reviews.last
         XCTAssertEqual(review?.2, Decimal(string: "1.5")); XCTAssertEqual(review?.3, 2)
     }
-    /// 1.0000005 VAL was entered, but VAL has 6 decimals: 1 VAL is quoted, so 1 VAL is reviewed.
-    func testReviewStatesTheQuotedAmountWhenTheEnteredOneHasMoreDecimalsThanItsAsset() async {
+    func testExtraInputDigitsInvalidateAnOlderQuoteForTheTruncatedAmount() async {
         let f = make(); f.model.firstAssetId = f.val; f.model.secondAssetId = f.xor
         f.model.inputedFirstAmount = Decimal(string: "1.0000005")!
+        XCTAssertFalse(f.model.updateButtonState())
         let params = PolkaswapMainInteractorQuoteParams(fromAssetId: f.val, toAssetId: f.xor, amount: "1000000",
             swapVariant: .desiredInput, liquiditySources: [], filterMode: .disabled)
         f.model.didLoadQuote(SwapValues(amount: "2000000000000000000", route: [f.val, f.xor]), dexId: 4, params: params)
-        await awaitAmounts(f)
-        XCTAssertEqual(f.model.amounts?.fromAmount, 1); XCTAssertEqual(f.model.amounts?.toAmount, 2)
+        await settle()
         f.model.reviewButtonTapped()
-        let review = f.routes.reviews.last
-        XCTAssertEqual(review?.0, f.val); XCTAssertEqual(review?.2, 1); XCTAssertEqual(review?.3, 2)
+        XCTAssertEqual(f.model.inputedFirstAmount, Decimal(string: "1.0000005"))
+        XCTAssertEqual(f.model.reviewBlocker, .invalidPrecision(6))
+        XCTAssertNil(f.model.amounts)
+        XCTAssertTrue(f.routes.reviews.isEmpty)
+    }
+    func testOutputPrecisionWarningClearsWhenAmountCanBeQuotedExactly() async throws {
+        let f = make()
+        f.model.swapVariant = .desiredOutput
+        f.model.inputedSecondAmount = Decimal(string: "1.2345678")!
+        f.model.didLoadMarketSources([LiquiditySourceType.xyk.rawValue], fromAssetId: f.xor, toAssetId: f.val)
+        await settle()
+        XCTAssertEqual(f.model.reviewBlocker, .invalidPrecision(6))
+        XCTAssertFalse(f.view.enabled)
+        XCTAssertTrue(f.interactor.quotes.isEmpty)
+        f.model.inputedSecondAmount = Decimal(string: "1.2345670")!
+        f.model.didLoadMarketSources([LiquiditySourceType.xyk.rawValue], fromAssetId: f.xor, toAssetId: f.val)
+        let quote = try await awaitQuote(f)
+        XCTAssertEqual(quote.amount, "1234567")
+        XCTAssertEqual(quote.swapVariant, .desiredOutput)
     }
     func testShareOfABalanceIsCutToWholeUnitsOfItsAsset() {
         let f = make(); f.model.firstAssetId = f.val; f.model.secondAssetId = f.xor
@@ -817,9 +853,12 @@ extension SwapEditorFlowTests {
     /// After the pair turns over, the amount that moved to the second field is written with that field's asset: XOR's 18 decimals, not VAL's 6.
     func testReversedPairWritesEachAmountWithTheDecimalsOfItsNewAsset() async {
         let f = make(); f.model.viewDidLoad(); await settle(); f.model.focusedField = .one
-        f.model.inputedFirstAmount = Decimal(string: "1.2345678901")!
+        let amount = Decimal(string: "1.234567890123456789")!
+        f.model.inputedFirstAmount = amount
         f.model.middleButtonActionHandler?()
         XCTAssertEqual(f.model.firstAssetId, f.val); XCTAssertEqual(f.model.secondAssetId, f.xor)
-        XCTAssertEqual(f.view.secondText, "1.2345678901")
+        XCTAssertEqual(f.view.secondText, amount.transactionInputText)
+        XCTAssertEqual(f.model.inputedSecondAmount, amount)
+        XCTAssertEqual(Decimal.parseLocalizedAmount(f.view.secondText, locale: .current), amount)
     }
 }

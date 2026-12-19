@@ -71,39 +71,10 @@ extension SwapQuoteAmounts {
     }
 }
 
-/// Swap amounts as the review and the swap details write them.
-///
-/// `NumberFormatter` writes at most fifteen significant digits and rounds to
-/// the nearest there, whatever its rounding mode: `1.000000000000000001`
-/// becomes "1" and `1.23456789012345678` becomes "1.23456789012346". So an
-/// amount is first rounded here, in exact decimal arithmetic, to what the
-/// formatter can write: an amount sold up, an amount received down. What is
-/// written is then never better for the owner than what is signed.
+/// Only round to the quoted asset's indivisible units. All significant digits survive formatting.
 enum SwapAmountText {
-    static let significantDigits = 15
-
-    static func string(_ value: Decimal, formatter: NumberFormatter, roundingUp: Bool) -> String {
-        let shown = displayed(value, fractionDigits: formatter.maximumFractionDigits, roundingUp: roundingUp)
-        return formatter.stringFromDecimal(shown) ?? ""
-    }
-
-    /// Beyond any amount a chain unit (u128) can hold, in either direction.
-    private static let magnitudeBound = 60
-
-    static func displayed(_ value: Decimal, fractionDigits: Int, roundingUp: Bool) -> Decimal {
-        guard value.isFinite, value > 0 else { return value }
-        // 10^(magnitude - 1) <= value < 10^magnitude, within the bound.
-        var magnitude = 0
-        var power = Decimal(1)
-        if value >= 1 {
-            while power <= value, magnitude < magnitudeBound { power *= 10; magnitude += 1 }
-        } else {
-            while value < power / 10, magnitude > -magnitudeBound { power /= 10; magnitude -= 1 }
-        }
-        var input = value
-        var output = Decimal()
-        NSDecimalRound(&output, &input, min(fractionDigits, significantDigits - magnitude), roundingUp ? .up : .down)
-        return output
+    static func string(_ value: Decimal, precision: Int, roundingUp: Bool) -> String {
+        value.rounded(with: precision, mode: roundingUp ? .up : .down).transactionAmountText
     }
 }
 
@@ -122,8 +93,11 @@ class SwapQuoteAmountsFactory: SwapQuoteConverterProtocol {
             let quotedPrecision = Int16(exactly: quotedAsset.precision),
             let enteredAmountBig = BigUInt(params.amount),
             let quotedAmountBig = BigUInt(quote.amount),
+            enteredAmountBig.bitWidth <= 128, quotedAmountBig.bitWidth <= 128,
             let enteredAmount = Decimal.fromSubstrateAmount(enteredAmountBig, precision: enteredPrecision),
-            let quotedAmount = Decimal.fromSubstrateAmount(quotedAmountBig, precision: quotedPrecision) else {
+            let quotedAmount = Decimal.fromSubstrateAmount(quotedAmountBig, precision: quotedPrecision),
+            enteredAmount.toSubstrateAmount(precision: enteredPrecision) == enteredAmountBig,
+            quotedAmount.toSubstrateAmount(precision: quotedPrecision) == quotedAmountBig else {
                 return nil
         }
 

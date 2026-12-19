@@ -669,6 +669,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     }
 
     private let account: NetworkAccount
+    private var keyWasReplaced = false
     private let configuration: NexusNetworkConfiguration
     private let coordinator: NexusTransactionCoordinator?
     private let readClient: NexusToriiReading
@@ -881,7 +882,6 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         historyPageTask?.cancel()
         historyPageTask = nil
         historyCursor = NexusHistoryCursor()
-        historyAssetDefinitionID = nil
         historyPageError = nil
         isCheckingSend = true
         setMutationReady(false)
@@ -924,7 +924,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                     journal = try await coordinator.journalSnapshot()
                         .filter {
                             $0.walletId == self.account.walletId &&
-                                $0.networkId == self.account.networkId
+                                $0.networkId == self.account.networkId &&
+                                $0.sender == self.account.address
                         }
                         .sorted { $0.updatedAt > $1.updatedAt }
                     guard reloadContextIsCurrent() else {
@@ -968,6 +969,13 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 }
                 balance = .unavailable
             }
+            // Finalized transfers remain useful through a failed refresh,
+            // but only for the same verified asset on this account.
+            if historyAssetDefinitionID != currentXorAssetDefinitionID {
+                history = []
+                historyAssetDefinitionID = nil
+                historyLoadError = nil
+            }
             if pendingLoadError == nil {
                 pendingRows = NexusPortfolioPresentationPolicy.pendingRows(
                     journal,
@@ -1002,7 +1010,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 let reconciled = try await coordinator.resumePending()
                     .filter {
                         $0.walletId == self.account.walletId &&
-                            $0.networkId == self.account.networkId
+                            $0.networkId == self.account.networkId &&
+                            $0.sender == self.account.address
                     }
                     .sorted { $0.updatedAt > $1.updatedAt }
                 guard reloadContextIsCurrent() else {
@@ -1103,7 +1112,6 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             guard reloadContextIsCurrent() else {
                 return
             }
-            history = []
             historyLoadError =
                 "Finalized history is temporarily unavailable. No local transaction was retried."
         }
@@ -1135,7 +1143,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     }
 
     private func reloadContextIsCurrent() -> Bool {
-        guard !Task.isCancelled else {
+        guard !keyWasReplaced, !Task.isCancelled else {
             return false
         }
         guard
@@ -1282,7 +1290,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             items.append(activityItem)
         }
         let address = AssetIdItem(
-            assetId: account.address,
+            assetId: NexusAddressPresentation.summary(account.address),
             title: configuration.isLive
                 ? R.string.localizable.accountAddress(preferredLanguages: .currentLocale)
                 : WalletUX.text("Production address"),
@@ -1320,6 +1328,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 : WalletUX.text("Production address"),
             faucet: faucet,
             notes: notes)
+        item.signingKey = account.nexusAlgorithm
+        item.chooseKey = { [weak self] in self?.chooseSigningKey() }
         item.actionHandler = { [weak self] action in
             switch action {
             case .send: self?.send()
@@ -1330,9 +1340,66 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         return item
     }
 
+    private func chooseSigningKey() {
+        guard presentedViewController == nil, networkActionContextIsCurrent() else { return }
+        Self.presentKeyPicker(for: account, from: self, coordinator: coordinator, faucet: faucetService,
+                              store: networkStore, isCurrent: { [weak self] in
+            self?.networkActionContextIsCurrent() == true
+        }, busy: { [weak self] in
+            self?.isSending == true || self?.faucet?.busy == true || self?.faucetHasPending == true
+        }, activated: { [weak self] next in self?.replaceAccount(with: next) })
+    }
+
+    private static func presentKeyPicker(
+        for account: NetworkAccount, from presenter: UIViewController,
+        coordinator: NexusTransactionCoordinator?, faucet: TairaFaucetServing,
+        store: @escaping () throws -> WalletNetworkStore, isCurrent: @escaping @MainActor () -> Bool,
+        busy: @escaping () -> Bool, activated: @escaping (NetworkAccount) -> Void
+    ) {
+        guard let current = account.nexusAlgorithm, isCurrent() else { return }
+        let picker = NexusKeyPicker(current: current, networkId: account.networkId) { choice, request in
+            guard isCurrent() else { throw NexusKeyChangeError.unavailable }
+            if case .activate = request, busy() { throw NexusKeyChangeError.pending }
+            let change = NexusKeyChange(store: try store(), keystore: Keychain()) {
+                guard let coordinator else { throw NexusKeyChangeError.unavailable }
+                if try await faucet.hasPending(account: account.address) { throw NexusKeyChangeError.pending }
+                return try await coordinator.journalSnapshot()
+            }
+            switch request {
+            case .preview:
+                return try await change.preview(choice, for: account)
+            case let .activate(candidate):
+                return try await change.apply(choice, to: account, matching: candidate)
+            }
+        } activated: { next in activated(next) }
+        picker.sheetPresentationController?.prefersGrabberVisible = true
+        presenter.present(picker, animated: true)
+    }
+
+    /// Each detail owns one immutable address. Discard its history, quotes,
+    /// faucet state and tasks together before showing the new account.
+    private func replaceAccount(with next: NetworkAccount) {
+        keyWasReplaced = true
+        loadTask?.cancel()
+        historyPageTask?.cancel()
+        warmTask?.cancel()
+        faucetTask?.cancel()
+        guard let navigation = navigationController, navigation.topViewController === self,
+              selectedAccountSnapshot() == next else { closeStaleScreen(); return }
+        let detail = NexusNetworkDetailViewController(
+            account: next, configuration: configuration, coordinator: coordinator,
+            readClient: readClient, mutationUnavailableReason: mutationUnavailableReason,
+            faucetService: faucetService, xorAsset: xorAsset, networkStore: networkStore
+        )
+        detail.onClose = onClose
+        onClose?()
+        onClose = nil
+        navigation.setViewControllers(Array(navigation.viewControllers.dropLast()) + [detail], animated: false)
+    }
+
     private func makeActivityItem() -> NexusActivityItem? {
         guard configuration.isLive else { return nil }
-        var rows: [ActivityContentViewModel] = []
+        var rows: [NexusActivityItem.Row] = []
         var notices: [String] = []
         if pendingLoadError != nil {
             notices.append(WalletUX.text("Recovery required") + ". " +
@@ -1351,18 +1418,24 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                     }
                     return !finalized.contains(hash)
                 }
-                .map { NexusActivityRows.pending($0, xorImage: xorImage) }
+                .map {
+                    NexusActivityItem.Row(content: NexusActivityRows.pending($0, xorImage: xorImage),
+                                          details: NexusActivityDetailsViewModel.pending($0))
+                }
         }
         if historyLoadError != nil {
             notices.append(WalletUX.text("History unavailable") + ". " +
                 WalletUX.text("Activity could not be loaded. Tap to refresh."))
-        } else {
-            rows += history.map { NexusActivityRows.history($0, account: account.address, xorImage: xorImage) }
+        }
+        rows += history.map {
+            NexusActivityItem.Row(
+                content: NexusActivityRows.history($0, account: account.address, xorImage: xorImage),
+                details: NexusActivityDetailsViewModel.transfer($0, account: account.address))
         }
         if let historyPageError {
             notices.append(historyPageError)
         }
-        let hasMore = historyLoadError == nil && historyCursor.hasMore && historyAssetDefinitionID != nil
+        let hasMore = historyLoadError == nil && historyCursor.nextCursor != nil && historyAssetDefinitionID != nil
         // SORA2 shows no activity card without activity.
         guard !rows.isEmpty || !notices.isEmpty || hasMore else { return nil }
         let item = NexusActivityItem(
@@ -1373,7 +1446,10 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                     ? R.string.localizable.showMore(preferredLanguages: .currentLocale)
                     : WalletUX.text("Loading…"))
                 : nil)
-        item.openDetails = { [weak self] id in self?.openActivity(id) }
+        item.openDetails = { [weak self, weak item] model in
+            guard let self, let item, self.activityItem === item else { return }
+            self.openActivity(model)
+        }
         item.openMore = { [weak self] in self?.loadMoreHistory() }
         item.openNotice = { [weak self] in self?.showConnectionHelp() }
         return item
@@ -1382,7 +1458,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
     private func loadMoreHistory() {
         guard configuration.isLive, networkActionContextIsCurrent(),
               historyPageTask == nil,
-              historyCursor.hasMore,
+              historyLoadError == nil, historyCursor.nextCursor != nil,
               let assetID = historyAssetDefinitionID else { return }
         historyPageError = nil
         historyPageTask = Task { [weak self] in
@@ -1561,7 +1637,9 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 let pending = (try? await faucetService.hasPending(account: account.address)) ?? true
                 guard !Task.isCancelled, networkActionContextIsCurrent() else { return }
                 faucetHasPending = pending
-                if let failure = error as? TairaFaucetClient.Failure, case .rateLimited(let seconds) = failure {
+                if let failure = error as? TairaKeyAdmission.Failure {
+                    updateFaucet(message: failure.localizedDescription)
+                } else if let failure = error as? TairaFaucetClient.Failure, case .rateLimited(let seconds) = failure {
                     faucetRetryAfter = Date().addingTimeInterval(min(max(seconds ?? 60, 1), 86_400))
                     updateFaucet(message: WalletUX.text("The faucet limit has been reached. Please try again later."))
                 } else {
@@ -1579,6 +1657,12 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         guard networkActionContextIsCurrent() else {
             return
         }
+        Self.withReceiveAdmission(account: account, presenter: self, isCurrent: { [weak self] in
+            self?.networkActionContextIsCurrent() == true
+        }) { [weak self] in self?.copyCurrentAddress() }
+    }
+
+    private func copyCurrentAddress() {
         UIPasteboard.general.string = account.address
         NexusSora2Presentation.showCopied(appEventService)
         let generator = UINotificationFeedbackGenerator()
@@ -1592,13 +1676,38 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         UIApplication.shared.open(configuration.explorerURL)
     }
 
+    /// A retained account may outlive a policy change. Users must still be
+    /// able to switch away, but must not be invited to fund a disabled key.
+    private static func withReceiveAdmission(
+        account: NetworkAccount, presenter: UIViewController, isCurrent: @escaping @MainActor () -> Bool,
+        perform: @escaping @MainActor () -> Void
+    ) {
+        guard account.networkId == .taira, let algorithm = account.nexusAlgorithm,
+              algorithm.isPostQuantum else { perform(); return }
+        Task { [weak presenter] in
+            do {
+                try await TairaKeyAdmission().require(algorithm)
+                guard let presenter, presenter.presentedViewController == nil, isCurrent() else { return }
+                perform()
+            } catch {
+                guard let presenter, presenter.presentedViewController == nil, isCurrent() else { return }
+                let alert = UIAlertController(title: WalletUX.text("Key unavailable"),
+                                              message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: WalletUX.text("OK"), style: .default))
+                presenter.present(alert, animated: true)
+            }
+        }
+    }
+
     /// SORA2's Receive screen with this network's receive address.
     private func receive() {
         guard networkActionContextIsCurrent() else {
             return
         }
         Self.presentReceive(account: account, configuration: configuration, xorAsset: xorAsset, from: self,
-                            isCurrent: { [weak self] in self?.networkActionContextIsCurrent() ?? false })
+                            isCurrent: { [weak self] in self?.networkActionContextIsCurrent() ?? false },
+                            busy: { [weak self] in self?.isSending == true || self?.faucet?.busy == true },
+                            onKeyChange: { [weak self] in self?.replaceAccount(with: $0) })
     }
 
     /// SORA2's Receive screen for a network account, also opened straight
@@ -1609,7 +1718,9 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         configuration: NexusNetworkConfiguration,
         xorAsset: AssetInfo?,
         from presenter: UIViewController,
-        isCurrent: (@MainActor () -> Bool)? = nil
+        isCurrent: (@MainActor () -> Bool)? = nil,
+        busy: @escaping () -> Bool = { false },
+        onKeyChange: ((NetworkAccount) -> Void)? = nil
     ) {
         let accountIsCurrent: @MainActor () -> Bool = {
             NexusPortfolioPresentationPolicy.detailMatchesSelectedWallet(
@@ -1628,32 +1739,56 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         } else {
             contextIsCurrent = accountIsCurrent
         }
+        withReceiveAdmission(account: account, presenter: presenter, isCurrent: contextIsCurrent) {
+            showReceive(account: account, configuration: configuration, xorAsset: xorAsset, presenter: presenter,
+                        contextIsCurrent: contextIsCurrent, busy: busy, onKeyChange: onKeyChange)
+        }
+    }
+
+    private static func showReceive(
+        account: NetworkAccount, configuration: NexusNetworkConfiguration, xorAsset: AssetInfo?,
+        presenter: UIViewController, contextIsCurrent: @escaping @MainActor () -> Bool,
+        busy: @escaping () -> Bool, onKeyChange: ((NetworkAccount) -> Void)?
+    ) {
         let notice = configuration.isLive
             ? WalletUX.text("Each network has its own address. Share the address of the network the sender uses.")
             : WalletUX.text("Your production address is ready to copy or share. Balances, activity, and transfers will be available when the SORA Nexus production network launches.")
-        let viewModel = NexusReceiveViewModel(address: account.address, name: networkLabel(for: account.networkId), notice: notice,
-                                              avatar: NexusSora2Presentation.xorImage(xorAsset), isCurrent: contextIsCurrent)
+        let textOnly = account.address.count > 160
+        let label = networkLabel(for: account.networkId)
+        let keyLabel = account.nexusAlgorithm.map { (configuration.isLive && !textOnly ? " · " : "\n") + $0.name } ?? ""
+        let longAddressNotice = configuration.isLive
+            ? WalletUX.text("This Taira address is too long for one QR code. Copy or share the full text with a sender on Taira.")
+            : WalletUX.text("This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds.")
+        let viewModel = NexusReceiveViewModel(
+            address: account.address, name: label + keyLabel, notice: textOnly ? longAddressNotice : notice,
+            avatar: NexusSora2Presentation.xorImage(xorAsset), isCurrent: contextIsCurrent
+        )
         let controller = ReceiveViewController(viewModel: viewModel)
         viewModel.view = controller
+        if let onKeyChange, let key = account.nexusAlgorithm {
+            let edit = UIAction(title: key.name, image: UIImage(systemName: "key")) { [weak controller, weak viewModel] _ in
+                guard let controller else { return }
+                presentKeyPicker(for: account, from: controller,
+                    coordinator: NexusTransactionRuntime.shared.coordinator, faucet: TairaFaucetService.shared,
+                    store: { try WalletNetworkStore() }, isCurrent: contextIsCurrent, busy: busy
+                ) { [weak controller, weak viewModel] next in
+                    viewModel?.invalidateAddress()
+                    controller?.dismiss(animated: true) { onKeyChange(next) }
+                }
+            }
+            let item = UIBarButtonItem(primaryAction: edit)
+            item.accessibilityLabel = WalletUX.format("Signing key · %@", key.name)
+            item.accessibilityIdentifier = "nexus.receive.key"
+            controller.navigationItem.leftBarButtonItem = item
+        }
         let navigation = UINavigationController(rootViewController: controller)
         navigation.addCustomTransitioning()
         NexusSora2Presentation.present(controller, from: presenter, navigation: navigation)
     }
 
     /// SORA2's transaction details for a row of Recent activity.
-    private func openActivity(_ id: String) {
+    private func openActivity(_ model: NexusActivityDetailsViewModel.Model) {
         guard networkActionContextIsCurrent() else { return }
-        let model: NexusActivityDetailsViewModel.Model
-        if id.hasPrefix(NexusActivityRows.pendingPrefix) {
-            guard let row = pendingRows.first(where: {
-                NexusActivityRows.pendingPrefix + $0.transaction.id.uuidString == id
-            }) else { return }
-            model = NexusActivityDetailsViewModel.pending(row)
-        } else if let transfer = history.first(where: { $0.transactionHash == id }) {
-            model = NexusActivityDetailsViewModel.transfer(transfer, account: account.address)
-        } else {
-            return
-        }
         var explorer: (@MainActor () -> Void)?
         if configuration.isLive {
             explorer = { [weak self] () -> Void in
@@ -1719,8 +1854,14 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             ownAddress: account.address,
             xorAsset: xorAsset
         )
-        flow.onReview = { [weak self] receiver, amount in self?.reviewSend(receiver: receiver, amount: amount) }
-        flow.onConfirm = { [weak self] prepared in self?.performSend(prepared) }
+        flow.onReview = { [weak self, weak flow] receiver, amount in
+            guard let self, let flow, self.sendFlow === flow else { return }
+            self.reviewSend(receiver: receiver, amount: amount, flow: flow)
+        }
+        flow.onConfirm = { [weak self, weak flow] prepared in
+            guard let self, let flow, self.sendFlow === flow else { return }
+            self.performSend(prepared)
+        }
         flow.onActivity = { [weak self] in
             // A card without this page under it has no activity to go to: it only closes.
             guard let self, self.closeHostedSend == nil else { return }
@@ -1734,37 +1875,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         return flow
     }
 
-    /// The transfer to review. All of the balance cannot be sent, because the fee comes out of it too: a
-    /// quote for half of it says what the fee is, and what that leaves is sent.
-    private func prepareReview(
-        receiver: String,
-        quantity: PIQuantity,
-        isMaximum: Bool,
-        coordinator: NexusTransactionCoordinator
-    ) async throws -> NexusPreparedTransfer {
-        func prepare(_ amount: PIQuantity) async throws -> NexusPreparedTransfer {
-            try await coordinator.prepare(
-                NexusTransferRequest(
-                    walletId: account.walletId,
-                    networkId: account.networkId,
-                    sender: account.address,
-                    receiver: receiver,
-                    amount: amount
-                ),
-                selectedAccount: selectedAccountSnapshot
-            )
-        }
-        guard isMaximum, let half = NexusExactDecimal.half(of: quantity.rawValue) else {
-            return try await prepare(quantity)
-        }
-        let probe = try await prepare(PIQuantity(half))
-        guard let rest = NexusExactDecimal.remainder(of: probe.availableBalance.rawValue, after: probe.quote.fee.rawValue) else {
-            throw NexusToriiError.insufficientBalance
-        }
-        return try await prepare(PIQuantity(rest))
-    }
-
-    private func reviewSend(receiver: String, amount: String) {
+    private func reviewSend(receiver: String, amount: String, flow: NexusSendFlow) {
         guard networkActionContextIsCurrent() else {
             return
         }
@@ -1776,37 +1887,48 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
             try configuration.validate(address: receiver)
             quantity = try PIQuantity(amount)
         } catch {
-            sendFlow?.showError(WalletUX.text("Check the recipient address and enter a valid XOR amount for this network."))
+            flow.showError(WalletUX.text("Check the recipient address and enter a valid XOR amount for this network."))
             return
         }
 
-        let isMaximum = sendFlow?.amountViewModel.isMaximum ?? false
+        let isMaximum = flow.amountViewModel.isMaximum
+        // The form can change or leave while the quote is being read.
+        // Check the visible field as well as the parsed amount, including
+        // between quotes for Max.
+        let draftIsCurrent: @MainActor () -> Bool = { [weak self, weak flow] in
+            guard let self, let flow, self.sendFlow === flow, self.mutationReady,
+                  let form = flow.amountController, !form.isLeavingWithItsCard,
+                  flow.navigation?.topViewController === form else { return false }
+            let model = flow.amountViewModel
+            return model.checks == .ready && model.recipient == receiver &&
+                model.amountText == amount && model.isMaximum == isMaximum
+        }
         setSendEntryEnabled(false)
-        sendFlow?.setBusy(true)
+        flow.setBusy(true)
         Task { [weak self] in
-            guard let self else {
-                return
-            }
+            defer { flow.setBusy(false) }
+            guard let self, self.sendFlow === flow else { return }
             defer {
-                setSendEntryEnabled(mutationReady)
-                sendFlow?.setBusy(false)
+                if sendFlow === flow { setSendEntryEnabled(mutationReady) }
             }
             do {
-                let prepared = try await prepareReview(
-                    receiver: receiver,
-                    quantity: quantity,
-                    isMaximum: isMaximum,
-                    coordinator: coordinator
+                guard draftIsCurrent() else { return }
+                let request = NexusTransferRequest(
+                    walletId: account.walletId, networkId: account.networkId,
+                    sender: account.address, receiver: receiver, amount: quantity
                 )
-                guard networkActionContextIsCurrent() else {
-                    return
-                }
-                sendFlow?.showReview(prepared)
+                let prepared = try await coordinator.prepare(
+                    request, isMaximum: isMaximum,
+                    selectedAccount: { [weak self] in
+                        guard draftIsCurrent() else { return nil }
+                        return self?.selectedAccountSnapshot()
+                    }
+                )
+                guard draftIsCurrent(), networkActionContextIsCurrent() else { return }
+                flow.showReview(prepared)
             } catch {
-                guard networkActionContextIsCurrent() else {
-                    return
-                }
-                sendFlow?.showError(WalletUX.sendError(error))
+                guard draftIsCurrent(), networkActionContextIsCurrent() else { return }
+                flow.showError(WalletUX.sendError(error))
             }
         }
     }

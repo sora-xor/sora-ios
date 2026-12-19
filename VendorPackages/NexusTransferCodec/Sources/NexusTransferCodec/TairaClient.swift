@@ -31,8 +31,10 @@ public final class TairaClient {
         public let amount: String
         public let createdAt: UInt64
         public let nonce: UInt32
-        public init(authority: String, authorityHeader: String, authorityKey: Data, recipientKey: Data, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max)) throws {
-            guard authorityKey.count == 32, recipientKey.count == 32,
+        public init(authority: String, authorityHeader: String, authorityKey: Data, recipientKey: Data, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max),
+                    policy: TairaSigningPolicy = .baseline) throws {
+            guard NexusKeyAlgorithm.admitsTairaKey(authorityKey, policy: policy),
+                  NexusKeyAlgorithm.admitsTairaKey(recipientKey, policy: policy),
                   authorityHeader.hasPrefix("0x"), authorityHeader.utf8.allSatisfy({ $0 < 128 }) else { throw Failure.invalidResponse }
             self.authority = authority; self.authorityHeader = authorityHeader
             self.authorityKey = authorityKey; self.recipientKey = recipientKey
@@ -79,8 +81,8 @@ public final class TairaClient {
         let timestamp = Self.now(), nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let message = Self.authMessage(body: body, timestamp: timestamp, nonce: nonce)
         let signature = try sign(message)
-        guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: draft.authorityKey),
-              key.isValidSignature(signature, for: message) else { throw Failure.invalidResponse }
+        guard let algorithm = NexusKeyAlgorithm(publicKeySize: draft.authorityKey.count),
+              algorithm.verifies(signature, for: message, publicKey: draft.authorityKey) else { throw Failure.invalidResponse }
         request.setValue(draft.authorityHeader, forHTTPHeaderField: "X-Iroha-Account")
         request.setValue(signature.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Signature")
         request.setValue(String(timestamp), forHTTPHeaderField: "X-Iroha-Timestamp-Ms")

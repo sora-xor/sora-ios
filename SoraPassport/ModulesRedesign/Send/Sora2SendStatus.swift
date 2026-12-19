@@ -28,12 +28,13 @@ final class Sora2SendTracker: EventVisitorProtocol {
     private let eventCenter: EventCenterProtocol
     private let onStep: (SendStatusStep) -> Void
     private var isOver = false
+    private var hasCheckedJournal = false
     private var timer: DispatchWorkItem?
 
     init(hash: String,
          patience: TimeInterval = Sora2SendTracker.patience,
          eventCenter: EventCenterProtocol = EventCenter.shared,
-         journalOutcome: @escaping (String) -> SubmittedTransaction.Outcome? = ActivityDetailsViewModel.journalOutcome,
+         journalOutcome: @escaping (String) -> SubmittedTransaction.Outcome? = ActivityDetailsViewModel.journalReader(),
          onStep: @escaping (SendStatusStep) -> Void) {
         self.hash = hash
         self.eventCenter = eventCenter
@@ -46,6 +47,10 @@ final class Sora2SendTracker: EventVisitorProtocol {
         }
         self.timer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: timer)
+        // The reconciler can finish before the status screen subscribes.
+        onMain { tracker in
+            if !tracker.hasCheckedJournal { tracker.checkJournal() }
+        }
     }
 
     deinit {
@@ -54,8 +59,9 @@ final class Sora2SendTracker: EventVisitorProtocol {
     }
 
     func processNewTransaction(event: WalletNewTransactionInserted) {
+        let key = TransactionBase.hashKey(hash)
         guard let item = event.items.first(where: {
-            $0.extrinsicHash.toHex(includePrefix: true).caseInsensitiveCompare(hash) == .orderedSame
+            TransactionBase.hashKey($0.extrinsicHash.toHex(includePrefix: true)) == key
         }) else { return }
         let succeeded = item.processingResult.isSuccess
         let end: SendStatusStep = succeeded ? .succeeded : .rejected(SubmittedTransaction.Outcome.failed.explanation)
@@ -63,6 +69,12 @@ final class Sora2SendTracker: EventVisitorProtocol {
     }
 
     func processPendingSubmissionsResolved(event _: Sora2PendingSubmissionsResolved) {
+        checkJournal()
+    }
+
+    private func checkJournal() {
+        guard !isOver, !hash.isEmpty else { return }
+        hasCheckedJournal = true
         let hash = hash, journalOutcome = journalOutcome
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let outcome = journalOutcome(hash) else { return }

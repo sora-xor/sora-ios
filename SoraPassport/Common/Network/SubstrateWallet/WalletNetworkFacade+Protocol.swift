@@ -229,27 +229,34 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         info: TransferInfo,
         preTransportValidation: @escaping () throws -> Void
     ) async throws -> Data {
-        guard let transactionHash = try? Data(
-            hexStringSSF: submission.transactionHash
-        ) else {
+        let pending: TransactionHistoryItem
+        do {
+            guard let call = submission.preparedExtrinsic.call,
+                  let hash = try? Data(hexStringSSF: submission.transactionHash),
+                  hash.count == 32 else {
+                throw WalletNetworkOperationFactoryError.invalidContext
+            }
+            guard info.fees.count == 1, let fee = info.fees.first,
+                  fee.feeDescription.type == "fee",
+                  fee.feeDescription.assetId == WalletAssetId.xor.rawValue,
+                  fee.value.decimalValue == submission.fee,
+                  try Decimal.exactTransferFee(submission.rawFee) == submission.fee else {
+                throw WalletNetworkOperationFactoryError.invalidFee
+            }
+            pending = try TransactionHistoryItem.createFromPreparedTransfer(
+                info,
+                transactionHash: hash,
+                senderAddress: address,
+                rawFee: submission.rawFee,
+                exactCall: call,
+                assets: accountSettings.assets
+            )
+            // Persist the checked call and exact fee before starting transport.
+            try await performLocalHistorySave(updates: [pending], deletes: [])
+        } catch {
             submission.discard()
-            throw WalletNetworkOperationFactoryError.invalidContext
+            throw error
         }
-        let pending = try TransactionHistoryItem.createFromTransferInfo(
-            info,
-            transactionHash: transactionHash,
-            senderAddress: address,
-            networkType: networkType,
-            addressFactory: SS58AddressFactory()
-        )
-
-        // Persist the exact local hash and reviewed exact fee before any RPC
-        // transport. Restart reconciliation therefore never needs to rebuild or
-        // infer a different ordinary transfer.
-        try await performLocalHistorySave(
-            updates: [pending],
-            deletes: []
-        )
 
         do {
             return try await nodeOperationFactory.submitPreparedTransfer(

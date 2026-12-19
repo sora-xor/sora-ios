@@ -380,26 +380,32 @@ extension AssetTransactionData {
             type: networkType
         )
 
-        let call = try? JSONDecoder.scaleCompatible().decode(RuntimeCall<SoraTransferCall>.self, from: item.call).args
+        let call = try? JSONDecoder.scaleCompatible().decode(RuntimeCall<RecordedTransferArguments>.self, from: item.call).args
 
         let assetId = call?.assetId.value ?? asset.identifier
 
         let peerId = accountId?.toHex() ?? peerAddress
-        let feeDecimal: Decimal = historyFee(item.fee, precision: asset.precision)
+        let feeDecimal: Decimal = historyFee(item.fee, precision: 18)
 
         let fee = AssetTransactionFee(
-            identifier: asset.identifier,
-            assetId: asset.identifier,
+            identifier: WalletAssetId.xor.rawValue,
+            assetId: WalletAssetId.xor.rawValue,
             amount: AmountDecimal(value: feeDecimal),
             context: nil
         )
 
         let amount: Decimal = {
-            if let call = call {
+            guard let call else { return .zero }
+            guard let stored = call.reviewedPrecision else {
+                // Older local rows have no tag. Preserve their original display convention.
                 return Decimal.fromSubstrateAmount(call.amount, precision: asset.precision) ?? .zero
-            } else {
-                return .zero
             }
+            guard let precision = Int16(stored), String(precision) == stored,
+                  (0...18).contains(precision),
+                  WalletAssetPrecision.pinned(for: assetId).map({ Int16($0) == precision }) ?? true,
+                  let value = Decimal.fromSubstrateAmount(call.amount, precision: precision),
+                  value.exactTransferUnits(precision: precision) == call.amount else { return .zero }
+            return value
         }()
 
         let type = item.sender == address ? TransactionType.outgoing :

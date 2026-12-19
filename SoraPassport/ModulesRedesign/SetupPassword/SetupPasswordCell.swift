@@ -142,7 +142,15 @@ final class SetupPasswordCell: SoramitsuTableViewCell {
         button.sora.horizontalOffset = 0
         button.sora.isEnabled = false
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
-            self?.input.send(.setupPasswordButtonTapped)
+            guard let self, self.continueButton.isEnabled else { return }
+            // Capture the fields even if the last edit has not emitted editingChanged.
+            let password = self.setPasswordInputField.textField.text ?? ""
+            let confirmation = self.confirmPasswordInputField.textField.text ?? ""
+            let acknowledged = self.checkView.isSelected
+            self.input.send(.passwordChanged(password))
+            self.input.send(.confirmPasswordChanged(confirmation))
+            self.input.send(.checkViewChanged(acknowledged))
+            self.input.send(.setupPasswordButtonTapped)
         }
         return button
     }()

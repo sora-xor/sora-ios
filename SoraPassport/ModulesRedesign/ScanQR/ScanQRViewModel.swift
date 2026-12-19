@@ -22,6 +22,7 @@ import SoraUIKit
 import AVFoundation
 import Photos
 import IrohaCrypto
+import SSFUtils
 
 enum ImageGalleryError: Error {
     case accessDeniedPreviously
@@ -84,7 +85,6 @@ final class ScanQRViewModel: NSObject {
 
     private let qrScanService: WalletQRCaptureServiceProtocol
     private let qrCoderFactory: WalletQRCoderFactoryProtocol
-    private let qrScanMatcher: InvoiceScanMatcher
     private let localSearchEngine: InvoiceLocalSearchEngineProtocol?
     private(set) var scanState: ScanState = .initializing(accessRequested: false)
     private let completion: ((ScanQRResult) -> Void)?
@@ -107,6 +107,7 @@ final class ScanQRViewModel: NSObject {
     
     var qrExtractionService: WalletQRExtractionServiceProtocol?
     private let isGeneratedQRCodeScreenShown: Bool
+    private let walletAddress = SelectedWalletSettings.shared.currentAccount?.address
 
     init(networkService: WalletServiceProtocol,
          localSearchEngine: InvoiceLocalSearchEngineProtocol?,
@@ -146,7 +147,6 @@ final class ScanQRViewModel: NSObject {
         let contentMatcher = IrohaConnectOrInvoiceMatcher(
             invoiceMatcher: invoiceMatcher
         )
-        self.qrScanMatcher = invoiceMatcher
 
         self.qrScanService = qrScanServiceFactory.createService(with: contentMatcher,
                                                                 delegate: nil,
@@ -219,23 +219,32 @@ final class ScanQRViewModel: NSObject {
     }
 
     private func handleMatched(receiverInfo: ReceiveInfo) {
-        if receiverInfo.accountId == SelectedWalletSettings.shared.currentAccount?.identifier {
+        switch scanState {
+        case .processing(let previous, let operation) where previous != receiverInfo:
+            activeLookupID = nil
+            scanState = .active
+            operation.cancel()
+        case .active:
+            break
+        default:
+            return
+        }
+
+        if isOwnAccount(receiverInfo.accountId) {
             let message = L10n.InvoiceScan.Error.match
             view?.presentAlert(title: message)
             return
         }
 
-        switch scanState {
-        case .processing(let oldReceiverInfo, let oldOperation) where oldReceiverInfo != receiverInfo:
-            activeLookupID = nil
-            oldOperation.cancel()
+        performProcessing(of: receiverInfo)
+    }
 
-            performProcessing(of: receiverInfo)
-        case .active:
-            performProcessing(of: receiverInfo)
-        default:
-            break
-        }
+    private func isOwnAccount(_ identifier: String) -> Bool {
+        guard let current = SelectedWalletSettings.shared.currentAccount else { return false }
+        if identifier == current.identifier { return true }
+        // WalletQRDecoder supplies the account bytes as hex, while the wallet uses SS58.
+        guard let accountId = try? Data(hexStringSSF: identifier), accountId.count == 32 else { return false }
+        return current.publicKeyData.matchPublicKeyToAccountId(accountId)
     }
 
     private func handleFailedMatching(for code: String) {
@@ -269,7 +278,8 @@ final class ScanQRViewModel: NSObject {
     }
 
     private func performProcessing(of receiverInfo: ReceiveInfo) {
-        if let searchData = localSearchEngine?.searchByAccountId(receiverInfo.accountId) {
+        if let searchData = localSearchEngine?.searchByAccountId(receiverInfo.accountId),
+           searchData.accountId == receiverInfo.accountId {
             guard searchData.firstName != SelectedWalletSettings.shared.currentAccount?.identifier else {
                 let message = L10n.InvoiceScan.Error.match
                 view?.presentAlert(title: message)
@@ -294,7 +304,7 @@ final class ScanQRViewModel: NSObject {
                     }
                     switch result {
                     case let .success(searchResult):
-                        self.handleProccessing(searchResult: searchResult ?? [])
+                        self.handleProcessing(searchResult: searchResult ?? [])
                     case let .failure(error):
                         self.handleProcessing(error: error)
                     }
@@ -305,14 +315,15 @@ final class ScanQRViewModel: NSObject {
         }
     }
 
-    private func handleProccessing(searchResult: [SearchData]) {
+    private func handleProcessing(searchResult: [SearchData]) {
         guard case .processing(let receiverInfo, _) = scanState else {
             return
         }
 
         scanState = .active
 
-        guard let foundAccount = searchResult.first else {
+        // Contact search also returns partial addresses and matching names.
+        guard let foundAccount = searchResult.first(where: { $0.accountId == receiverInfo.accountId }) else {
             let message = L10n.InvoiceScan.Error.userNotFound
             view?.presentAlert(title: message)
             return
@@ -444,7 +455,9 @@ extension ScanQRViewModel: WalletQRCaptureServiceDelegate {
             if self.handleIrohaConnect(code: code) {
                 return
             }
-            guard let receiverInfo = self.qrScanMatcher.receiverInfo else {
+            // The capture queue can match a later frame before this callback runs.
+            // Decode the code delivered with this event using a separate decoder.
+            guard let receiverInfo = try? self.qrCoderFactory.createDecoder().decode(data: Data(code.utf8)) else {
                 self.handleFailedMatching(for: code)
                 return
             }
@@ -513,7 +526,8 @@ extension ScanQRViewModel: ScanQRViewModelProtocol {
             return
         }
 
-        guard let currentAccount = SelectedWalletSettings.shared.currentAccount else { return }
+        guard let currentAccount = SelectedWalletSettings.shared.currentAccount,
+              currentAccount.address == walletAddress else { return }
         let accountId = try? SS58AddressFactory().accountId(fromAddress: currentAccount.identifier,
                                                             type: currentAccount.addressType).toHex(includePrefix: true)
         wireframe.showGenerateQR(

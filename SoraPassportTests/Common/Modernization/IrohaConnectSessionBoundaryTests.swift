@@ -241,28 +241,81 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
   func testDecliningSignatureReturnsEncryptedUserRejectionAndClearsRequest() throws {
     let f = try make(connected: true)
     _ = try f.request()
-    XCTAssertEqual(try errorCode(f.engine.rejectPendingSignature(now: f.now), f), "USER_REJECTED")
+    let result = try f.engine.rejectPendingSignature(sequence: 2, now: f.now)
+    XCTAssertEqual(result.outcome, .declined)
+    XCTAssertEqual(try errorCode(result.frame, f), "USER_REJECTED")
+    XCTAssertNil(f.engine.pendingRequestSequence)
     XCTAssertNil(f.engine.pendingRequest)
     XCTAssertFalse(f.engine.isClosed)
   }
   func testRejectingSignatureAtItsLifetimeBoundaryReturnsExpired() throws {
     let f = try make(connected: true)
     _ = try f.request()
-    XCTAssertEqual(
-      try errorCode(f.engine.rejectPendingSignature(now: f.now.addingTimeInterval(120)), f),
-      "REQUEST_EXPIRED")
+    let result = try f.engine.rejectPendingSignature(sequence: 2, now: f.now.addingTimeInterval(120))
+    XCTAssertEqual(result.outcome, .expired)
+    XCTAssertEqual(try errorCode(result.frame, f), "REQUEST_EXPIRED")
+    XCTAssertNil(f.engine.pendingRequestSequence)
     XCTAssertNil(f.engine.pendingRequest)
   }
   func testBackwardsRequestClockReturnsExpiredWithoutSigning() throws {
     let f = try make(connected: true)
     _ = try f.request()
     let b = try f.engine.approvePendingSignature(
+      sequence: 2,
       account: f.account,
       signer: { _ in
         XCTFail()
         return Data()
       }, now: f.now.addingTimeInterval(-1))
-    XCTAssertEqual(try errorCode(b, f), "REQUEST_EXPIRED")
+    XCTAssertEqual(b.outcome, .expired)
+    XCTAssertEqual(try errorCode(b.frame, f), "REQUEST_EXPIRED")
+    XCTAssertNil(f.engine.pendingRequestSequence)
+  }
+  func testEarlierSequenceCannotApproveOrDeclineAnIdenticalNewRequest() throws {
+    for approve in [true, false] {
+      let f = try make(connected: true)
+      _ = try f.request()
+      let first = try XCTUnwrap(f.engine.pendingRequestSequence)
+      XCTAssertEqual(first, 2)
+      let request = try XCTUnwrap(f.engine.pendingRequest)
+      let expired = try f.engine.rejectPendingSignature(sequence: first, now: f.now, timerFired: true)
+      XCTAssertEqual(expired.outcome, .expired)
+      XCTAssertEqual(try errorCode(expired.frame, f), "REQUEST_EXPIRED")
+      _ = try f.request(sequence: 3)
+      XCTAssertEqual(f.engine.pendingRequest, request)
+      XCTAssertEqual(f.engine.pendingRequestSequence, 3)
+      if approve {
+        XCTAssertThrowsError(try f.engine.approvePendingSignature(
+          sequence: first, account: f.account, signer: { _ in
+            XCTFail("Stale approval reached the signer")
+            return Data()
+          }, now: f.now))
+      } else {
+        XCTAssertThrowsError(try f.engine.rejectPendingSignature(sequence: first, now: f.now))
+      }
+      XCTAssertTrue(f.engine.isClosed)
+      XCTAssertNil(f.engine.pendingRequestSequence)
+      XCTAssertNil(f.engine.pendingRequest)
+    }
+  }
+  func testThrowingSignerConsumesConsentBeforeItsFirstInvocation() throws {
+    let f = try make(connected: true)
+    _ = try f.request()
+    var calls = 0
+    let sign: (Data) throws -> Data = { _ in
+      calls += 1
+      XCTAssertNil(f.engine.pendingRequestSequence)
+      XCTAssertNil(f.engine.pendingRequest)
+      throw ConnectBoundaryError.offline
+    }
+    XCTAssertThrowsError(try f.engine.approvePendingSignature(
+      sequence: 2, account: f.account, signer: sign, now: f.now)) { error in
+      XCTAssertTrue(error is ConnectBoundaryError)
+    }
+    XCTAssertThrowsError(try f.engine.approvePendingSignature(
+      sequence: 2, account: f.account, signer: sign, now: f.now))
+    XCTAssertEqual(calls, 1)
+    XCTAssertTrue(f.engine.isClosed)
   }
   func testSignatureApprovalMustUseTheApprovedWalletIdentity() throws {
     let f = try make(connected: true)
@@ -272,6 +325,7 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
       publicKey: f.account.publicKey)
     XCTAssertThrowsError(
       try f.engine.approvePendingSignature(
+        sequence: 2,
         account: a,
         signer: { _ in
           XCTFail()
@@ -281,7 +335,7 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
   }
   func testRejectWithoutPendingRequestFailsClosed() throws {
     let f = try make(connected: true)
-    XCTAssertThrowsError(try f.engine.rejectPendingSignature(now: f.now))
+    XCTAssertThrowsError(try f.engine.rejectPendingSignature(sequence: 2, now: f.now))
     XCTAssertTrue(f.engine.isClosed)
   }
   func testInvalidSigningResultClosesAndErasesPendingConsent() throws {
@@ -289,7 +343,7 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
     _ = try f.request()
     XCTAssertThrowsError(
       try f.engine.approvePendingSignature(
-        account: f.account, signer: { _ in Data(repeating: 0, count: 64) }, now: f.now))
+        sequence: 2, account: f.account, signer: { _ in Data(repeating: 0, count: 64) }, now: f.now))
     XCTAssertTrue(f.engine.isClosed)
     XCTAssertNil(f.engine.pendingRequest)
   }
@@ -512,6 +566,6 @@ extension IrohaConnectSessionBoundaryTests {
     func testClosedSessionRejectsFurtherInputWithoutReopening() throws {
         let f = try make(connected: true); _ = f.engine.close()
         XCTAssertThrowsError(try f.open()); XCTAssertTrue(f.engine.isClosed)
-        XCTAssertThrowsError(try f.engine.rejectPendingSignature(now: f.now)); XCTAssertNil(f.engine.approvedAccount)
+        XCTAssertThrowsError(try f.engine.rejectPendingSignature(sequence: 2, now: f.now)); XCTAssertNil(f.engine.approvedAccount)
     }
 }

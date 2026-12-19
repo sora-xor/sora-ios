@@ -236,9 +236,7 @@ final class SupplyLiquidityViewModel {
         if secondAssetId == WalletAssetId.xor.rawValue {
             return secondAssetBalance.balance.decimalValue >= inputedSecondAmount + fee
         }
-        guard let xorBalance = assetsProvider?.getBalances(
-            with: [WalletAssetId.xor.rawValue]
-        ).first(where: { $0.identifier == WalletAssetId.xor.rawValue }) else {
+        guard let xorBalance = assetsProvider?.liquidityBalance(for: WalletAssetId.xor.rawValue) else {
             return false
         }
         return xorBalance.balance.decimalValue >= fee
@@ -277,23 +275,33 @@ final class SupplyLiquidityViewModel {
 }
 
 extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
+    func canUseWholeBalance(of field: FocusedField) -> Bool {
+        let balance = field == .one ? firstAssetBalance : secondAssetBalance
+        return !balance.isUnavailable && balance.balance.decimalValue > 0
+    }
+
+    // Presets and pool ratios may produce a fraction of a token's smallest unit.
+    // Keep the calculated amount identical to the editable amount.
+    private func wholeUnits(_ amount: Decimal, for assetId: String) -> Decimal {
+        guard let asset = assetManager?.assetInfo(for: assetId) else { return .zero }
+        return amount.rounded(with: Int(asset.precision), mode: .down)
+    }
+
     func didSelect(variant: Decimal) {
         if focusedField == .one {
             guard firstAssetBalance.balance.decimalValue > 0 else { return }
             let isFeeAsset = assetManager?.assetInfo(for: firstAssetId)?.isFeeAsset ?? false
             let value = firstAssetBalance.balance.decimalValue * variant
-            inputedFirstAmount = isFeeAsset ? max(.zero, value - fee) : value
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
+            inputedFirstAmount = wholeUnits(max(.zero, isFeeAsset ? value - fee : value), for: firstAssetId)
+            view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
         }
         
         if focusedField == .two {
             guard secondAssetBalance.balance.decimalValue > 0 else { return }
             let isFeeAsset = assetManager?.assetInfo(for: secondAssetId)?.isFeeAsset ?? false
             let value = secondAssetBalance.balance.decimalValue * variant
-            inputedSecondAmount = isFeeAsset ? max(.zero, value - fee) : value
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
+            inputedSecondAmount = wholeUnits(max(.zero, isFeeAsset ? value - fee : value), for: secondAssetId)
+            view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
         }
 
         recalculate(field: focusedField)
@@ -316,7 +324,7 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
         
         updateBalanceData()
         
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             self?.fiatData = await self?.fiatService?.getFiat() ?? []
         }
 
@@ -453,22 +461,20 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
         if focusedField == .one {
             if let poolInfo = poolInfo, let baseAssetPooled = poolInfo.baseAssetPooledTotal, baseAssetPooled > 0 {
                 let targetAssetPooled = poolInfo.targetAssetPooledTotal ?? 0
-                let scale = targetAssetPooled / baseAssetPooled
-                inputedSecondAmount = inputedFirstAmount * scale
+                inputedSecondAmount = wholeUnits(inputedFirstAmount * targetAssetPooled / baseAssetPooled,
+                                                 for: secondAssetId)
             }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
+            view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
             
         } else {
             if let poolInfo = poolInfo, let targetAssetPooled = poolInfo.targetAssetPooledTotal, targetAssetPooled > 0 {
                 let baseAssetPooled = poolInfo.baseAssetPooledTotal ?? 0
-                let scale =  baseAssetPooled / targetAssetPooled
-                inputedFirstAmount = inputedSecondAmount * scale
+                inputedFirstAmount = wholeUnits(inputedSecondAmount * baseAssetPooled / targetAssetPooled,
+                                                for: firstAssetId)
             }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
+            view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
         }
         
         debouncer.perform { [weak self] in
@@ -481,6 +487,10 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
 
 extension SupplyLiquidityViewModel: AssetProviderObserverProtocol {
     func processBalance(data: [BalanceData]) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.updateBalanceData() }
+            return
+        }
         updateBalanceData()
     }
 }
@@ -489,28 +499,22 @@ extension SupplyLiquidityViewModel {
     
     func updateBalanceData() {
         if !firstAssetId.isEmpty {
-            firstAssetBalance = assetsProvider?.getBalances(
-                with: [firstAssetId]
-            ).first(where: { $0.identifier == firstAssetId })
-                ?? BalanceData(
-                    identifier: firstAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            firstAssetBalance = assetsProvider?.liquidityBalance(for: firstAssetId)
+                ?? .unavailable(identifier: firstAssetId)
         }
         
         if !secondAssetId.isEmpty {
-            secondAssetBalance = assetsProvider?.getBalances(
-                with: [secondAssetId]
-            ).first(where: { $0.identifier == secondAssetId })
-                ?? BalanceData(
-                    identifier: secondAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            secondAssetBalance = assetsProvider?.liquidityBalance(for: secondAssetId)
+                ?? .unavailable(identifier: secondAssetId)
         }
         updateButtonState()
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
+        if balanceData.isUnavailable {
+            complention(assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable"))
+            return
+        }
         let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
         complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
@@ -712,7 +716,6 @@ extension SupplyLiquidityViewModel {
                     self.inputedFirstAmount == firstAmount &&
                     self.inputedSecondAmount == secondAmount &&
                     self.transactionType == requestedType &&
-                    self.focusedField == focusedField &&
                     self.slippageTolerance == slippageTolerance &&
                     self.poolInfo?.baseAssetReserves == poolSnapshot?.baseAssetReserves &&
                     self.poolInfo?.targetAssetReserves == poolSnapshot?.targetAssetReserves &&

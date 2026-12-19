@@ -7,9 +7,9 @@ import XCTest
 
 @MainActor
 final class ReferralAmountFlowTests: XCTestCase {
-    private func fixture(_ type: InputRewardAmountType = .bond, fee: Decimal = 2, bonded: Decimal = 10) -> (InputRewardAmountPresenter, ReferralAmountView, ReferralAmountInteractor) {
+    private func fixture(_ type: InputRewardAmountType = .bond, fee: Decimal = 2, price: Decimal? = nil, bonded: Decimal = 10) -> (InputRewardAmountPresenter, ReferralAmountView, ReferralAmountInteractor) {
         let source = ReferralAmountInteractor(); let asset = AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true)
-        let model = InputRewardAmountPresenter(fee: fee, previousBondedAmount: bonded, type: type, interactor: source, feeAsset: asset)
+        let model = InputRewardAmountPresenter(fee: fee, invitationPrice: price ?? fee, previousBondedAmount: bonded, type: type, interactor: source, feeAsset: asset)
         let view = ReferralAmountView(); model.view = view; return (model, view, source)
     }
     private func pause() async { try? await Task.sleep(nanoseconds: 30_000_000) }
@@ -81,6 +81,109 @@ final class ReferralAmountFlowTests: XCTestCase {
         model.referralBalanceOperationReceived(with: .failure(URLError(.notConnectedToInternet))); await pause(); model.buttonTapped()
         XCTAssertEqual(source.amounts, [4, 4])
     }
+    func testBondUsesInvitationPriceForPrincipalAndNetworkFeeOnce() async throws {
+        let (model, _, source) = fixture(fee: 5, price: 3, bonded: 10)
+        let output = ReferralAmountOutput()
+        model.output = output
+        let oneUnitShort = try XCTUnwrap(Decimal(string: "10.999999999999999999"))
+        model.received(oneUnitShort)
+        model.userChanged(2)
+        XCTAssertEqual(model.viewModel?.isEnabled, false)
+        XCTAssertFalse(model.isPlusEnabled(1))
+        model.buttonTapped()
+        XCTAssertTrue(source.amounts.isEmpty)
+        model.received(11)
+        XCTAssertTrue(model.isPlusEnabled(1))
+        XCTAssertEqual(model.viewModel?.bondedAmount, 6)
+        XCTAssertEqual(model.viewModel?.fee, 5)
+        model.buttonTapped()
+        XCTAssertEqual(source.amounts, [6])
+        model.userChanged(1)
+        model.referralBalanceOperationReceived(with: .success("receipt"))
+        await pause()
+        XCTAssertEqual(output.balances, [16])
+        XCTAssertEqual(output.amounts, [6])
+        XCTAssertEqual(output.fees, [5])
+        model.userChanged(1)
+        model.buttonTapped()
+        XCTAssertEqual(source.amounts, [6])
+    }
+
+    func testUnbondFloorsTheReserveOneAtomicUnitBelowThreeInvitations() throws {
+        let price = try XCTUnwrap(Decimal(string: "0.07"))
+        let reserve = try XCTUnwrap(Decimal(string: "0.209999999999999999"))
+        let (model, _, source) = fixture(.unbond, fee: 2, price: price, bonded: reserve)
+        model.received(2)
+        XCTAssertEqual(model.viewModel?.bondedAmount, price * 2)
+        XCTAssertFalse(model.isPlusEnabled(2))
+        model.userChanged(3)
+        model.buttonTapped()
+        XCTAssertTrue(source.amounts.isEmpty)
+        model.userChanged(2)
+        model.buttonTapped()
+        XCTAssertEqual(source.amounts, [price * 2])
+    }
+
+    func testInvalidInvitationPricesCannotAuthorizeEvenWithAPositiveFee() throws {
+        let subunit = try XCTUnwrap(Decimal(string: "0.0000000000000000001"))
+        for price in [Decimal.zero, -1, .nan, subunit] {
+            for type in [InputRewardAmountType.bond, .unbond] {
+                let (model, _, source) = fixture(type, fee: 2, price: price, bonded: 10)
+                model.received(20)
+                model.userChanged(1)
+                XCTAssertEqual(model.viewModel?.isEnabled, false)
+                XCTAssertFalse(model.isPlusEnabled(0))
+                model.buttonTapped()
+                XCTAssertTrue(source.amounts.isEmpty)
+            }
+        }
+    }
+
+    func testReferralArithmeticRejectsOverflowAndInvalidCountsBeforeSubmission() throws {
+        let large = try XCTUnwrap(Decimal(string: "170141183460469231732"))
+        XCTAssertNil(ReferralAmounts.amount(2, price: large))
+        XCTAssertNil(ReferralAmounts.review(bond: true, count: 1, price: large, fee: 1,
+                                            free: large + 1, reserved: large))
+        XCTAssertNil(ReferralAmounts.review(bond: false, count: 1, price: large, fee: 1,
+                                            free: large + 1, reserved: large))
+        for text in ["", "3.5", "1e2", "-1", "2a", String(repeating: "9", count: 40)] {
+            XCTAssertEqual(ReferralAmounts.parsedCount(text), 0)
+        }
+        XCTAssertEqual(ReferralAmounts.parsedCount("0020"), 20)
+    }
+
+    func testAmountIgnoresUnsolicitedAndRepeatedCompletions() async {
+        let (model, _, source) = fixture()
+        let output = ReferralAmountOutput()
+        model.output = output
+        model.received(20)
+        model.userChanged(2)
+        model.referralBalanceOperationReceived(with: .success("orphan"))
+        await pause()
+        XCTAssertTrue(output.balances.isEmpty)
+        XCTAssertTrue(output.amounts.isEmpty)
+        model.buttonTapped()
+        model.referralBalanceOperationReceived(with: .success("submitted"))
+        model.referralBalanceOperationReceived(with: .success("duplicate"))
+        await pause()
+        XCTAssertEqual(source.amounts, [4])
+        XCTAssertEqual(output.amounts, [4])
+        XCTAssertEqual(output.balances, [14])
+    }
+
+    func testSubatomicEstimateAndOverflowingAmountCannotReachAnOperation() throws {
+        let subunit = try XCTUnwrap(Decimal(string: "0.0000000000000000001"))
+        let oversized = try XCTUnwrap(Decimal(string: "170141183460469231732"))
+        for fee in [subunit, oversized] {
+            let (model, _, source) = fixture(fee: fee)
+            model.received(4 * fee)
+            model.userChanged(2)
+            model.buttonTapped()
+            XCTAssertEqual(model.viewModel?.isEnabled, false)
+            XCTAssertTrue(source.amounts.isEmpty)
+        }
+    }
+
     func testReferralBalancePublicationUsesTheMainThread() async {
         let (model, view, _) = fixture(); let update = expectation(description: "main row")
         view.onSetup = { XCTAssertTrue(Thread.isMainThread); update.fulfill() }
@@ -92,7 +195,7 @@ final class ReferralAmountFlowTests: XCTestCase {
         await pause(); XCTAssertNil(released)
     }
     private func row(_ delegate: ReferralAmountDelegate, fee: Decimal = 2, bonded: Decimal = 6, enabled: Bool = true, symbol: String = "XOR") -> InvitationsViewModel {
-        InvitationsViewModel(title: "Invite", description: "Description", fee: fee, feeSymbol: symbol, balance: "20 \(symbol)", bondedAmount: bonded, buttonTitle: "Confirm", isEnabled: enabled, delegate: delegate)
+        InvitationsViewModel(title: "Invite", description: "Description", fee: fee, invitationPrice: fee, feeSymbol: symbol, balance: "20 \(symbol)", bondedAmount: bonded, buttonTitle: "Confirm", isEnabled: enabled, delegate: delegate)
     }
     func testReferralInputBindingShowsTheCurrentFeeAndReservedAmount() throws {
         let cell = InvitationsCell(style: .default, reuseIdentifier: nil); let delegate = ReferralAmountDelegate(); let model = row(delegate); cell.bind(viewModel: model)

@@ -92,13 +92,28 @@ public class KeystoreExtractor: KeystoreExtracting {
             throw KeystoreExtractorError.missingPkcs8Header
         }
 
-        guard let dividerRange = data.firstRange(of: KeystoreConstants.pkcs8Divider) else {
+        let secretStart = data.startIndex + KeystoreConstants.pkcs8Header.count
+        let divider = KeystoreConstants.pkcs8Divider
+        // The marker can occur in either key. Infer the field width from
+        // the complete frame before using any offset to slice the data.
+        let publicLength = info.cryptoType == .ecdsa ? 33 : 32
+        let secretLength = data.count - KeystoreConstants.pkcs8Header.count - divider.count - publicLength
+        switch (info.cryptoType, secretLength) {
+        case (.sr25519, 64), (.ed25519, 32), (.ed25519, 64), (.ecdsa, 32):
+            break
+        default:
             throw KeystoreExtractorError.missingPkcs8Divider
         }
 
-        let secretStart = KeystoreConstants.pkcs8Header.count
-        let secretEnd = dividerRange.startIndex
+        let secretEnd = secretStart + secretLength
+        let publicStart = secretEnd + divider.count
+        guard data[secretEnd ..< publicStart].elementsEqual(divider) else {
+            throw KeystoreExtractorError.missingPkcs8Divider
+        }
 
+        // Some released Ed25519 exports have a stale redundant half.
+        // Preserve those bytes for local recovery. The wallet verifies
+        // the signing seed against the account. Cloud checks the suffix too.
         var importedSecretData = Data(data[secretStart ..< secretEnd])
         // The sr25519 key is converted from it; for the others the returned
         // key keeps its own reference and this zeroes a copy.
@@ -114,7 +129,6 @@ public class KeystoreExtractor: KeystoreExtracting {
             secretKeyData = importedSecretData
         }
 
-        let publicStart = dividerRange.endIndex
         let publicKeyData = Data(data[publicStart...])
 
         return KeystoreData(

@@ -98,55 +98,40 @@ final class KeystoreExportWrapper: KeystoreExportWrapperProtocol {
 
     func export(accounts: [AccountItem], password: String?) throws -> Data {
 
-        var encriptedAccounts: [KeystoreDefinition] = []
-
-        try accounts.forEach {
-            let definition: KeystoreDefinition = try export(account: $0, password: password)
-            encriptedAccounts.append(definition)
+        let definitions: [KeystoreDefinition] = try accounts.map {
+            try export(account: $0, password: password)
         }
 
         let scryptParameters = try ScryptParameters()
+        var scryptData = Data((password ?? "").utf8)
+        defer { WalletSecretWipe.wipe(&scryptData) }
 
-        let scryptData: Data
-
-        if let password = password {
-            guard let passwordData = password.data(using: .utf8) else {
-                throw KeystoreExtractorError.invalidPasswordFormat
-            }
-            scryptData = passwordData
-        } else {
-            scryptData = Data()
+        // Release the temporary NSData bridge before wiping the password buffer.
+        var encryptionKey = try autoreleasepool {
+            try IRScryptKeyDeriviation()
+                .deriveKey(
+                    from: scryptData,
+                    salt: scryptParameters.salt,
+                    scryptN: UInt(scryptParameters.scryptN),
+                    scryptP: UInt(scryptParameters.scryptP),
+                    scryptR: UInt(scryptParameters.scryptR),
+                    length: UInt(KeystoreConstants.encryptionKeyLength)
+                )
         }
-
-        let encryptionKey = try IRScryptKeyDeriviation()
-            .deriveKey(
-                from: scryptData,
-                salt: scryptParameters.salt,
-                scryptN: UInt(scryptParameters.scryptN),
-                scryptP: UInt(scryptParameters.scryptP),
-                scryptR: UInt(scryptParameters.scryptR),
-                length: UInt(KeystoreConstants.encryptionKeyLength)
-            )
+        defer { WalletSecretWipe.wipe(&encryptionKey) }
 
         let nonce = try Data.generateRandomBytes(of: KeystoreConstants.nonceLength)
-
-        let encriptedAccountsJsonData = try jsonEncoder.encode(encriptedAccounts)
-        let encrypted = try NaclSecretBox.secretBox(message: encriptedAccountsJsonData, nonce: nonce, key: encryptionKey)
+        var plaintext = try jsonEncoder.encode(definitions)
+        defer { WalletSecretWipe.wipe(&plaintext) }
+        let encrypted = try NaclSecretBox.secretBox(message: plaintext, nonce: nonce, key: encryptionKey)
         let encoded = scryptParameters.encode() + nonce + encrypted
 
-        let accountsMeta = try accounts.map {
-            let addressType = try ss58Factory.type(fromAddress: $0.address)
-            let genesisHash = SNAddressType(addressType.uint8Value).chain.genesisHash()
-            return Account(
-                address: $0.address,
-                meta: .init(genesisHash: genesisHash, name: $0.username, whenCreated: 0)
-            )
-        }
-
+        // The encrypted definitions already contain the ordered account metadata.
+        // Keep the batch-pkcs8 array for readers without publishing the directory.
         let encodedAccounts = EncodedAccounts(
             encoded: encoded.base64EncodedString(),
             encoding: .accounts,
-            accounts: accountsMeta
+            accounts: []
         )
 
         return try jsonEncoder.encode(encodedAccounts)

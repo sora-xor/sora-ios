@@ -146,6 +146,7 @@ protocol HashiBridgeSoraReading: AnyObject {
     func usableBalance(account: String, assetId: String) async throws -> BigUInt
     func requestState(_ requestHash: Data) async throws -> HashiBridgeRequestState?
     func incomingRequestHash(ethereumTxHash: Data) async throws -> Data?
+    func incomingRequest(ethereumTxHash: Data) async throws -> (Data, HashiBridgeRequestState?)?
     func approvedRequest(_ requestHash: Data) async throws -> HashiBridgeApprovedRequest?
     /// The account's bridge request hashes on network 0, oldest first.
     func accountRequests(account: String) async throws -> [Data]
@@ -159,6 +160,13 @@ protocol HashiBridgeSoraReading: AnyObject {
 extension HashiBridgeSoraReading {
     /// Readers that are not a node (test doubles, the debug fixture) are on no other chain.
     func verifyChain() async throws {}
+
+    // Fixtures have a single state. The live reader pins both reads to one finalized block.
+    func incomingRequest(ethereumTxHash: Data) async throws -> (Data, HashiBridgeRequestState?)? {
+        guard let hash = try await incomingRequestHash(ethereumTxHash: ethereumTxHash),
+              hash.count == 32, hash.contains(where: { $0 != 0 }) else { return nil }
+        return (hash, try await requestState(hash))
+    }
 }
 
 /// SORA reads for the bridge over the app's bounded HTTPS transport.
@@ -308,8 +316,16 @@ final class HashiBridgeSoraRPC: HashiBridgeSoraReading {
     }
 
     func requestState(_ requestHash: Data) async throws -> HashiBridgeRequestState? {
-        // At the finalized block: a status on a fork that is later dropped never closes a transfer.
-        let finalized = try await blocks.finalizedHead()
+        try await requestState(requestHash, at: finalizedBlock())
+    }
+
+    private func finalizedBlock() async throws -> String {
+        let hash = try await blocks.finalizedHead()
+        _ = try EthereumHex.data(hash, length: 32)
+        return hash
+    }
+
+    private func requestState(_ requestHash: Data, at finalized: String) async throws -> HashiBridgeRequestState? {
         let value: String? = try await call(RPCMethod.getStorage, [HashiBridgeContract.requestStatusKey(requestHash: requestHash)
             .toHex(includePrefix: true), finalized])
         // Failed and Broken carry errors: name them from the live metadata when it is at hand.
@@ -319,11 +335,21 @@ final class HashiBridgeSoraRPC: HashiBridgeSoraReading {
     }
 
     func incomingRequestHash(ethereumTxHash: Data) async throws -> Data? {
-        guard let data = try await storageData(HashiBridgeContract.loadToIncomingRequestHashKey(ethereumTxHash: ethereumTxHash)) else {
-            return nil
-        }
-        guard data.count == 32 else { throw HashiBridgeError.malformedResponse("loadToIncomingRequestHash") }
-        return data
+        try await incomingRequestHash(ethereumTxHash: ethereumTxHash, at: finalizedBlock())
+    }
+
+    private func incomingRequestHash(ethereumTxHash: Data, at finalized: String) async throws -> Data? {
+        let key = HashiBridgeContract.loadToIncomingRequestHashKey(ethereumTxHash: ethereumTxHash)
+        let value: String? = try await call(RPCMethod.getStorage, [key.toHex(includePrefix: true), finalized])
+        guard let value else { return nil }
+        let data = try EthereumHex.data(value, length: 32)
+        return data.contains(where: { $0 != 0 }) ? data : nil
+    }
+
+    func incomingRequest(ethereumTxHash: Data) async throws -> (Data, HashiBridgeRequestState?)? {
+        let block = try await finalizedBlock()
+        guard let hash = try await incomingRequestHash(ethereumTxHash: ethereumTxHash, at: block) else { return nil }
+        return (hash, try await requestState(hash, at: block))
     }
 
     func approvedRequest(_ requestHash: Data) async throws -> HashiBridgeApprovedRequest? {

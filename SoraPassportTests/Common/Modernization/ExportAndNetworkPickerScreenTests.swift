@@ -36,6 +36,43 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     func testExportActionPassesTheExactMatchingPasswordToItsPresenter() {
         let (view, model, fields, _) = export(); edit(fields, first: " public fixture ", second: " public fixture "); view.downloadTapped(); XCTAssertEqual(model.passwords, [" public fixture "])
     }
+    func testExportRejectsCanonicalEquivalenceAndForwardsExactMatchingBytes() {
+        let composed = "public fixture caf\u{e9}"
+        let decomposed = "public fixture cafe\u{301}"
+        let (view, model, fields, button) = export()
+        edit(fields, first: decomposed, second: composed)
+        XCTAssertFalse(button.isEnabled)
+        XCTAssertEqual(fields[1].sora.state, .fail)
+        view.downloadTapped()
+        XCTAssertTrue(model.passwords.isEmpty)
+        fields[1].textField.text = decomposed
+        fields[1].textField.sendActions(for: .editingChanged)
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertEqual(fields[1].sora.state, .success)
+        view.downloadTapped()
+        XCTAssertTrue(model.passwords.map { Array($0.utf8) } == [Array(decomposed.utf8)])
+    }
+    func testExportActionRechecksAnUnannouncedEditDespiteEnabledDownload() {
+        let composed = "public fixture caf\u{e9}"
+        let (view, model, fields, button) = export()
+        edit(fields, first: composed, second: composed)
+        XCTAssertTrue(button.isEnabled)
+        // Simulate a tap after the value changed but before an editing event.
+        let decomposed = "public fixture cafe\u{301}"
+        fields[0].textField.text = decomposed
+        // The configuration can keep the old spelling while the field shows the edit.
+        fields[0].sora.text = composed
+        XCTAssertTrue(fields[0].textField.text?.utf8.elementsEqual(decomposed.utf8) == true)
+        XCTAssertTrue(fields[0].sora.text?.utf8.elementsEqual(composed.utf8) == true)
+        view.downloadTapped()
+        XCTAssertTrue(model.passwords.isEmpty)
+        fields[0].textField.sendActions(for: .editingChanged)
+        XCTAssertFalse(button.isEnabled)
+        fields[0].textField.text = composed
+        fields[0].textField.sendActions(for: .editingChanged)
+        view.downloadTapped()
+        XCTAssertTrue(model.passwords.map { Array($0.utf8) } == [Array(composed.utf8)])
+    }
     func testExportExplainsAndRefusesShortRepeatedSequentialAndCommonPasswords() {
         let (view, model, fields, button) = export()
         XCTAssertEqual(fields[0].sora.descriptionLabelText, R.string.localizable.backupPasswordPolicyRequirements(preferredLanguages: view.localizationManager?.preferredLocalizations))
@@ -73,11 +110,13 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
         let view = WalletNetworkPickerViewController(choices: choices, onPick: { _ in XCTFail("No selection") }); view.loadViewIfNeeded()
         let rows = try XCTUnwrap(view.item?.rows); XCTAssertEqual(rows.count, 3)
         for (row, expected) in zip(rows, choices) {
-            XCTAssertEqual(row.title, expected.network.name); XCTAssertTrue(row.subtitle.contains("0123456789…OPQRSTUV"))
+            XCTAssertEqual(row.title, expected.network.name)
+            XCTAssertEqual(row.address, "0123456789…OPQRSTUV")
             if expected.network.isLive {
-                XCTAssertTrue(row.subtitle.contains("12 XOR"))
+                XCTAssertEqual(row.balance, "12 XOR")
             } else {
-                XCTAssertFalse(row.subtitle.contains(WalletUX.text("Address ready")), "The Coming soon tag says it")
+                XCTAssertNil(row.balance)
+                XCTAssertNil(row.reason, "The Coming soon tag says it")
             }
             XCTAssertEqual(row.tag?.title, expected.tag?.title); XCTAssertEqual(row.identifier, "wallet.network-choice.\(expected.network.id.rawValue)")
         }
@@ -86,7 +125,14 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
         var selections = 0; let choices = [choice(.taira, available: false)]
         let view = WalletNetworkPickerViewController(choices: choices, onPick: { _ in selections += 1 }); view.loadViewIfNeeded()
         let row = try XCTUnwrap(view.item?.rows.first)
-        XCTAssertFalse(row.isAvailable); XCTAssertTrue(row.subtitle.contains("Read only"))
+        XCTAssertFalse(row.isAvailable); XCTAssertEqual(row.reason, "Read only")
+        let cell = WalletNetworkChoicesCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: try XCTUnwrap(view.item), context: nil)
+        let control = try XCTUnwrap(views(WalletNetworkChoiceControl.self, in: cell).first)
+        XCTAssertTrue(control.accessibilityTraits.contains(.notEnabled))
+        XCTAssertFalse(control.isEnabled)
+        XCTAssertEqual(control.reason.text, "Read only")
+        control.sendActions(for: .touchUpInside)
         view.pick(choices[0]); view.item?.onPick?(row); XCTAssertEqual(selections, 0)
     }
     func testReceivePickerExplainsTheAddressDirection() {
@@ -98,7 +144,9 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     func testUnknownBalanceIsOmittedWithoutInventingAZero() throws {
         let view = WalletNetworkPickerViewController(choices: [choice(.sora2, balance: nil)], onPick: { _ in }); view.loadViewIfNeeded()
         let row = try XCTUnwrap(view.item?.rows.first)
-        XCTAssertEqual(row.subtitle, "0123456789…OPQRSTUV"); XCTAssertTrue(row.isAvailable)
+        XCTAssertEqual(row.address, "0123456789…OPQRSTUV")
+        XCTAssertNil(row.balance)
+        XCTAssertTrue(row.isAvailable)
     }
     func testAddressAbbreviationUsesCharactersAndKeepsShortAddressesUnchanged() {
         XCTAssertEqual(WalletNetworkAccounts.shortAddress("short"), "short"); let short = String(repeating: "a", count: 24); XCTAssertEqual(WalletNetworkAccounts.shortAddress(short), short)
@@ -106,6 +154,63 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     }
     func testNetworkTagsHaveAccessibleTitlesAndPositiveIntrinsicSizes() {
         for tag in [WalletNetworkTag.main, .comingSoon, .testnet] { let view = WalletNetworkTagView(networkTag: tag); view.sizeToContent(); XCTAssertEqual(view.accessibilityLabel, tag.title); XCTAssertTrue(view.isAccessibilityElement); XCTAssertGreaterThan(view.bounds.width, 0); XCTAssertGreaterThan(view.bounds.height, 0) }
+    }
+
+    func testNetworkControlsSpeakTheFullAddressAndUseNetworkSpecificBadges() throws {
+        let choices = [choice(.sora2), choice(.minamoto), choice(.taira)]
+        let picker = WalletNetworkPickerViewController(choices: choices, onPick: { _ in XCTFail("No selection") })
+        picker.loadViewIfNeeded()
+        let item = try XCTUnwrap(picker.item)
+        let cell = WalletNetworkChoicesCell(style: .default, reuseIdentifier: nil)
+        var picked: [NetworkId] = []
+        item.onPick = { picked.append($0.choice.network.id) }
+        cell.set(item: item, context: nil)
+        let controls = views(WalletNetworkChoiceControl.self, in: cell)
+        XCTAssertEqual(controls.count, choices.count)
+        for (button, row) in zip(controls, item.rows) {
+            XCTAssertTrue(button.isAccessibilityElement)
+            XCTAssertEqual(button.accessibilityIdentifier, row.identifier)
+            XCTAssertTrue(button.accessibilityValue?.contains(row.choice.account.address) == true)
+            XCTAssertEqual(button.balance.text, row.balance)
+            XCTAssertEqual(button.tagLabel.text, row.tag?.title)
+            XCTAssertEqual(button.address.text, row.address)
+            button.sendActions(for: .touchUpInside)
+        }
+        XCTAssertEqual(picked, choices.map(\.network.id))
+        XCTAssertEqual(Set(controls.compactMap { $0.badge.image?.pngData() }).count, 3)
+    }
+
+    func testNarrowReceivePickerFitsLargeTextAndLongBalances() throws {
+        let choices = [choice(.sora2, balance: "123,456,789,123,456,789.123456789"),
+                       choice(.minamoto), choice(.taira, available: false)]
+        let picker = WalletNetworkPickerViewController(choices: choices, onPick: { _ in })
+        picker.loadViewIfNeeded()
+        let sizes: [(CGFloat, UIContentSizeCategory)] = [
+            (320, .large), (320, .accessibilityExtraExtraExtraLarge), (393, .accessibilityExtraExtraExtraLarge)
+        ]
+        for (width, category) in sizes {
+            let cell = WalletNetworkChoicesCell(style: .default, reuseIdentifier: nil)
+            if #available(iOS 17.0, *) { cell.traitOverrides.preferredContentSizeCategory = category }
+            let item = try XCTUnwrap(picker.item)
+            UITraitCollection(preferredContentSizeCategory: category).performAsCurrent {
+                cell.set(item: item, context: nil)
+            }
+            let size = cell.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            cell.frame = CGRect(origin: .zero, size: size)
+            cell.layoutIfNeeded()
+            for control in views(WalletNetworkChoiceControl.self, in: cell) {
+                XCTAssertGreaterThanOrEqual(control.bounds.height, 44)
+                if width >= 393 {
+                    XCTAssertLessThanOrEqual(control.address.bounds.height, ceil(control.address.font.lineHeight) + 1)
+                }
+                for label in views(UILabel.self, in: control) where !label.isHidden {
+                    assertLabelShowsAllItsText(label)
+                    let frame = label.convert(label.bounds, to: control)
+                    XCTAssertTrue(control.bounds.insetBy(dx: -1, dy: -1).contains(frame), "\(frame) in \(control.bounds)")
+                }
+            }
+        }
     }
 }
 private final class ExportScreenPresenter: AccountExportPresenterProtocol { var passwords: [String] = []; func exportWith(password: String) { passwords.append(password) } }
@@ -147,14 +252,41 @@ final class AccountExportFileBoundaryTests: XCTestCase {
         let opened = try NaclSecretBox.open(box: Data(bytes.dropFirst(payloadStart)), nonce: Data(bytes[nonceStart..<payloadStart]), key: key)
         return (envelope, try JSONDecoder().decode([KeystoreDefinition].self, from: opened))
     }
-    private func assertRestores(_ definitions: [KeystoreDefinition], accounts: [AccountItem], password: String) throws {
+    private func decodePrivateBatch(_ data: Data, password: String?) throws -> [KeystoreDefinition] {
+        let (envelope, definitions) = try decodeBatch(data, password: password)
+        let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(outer.keys), ["accounts", "encoded", "encoding"])
+        XCTAssertTrue(envelope.accounts.isEmpty)
+        let encoding = try XCTUnwrap(outer["encoding"] as? [String: Any])
+        XCTAssertEqual(Set(encoding.keys), ["content", "type", "version"])
+        XCTAssertEqual(envelope.encoding.content, ["batch-pkcs8"])
+        XCTAssertEqual(envelope.encoding.type, ["scrypt", "xsalsa20-poly1305"])
+        XCTAssertEqual(envelope.encoding.version, "3")
+        return definitions
+    }
+    private func assertRestores(_ definitions: [KeystoreDefinition], accounts: [AccountItem],
+                                source: InMemoryKeychain, password: String) throws {
         XCTAssertEqual(definitions.count, accounts.count)
         for (definition, expected) in zip(definitions, accounts) {
+            XCTAssertEqual(definition.address, expected.address)
+            let name = try XCTUnwrap(definition.meta?.name)
+            XCTAssertEqual(name, expected.username)
+            XCTAssertEqual(definition.meta?.genesisHash, Chain.sora.genesisHash())
+            XCTAssertGreaterThan(try XCTUnwrap(definition.meta?.createdAt), 0)
+            XCTAssertEqual(definition.encoding.content, ["pkcs8", "ed25519"])
+            XCTAssertEqual(definition.encoding.type, ["scrypt", "xsalsa20-poly1305"])
+            XCTAssertEqual(definition.encoding.version, "3")
             let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
             try AccountCreationHelper.createAccountFromKeystoreData(JSONEncoder().encode(definition), password: password,
-                keychain: keys, settings: settings, networkType: .sora, cryptoType: .ed25519, username: expected.username)
-            XCTAssertEqual(settings.currentAccount?.address, expected.address)
-            XCTAssertEqual(settings.currentAccount?.publicKeyData, expected.publicKeyData)
+                keychain: keys, settings: settings, networkType: .sora, cryptoType: .ed25519, username: name)
+            let restored = try XCTUnwrap(settings.currentAccount)
+            XCTAssertEqual(restored.address, expected.address)
+            XCTAssertEqual(restored.publicKeyData, expected.publicKeyData)
+            XCTAssertEqual(restored.username, expected.username)
+            let original = try XCTUnwrap(source.fetchSecretKeyForAddress(expected.address))
+            let recovered = try XCTUnwrap(keys.fetchSecretKeyForAddress(restored.address))
+            XCTAssertGreaterThanOrEqual(original.count, 32)
+            XCTAssertTrue(recovered == original.prefix(32) + expected.publicKeyData)
         }
     }
     func testEmptyExportDoesNotCreateAFile() {
@@ -165,19 +297,33 @@ final class AccountExportFileBoundaryTests: XCTestCase {
         let url = try XCTUnwrap(interactor(keys, settings, values).exportToFileWith(password: exportPassword)) as URL
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(url.lastPathComponent, expected.address + ".json")
-        let definition = try JSONDecoder().decode(KeystoreDefinition.self, from: Data(contentsOf: url))
-        try assertRestores([definition], accounts: values, password: exportPassword)
+        let data = try Data(contentsOf: url)
+        let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(outer.keys), ["address", "meta", "encoded", "encoding"])
+        let definition = try JSONDecoder().decode(KeystoreDefinition.self, from: data)
+        try assertRestores([definition], accounts: values, source: keys, password: exportPassword)
     }
     func testBatchFileContainsOrderedMetadataAndIndividuallyRestorableAccounts() throws {
         let (keys, settings, values) = try accounts()
         let url = try XCTUnwrap(interactor(keys, settings, values).exportToFileWith(password: exportPassword)) as URL
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertTrue(url.lastPathComponent.hasPrefix("batch_exported_account_")); XCTAssertEqual(url.pathExtension, "json")
-        let (envelope, definitions) = try decodeBatch(Data(contentsOf: url), password: exportPassword)
-        XCTAssertEqual(envelope.accounts.map(\.address), values.map(\.address)); XCTAssertEqual(envelope.accounts.map(\.meta.name), values.map(\.username))
-        XCTAssertTrue(envelope.accounts.allSatisfy { !$0.meta.genesisHash.isEmpty && $0.meta.whenCreated == 0 })
-        XCTAssertEqual(envelope.encoding.content, ["batch-pkcs8"]); XCTAssertEqual(envelope.encoding.version, "3")
-        try assertRestores(definitions, accounts: values, password: exportPassword)
+        let definitions = try decodePrivateBatch(Data(contentsOf: url), password: exportPassword)
+        try assertRestores(definitions, accounts: values, source: keys, password: exportPassword)
+    }
+    func testLegacyPublicLabelsDoNotChangeTheSealedDefinitions() throws {
+        let (keys, _, values) = try accounts()
+        let data = try KeystoreExportWrapper(keystore: keys).export(accounts: values, password: exportPassword)
+        let (envelope, original) = try decodeBatch(data, password: exportPassword)
+        // Keep the same encrypted blob and add historical, stale public labels in reverse order.
+        let stale = EncodedAccounts(encoded: envelope.encoded, encoding: envelope.encoding, accounts: values.reversed().map {
+            .init(address: $0.address, meta: .init(genesisHash: Chain.sora.genesisHash(), name: "Stale", whenCreated: 0))
+        })
+        let (old, opened) = try decodeBatch(JSONEncoder().encode(stale), password: exportPassword)
+        XCTAssertEqual(old.accounts.map(\.address), values.reversed().map(\.address))
+        XCTAssertEqual(old.accounts.map(\.meta.name), ["Stale", "Stale"])
+        XCTAssertEqual(opened.map(\.encoded), original.map(\.encoded))
+        try assertRestores(opened, accounts: values, source: keys, password: exportPassword)
     }
     func testExportIsProtectedExcludedFromBackupAndKeptOutOfDocuments() throws {
         let (keys, settings, values) = try accounts(1), store = try exportStore()
@@ -222,8 +368,9 @@ final class AccountExportFileBoundaryTests: XCTestCase {
         let legacy = "123456"; XCTAssertEqual(BackupPasswordPolicy.violation(for: legacy), .tooShort)
         let (keys, _, values) = try accounts(), wrapper = KeystoreExportWrapper(keystore: keys)
         let single = try wrapper.export(account: values[0], password: legacy)
-        try assertRestores([JSONDecoder().decode(KeystoreDefinition.self, from: single)], accounts: [values[0]], password: legacy)
-        try assertRestores(decodeBatch(wrapper.export(accounts: values, password: legacy), password: legacy).1, accounts: values, password: legacy)
+        try assertRestores([JSONDecoder().decode(KeystoreDefinition.self, from: single)], accounts: [values[0]], source: keys, password: legacy)
+        try assertRestores(decodePrivateBatch(wrapper.export(accounts: values, password: legacy), password: legacy),
+                           accounts: values, source: keys, password: legacy)
         // A Google Drive backup carries the same JSON; restore opens it with the legacy password.
         let driveJSON = try XCTUnwrap(String(data: single, encoding: .utf8))
         XCTAssertFalse(try WalletCloudBackupRecoveryService.extractJSONSecret(driveJSON, password: legacy, account: values[0]).isEmpty)
@@ -232,23 +379,54 @@ final class AccountExportFileBoundaryTests: XCTestCase {
     func testPasswordlessBatchUsesTheDocumentedEmptyPasswordAndKeepsEveryAccount() throws {
         let (keys, _, values) = try accounts()
         let data = try KeystoreExportWrapper(keystore: keys).export(accounts: values, password: nil)
-        let (envelope, definitions) = try decodeBatch(data, password: nil)
-        XCTAssertEqual(envelope.accounts.map(\.address), values.map(\.address)); try assertRestores(definitions, accounts: values, password: "")
+        let definitions = try decodePrivateBatch(data, password: nil)
+        try assertRestores(definitions, accounts: values, source: keys, password: "")
     }
     func testBatchEncryptionAuthenticatesThePasswordAndRandomizesTheCiphertext() throws {
         let (keys, _, values) = try accounts(1), wrapper = KeystoreExportWrapper(keystore: keys)
         let first = try wrapper.export(accounts: values, password: "fixture"), second = try wrapper.export(accounts: values, password: "fixture")
         XCTAssertNotEqual(first, second); XCTAssertThrowsError(try decodeBatch(first, password: "wrong"))
-        XCTAssertEqual(try decodeBatch(first, password: "fixture").0.accounts.map(\.address), values.map(\.address))
+        let definitions = try decodePrivateBatch(first, password: "fixture")
+        try assertRestores(definitions, accounts: values, source: keys, password: "fixture")
     }
+    #if DEBUG || WALLET_TESTING
+    func testBatchWipesInnerJSONDerivedKeyAndPasswordInReverseOrder() throws {
+        let (keys, _, values) = try accounts()
+        let password = "public test fixture for batch cleanup 123456789"
+        let previous = WalletSecretWipe.observer, thread = Thread.current
+        var events: [WalletSecretWipe.Event] = []
+        WalletSecretWipe.observer = { event in
+            if Thread.current === thread { events.append(event) }
+        }
+        defer { WalletSecretWipe.observer = previous }
+        let data = try KeystoreExportWrapper(keystore: keys).export(accounts: values, password: password)
+        let final = events.suffix(3)
+        let envelope = try JSONDecoder().decode(EncodedAccounts.self, from: data)
+        let packet = try XCTUnwrap(Data(base64Encoded: envelope.encoded))
+        let overhead = SoraPassport.ScryptParameters.encodedLength + 24 + 16 // nonce and authentication tag
+        XCTAssertEqual(final.map(\.count), [packet.count - overhead, 32, password.utf8.count])
+        XCTAssertTrue(final.allSatisfy(\.erased))
+        // The password is Swift-owned. Through iOS 26 a bridged NSData such as
+        // the scrypt result can copy on mutation, as covered by WalletSecretWipeTests.
+        XCTAssertEqual(final.last?.inPlace, true)
+        if #available(iOS 27, *) {
+            XCTAssertTrue(final.allSatisfy(\.inPlace))
+        }
+        print("Batch cleanup lengths \(final.map(\.count)), in place \(final.map(\.inPlace))")
+    }
+    #endif
     func testSingleAccountWithNoRecoverableMaterialCannotExportAFile() throws {
         let (_, settings, values) = try accounts(1)
         XCTAssertNil(interactor(InMemoryKeychain(), settings, values).exportToFileWith(password: exportPassword))
     }
     func testBatchFailsAsAWholeWhenOneAccountHasNoRecoverableMaterial() throws {
-        let (keys, settings, values) = try accounts()
+        let (keys, settings, values) = try accounts(), store = try exportStore()
         for tag in try keys.allKeyIdentifiers() where tag.contains(values[1].address) { try keys.deleteKey(for: tag) }
-        XCTAssertNil(interactor(keys, settings, values).exportToFileWith(password: exportPassword))
+        XCTAssertThrowsError(try KeystoreExportWrapper(keystore: keys).export(accounts: values, password: exportPassword)) {
+            XCTAssertEqual($0 as? KeystoreExportWrapperError, .missingSecretKey)
+        }
+        XCTAssertNil(interactor(keys, settings, values, store).exportToFileWith(password: exportPassword))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory.path))
     }
     func testExportPreservesTheSourceSecretsByteForByte() throws {
         let (keys, _, values) = try accounts(); let tags = try keys.allKeyIdentifiers()

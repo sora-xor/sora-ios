@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Current fixed-V1 Norito encoding for a single Ed25519 asset transfer.
+/// Current fixed-V1 Norito encoding for a single-key asset transfer.
 /// This module never receives private keys. The app signs `signingMessage` locally.
 public enum NexusTransferCodec {
     public enum Error: Swift.Error { case invalidNetwork, invalidKey, invalidAsset, invalidQuantity, invalidLifetime, invalidSignature, invalidMetadata }
@@ -52,9 +52,8 @@ public enum NexusTransferCodec {
     public static func transactionHash(_ payload: Data) -> Data { hash(u32(0) + field(payload)) }
 
     public static func envelope(payload: Data, signature: Data, publicKey: Data) throws -> Data {
-        guard !payload.isEmpty, signature.count == 64, publicKey.count == 32,
-              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey),
-              key.isValidSignature(signature, for: signingMessage(payload)) else { throw Error.invalidSignature }
+        guard !payload.isEmpty, let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+              algorithm.verifies(signature, for: signingMessage(payload), publicKey: publicKey) else { throw Error.invalidSignature }
         let signatureBytes = u64(UInt64(signature.count)) + byteFields(signature)
         return Data([1]) + field(field(signatureBytes)) + field(payload) + field(Data([0]))
     }
@@ -85,8 +84,10 @@ public enum NexusTransferCodec {
     }
 
     static func account(_ publicKey: Data) throws -> Data {
-        guard publicKey.count == 32, publicKey.contains(where: { $0 != 0 }) else { throw Error.invalidKey }
-        return u32(0) + field(u64(33) + byteFields(Data([0]) + publicKey))
+        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+              algorithm.accepts(publicKey) else { throw Error.invalidKey }
+        let tagged = Data([algorithm.rawValue]) + publicKey
+        return u32(0) + field(u64(UInt64(tagged.count)) + byteFields(tagged))
     }
 
     static func asset(_ literal: String) throws -> Data {

@@ -282,7 +282,7 @@ final class SwapScreenFlowTests: XCTestCase {
         XCTAssertEqual(wanted.swapVariant, .desiredOutput)
         XCTAssertEqual(wanted.fromAssetId, SwapFixtureChain.ceres)
         XCTAssertEqual(wanted.toAssetId, SwapFixtureChain.xor)
-        // As the field shows it: the quote has more digits than the field prints.
+        // Changing the fixed side must keep every digit of the quote.
         let shown = try XCTUnwrap(Decimal.parseLocalizedAmount(received, locale: Locale.current))
         XCTAssertEqual(wanted.amount, shown.toSubstrateAmount(precision: 18).map { String($0) })
         XCTAssertEqual(first.text, decimal("0.2"), "the amount paid stays on screen")
@@ -372,8 +372,7 @@ final class SwapScreenFlowTests: XCTestCase {
         XCTAssertEqual(second.text, decimal("0.1"))
     }
 
-    /// An amount typed with more digits than a formatter keeps is asked for as typed when its field is tapped
-    /// again: only an amount a quote wrote into a field is read back as the field shows it.
+    /// Tapping back into the field preserves the amount originally entered.
     func testTappingBackOnATypedAmountAsksForItAsTyped() async throws {
         let chain = SwapFixtureChain()
         let screen = try await open(chain)
@@ -398,6 +397,73 @@ final class SwapScreenFlowTests: XCTestCase {
         XCTAssertEqual(model.inputedFirstAmount, Decimal(string: "0.399999999999999999"))
         XCTAssertEqual(first.text, typed)
         chain.interactor.release()
+    }
+
+    func testUnavailableBalancesRemoveMaxWithoutChangingTheDraft() async throws {
+        let chain = SwapFixtureChain()
+        let screen = try await open(chain)
+        let parts = try Parts(screen)
+        let source = parts.cards.firstAsset
+        let target = parts.cards.secondAsset
+        let model = screen.model
+        let oldMax = try XCTUnwrap(source.sora.balanceTapHandler)
+        SwapScreenProbe.type(decimal("0.2"), into: source.textField)
+        try await until("review ready") { model.isReviewEnabled }
+
+        // A failure can leave a previously cached value in the provider.
+        chain.balances.unavailable = [SwapFixtureChain.ceres]
+        chain.balances.unread = [SwapFixtureChain.xor]
+        model.processBalance(data: [])
+        try await until("each notice appears once") {
+            source.fullFiatAmountLabel.text == WalletUX.balanceUnavailableText &&
+                target.fullFiatAmountLabel.text == WalletUX.balanceUnavailableText
+        }
+        XCTAssertFalse(model.isReviewEnabled)
+        XCTAssertFalse(model.firstAssetBalanceKnown)
+        XCTAssertFalse(model.secondAssetBalanceKnown)
+        XCTAssertFalse(source.maxButton.isEnabled)
+        XCTAssertFalse(source.maxButton.isAccessibilityElement)
+        XCTAssertNil(source.sora.balanceTapHandler)
+        oldMax()
+        model.didSelect(variant: Decimal(string: "0.5")!)
+        XCTAssertEqual(model.inputedFirstAmount, Decimal(string: "0.2"))
+
+        chain.balances.unavailable = []
+        chain.balances.unread = []
+        chain.balances.isAwaitingFirstRead = true
+        model.processBalance(data: [])
+        try await until("the loading balance replaces the failure") { source.fullFiatAmountLabel.text?.contains("…") == true }
+        XCTAssertFalse(source.maxButton.isEnabled)
+        chain.balances.isAwaitingFirstRead = false
+        model.processBalance(data: [])
+        try await until("the same quote becomes payable again") { source.maxButton.isEnabled && model.isReviewEnabled }
+        XCTAssertEqual(model.inputedFirstAmount, Decimal(string: "0.2"))
+        XCTAssertTrue(source.fullFiatAmountLabel.text?.hasPrefix("残高 0.468") == true)
+        XCTAssertFalse(target.maxButton.isEnabled)
+    }
+
+    func testLongBalanceWrapsWithoutShrinkingOrBlockingMaxOnSmallPhones() async throws {
+        let chain = SwapFixtureChain()
+        let screen = try await open(chain, size: CGSize(width: 375, height: 667))
+        let parts = try Parts(screen)
+        let source = parts.cards.firstAsset
+        let label = source.fullFiatAmountLabel
+        let initialHeight = source.bounds.height
+        chain.balances.set(Decimal(string: "123456789.123456"), for: SwapFixtureChain.ceres)
+        try await until("long balance") { label.text?.contains("123,456,789") == true }
+        try await settle()
+        let fit = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+        XCTAssertGreaterThan(fit.height, label.font.lineHeight + 1)
+        XCTAssertLessThanOrEqual(fit.height, label.bounds.height + 1)
+        XCTAssertFalse(label.adjustsFontSizeToFitWidth)
+        XCTAssertGreaterThan(source.bounds.height, initialHeight)
+        XCTAssertEqual(source.bounds.height, parts.cards.secondAsset.bounds.height, accuracy: 0.5)
+        let max = source.maxButton
+        let center = max.convert(CGPoint(x: max.bounds.midX, y: max.bounds.midY), to: source)
+        XCTAssertTrue(source.hitTest(center, with: nil) === max)
+        chain.balances.set(1, for: SwapFixtureChain.ceres)
+        try await settle()
+        XCTAssertEqual(source.bounds.height, initialHeight, accuracy: 0.5)
     }
 
     /// Max beside a balance of nothing enters nothing, and takes nothing away: the amount received that was typed

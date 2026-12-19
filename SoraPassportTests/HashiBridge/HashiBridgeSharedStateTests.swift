@@ -111,6 +111,7 @@ final class HashiBridgeSharedStateTests: XCTestCase {
             XCTAssertEqual(fields.maxFeePerGas, shown.maxFeePerGas)
             harness.ethereum.baseFee = 10 * World.gwei
             // Mined: the next round starts from a settled nonce.
+            harness.ethereum.usedHashes.insert(World.hash(0xA0 + UInt8(round)))
             harness.ethereum.setReceipt(harness.ethereum.sent[before].hash, succeeded: true, logs: [withdrawalLog(0xA0 + UInt8(round))])
             harness.ethereum.confirmLatestNonce(fields.nonce + 1)
             let done = try await first.service.refresh(transfer.id)
@@ -378,6 +379,7 @@ final class HashiBridgeSharedStateTests: XCTestCase {
         XCTAssertEqual(try harness.stored(mine.id).activeSend?.nonce, "8", "The first account did not take the held nonce")
 
         // Both are mined, each at its own nonce.
+        harness.ethereum.usedHashes = [World.hash(0xB4), World.hash(0xB5)]
         harness.ethereum.setReceipt(harness.ethereum.sent[0].hash, succeeded: true, logs: [withdrawalLog(0xB4)])
         harness.ethereum.setReceipt(try XCTUnwrap(try harness.stored(mine.id).activeSend?.hashes.first), succeeded: true,
                                     logs: [withdrawalLog(0xB5)])

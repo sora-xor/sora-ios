@@ -12,6 +12,7 @@ enum SendStep: Equatable {
     case blocked
     case needsRecipient
     case needsAmount
+    case invalidPrecision
     case notEnough(String)
     case balanceUnavailable
     case ready
@@ -32,7 +33,7 @@ enum SendStep: Equatable {
             return WalletUX.format("Not enough %@", symbol)
         case .balanceUnavailable:
             return WalletUX.balanceUnavailableText
-        case .ready, .reviewing:
+        case .ready, .reviewing, .invalidPrecision:
             return R.string.localizable.review(preferredLanguages: .currentLocale)
         }
     }
@@ -43,18 +44,18 @@ enum SendStep: Equatable {
     var isActionable: Bool {
         switch self {
         case .ready, .needsRecipient, .needsAmount, .blocked: return true
-        case .checking, .notEnough, .balanceUnavailable, .reviewing: return false
+        case .checking, .notEnough, .invalidPrecision, .balanceUnavailable, .reviewing: return false
         }
     }
 }
 
-/// The Send form's one button: cut red glass once the send can be reviewed, a soft pad that says what is
-/// missing until then.
+/// The next action stays in reach while the keyboard is open.
 final class SendStepButton: UIView {
     let button: SoramitsuButton = {
         let button = SoramitsuButton()
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
-        button.sora.cornerRadius = .circle
+        button.sora.material = .solid
+        button.sora.cornerRadius = .large
         return button
     }()
 
@@ -108,15 +109,13 @@ final class SendStepButton: UIView {
     private func render() {
         let isReview = step == .ready || step == .reviewing
         button.sora.isEnabled = true
-        // Until everything is there the button is a pad in ink; the red glass is what sends money on.
-        button.sora.backgroundColor = isReview ? .additionalPolkaswap : .bgSurface
-        button.sora.glows = isReview
+        let active = step.isActionable || isReview
+        button.sora.backgroundColor = active ? .accentPrimary : .bgSurfaceVariant
         let color: SoramitsuColor
         switch step {
-        case .ready, .reviewing: color = .bgSurface
+        case .ready, .reviewing, .needsRecipient, .needsAmount, .blocked: color = .fgInverted
         case .notEnough: color = .statusError
-        case .needsRecipient, .needsAmount, .blocked: color = .accentPrimary
-        case .checking, .balanceUnavailable: color = .fgSecondary
+        case .checking, .balanceUnavailable, .invalidPrecision: color = .fgSecondary
         }
         button.sora.attributedText = SoramitsuTextItem(text: step.title, fontData: FontType.buttonM,
                                                        textColor: color, alignment: .center)
@@ -128,8 +127,58 @@ final class SendStepButton: UIView {
     }
 }
 
+/// Keep the original fee or quote next to Review if it would fall below
+/// the viewport. Measure from the preceding row so moving it cannot change
+/// the decision on the next layout pass.
+final class ReviewSummaryLayout {
+    private var pending = false
+
+    func update(_ summary: UIView, after preceding: UIView, in form: UIStackView,
+                scroll: UIScrollView, bar: UIStackView, onMove: @escaping () -> Void) {
+        guard !pending, !summary.isHidden, summary.superview != nil else { return }
+        pending = true
+        // The controller finishes its layout before the nested scroll view has
+        // its new insets and before a refreshed quote has its final height.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.pending = false }
+            guard let root = bar.superview, summary.superview != nil, !summary.isHidden else { return }
+            root.layoutIfNeeded()
+            if self.place(summary, after: preceding, in: form, scroll: scroll, bar: bar) {
+                root.setNeedsLayout()
+                root.layoutIfNeeded()
+                onMove()
+            }
+        }
+    }
+
+    private func place(_ summary: UIView, after preceding: UIView, in form: UIStackView,
+                       scroll: UIScrollView, bar: UIStackView) -> Bool {
+        guard let index = form.arrangedSubviews.firstIndex(of: preceding),
+              scroll.bounds.width > 0 else { return false }
+        let pinned = summary.superview === bar
+        let height = summary.bounds.height
+        guard height > 0 else { return false }
+        let inset = scroll.adjustedContentInset
+        let room = scroll.bounds.height - inset.top - inset.bottom + (pinned ? height + bar.spacing : 0)
+        let last = form.arrangedSubviews[...index].last { !$0.isHidden }
+        let bottom = (last?.frame.maxY ?? 0) + form.spacing + height
+        // Keep enough of the form available to edit the active amount.
+        let shouldPin = bottom + 8 > room && room - height - bar.spacing >= 140
+        guard shouldPin != pinned else { return false }
+        summary.removeFromSuperview()
+        if shouldPin {
+            bar.insertArrangedSubview(summary, at: 0)
+        } else {
+            form.insertArrangedSubview(summary, at: index + 1)
+        }
+        return true
+    }
+}
+
 /// "Network fee  0.0007 XOR", once it is known.
 final class SendFeeRow: UIView {
+    private let row = UIStackView()
     private let titleLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textS
@@ -148,15 +197,17 @@ final class SendFeeRow: UIView {
         label.sora.alignment = .right
         label.sora.dynamicTextStyle = .footnote
         label.sora.dynamicTextMaximumPointSize = 22
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.7
+        label.sora.numberOfLines = 0
+        label.sora.lineBreakMode = .byCharWrapping
         return label
     }()
 
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        let row = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
+        accessibilityIdentifier = "send.network-fee"
+        row.addArrangedSubview(titleLabel)
+        row.addArrangedSubview(valueLabel)
         row.spacing = 12
         row.alignment = .firstBaseline
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -179,6 +230,23 @@ final class SendFeeRow: UIView {
         valueLabel.sora.text = fee ?? ""
         isHidden = fee?.isEmpty ?? true
     }
+
+    func prepare(forWidth width: CGFloat) {
+        guard !isHidden, width > 32 else { return }
+        let unrestricted = CGSize(width: 10_000, height: 10_000)
+        let amount = ceil(valueLabel.sizeThatFits(unrestricted).width)
+        let available = width - 32
+        let stacked = ceil(titleLabel.sizeThatFits(unrestricted).width) + 12 + amount > available
+        let lines = amount > available ? 0 : 1
+        if valueLabel.numberOfLines != lines { valueLabel.sora.numberOfLines = lines }
+        guard (row.axis == .vertical) != stacked else { return }
+        // Baseline alignment only applies to the horizontal arrangement.
+        row.alignment = .fill
+        row.spacing = stacked ? 0 : 12
+        row.axis = stacked ? .vertical : .horizontal
+        if !stacked { row.alignment = .firstBaseline }
+        valueLabel.sora.alignment = stacked ? .left : .right
+    }
 }
 
 /// One network the form can send on, as its pill shows it.
@@ -196,7 +264,6 @@ final class SendNetworkPills: UIView {
     private(set) var selected: NetworkId?
     private(set) var pills: [SendNetworkPill] = []
 
-    private let well = LitWellLayer()
     private let row: UIStackView = {
         let row = UIStackView()
         row.distribution = .fillEqually
@@ -208,7 +275,9 @@ final class SendNetworkPills: UIView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        layer.insertSublayer(well, at: 0)
+        backgroundColor = Lit.page
+        layer.cornerRadius = Lit.controlRadius + 3
+        layer.cornerCurve = .continuous
         addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -223,15 +292,6 @@ final class SendNetworkPills: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        well.cornerRadiusValue = min(24, bounds.height / 2)
-        well.frame = bounds
-        CATransaction.commit()
-    }
-
     func show(_ options: [SendNetworkOption], selected: NetworkId) {
         self.options = options
         self.selected = selected
@@ -239,27 +299,33 @@ final class SendNetworkPills: UIView {
         pills = options.map { option in
             let pill = SendNetworkPill(option)
             pill.isSelected = option.network == selected
-            pill.addAction(UIAction { [weak self] _ in
-                guard let self, option.network != self.selected else { return }
+            pill.addAction(UIAction { [weak self, weak pill] _ in
+                guard let self, let pill, !self.isLocked, !self.isHidden,
+                      self.pills.contains(where: { $0 === pill }), option.network != self.selected else { return }
                 onSelect?(option.network)
             }, for: .touchUpInside)
             row.addArrangedSubview(pill)
             return pill
         }
         isHidden = options.count < 2
+        applyLock()
     }
 
     var isLocked = false {
-        didSet {
-            isUserInteractionEnabled = !isLocked
-            pills.filter { !$0.isSelected }.forEach { $0.alpha = isLocked ? 0.5 : 1 }
+        didSet { applyLock() }
+    }
+
+    private func applyLock() {
+        isUserInteractionEnabled = !isLocked
+        for pill in pills {
+            pill.isEnabled = !isLocked
+            pill.alpha = isLocked && !pill.isSelected ? 0.5 : 1
         }
     }
 }
 
 final class SendNetworkPill: UIControl {
     let option: SendNetworkOption
-    private let plate = LitPlateLayer()
     private let titleLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textBoldS
@@ -283,9 +349,8 @@ final class SendNetworkPill: UIControl {
     init(_ option: SendNetworkOption) {
         self.option = option
         super.init(frame: .zero)
-        plate.material = .pad
-        plate.elevation = 4
-        layer.insertSublayer(plate, at: 0)
+        layer.cornerRadius = Lit.controlRadius
+        layer.cornerCurve = .continuous
         titleLabel.sora.text = option.title
         tagLabel.sora.text = option.tag ?? ""
         tagLabel.isHidden = option.tag == nil
@@ -300,7 +365,7 @@ final class SendNetworkPill: UIControl {
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             row.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
             row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         ])
         isAccessibilityElement = true
         accessibilityLabel = [option.title, option.tag].compactMap { $0 }.joined(separator: ", ")
@@ -312,23 +377,16 @@ final class SendNetworkPill: UIControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     override var isSelected: Bool { didSet { apply() } }
+    override var isEnabled: Bool { didSet { apply() } }
 
     override var isHighlighted: Bool {
         didSet { if isHighlighted != oldValue { LitMotion.press(self, pressed: isHighlighted, scale: 0.97) } }
     }
 
     private func apply() {
-        plate.isHidden = !isSelected
+        backgroundColor = isSelected ? .white : .clear
         titleLabel.sora.textColor = isSelected ? .fgPrimary : .fgSecondary
         accessibilityTraits = isSelected ? [.button, .selected] : .button
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        plate.cornerRadiusValue = min(20, bounds.height / 2)
-        plate.frame = bounds
-        CATransaction.commit()
+        if !isEnabled { accessibilityTraits.insert(.notEnabled) }
     }
 }

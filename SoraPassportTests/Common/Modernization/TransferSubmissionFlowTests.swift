@@ -58,6 +58,34 @@ import XCTest
     XCTAssertEqual(f.submitted.first?.amount.decimalValue, 2)
     XCTAssertEqual(f.submitted.first?.asset, f.xor)
     XCTAssertEqual(f.submitted.first?.fees.first?.value.decimalValue, 1)
+    XCTAssertEqual(f.prepared.first?.context?[TransactionContextKeys.sourcePrecision], "18")
+    XCTAssertEqual(f.submitted.first?.context?[TransactionContextKeys.sourcePrecision], "18")
+  }
+  func testConfirmationKeepsReviewedTokenPrecisionThroughPreparationAndSubmission() async throws {
+    let f = try make(asset: SubmissionFlowAssets.token)
+    await finish(f)
+    XCTAssertEqual(f.prepared.first?.context?[TransactionContextKeys.sourcePrecision], "6")
+    XCTAssertEqual(f.submitted.first?.context?[TransactionContextKeys.sourcePrecision], "6")
+    XCTAssertEqual(f.submitted.first?.asset, SubmissionFlowAssets.token)
+  }
+  func testPrecisionChangeAfterReviewStopsConfirmationBeforePreparation() async throws {
+    let f = try make(asset: SubmissionFlowAssets.token)
+    f.assets.tokenPrecision = 8
+    f.model.submit()
+    XCTAssertEqual(f.route.shown, 0)
+    XCTAssertTrue(f.prepared.isEmpty)
+    XCTAssertTrue(f.submitted.isEmpty)
+    XCTAssertTrue(f.route.transactions.isEmpty)
+  }
+  func testPrecisionChangeAfterPreparationDiscardsSignedBytesBeforeSubmission() async throws {
+    let f = try make(asset: SubmissionFlowAssets.token)
+    f.afterPrepare = { f.assets.tokenPrecision = 8 }
+    await finish(f)
+    XCTAssertEqual(f.prepared.first?.context?[TransactionContextKeys.sourcePrecision], "6")
+    XCTAssertTrue(f.submitted.isEmpty)
+    XCTAssertTrue(f.route.transactions.isEmpty)
+    let payload = try XCTUnwrap(f.payload)
+    XCTAssertThrowsError(try payload.consumeForTransport())
   }
   func testSendReadsLiveBalancesTwiceAroundPreparation() async throws {
     let f = try make()
@@ -86,6 +114,36 @@ import XCTest
     await finish(f)
     XCTAssertEqual(f.route.shown, 1)
     XCTAssertEqual(f.route.hidden, 1)
+  }
+  func testACompletedReviewCannotSubmitAgainIfItRemainsOnScreen() async throws {
+    let f = try make()
+    await finish(f)
+    XCTAssertEqual(f.submitted.count, 1)
+    f.model.processBalance(data: [])
+    f.model.submit()
+    XCTAssertEqual(f.route.shown, 1)
+    XCTAssertEqual(f.model.items.compactMap { $0 as? SoramitsuButtonItem }.last?.isEnable, false)
+  }
+  func testAnUnknownSubmissionCannotBeRetriedFromTheSameConfirmation() async throws {
+    let f = try make()
+    f.transportError = PreparedExtrinsicTransportError.submissionUnknown(
+      localHash: "0x" + String(repeating: "ab", count: 32),
+      error: NSError(domain: "fixture", code: 1))
+    await finish(f)
+    XCTAssertEqual(f.submitted.count, 1)
+    f.model.submit()
+    XCTAssertEqual(f.route.shown, 1)
+    XCTAssertEqual(f.model.items.compactMap { $0 as? SoramitsuButtonItem }.last?.isEnable, false)
+  }
+  func testLeavingBeforeTheSubmitTaskStartsDoesNotFetchBalancesOrAllowAnotherTap() async throws {
+    let f = try make()
+    f.model.submit()
+    f.model.viewWillDisappear()
+    await wait { f.route.hidden > 0 }
+    XCTAssertTrue(f.balanceReads.isEmpty)
+    f.model.submit()
+    XCTAssertEqual(f.route.shown, 1)
+    XCTAssertTrue(f.prepared.isEmpty)
   }
   func testPreparedPayloadIsDiscardedAfterSuccessfulTransport() async throws {
     let f = try make()
@@ -247,6 +305,24 @@ import XCTest
     XCTAssertTrue(f.submitted.isEmpty)
     XCTAssertTrue(f.route.transactions.isEmpty)
   }
+  func testChangingWalletAfterReviewCannotSubmitFromTheNewAccount() async throws {
+    let f = try make()
+    SelectedWalletSettings.shared.commitInternalValue(try SubmissionFlowFixture.account(byte: 5))
+    await finish(f)
+    XCTAssertTrue(f.balanceReads.isEmpty)
+    XCTAssertTrue(f.prepared.isEmpty)
+    XCTAssertTrue(f.submitted.isEmpty)
+    XCTAssertTrue(f.route.transactions.isEmpty)
+  }
+  func testChangingAmountBeforeTheSubmissionTaskStartsRequiresANewReview() async throws {
+    let f = try make()
+    f.model.submit()
+    f.model.firstAssetAmount = 3
+    await wait { f.route.hidden > 0 }
+    XCTAssertTrue(f.balanceReads.isEmpty)
+    XCTAssertTrue(f.prepared.isEmpty)
+    XCTAssertTrue(f.submitted.isEmpty)
+  }
   func testChangingSelectedWalletDuringPreparationStopsTransport() async throws {
     let f = try make()
     f.hold = true
@@ -334,13 +410,18 @@ import XCTest
     let m = ConfirmSendingViewModel(
       wireframe: route, fiatService: fiat, assetManager: assets,
       detailsFactory: DetailViewModelFactory(assetManager: assets), assetId: asset,
-      recipientAddress: recipient, firstAssetAmount: 2, transactionType: .outgoing, fee: 1,
+      recipientAddress: recipient, firstAssetAmount: 2,
+      reviewedPrecision: asset == SubmissionFlowAssets.token ? 6 : 18, transactionType: .outgoing, fee: 1,
       walletService: WalletService(operationFactory: factory), assetsProvider: balances)
     m.view = view
     return m
   }()
   init(asset: String, recipient: String?) throws {
     self.asset = asset
+    if asset == SubmissionFlowAssets.token {
+      balances.values[asset] = 10
+      live[asset] = 10
+    }
     account = try Self.account(byte: 3)
     self.recipient =
       try recipient
@@ -434,7 +515,15 @@ private final class SubmissionFlowBalances: AssetProviderProtocol {
 }
 private final class SubmissionFlowAssets: AssetManagerProtocol {
   static var networkAssets: [AssetInfo] = []
+  static let token = "0x0003b1dbee890acfb1b3bc12d1bb3b4295f52755423f84d1751b2545cebf000b"
+  var tokenPrecision: UInt32 {
+    get { assets[0].precision }
+    set { assets[0].precision = newValue }
+  }
   private var assets = [
+    AssetInfo(
+      id: SubmissionFlowAssets.token, symbol: "T", chainId: "", precision: 6, icon: nil,
+      displayName: "Token", visible: true),
     AssetInfo(
       id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil,
       displayName: "SORA", visible: true),
@@ -481,6 +570,14 @@ final class Sora2SendStatusTests: XCTestCase {
     await settle()
     XCTAssertEqual(steps, [.succeeded], "A later pass cannot undo it")
   }
+  func testSendTrackerMatchesAnUnprefixedFullHash() async {
+    var steps: [SendStatusStep] = []
+    let tracker = Sora2SendTracker(hash: String(sentHash.dropFirst(2)), eventCenter: Events(),
+                                   journalOutcome: { _ in nil }) { steps.append($0) }
+    tracker.processNewTransaction(event: included(0xab))
+    await settle()
+    XCTAssertEqual(steps, [.succeeded])
+  }
   func testAnotherTransfersBlockSaysNothing() async {
     var steps: [SendStatusStep] = []
     let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in nil }) { steps.append($0) }
@@ -496,6 +593,22 @@ final class Sora2SendStatusTests: XCTestCase {
     await settle()
     XCTAssertEqual(steps, [.rejected(SubmittedTransaction.Outcome.failed.explanation)])
   }
+  func testAlreadyResolvedSendFinishesWithoutAnotherNotification() async {
+    var steps: [SendStatusStep] = []
+    let delivered = expectation(description: "journal was resolved before the screen opened")
+    let expectedHash = sentHash
+    let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { hash in
+      XCTAssertFalse(Thread.isMainThread)
+      XCTAssertEqual(hash, expectedHash)
+      return .succeeded
+    }) { step in
+      steps.append(step)
+      delivered.fulfill()
+    }
+    await fulfillment(of: [delivered], timeout: 2)
+    withExtendedLifetime(tracker) {}
+    XCTAssertEqual(steps, [.succeeded])
+  }
   func testJournalAnswersEveryOutcome() async {
     for (outcome, expected) in [
       (SubmittedTransaction.Outcome.succeeded, [SendStatusStep.succeeded]),
@@ -504,9 +617,21 @@ final class Sora2SendStatusTests: XCTestCase {
       (.pending, []),
     ] {
       var steps: [SendStatusStep] = []
-      let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in outcome }) { steps.append($0) }
+      let read = expectation(description: "Read journal for \(outcome)")
+      let delivered = expectation(description: "Status update for \(outcome)")
+      delivered.isInverted = expected.isEmpty
+      let tracker = Sora2SendTracker(hash: sentHash, eventCenter: Events(), journalOutcome: { _ in
+        read.fulfill()
+        return outcome
+      }) { step in
+        steps.append(step)
+        delivered.fulfill()
+      }
       tracker.processPendingSubmissionsResolved(event: .init())
-      await settle()
+      // A utility-queue read can take longer than a fixed UI settling delay.
+      await fulfillment(of: [read], timeout: 3)
+      await fulfillment(of: [delivered], timeout: expected.isEmpty ? 0.2 : 3)
+      withExtendedLifetime(tracker) {}
       XCTAssertEqual(steps, expected, "\(outcome)")
     }
   }
@@ -559,5 +684,61 @@ final class Sora2SendStatusTests: XCTestCase {
     let shown = try XCTUnwrap(status(.failed, hash: "").1)
     XCTAssertEqual(shown.step, .rejected(nil))
     XCTAssertNil(shown.onDetails)
+  }
+}
+
+@MainActor
+final class SendReceiptHandoffTests: RootActionFixtureTests {
+  private var previous: AccountItem?
+  override func setUpWithError() throws {
+    try super.setUpWithError()
+    previous = SelectedWalletSettings.shared.currentAccount
+    SelectedWalletSettings.shared.commitInternalValue(try SubmissionFlowFixture.account(byte: 3))
+  }
+  override func tearDown() async throws {
+    SelectedWalletSettings.shared.commitInternalValue(previous)
+    try await super.tearDown()
+  }
+  private let sentHash = "0x" + String(repeating: "ca", count: 32)
+  private func open(_ step: SendStatusStep) throws -> SendStatusViewController {
+    let review = UIViewController()
+    let navigation = UINavigationController(rootViewController: review)
+    mount(navigation)
+    let details = TransferTransaction(
+      base: TransactionBase(txHash: sentHash, blockHash: "", fee: Amount(value: 1), status: .pending, timestamp: "1700000000"),
+      amount: Amount(value: 5), peer: "recipient", transferType: .outcoming, tokenId: WalletAssetId.xor.rawValue)
+    ConfirmWireframe().showSendStatus(
+      Sora2SendStatus(amount: "5 XOR", tokenImage: nil, recipient: "recipient", transactionHash: sentHash, status: .pending, isUncertain: false),
+      on: review, details: details, assetManager: SubmissionFlowAssets(), completion: nil)
+    let screen = try XCTUnwrap(navigation.topViewController as? SendStatusViewController)
+    XCTAssertTrue(screen.show(step))
+    return screen
+  }
+  private func receipt(_ step: SendStatusStep) throws -> Transaction {
+    let screen = try open(step)
+    try XCTUnwrap(screen.onDetails)()
+    let controller = try XCTUnwrap(screen.presentedViewController?.children.first as? ActivityDetailsViewController)
+    let receipt = try XCTUnwrap(controller.viewModel as? ActivityDetailsViewModel)
+    XCTAssertEqual(receipt.model.base.txHash, sentHash)
+    XCTAssertEqual((receipt.model as? TransferTransaction)?.peer, "recipient")
+    return receipt.model
+  }
+  func testDetailsAfterSuccessShowTheConfirmedTransfer() throws {
+    XCTAssertEqual(try receipt(.succeeded).base.status, .success)
+  }
+  func testDetailsAfterRejectionShowTheFailedTransfer() throws {
+    XCTAssertEqual(try receipt(.rejected(nil)).base.status, .failed)
+  }
+  func testDetailsAfterExpiryDoNotRemainPending() throws {
+    XCTAssertEqual(try receipt(.expired(nil)).base.status, .failed)
+  }
+  func testDetailsWhileUnconfirmedStayPending() throws {
+    XCTAssertEqual(try receipt(.unknown(nil)).base.status, .pending)
+  }
+  func testRetainedStatusCannotOpenAnOldReceiptUnderAnotherWallet() throws {
+    let screen = try open(.succeeded)
+    SelectedWalletSettings.shared.commitInternalValue(try SubmissionFlowFixture.account(byte: 4))
+    try XCTUnwrap(screen.onDetails)()
+    XCTAssertNil(screen.presentedViewController)
   }
 }

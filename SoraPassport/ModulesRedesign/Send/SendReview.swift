@@ -52,6 +52,10 @@ final class SendReviewCell: SoramitsuTableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func willMeasure(forWidth width: CGFloat) {
+        reviewView.prepare(forWidth: width - 32)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         bindingID = UUID()
@@ -67,7 +71,7 @@ extension SendReviewCell: SoramitsuTableViewCellProtocol {
         }
         let bindingID = UUID()
         self.bindingID = bindingID
-        reviewView.assetImageView.image = nil
+        reviewView.assetImageView.image = item.imageViewModel?.image
         item.imageViewModel?.loadImage { [weak self] icon, _ in
             guard let self, self.bindingID == bindingID else { return }
             reviewView.assetImageView.image = icon
@@ -77,6 +81,10 @@ extension SendReviewCell: SoramitsuTableViewCellProtocol {
 }
 
 final class SendReviewView: SoramitsuView {
+    private var amount = ""
+    private var symbol = ""
+    private let tokenLabel = SoramitsuLabel()
+
     let assetImageView: UIImageView = {
         let view = UIImageView()
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -92,9 +100,9 @@ final class SendReviewView: SoramitsuView {
         label.sora.dynamicTextStyle = .title1
         label.sora.dynamicTextMaximumPointSize = 44
         label.adjustsFontSizeToFitWidth = true
-        // Every digit of an amount about to be sent is shown, however many there are: the line gets smaller.
+        label.sora.lineBreakMode = .byCharWrapping
         label.sora.numberOfLines = 1
-        label.minimumScaleFactor = 0.35
+        label.minimumScaleFactor = 0.58
         label.accessibilityIdentifier = "send.review.amount"
         return label
     }()
@@ -104,27 +112,31 @@ final class SendReviewView: SoramitsuView {
         label.sora.font = FontType.textS
         label.sora.textColor = .fgSecondary
         label.sora.alignment = .center
+        label.sora.dynamicTextStyle = .footnote
+        label.sora.dynamicTextMaximumPointSize = 22
+        label.sora.numberOfLines = 0
+        label.sora.lineBreakMode = .byCharWrapping
         return label
     }()
-
-    let pathView = SendPathView()
 
     let avatarView: UIImageView = {
         let view = UIImageView()
         view.translatesAutoresizingMaskIntoConstraints = false
         view.contentMode = .scaleAspectFill
         view.tintColor = Lit.inkTertiary
-        view.layer.cornerRadius = 24
+        view.layer.cornerRadius = 16
         view.clipsToBounds = true
         return view
     }()
 
     let nameLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.headline2
+        label.sora.font = FontType.textBoldM
         label.sora.textColor = .fgPrimary
+        label.sora.dynamicTextStyle = .body
+        label.sora.dynamicTextMaximumPointSize = 28
         label.sora.alignment = .center
-        label.sora.numberOfLines = 2
+        label.sora.numberOfLines = 0
         return label
     }()
 
@@ -141,33 +153,44 @@ final class SendReviewView: SoramitsuView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        sora.backgroundColor = .bgSurface
-        sora.cornerRadius = .max
-        sora.shadow = .small
+        sora.backgroundColor = .custom(uiColor: .clear)
 
+        tokenLabel.sora.font = FontType.textBoldM
+        tokenLabel.sora.textColor = .fgPrimary
+        tokenLabel.sora.dynamicTextStyle = .body
+        tokenLabel.sora.dynamicTextMaximumPointSize = 28
+        tokenLabel.sora.numberOfLines = 0
+        tokenLabel.sora.lineBreakMode = .byCharWrapping
+        tokenLabel.isHidden = true
+        tokenLabel.isAccessibilityElement = false
+        let token = UIStackView(arrangedSubviews: [assetImageView, tokenLabel])
+        token.alignment = .center
+        token.spacing = 8
+        let recipient = UIStackView(arrangedSubviews: [avatarView, nameLabel])
+        recipient.alignment = .center
+        recipient.spacing = 8
+        let divider = UIView()
+        divider.backgroundColor = Lit.rule
         let column = UIStackView(arrangedSubviews: [
-            centred(assetImageView), amountLabel, fiatLabel, centred(pathView), centred(avatarView),
-            nameLabel, addressLabel
+            centred(token), amountLabel, fiatLabel, divider, centred(recipient), addressLabel
         ])
         column.axis = .vertical
-        column.spacing = 4
+        column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
-        column.setCustomSpacing(12, after: column.arrangedSubviews[0])
-        column.setCustomSpacing(10, after: fiatLabel)
-        column.setCustomSpacing(10, after: column.arrangedSubviews[3])
+        column.setCustomSpacing(16, after: fiatLabel)
+        column.setCustomSpacing(16, after: divider)
         column.setCustomSpacing(10, after: column.arrangedSubviews[4])
         addSubview(column)
         NSLayoutConstraint.activate([
-            assetImageView.widthAnchor.constraint(equalToConstant: 52),
-            assetImageView.heightAnchor.constraint(equalToConstant: 52),
-            avatarView.widthAnchor.constraint(equalToConstant: 48),
-            avatarView.heightAnchor.constraint(equalToConstant: 48),
-            pathView.widthAnchor.constraint(equalToConstant: 24),
-            pathView.heightAnchor.constraint(equalToConstant: 38),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 20),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20)
+            assetImageView.widthAnchor.constraint(equalToConstant: 44),
+            assetImageView.heightAnchor.constraint(equalTo: assetImageView.widthAnchor),
+            avatarView.widthAnchor.constraint(equalToConstant: 32),
+            avatarView.heightAnchor.constraint(equalTo: avatarView.widthAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
         ])
     }
 
@@ -177,19 +200,52 @@ final class SendReviewView: SoramitsuView {
         view.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             view.centerXAnchor.constraint(equalTo: row.centerXAnchor),
+            view.leadingAnchor.constraint(greaterThanOrEqualTo: row.leadingAnchor),
             view.topAnchor.constraint(equalTo: row.topAnchor),
             view.bottomAnchor.constraint(equalTo: row.bottomAnchor)
         ])
         return row
     }
 
+    override func layoutSubviews() {
+        prepare(forWidth: bounds.width)
+        super.layoutSubviews()
+    }
+
+    // Give a precise amount the entire line before reducing its size. If it still
+    // cannot fit, the table measures a taller row with all digits visible.
+    func prepare(forWidth width: CGFloat) {
+        let room = width - 16
+        guard room > 0, !amount.isEmpty else { return }
+        let style = FontType.displayL
+        let font = UIFontMetrics(forTextStyle: .title1)
+            .scaledFont(for: style.font, maximumPointSize: 44, compatibleWith: traitCollection)
+        let scale = font.pointSize / style.font.pointSize
+        let full = "\(amount) \(symbol)"
+        let separate = RowAmountFit.width(of: full, font: style) * scale * 0.8 > room
+        let text = separate ? amount : full
+        let wrap = RowAmountFit.width(of: text, font: style) * scale * amountLabel.minimumScaleFactor > room
+        if tokenLabel.isHidden == separate { tokenLabel.isHidden = !separate }
+        if amountLabel.sora.text != text { amountLabel.sora.text = text }
+        if wrap != (amountLabel.numberOfLines == 0) {
+            amountLabel.sora.font = wrap ? FontType.displayM : FontType.displayL
+            amountLabel.sora.numberOfLines = wrap ? 0 : 1
+            amountLabel.adjustsFontSizeToFitWidth = !wrap
+        }
+    }
+
     func set(_ item: SendReviewItem) {
-        amountLabel.sora.text = "\(item.amount) \(item.symbol)"
+        amount = item.amount
+        symbol = item.symbol
+        tokenLabel.sora.text = symbol
+        amountLabel.sora.text = "\(amount) \(symbol)"
+        amountLabel.accessibilityLabel = amountLabel.sora.text
+        prepare(forWidth: bounds.width)
         fiatLabel.sora.text = item.fiat
         fiatLabel.isHidden = item.fiat.isEmpty
         let name = item.recipientName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        nameLabel.sora.text = name
-        nameLabel.isHidden = name.isEmpty
+        nameLabel.sora.text = name == item.recipient ? "" : name
+        nameLabel.isHidden = name.isEmpty || name == item.recipient
         avatarView.image = item.recipientImage ?? SendRecipientRowView.identicon(item.recipient, side: 48)
         let metrics = UIFontMetrics(forTextStyle: .body)
         addressLabel.attributedText = SendAddress.grouped(
@@ -198,86 +254,5 @@ final class SendReviewView: SoramitsuView {
             color: Lit.inkSecondary, endColor: Lit.lacquerText,
             boldFont: metrics.scaledFont(for: .monospacedSystemFont(ofSize: 15, weight: .bold), maximumPointSize: 24))
         addressLabel.accessibilityLabel = item.recipient
-    }
-}
-
-/// The way the money goes, from the token down to the recipient: a line with a light running along it.
-/// Still with Reduce Motion, and while it cannot be seen.
-final class SendPathView: UIView {
-    private let line = CAGradientLayer()
-    private let light = CAGradientLayer()
-    private let head = CAShapeLayer()
-
-    override init(frame: CGRect = .zero) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        line.colors = [Lit.lacquerRed.withAlphaComponent(0.12).cgColor, Lit.lacquerRed.withAlphaComponent(0.55).cgColor]
-        light.colors = [Lit.lacquerBright.withAlphaComponent(0).cgColor, Lit.lacquerBright.cgColor,
-                        Lit.inlay.cgColor, Lit.lacquerBright.cgColor, Lit.lacquerBright.withAlphaComponent(0).cgColor]
-        head.strokeColor = Lit.lacquerRed.withAlphaComponent(0.75).cgColor
-        head.fillColor = nil
-        head.lineWidth = 2
-        head.lineCap = .round
-        head.lineJoin = .round
-        layer.addSublayer(line)
-        layer.addSublayer(light)
-        layer.addSublayer(head)
-        NotificationCenter.default.addObserver(self, selector: #selector(restart),
-                                               name: UIApplication.willEnterForegroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(restart),
-                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let x = bounds.midX
-        line.frame = CGRect(x: x - 1, y: 0, width: 2, height: bounds.height)
-        line.cornerRadius = 1
-        light.frame = CGRect(x: x - 1.5, y: 0, width: 3, height: 18)
-        light.cornerRadius = 1.5
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: x - 5, y: bounds.maxY - 6))
-        path.addLine(to: CGPoint(x: x, y: bounds.maxY - 1))
-        path.addLine(to: CGPoint(x: x + 5, y: bounds.maxY - 6))
-        head.path = path.cgPath
-        CATransaction.commit()
-        restart()
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        restart()
-    }
-
-    var isMoving: Bool { light.animation(forKey: "send.path") != nil }
-
-    @objc private func restart() {
-        light.removeAnimation(forKey: "send.path")
-        light.removeAnimation(forKey: "send.path.fade")
-        guard window != nil, LitMotion.allowed, bounds.height > 0 else {
-            light.opacity = 0
-            return
-        }
-        light.opacity = 1
-        let run = CABasicAnimation(keyPath: "position.y")
-        run.fromValue = -6
-        run.toValue = bounds.height + 2
-        run.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        run.duration = 0.9
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0, 1, 1, 0]
-        fade.keyTimes = [0, 0.2, 0.8, 1]
-        fade.duration = 0.9
-        let group = CAAnimationGroup()
-        group.animations = [run, fade]
-        group.duration = 1.7
-        group.repeatCount = .infinity
-        light.add(group, forKey: "send.path")
     }
 }

@@ -292,6 +292,54 @@ final class SendStatusScreenTests: XCTestCase {
     XCTAssertEqual(button("send.status.details", in: bare.view)?.isHidden, true)
   }
 
+  func testClosingAnUnconfirmedSendDoesNotLookLikeSuccessAndALateResultReplacesIt() throws {
+    let screen = make()
+    screen.onDetails = {}
+    screen.show(.unknown(WalletUX.statusDetail(.submissionUnknown)))
+    let close = try XCTUnwrap(button("send.status.done", in: screen.view))
+    XCTAssertEqual(close.configuration?.title, WalletUX.text("Close"))
+    XCTAssertEqual(screen.wordText, WalletUX.text("Unconfirmed"))
+    XCTAssertEqual(button("send.status.details", in: screen.view)?.isHidden, false)
+    screen.show(.succeeded)
+    XCTAssertEqual(close.configuration?.title, WalletUX.text("Done"))
+    XCTAssertNil(screen.noteText)
+  }
+
+  func testExactSendAmountWrapsAtTheLargestTextSizeAndReflowsWhenSpaceReturns() throws {
+    let amount = "123,456.123456789123456789 XOR"
+    let screen = SendStatusViewController(content: SendStatusContent(amount: amount, tokenImage: nil, recipient: "recipient"))
+    let parent = UIViewController()
+    parent.addChild(screen)
+    parent.view.addSubview(screen.view)
+    screen.didMove(toParent: parent)
+    screen.onDetails = {}
+    screen.show(.unknown(WalletUX.statusDetail(.submissionUnknown)))
+    let label = try XCTUnwrap(labels(in: screen.view).first { $0.accessibilityIdentifier == "send.status.amount" })
+    for (width, category) in [(CGFloat(320), UIContentSizeCategory.accessibilityExtraExtraExtraLarge),
+                              (CGFloat(650), .large), (CGFloat(393), .large), (CGFloat(320), .large)] {
+      parent.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: screen)
+      parent.view.frame = CGRect(x: 0, y: 0, width: width, height: 548)
+      screen.view.frame = parent.view.bounds
+      parent.view.layoutIfNeeded()
+      screen.view.layoutIfNeeded()
+      XCTAssertEqual(label.text, amount)
+      XCTAssertEqual(label.accessibilityLabel, amount)
+      let measured = (amount as NSString).size(withAttributes: [.font: label.font!]).width
+      if width == 320 {
+        XCTAssertEqual(label.numberOfLines, 0)
+        XCTAssertFalse(label.adjustsFontSizeToFitWidth)
+        XCTAssertGreaterThan(label.bounds.height, label.font.lineHeight)
+        XCTAssertGreaterThanOrEqual(label.bounds.height + 1, label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height)
+      } else if width == 650 {
+        XCTAssertEqual(label.numberOfLines, 1)
+      }
+      if measured > label.bounds.width {
+        XCTAssertEqual(label.numberOfLines, 0, "The token must not be clipped on the first layout")
+        XCTAssertGreaterThan(label.bounds.height, label.font.lineHeight)
+      }
+    }
+  }
+
   func testEverythingFitsFromASmallPhoneToTheLargestText() {
     for size in [CGSize(width: 320, height: 548), CGSize(width: 375, height: 647), CGSize(width: 430, height: 860)] {
       for category: UIContentSizeCategory in [.large, .accessibilityExtraExtraExtraLarge] {

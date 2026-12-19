@@ -35,7 +35,7 @@ struct SwitcherViewModel {
 
 final class SwitcherView: SoramitsuView {
 
-    private let segments = PortfolioSegmentedControl()
+    private let segments = PortfolioSegmentedControl(material: .solid)
 
     var viewModel: SwitcherViewModel? {
         didSet {

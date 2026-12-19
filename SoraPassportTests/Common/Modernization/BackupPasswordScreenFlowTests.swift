@@ -247,6 +247,42 @@ final class BackupPasswordScreenFlowTests: XCTestCase {
     presenter.backupAccount(with: strongPassword)
     await fulfillment(of: [ended], timeout: 10)
   }
+  func testCloudSetupOnlySavesAfterExactUTF8Confirmation() async throws {
+    let (account, keystore, gate) = try profileWallet()
+    let cloud = BackupPasswordCloudSpy()
+    let (presenter, view, route) = profilePresenter(
+      account, keystore, gate, cloud, authorization: authorization(for: account.address),
+      reauthorize: nil)
+    presenter.reload()
+    let row = try XCTUnwrap(presenter.snapshot.itemIdentifiers.first)
+    let item: SetupPasswordItem
+    switch row {
+    case .setupPassword(let model): item = model
+    }
+    let save = try XCTUnwrap(item.setupPasswordButtonTapped)
+    var requests = 0
+    item.setupPasswordButtonTapped = { requests += 1; save($0) }
+    let events = PassthroughSubject<SetupPasswordItem.Input, Never>()
+    let subscription = item.transform(input: events.eraseToAnyPublisher()).sink { _ in }
+    defer { subscription.cancel() }
+    let password = "public fixture cafe\u{301}"
+    events.send(.passwordChanged(password))
+    events.send(.confirmPasswordChanged("public fixture caf\u{e9}"))
+    events.send(.checkViewChanged(true))
+    events.send(.setupPasswordButtonTapped)
+    XCTAssertEqual(requests, 0)
+    XCTAssertEqual(keystore.reads, 0)
+
+    let ended = expectation(description: "one confirmed save")
+    view.onHide = { ended.fulfill() }
+    cloud.onSave = { XCTAssertTrue($0.utf8.elementsEqual(password.utf8)) }
+    events.send(.confirmPasswordChanged(password))
+    events.send(.setupPasswordButtonTapped)
+    await fulfillment(of: [ended], timeout: 10)
+    XCTAssertEqual(requests, 1)
+    XCTAssertEqual(cloud.saves, 1)
+    XCTAssertEqual(route.pinSetups, 1)
+  }
   /// A verified save is recorded for the Google account that served it; a
   /// failed one, or one whose account cannot be named, records nothing.
   func testVerifiedSaveRecordsTheGoogleAccountThatServedIt() async throws {
@@ -364,10 +400,12 @@ private final class BackupPasswordCloudSpy: CloudStorageServiceProtocol {
   var currentAccountIdentity: CloudStorageAccountIdentity?
   var isUserAuthorized = true
   var saves = 0
+  var onSave: ((String) -> Void)?
   var saveError: Error?
   func signInIfNeeded() async throws -> CloudStorageAccountState { .authorized }
   func getBackupAccounts() async throws -> [OpenBackupAccount] { [] }
   func saveBackup(account: OpenBackupAccount, password: String) async throws {
+    onSave?(password)
     saves += 1
     if let saveError { throw saveError }
   }

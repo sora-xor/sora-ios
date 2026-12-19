@@ -30,8 +30,8 @@ final class ChoiceMarketViewController: SoramitsuViewController {
         let view = SoramitsuStackView()
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
-        view.sora.shadow = .small
+        view.sora.backgroundColor = .custom(uiColor: .white)
+        view.sora.material = .solid
         view.layoutMargins = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         view.isLayoutMarginsRelativeArrangement = true
         return view
@@ -52,7 +52,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
         super.viewDidLoad()
         
         navigationItem.backButtonTitle = ""
-        navigationItem.title = R.string.localizable.polkaswapMarketTitle(preferredLanguages: .currentLocale)
+        navigationItem.title = R.string.localizable.polkaswapMarket(preferredLanguages: .currentLocale)
         setupView()
         setupConstraints()
         viewModel.viewDidLoad()
@@ -64,7 +64,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubview(stackView)
     }
 
@@ -101,7 +101,7 @@ extension ChoiceMarketViewController: ChoiceMarketViewProtocol {
                 self?.viewModel.selectedMarket = market
             }
             marketView.infoButton.sora.addHandler(for: .touchUpInside) { [weak self] in
-                self?.showAlert(title: market.titleForLocale(.current), message: market.descriptionText ?? "")
+                self?.showAlert(title: market.displayTitle, message: market.descriptionText ?? "")
             }
             stackView.addArrangedSubview(marketView)
         }

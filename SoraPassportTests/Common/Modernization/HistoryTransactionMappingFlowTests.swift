@@ -73,6 +73,48 @@ final class HistoryTransactionMappingFlowTests: XCTestCase {
     XCTAssertEqual(
       try mapped(TransferTransaction.self, item(.adarTransfer, transfer)).tokenId, "VAL")
   }
+  func testContradictoryTransfersAreOmittedWithoutHidingAdjacentPayments() throws {
+    for path: KmmCallCodingPath in [.transfer, .transferKeepAlive, .adarTransfer] {
+      let incoming = ["from": "sender", "to": owner, "amount": "2", "assetId": "XOR"]
+      let unrelated = ["from": "sender", "to": "other", "amount": "3", "assetId": "VAL"]
+      var items = [item(path, transfer), item(path, unrelated), item(path, unrelated, success: false)]
+      for field in ["from", "to", "assetId"] {
+        var incomplete = field == "from" ? incoming : transfer
+        incomplete[field] = nil
+        items.append(item(path, incomplete))
+        incomplete[field] = ""
+        items.append(item(path, incomplete))
+      }
+      items.append(item(path, incoming, success: false))
+      let rows = try mapper().map(items: items)
+      XCTAssertEqual(rows.count, 2)
+      let first = try XCTUnwrap(rows.first as? TransferTransaction)
+      let last = try XCTUnwrap(rows.last as? TransferTransaction)
+      XCTAssertEqual(first.peer, "peer")
+      XCTAssertEqual(first.transferType, .outcoming)
+      XCTAssertEqual(last.peer, "sender")
+      XCTAssertEqual(last.transferType, .incoming)
+      XCTAssertEqual(last.base.status, .failed)
+    }
+  }
+  func testSelfTransferKeepsTheIncomingInterpretation() throws {
+    var fields = transfer
+    fields["to"] = owner
+    let tx = try mapped(TransferTransaction.self, item(.transfer, fields))
+    XCTAssertEqual(tx.peer, owner)
+    XCTAssertEqual(tx.transferType, .incoming)
+  }
+  func testContradictoryEndpointsDoNotBypassAmountOrFeeValidation() {
+    var fields = transfer
+    fields["from"] = "unrelated"
+    let tx = item(.transfer, fields)
+    let badFee = TxHistoryItem(
+      id: tx.id, blockHash: tx.blockHash, module: tx.module, method: tx.method,
+      timestamp: tx.timestamp, networkFee: "1.5", success: true, data: tx.data, nestedData: nil)
+    XCTAssertThrowsError(try mapper().map(items: [badFee]))
+    fields["amount"] = "1trailing"
+    XCTAssertThrowsError(try mapper().map(items: [item(.transfer, fields)]))
+  }
   func testBaseTransactionPreservesHashBlockTimestampAndFee() throws {
     let tx = try mapped(TransferTransaction.self, item(.transfer, transfer))
     XCTAssertEqual(tx.base.txHash, "0xtransaction")
@@ -94,6 +136,14 @@ final class HistoryTransactionMappingFlowTests: XCTestCase {
     XCTAssertEqual(bond.type, .bond)
     XCTAssertEqual(unbond.type, .unbond)
     XCTAssertEqual(bond.amount.decimalValue, Decimal(string: "12.5"))
+  }
+  func testReferralRowsUseXorWhenNoAssetMetadataIsAvailable() throws {
+    for path: KmmCallCodingPath in [.bondReferralBalance, .unbondReferralBalance] {
+      let tx = try mapped(ReferralBondTransaction.self, item(path, ["amount": "2"]))
+      XCTAssertEqual(tx.tokenId, WalletAssetId.xor.rawValue)
+    }
+    let tx = try mapped(SetReferrerTransaction.self, item(.setReferral, ["from": owner, "to": "other"]))
+    XCTAssertEqual(tx.tokenId, WalletAssetId.xor.rawValue)
   }
   func testOwnReferrerUsesDestination() throws {
     let tx = try mapped(

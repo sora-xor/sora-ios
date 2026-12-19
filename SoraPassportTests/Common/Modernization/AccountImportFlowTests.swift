@@ -389,6 +389,179 @@ final class AccountImportPreparationBoundaryTests: XCTestCase {
         XCTAssertEqual(f.output.shortPhraseRestores, 0)
     }
 }
+
+extension AccountImportPreparationBoundaryTests {
+    private var header: Data { SSFUtils.KeystoreConstants.pkcs8Header }
+    private var divider: Data { SSFUtils.KeystoreConstants.pkcs8Divider }
+    private var password: String { "public test fixture" }
+
+    private func embeddedSeed(at offset: Int) -> Data {
+        var seed = Data(repeating: 7, count: 32)
+        seed.replaceSubrange(offset..<(offset + divider.count), with: divider)
+        return seed
+    }
+
+    private func plain(_ frame: Data, _ scheme: CryptoType) -> KeystoreDefinition {
+        KeystoreDefinition(address: nil, encoded: frame.base64EncodedString(),
+            encoding: .init(content: ["pkcs8", scheme.typeString.lowercased()], type: [], version: "3"), meta: nil)
+    }
+
+    private func checkSeedOffsets(_ scheme: CryptoType, expanded: Bool) throws {
+        for offset in 0...(32 - divider.count) {
+            let seed = embeddedSeed(at: offset)
+            let key = try LegacySoraIdentityValidator.publicKeyForSecret(address: "", networkType: Chain.sora.addressType(),
+                cryptoType: scheme, secret: seed)
+            let secret = expanded ? seed + key : seed
+            let file = plain(header + secret + divider + key, scheme)
+            let decoded = try KeystoreExtractor().extractFromDefinition(file, password: nil)
+            guard decoded.secretKeyData == secret, decoded.publicKeyData == key else {
+                return XCTFail("Incorrect split at seed offset \(offset)")
+            }
+        }
+    }
+
+    func testEd25519SeedOnlyJSONKeepsDividerAtEveryOffset() throws {
+        try checkSeedOffsets(.ed25519, expanded: false)
+    }
+    func testEd25519ExpandedJSONKeepsDividerAtEverySeedOffset() throws {
+        try checkSeedOffsets(.ed25519, expanded: true)
+    }
+    func testEcdsaJSONKeepsDividerAtEverySeedOffset() throws {
+        try checkSeedOffsets(.ecdsa, expanded: false)
+    }
+
+    private func seedAccount(_ scheme: CryptoType, seed: Data) throws -> (AccountItem, InMemoryKeychain) {
+        let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
+        try AccountCreationHelper.createAccountFromSeed(seed.toHex(includePrefix: true), cryptoType: scheme,
+            name: "Divider fixture", keychain: keys, settings: settings)
+        return (try XCTUnwrap(settings.currentAccount), keys)
+    }
+
+    private func exported(_ scheme: CryptoType) throws -> (AccountItem, Data, Data) {
+        let seed = embeddedSeed(at: 9)
+        let (account, keys) = try seedAccount(scheme, seed: seed)
+        let file = try KeystoreExportWrapper(keystore: keys).export(account: account, password: password)
+        let secret = scheme == .ed25519 ? seed + account.publicKeyData : seed
+        return (account, file, secret)
+    }
+
+    private func checkEncryptedImport(_ scheme: CryptoType) throws {
+        let (account, file, secret) = try exported(scheme)
+        let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
+        try AccountCreationHelper.createAccountFromKeystoreData(file, password: password, keychain: keys,
+            settings: settings, networkType: .sora, cryptoType: scheme, username: account.username)
+        let restored = try XCTUnwrap(settings.currentAccount)
+        XCTAssertEqual(restored.address, account.address)
+        XCTAssertEqual(restored.publicKeyData, account.publicKeyData)
+        XCTAssertTrue(try keys.fetchSecretKeyForAddress(restored.address) == secret)
+    }
+    func testEncryptedEd25519ExportWithDividerRestoresTheAccount() throws {
+        try checkEncryptedImport(.ed25519)
+    }
+    func testEncryptedEcdsaExportWithDividerRestoresTheAccount() throws {
+        try checkEncryptedImport(.ecdsa)
+    }
+
+    func testCloudJSONRecoveryKeepsEmbeddedDividersAndChecksThePassword() throws {
+        for scheme in [CryptoType.ed25519, .ecdsa] {
+            let (account, file, secret) = try exported(scheme)
+            let json = String(decoding: file, as: UTF8.self)
+            XCTAssertTrue(try WalletCloudBackupRecoveryService.extractJSONSecret(json, password: password, account: account) == secret)
+            XCTAssertThrowsError(try WalletCloudBackupRecoveryService.extractJSONSecret(json, password: "wrong", account: account))
+        }
+    }
+
+    func testCloudRecoveryOpensEncryptedSeedOnlyEd25519WithEmbeddedDivider() throws {
+        let seed = embeddedSeed(at: 0)
+        let (account, _) = try seedAccount(.ed25519, seed: seed)
+        let item = KeystoreData(address: account.address, secretKeyData: seed,
+            publicKeyData: account.publicKeyData, cryptoType: .ed25519)
+        let file = try KeystoreBuilder().build(from: item, password: password, isEthereum: false)
+        let json = String(decoding: try JSONEncoder().encode(file), as: UTF8.self)
+        XCTAssertTrue(try WalletCloudBackupRecoveryService.extractJSONSecret(json, password: password, account: account) == seed)
+    }
+
+    func testLegacyEd25519LocalImportProvesSeedDespiteStalePublicHalfWhileCloudRejectsIt() throws {
+        let seed = Data(repeating: 7, count: 32)
+        let (account, _) = try seedAccount(.ed25519, seed: seed)
+        let key = account.publicKeyData
+        var stale = seed + key
+        stale[63] ^= 1
+        let item = KeystoreData(address: account.address, secretKeyData: stale, publicKeyData: key, cryptoType: .ed25519)
+        let encrypted = try KeystoreBuilder().build(from: item, password: password, isEthereum: false)
+        for file in [plain(header + stale + divider + key, .ed25519), encrypted] {
+            let extracted = try KeystoreExtractor().extractFromDefinition(file, password: password)
+            XCTAssertTrue(extracted.secretKeyData == stale && extracted.publicKeyData == key)
+            let bytes = try JSONEncoder().encode(file)
+            let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
+            try AccountCreationHelper.createAccountFromKeystoreData(bytes, password: password,
+                keychain: keys, settings: settings, networkType: .sora, cryptoType: .ed25519, username: account.username)
+            let restored = try XCTUnwrap(settings.currentAccount)
+            XCTAssertEqual(restored.address, account.address)
+            XCTAssertTrue(try keys.fetchSecretKeyForAddress(restored.address) == stale)
+            XCTAssertThrowsError(try WalletCloudBackupRecoveryService.extractJSONSecret(
+                String(decoding: bytes, as: UTF8.self), password: password, account: account))
+            let current = try KeystoreExportWrapper(keystore: keys).export(account: restored, password: password)
+            let repaired = try KeystoreExtractor().extractFromDefinition(
+                JSONDecoder().decode(KeystoreDefinition.self, from: current), password: password)
+            XCTAssertTrue(repaired.secretKeyData == seed + key)
+            XCTAssertTrue(try keys.fetchSecretKeyForAddress(restored.address) == stale)
+        }
+        // A stale embedded copy is tolerated only when the seed proves the outer identity.
+        let (other, _) = try seedAccount(.ed25519, seed: Data(repeating: 8, count: 32))
+        XCTAssertNotEqual(other.publicKeyData, key)
+        let wrong = plain(header + stale + divider + other.publicKeyData, .ed25519)
+        let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
+        XCTAssertThrowsError(try AccountCreationHelper.createAccountFromKeystoreData(JSONEncoder().encode(wrong),
+            password: "", keychain: keys, settings: settings, networkType: .sora, cryptoType: .ed25519, username: other.username))
+        XCTAssertNil(settings.currentAccount)
+        XCTAssertTrue(try keys.allKeyIdentifiers().isEmpty)
+    }
+
+    func testBuilderAcceptsNonzeroSlicesOfEd25519AndEcdsaKeyData() throws {
+        for scheme in [CryptoType.ed25519, .ecdsa] {
+            let seed = embeddedSeed(at: 27)
+            let key = try LegacySoraIdentityValidator.publicKeyForSecret(address: "", networkType: Chain.sora.addressType(),
+                cryptoType: scheme, secret: seed)
+            let slicedSeed: Data = (Data([0, 1, 2]) + seed).dropFirst(3)
+            let slicedKey: Data = (Data([0]) + key).dropFirst()
+            XCTAssertEqual(slicedSeed.startIndex, 3)
+            XCTAssertEqual(slicedKey.startIndex, 1)
+            let item = KeystoreData(address: nil, secretKeyData: slicedSeed, publicKeyData: slicedKey,
+                cryptoType: scheme == .ed25519 ? .ed25519 : .ecdsa)
+            let file = try KeystoreBuilder().build(from: item, password: password, isEthereum: false)
+            let decoded = try KeystoreExtractor().extractFromDefinition(file, password: password)
+            XCTAssertTrue(decoded.secretKeyData == seed && decoded.publicKeyData == key)
+        }
+    }
+
+    func testDividerInsideSeedCannotReplaceACorruptOrMisplacedBoundary() throws {
+        for scheme in [CryptoType.ed25519, .ecdsa] {
+            let seed = embeddedSeed(at: 9)
+            let (account, _) = try seedAccount(scheme, seed: seed)
+            let key = account.publicKeyData
+            let secret = scheme == .ed25519 ? seed + key : seed
+            let start = header + secret
+            var corrupt = divider
+            corrupt[0] ^= 1
+            let good = start + divider + key
+            var frames: [Data] = [start + corrupt + key, start + key]
+            frames.append(Data(start.dropLast()) + divider + key)
+            frames.append(start + Data([0]) + divider + key)
+            frames.append(Data(good.dropLast()))
+            frames.append(good + Data([0]))
+            frames.append(start + divider + divider + key)
+            frames.append(Data(good.dropFirst()))
+            for frame in frames {
+                let file = plain(frame, scheme)
+                XCTAssertThrowsError(try KeystoreExtractor().extractFromDefinition(file, password: nil))
+                let json = String(decoding: try JSONEncoder().encode(file), as: UTF8.self)
+                XCTAssertThrowsError(try WalletCloudBackupRecoveryService.extractJSONSecret(json, password: "", account: account))
+            }
+        }
+    }
+}
+
 private final class PreparationOnlyImport: BaseAccountImportInteractor {
     var imports = 0, validations = 0; var accounts: [AccountItem] = [], failures: [Error] = []; var onPrepared: (() -> Void)?
     private func prepare(_ operation: BaseOperation<PreparedAccount>) -> Result<AccountItem, Error> {

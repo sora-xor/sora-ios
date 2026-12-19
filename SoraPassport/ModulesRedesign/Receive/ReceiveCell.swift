@@ -27,8 +27,8 @@ final class ReceiveCell: SoramitsuTableViewCell {
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 32),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -32)
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: LayoutCanvas.pageMargin),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -LayoutCanvas.pageMargin)
         ])
     }
 
@@ -39,7 +39,7 @@ final class ReceiveCell: SoramitsuTableViewCell {
                                           withHorizontalFittingPriority horizontal: UILayoutPriority,
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
         let row = readableFrame(for: CGRect(origin: .zero, size: targetSize))
-        card.sizeCode(width: row.width - 64)
+        card.sizeCode(width: row.width - 2 * LayoutCanvas.pageMargin)
         return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                              verticalFittingPriority: vertical)
     }
@@ -51,6 +51,6 @@ extension ReceiveCell: SoramitsuTableViewCellProtocol {
         card.viewModel = ReceiveQRViewModel(name: item.name, address: item.address, qrImage: item.qrImage,
                                             shareHandler: item.shareHandler, accountTapHandler: item.accountTapHandler,
                                             avatar: item.avatar, notice: item.notice, amount: item.sendAssetViewModel,
-                                            isGenerating: item.isGenerating)
+                                            isGenerating: item.isGenerating, retryHandler: item.retryHandler, showFullAddress: item.showFullAddress)
     }
 }

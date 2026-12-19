@@ -1757,16 +1757,20 @@ final class WalletCloudBackupRecoveryService {
         let divider = SSFUtils.KeystoreConstants.pkcs8Divider
         let privateLength = pkcs.count - header.count - divider.count - account.publicKeyData.count
         let admittedLengths = account.cryptoType == .ed25519 ? [32, 64] : [account.cryptoType == .sr25519 ? 64 : 32]
-        let publicStart = header.count + privateLength + divider.count
-        guard admittedLengths.contains(privateLength), pkcs.count == publicStart + account.publicKeyData.count,
+        // A key can contain the divider. Only the marker immediately
+        // preceding the expected public key is a field boundary.
+        let secretStart = pkcs.startIndex + header.count
+        let secretEnd = secretStart + privateLength
+        let publicStart = secretEnd + divider.count
+        guard account.publicKeyData.count == (account.cryptoType == .ecdsa ? 33 : 32),
+              admittedLengths.contains(privateLength),
               pkcs.starts(with: header),
-              pkcs.subdata(in: header.count + privateLength..<publicStart) == divider,
-              pkcs.range(of: divider)?.lowerBound == header.count + privateLength,
+              pkcs[secretEnd..<publicStart].elementsEqual(divider),
               pkcs.suffix(account.publicKeyData.count) == account.publicKeyData else {
             throw WalletCloudBackupRecoveryError.identityMismatch
         }
         if account.cryptoType == .sr25519 {
-            var scalar = Array(pkcs[header.count..<header.count + 32])
+            var scalar = Array(pkcs[secretStart..<secretStart + 32])
             // The secret scalar: zeroed once checked.
             defer { for index in scalar.indices { scalar[index] = 0 } }
             guard scalar[0] & 7 == 0 else { throw WalletCloudBackupRecoveryError.invalidBackup }

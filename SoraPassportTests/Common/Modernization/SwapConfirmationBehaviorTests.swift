@@ -34,6 +34,7 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
             model.setupItems = { [weak self] in self?.rows = $0 }; model.reloadItems = { [weak self] in self?.rows = $0 }; model.viewDidLoad()
         }
         var button: SoramitsuButtonItem? { rows.compactMap { $0 as? SoramitsuButtonItem }.first }
+        var shortfall: String? { rows.compactMap { ($0 as? WalletInlineNoticeItem)?.message }.first }
         var assets: ConfirmAssetsItem? { rows.compactMap { $0 as? ConfirmAssetsItem }.first }
     }
     private func fixture(from: String? = nil, to: String? = nil, direction: SwapVariant = .desiredInput, fee: Decimal = 1, values: [String: Decimal]) -> Fixture {
@@ -51,6 +52,41 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
         XCTAssertTrue(fixture(from: val, to: pswap, values: [val: 5, pswap: 0, xor: 1]).button?.isEnable == true)
         XCTAssertFalse(fixture(from: val, to: pswap, values: [val: 5, pswap: 0, xor: 0]).button?.isEnable == true)
     }
+    func testShortfallsUseTheGuaranteedAmountsAndNeverRoundAwayTheLastUnit() {
+        let exactOutput = fixture(direction: .desiredOutput, values: [xor: 11])
+        XCTAssertEqual(exactOutput.shortfall, "You need 0.05 more XOR for the swap and fee.")
+        let receiveXOR = fixture(from: val, to: xor, fee: 10, values: [val: 5, xor: 0])
+        XCTAssertEqual(receiveXOR.shortfall, "You need 0.05 more XOR for the fee.")
+        receiveXOR.provider.values[xor] = Decimal(string: "0.049999999999999999")
+        receiveXOR.model.processBalance(data: [])
+        XCTAssertEqual(receiveXOR.shortfall, "You need 0.000000000000000001 more XOR for the fee.")
+        XCTAssertEqual(receiveXOR.button?.isEnable, false)
+    }
+
+    func testShortfallsFollowBothBalancesAndDisappearForUnreadFundsAndExpiredQuotes() {
+        let f = fixture(from: val, to: pswap, values: [val: 4, xor: 0])
+        XCTAssertEqual(f.shortfall, "You need 1 more VAL to swap and 1 more XOR for the fee.")
+        f.provider.values[xor] = 1
+        f.model.processBalance(data: [])
+        XCTAssertEqual(f.shortfall, "You need 1 more VAL to swap.")
+        f.provider.unavailable = [val]
+        f.model.processBalance(data: [])
+        XCTAssertNil(f.shortfall)
+        XCTAssertEqual(f.button?.isEnable, false)
+        f.provider.unavailable = []
+        f.provider.values[val] = 5
+        f.model.processBalance(data: [])
+        XCTAssertTrue(f.button?.isEnable == true)
+        XCTAssertNil(f.shortfall)
+        LocalizationManager.shared.selectedLocalization = "ja"
+        f.provider.values[xor] = 0
+        f.provider.values[val] = 4
+        f.model.processBalance(data: [])
+        XCTAssertEqual(f.shortfall, "スワップにあと1 VAL、手数料にあと1 XOR必要です。")
+        f.model.didLoadQuote(nil, dexId: 0, params: f.params)
+        XCTAssertNil(f.shortfall)
+        XCTAssertEqual(f.button?.isEnable, false)
+    }
     func testExactOutputBudgetIncludesSlippageAndNetworkFee() {
         XCTAssertFalse(fixture(direction: .desiredOutput, values: [xor: 11, val: 0]).button?.isEnable == true)
         XCTAssertTrue(fixture(direction: .desiredOutput, values: [xor: Decimal(string: "11.05")!, val: 0]).button?.isEnable == true)
@@ -61,6 +97,104 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
         }
         XCTAssertFalse(fixture(to: xor, values: [xor: 20]).button?.isEnable == true)
     }
+    func testPinnedReviewActionTracksBalanceAndQuoteChanges() async {
+        let f = fixture(values: [xor: 5, val: 0])
+        let screen = ConfirmViewController(viewModel: f.model)
+        screen.loadViewIfNeeded()
+        func render() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        await render()
+        XCTAssertFalse(screen.confirmButton.isEnabled)
+        XCTAssertEqual(screen.confirmButton.accessibilityLabel, "Not enough balance")
+        f.provider.values[xor] = 6
+        f.model.processBalance(data: [])
+        await render()
+        XCTAssertTrue(screen.confirmButton.isEnabled)
+        XCTAssertEqual(screen.confirmButton.accessibilityLabel, "Confirm swap")
+        f.model.didLoadQuote(nil, dexId: 0, params: f.params)
+        await render()
+        XCTAssertFalse(screen.confirmButton.isEnabled)
+        XCTAssertEqual(screen.confirmButton.accessibilityLabel, "Price unavailable")
+        screen.confirmButton.sendActions(for: .touchUpInside)
+        XCTAssertTrue(f.wallet.transfers.isEmpty)
+    }
+
+    func testCachedBalanceFlaggedUnavailableCannotFundASwap() {
+        for id in [val, xor] {
+            let f = fixture(from: val, to: pswap, values: [val: 5, xor: 1])
+            XCTAssertEqual(f.button?.isEnable, true)
+            f.provider.unavailable = [id]
+            f.model.processBalance(data: [])
+            XCTAssertEqual(f.button?.title.attributedString.string, "Balance unavailable")
+            f.model.submit()
+            XCTAssertTrue(f.wallet.transfers.isEmpty)
+            f.provider.unavailable = []
+            f.model.processBalance(data: [])
+            XCTAssertEqual(f.button?.isEnable, true)
+        }
+    }
+
+    func testFeeBalanceUnavailableAndInsufficientAreDistinctAndRecover() {
+        for target in [xor, pswap] {
+            let f = fixture(from: val, to: target, fee: 12, values: [val: 5, xor: 12])
+            XCTAssertEqual(f.button?.isEnable, true)
+            f.provider.values[xor] = nil
+            f.model.processBalance(data: [])
+            XCTAssertEqual(f.button?.title.attributedString.string, "Balance unavailable")
+            XCTAssertEqual(f.button?.isEnable, false)
+            f.model.submit()
+            XCTAssertTrue(f.wallet.transfers.isEmpty)
+            f.provider.values[xor] = 0
+            f.model.processBalance(data: [])
+            XCTAssertEqual(f.button?.title.attributedString.string, "Not enough balance")
+            XCTAssertEqual(f.button?.isEnable, false)
+            f.provider.values[xor] = 12
+            f.model.processBalance(data: [])
+            XCTAssertEqual(f.button?.title.attributedString.string, "Confirm swap")
+            XCTAssertEqual(f.button?.isEnable, true)
+        }
+        let paidInXOR = fixture(values: [xor: 6])
+        XCTAssertEqual(paidInXOR.button?.isEnable, true, "An unused destination balance is optional")
+        XCTAssertEqual(fixture(fee: 0, values: [xor: 6]).button?.title.attributedString.string, "Network fee unavailable")
+    }
+
+    func testReviewKeepsPreciseFeeAndLimitVisibleWhenDetailsAreClosed() throws {
+        let fee = try XCTUnwrap(Decimal(string: "0.000700000000000001"))
+        let f = fixture(direction: .desiredOutput, fee: fee, values: [xor: 6])
+        f.model.didLoadQuote(SwapValues(amount: "1123456789123456789", route: [xor, val]), dexId: 0, params: f.params)
+        let cell = ConfirmDetailsCell()
+        func render() throws {
+            let item = try XCTUnwrap(f.rows.compactMap { $0 as? ConfirmDetailsItem }.first)
+            cell.set(item: item, context: nil)
+        }
+        func all<T: UIView>(_ type: T.Type, _ view: UIView) -> [T] {
+            ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, $0) }
+        }
+        func values() -> [String] {
+            all(DetailView.self, cell).compactMap { $0.valueLabel.attributedText?.string }
+        }
+        func toggle() throws {
+            let button = try XCTUnwrap(all(UIButton.self, cell).first { $0.accessibilityIdentifier == "swap.details" })
+            button.sendActions(for: .touchUpInside)
+        }
+        try render()
+        XCTAssertEqual(values(), ["1.129074073069074073 XOR", "0.000700000000000001 XOR"])
+        XCTAssertFalse(f.rows.contains { $0 is SoraTextItem })
+        try toggle()
+        XCTAssertEqual(values().count, 5)
+        XCTAssertTrue(values().contains("XOR → VAL"))
+        f.model.didLoadQuote(SwapValues(amount: "2000000000000000000", route: [xor, pswap, val]), dexId: 0, params: f.params)
+        try render()
+        XCTAssertTrue(values().contains("XOR → PSWAP → VAL"))
+        XCTAssertFalse(values().contains("XOR → VAL"))
+        try toggle()
+        XCTAssertEqual(values(), ["2.01 XOR", "0.000700000000000001 XOR"])
+        XCTAssertTrue(f.wallet.transfers.isEmpty)
+    }
+
     func testDisappearingInputBalanceInvalidatesTheReview() {
         let f = fixture(values: [xor: 6, val: 0]); XCTAssertTrue(f.button?.isEnable == true)
         f.provider.values[xor] = nil; f.model.processBalance(data: [])
@@ -115,9 +249,10 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
     func testUpdatedQuoteRebuildsTheDisplayedGuaranteedMinimum() {
         let f = fixture(values: [xor: 6, val: 0])
         f.model.didLoadQuote(SwapValues(amount: "20000000000000000000", route: [xor, val]), dexId: 0, params: f.params)
-        let text = f.rows.compactMap { $0 as? SoraTextItem }.first?.text.attributedString.string
-        XCTAssertTrue(text?.contains("19.9") == true)
-        XCTAssertFalse(text?.contains("9.95") == true)
+        let limits = f.rows.compactMap { $0 as? ConfirmDetailsItem }.flatMap(\.detailViewModels)
+            .filter { $0.swapRole == .limit }.map { $0.assetAmountText.attributedString.string }
+        XCTAssertEqual(limits, ["19.9 VAL"])
+        XCTAssertFalse(f.rows.contains { $0 is SoraTextItem }, "The signed minimum already appears in the quote")
     }
     func testMalformedQuoteDisablesReviewUntilAValidQuoteArrives() {
         let f = fixture(values: [xor: 6, val: 0])
@@ -134,20 +269,13 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
         XCTAssertEqual(f.assets?.firstAssetImageModel.amountText, "0.000000001")
         XCTAssertEqual(f.assets?.secondAssetImageModel.amountText, "0.000000002")
     }
-    /// The formatter writes fifteen significant digits at most and rounds to the nearest there. The amount sold is
-    /// never written as less than it is and the amount received never as more.
-    func testReviewNeverWritesAnAmountBetterThanTheSignedOne() {
+    func testReviewKeepsTheLastUnitOfBothSwapAmounts() {
         let f = fixture(values: [xor: 6, val: 0])
-        // Written in the phone's locale; these values have fifteen significant digits, which the formatter keeps.
-        func written(_ value: String) -> String? {
-            NumberFormatter.inputedAmoutFormatter(with: 18).string(from: Decimal(string: value)! as NSNumber)
-        }
         f.model.firstAssetAmount = Decimal(string: "1.000000000000000001")!
         f.model.secondAssetAmount = Decimal(string: "1.23456789012345678")!
         f.model.setupContent()
-        XCTAssertEqual(f.assets?.firstAssetImageModel.amountText, written("1.00000000000001"))
-        XCTAssertEqual(f.assets?.secondAssetImageModel.amountText, written("1.23456789012345"))
-        XCTAssertNotEqual(written("1.00000000000001"), written("1"))
+        XCTAssertEqual(f.assets?.firstAssetImageModel.amountText, "1.000000000000000001")
+        XCTAssertEqual(f.assets?.secondAssetImageModel.amountText, "1.23456789012345678")
     }
     func testUnrelatedQuoteFailureDoesNotInvalidateTheReviewedPair() {
         let f = fixture(values: [xor: 6, val: 0])
@@ -164,12 +292,16 @@ final class SwapConfirmationBehaviorTests: XCTestCase {
     }
 }
 private final class SwapReviewBalances: AssetProviderProtocol {
+    var unavailable: Set<String> = []
+    func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
+        unavailable.intersection(assetIds)
+    }
     var values: [String: Decimal]; init(values: [String: Decimal]) { self.values = values }
     func getBalances(with assetIds: [String]) -> [BalanceData] { assetIds.compactMap { id in values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) } } }
     func add(observer: AssetProviderObserverProtocol) {}
     func remove(observer: AssetProviderObserverProtocol) {}
 }
-private final class SwapReviewAssets: AssetManagerProtocol {
+final class SwapReviewAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
     let assets = [(WalletAssetId.xor, "XOR"), (.val, "VAL"), (.pswap, "PSWAP")].map {
         AssetInfo(id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1, visible: true)
@@ -307,6 +439,18 @@ private final class ReviewPools: PoolsServiceInputProtocol {
 }
 
 extension SwapConfirmationBehaviorTests {
+    /// A live review driven only by an in-memory wallet, for the layout gallery.
+    static func shortfallScreen() -> (ConfirmViewController, AnyObject) {
+        let val = WalletAssetId.val.rawValue, xor = WalletAssetId.xor.rawValue
+        let fixture = Fixture(from: val, to: WalletAssetId.pswap.rawValue, direction: .desiredInput,
+                              fee: Decimal(string: "0.0007")!, values: [val: 4, xor: 0])
+        fixture.model.didLoadQuote(SwapValues(amount: "10000000000000000000", route: [val, WalletAssetId.pswap.rawValue]),
+                                   dexId: 0, params: fixture.params)
+        let screen = ConfirmViewController(viewModel: fixture.model)
+        fixture.model.view = screen
+        return (screen, fixture)
+    }
+
     func testReviewIdentifiesThePolkaswapBrandWithoutAnUnrelatedTitle() {
         let f = fixture(values: [xor: 6, val: 0]); XCTAssertNil(f.model.title)
         XCTAssertEqual(f.model.imageName, "Wallet/polkaswapLogo")
@@ -314,6 +458,56 @@ extension SwapConfirmationBehaviorTests {
     func testConfirmButtonUsesTheCurrentValidatedTransferAndShowsProgress() throws {
         let f = fixture(values: [xor: 6, val: 0]); try XCTUnwrap(f.button?.handler)()
         XCTAssertEqual(f.wallet.transfers.count, 1); XCTAssertEqual(f.routes.shown, 1); XCTAssertEqual(f.routes.hidden, 0)
+    }
+    func testRepeatedConfirmAndLiveUpdatesCannotResubmitOrReplaceTheVisibleSwap() throws {
+        let f = fixture(values: [xor: 6])
+        let tap = try XCTUnwrap(f.button?.handler)
+        let displayed = try XCTUnwrap(f.assets)
+        tap()
+        tap()
+        XCTAssertEqual(f.button?.isEnable, false)
+        XCTAssertEqual(f.button?.title.attributedString.string, "Submitting swap…")
+        f.model.didLoadQuote(SwapValues(amount: "12000000000000000000", route: [xor, val]), dexId: 0, params: f.params)
+        f.model.processBalance(data: [])
+        XCTAssertTrue(f.assets === displayed)
+        f.model.submit()
+        XCTAssertEqual(f.wallet.transfers.count, 1)
+        let complete = try XCTUnwrap(f.wallet.transferCompletions.first)
+        complete(.success(Data([1])))
+        complete(.failure(ReviewRouteFailure.rejected))
+        f.model.processBalance(data: [])
+        f.model.submit()
+        XCTAssertEqual(f.wallet.transfers.count, 1)
+        XCTAssertEqual(f.routes.transactions.count, 1)
+        XCTAssertEqual(f.routes.hidden, 1)
+        XCTAssertEqual(f.button?.isEnable, false)
+        XCTAssertEqual(f.button?.title.attributedString.string, "Swap submitted")
+    }
+
+    func testCancelledSwapRestoresTheLatestReviewAndIgnoresOldCompletions() throws {
+        let f = fixture(values: [xor: 6])
+        let first = try XCTUnwrap(f.button?.handler)
+        first()
+        let cancel = try XCTUnwrap(f.wallet.transferCompletions.first)
+        f.model.didLoadQuote(SwapValues(amount: "12000000000000000000", route: [xor, val]), dexId: 0, params: f.params)
+        f.provider.values[xor] = 5
+        cancel(nil)
+        XCTAssertFalse(f.button?.isEnable == true)
+        XCTAssertEqual(f.shortfall, "You need 1 more XOR for the swap and fee.")
+        f.provider.values[xor] = 6
+        f.model.processBalance(data: [])
+        XCTAssertEqual(f.button?.isEnable, true)
+        first()
+        XCTAssertEqual(f.wallet.transfers.count, 1)
+        try XCTUnwrap(f.button?.handler)()
+        XCTAssertEqual(f.wallet.transfers.last?.context?[TransactionContextKeys.estimatedAmount], "12")
+        cancel(.success(Data([2])))
+        XCTAssertTrue(f.events.transactions.isEmpty)
+        XCTAssertEqual(f.button?.isEnable, false)
+        try XCTUnwrap(f.wallet.transferCompletions.last)(.failure(ReviewRouteFailure.rejected))
+        f.model.submit()
+        XCTAssertEqual(f.wallet.transfers.count, 2)
+        XCTAssertEqual(f.button?.title.attributedString.string, "Swap failed")
     }
     func testSuccessfulTransferPublishesTheExactPendingSwapAndClosesOnlyAfterDetails() throws {
         let f = fixture(values: [xor: 6, val: 0]); f.model.submit(); try XCTUnwrap(f.wallet.transferCompletions.first)(.success(Data([0xab, 0xcd])))

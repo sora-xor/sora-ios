@@ -103,7 +103,7 @@ final class SwapViewModel {
     var firstAssetId: String = "" {
         didSet {
             guard let asset = assetManager?.assetInfo(for: firstAssetId) else { return }
-            let image = RemoteSerializer.shared.image(with: asset.icon ?? "")
+            let image = WalletUX.amountFieldIcon(for: asset)
             view?.updateFirstAsset(symbol: asset.symbol, image: image)
             updateAssetsBalance()
             view?.updateMiddleButton(isEnabled: !secondAssetId.isEmpty && !firstAssetId.isEmpty)
@@ -124,7 +124,7 @@ final class SwapViewModel {
     var secondAssetId: String = "" {
         didSet {
             guard let asset = assetManager?.assetInfo(for: secondAssetId) else { return }
-            let image = RemoteSerializer.shared.image(with: asset.icon ?? "")
+            let image = WalletUX.amountFieldIcon(for: asset)
             view?.updateSecondAsset(symbol: asset.symbol, image: image)
             updateAssetsBalance()
             view?.updateMiddleButton(isEnabled: !secondAssetId.isEmpty && !firstAssetId.isEmpty)
@@ -183,7 +183,7 @@ final class SwapViewModel {
     var selectedMarket: LiquiditySourceType = .smart {
         didSet {
             loadQuote()
-            view?.update(selectedMarket: selectedMarket.titleForLocale(.current))
+            view?.update(selectedMarket: selectedMarket.displayTitle)
         }
     }
     
@@ -195,16 +195,10 @@ final class SwapViewModel {
             switch swapVariant {
             case .desiredInput:
                 inputedSecondAmount = amounts?.toAmount ?? 0
-                let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-                let text = formatter.stringFromDecimal(inputedSecondAmount) ?? ""
-                view?.set(secondAmountText: text)
-                quotedSecondText = amounts == nil ? nil : text
+                view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
             case .desiredOutput:
                 inputedFirstAmount = amounts?.toAmount ?? 0
-                let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-                let text = formatter.stringFromDecimal(inputedFirstAmount) ?? ""
-                view?.set(firstAmountText: text)
-                quotedFirstText = amounts == nil ? nil : text
+                view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
             }
             
             updateWarningModel()
@@ -256,11 +250,6 @@ final class SwapViewModel {
     private var unansweredRenewals = 0
     /// The pair is being turned over: its halfway states are not said.
     private var isTurningPair = false
-    /// The text a quote wrote into each amount field, while it is still there. A quoted amount can have more digits
-    /// than the field prints, so a tap on that field asks for what it shows; an amount typed or chosen with Max is
-    /// asked for exactly as it was entered.
-    private var quotedFirstText: String?
-    private var quotedSecondText: String?
     /// Blocks since the pair's route (path, then markets) was last asked for while no answer has come; nil while
     /// nothing is on its way. One look-up at a time: a node that drops a failed look-up is asked again after three.
     private var routeLookupBlocks: Int?
@@ -318,8 +307,7 @@ final class SwapViewModel {
                                       feeAssetId: feeAsset.assetId, sourceIsFeeAsset: fromAsset.isFeeAsset,
                                       targetIsFeeAsset: toAsset.isFeeAsset)
             // Unknown (not read yet, or the read failed) stays nil: it is never taken for 0. Read and not held is 0.
-            feeAssetBalance = isBalanceUnknown(feeAsset.assetId) ? nil : assetsProvider?.getBalances(with: [feeAsset.assetId]).first
-                .flatMap { $0.identifier == feeAsset.assetId && !$0.isUnavailable ? $0.balance.decimalValue : nil } ?? 0
+            feeAssetBalance = swapBalance(for: feeAsset.assetId)?.balance.decimalValue
         }
         return SwapFunds(direction: swapVariant, sold: inputedFirstAmount, received: inputedSecondAmount,
                          limit: slippageLimit, fee: fee, sourceBalance: firstAssetBalance.balance.decimalValue,
@@ -333,7 +321,7 @@ final class SwapViewModel {
         let entered = swapVariant == .desiredInput ? inputedFirstAmount : inputedSecondAmount
         let enteredAsset = assetManager?.assetInfo(for: enteredId)
         let isRepresentable = enteredAsset.flatMap { Int16(exactly: $0.precision) }
-            .flatMap { entered.toSubstrateAmount(precision: $0) }.map { $0 > 0 } ?? false
+            .flatMap { entered.exactSubstrateAmount(precision: $0) } != nil
         let isMarketless = marketSourcer.map { $0.isLoaded() && $0.isEmpty() } ?? false
         let isQuoteFailed = failedQuote.map { matchesCurrentRequest($0.params) && $0.market == selectedMarket } ?? false
         let hasQuote = quote != nil && amounts != nil && (quoteParams.map(matchesCurrentRequest) ?? false)
@@ -342,7 +330,8 @@ final class SwapViewModel {
             sourceId: firstAssetId, targetId: secondAssetId,
             sourceSymbol: assetManager?.assetInfo(for: firstAssetId)?.symbol ?? "",
             feeSymbol: feeAsset?.symbol ?? "", isUnroutable: isPairUnroutable || isMarketless,
-            enteredAmount: entered, isEnteredAmountRepresentable: isRepresentable, quoteFailed: isQuoteFailed,
+            enteredAmount: entered, isEnteredAmountRepresentable: isRepresentable,
+            enteredPrecision: enteredAsset.map { Int($0.precision) }, quoteFailed: isQuoteFailed,
             hasQuote: hasQuote, funds: funds)
         return SwapReviewBlocker.blocker(for: facts)
     }
@@ -422,61 +411,39 @@ extension SwapViewModel: LiquidityViewModelProtocol {
         return output
     }
 
-    /// An amount as a field shows it (grouped, in the phone's locale), read back exactly.
-    private static func shownAmount(_ text: String) -> Decimal? {
-        let ungrouped = text.replacingOccurrences(of: Locale.current.groupingSeparator ?? ",", with: "")
-        return Decimal.parseLocalizedAmount(ungrouped, locale: Locale.current)
-    }
-
-    /// The amount in `field` becomes the one the swap is quoted on (sold exactly, or received exactly) and is
-    /// asked for at once. `keepingOtherAmount`: the other amount on screen still belongs to this swap (its
-    /// field was only tapped), so it stays there until the answer replaces it, and what is asked for is the
-    /// amount as its field shows it: a quoted amount can have more digits than the field prints. Without it
-    /// (an amount was entered in `field`) the other amount is worked out afresh.
+    /// The quoted field already holds the exact decimal. Keep it when switching the fixed side.
     private func fix(_ field: FocusedField, keepingOtherAmount: Bool) {
         let variant: SwapVariant = field == .one ? .desiredInput : .desiredOutput
         guard variant != swapVariant else { return }
         let other = field == .one ? inputedSecondAmount : inputedFirstAmount
-        if keepingOtherAmount, let text = field == .one ? quotedFirstText : quotedSecondText {
-            let amount = field == .one ? inputedFirstAmount : inputedSecondAmount
-            // Set before the direction turns, so that it is asked for once, below.
-            if let shown = Self.shownAmount(text), shown > 0, shown != amount {
-                if field == .one { inputedFirstAmount = shown } else { inputedSecondAmount = shown }
-            }
-        }
-        // The amount in this field is now the one entered.
-        if field == .one { quotedFirstText = nil } else { quotedSecondText = nil }
         swapVariant = variant
         loadQuote(keepingAmounts: keepingOtherAmount && other > 0)
     }
 
     /// Max beside a balance of nothing has nothing to enter, and a tap on it changes nothing.
     func canUseWholeBalance(of field: FocusedField) -> Bool {
-        (field == .one ? firstAssetBalance : secondAssetBalance).balance.decimalValue > 0
+        if field == .one { return firstAssetBalanceKnown && firstAssetBalance.balance.decimalValue > 0 }
+        return secondAssetBalanceKnown && secondAssetBalance.balance.decimalValue > 0
     }
 
     func didSelect(variant: Decimal) {
+        guard canUseWholeBalance(of: focusedField) else { return }
         if focusedField == .one {
-            guard firstAssetBalance.balance.decimalValue > 0 else { return }
             let isFeeAsset = assetManager?.assetInfo(for: firstAssetId)?.isFeeAsset ?? false
             let value = firstAssetBalance.balance.decimalValue * variant
             let afterFee = isFeeAsset ? value - fee : value
             inputedFirstAmount = Self.wholeUnits(max(0, afterFee), of: assetManager?.assetInfo(for: firstAssetId))
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
+            view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
         }
         
         if focusedField == .two {
-            guard secondAssetBalance.balance.decimalValue > 0 else { return }
             let isFeeAsset = assetManager?.assetInfo(for: secondAssetId)?.isFeeAsset ?? false
             let value = secondAssetBalance.balance.decimalValue * variant
             let afterFee = isFeeAsset ? value - fee : value
             inputedSecondAmount = Self.wholeUnits(max(0, afterFee), of: assetManager?.assetInfo(for: secondAssetId))
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
+            view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
         }
         // A share of the balance is an amount entered in that field: the swap is quoted on it.
-        if focusedField == .one { quotedFirstText = nil } else { quotedSecondText = nil }
         fix(focusedField, keepingOtherAmount: false)
     }
     
@@ -492,26 +459,18 @@ extension SwapViewModel: LiquidityViewModelProtocol {
             // The amount the swap is quoted on moves with its token to the other side.
             let typedInFirst = self.swapVariant == .desiredInput
             self.isTurningPair = true
-            self.quotedFirstText = nil
-            self.quotedSecondText = nil
             let tmpAssetId = self.firstAssetId
             self.firstAssetId = self.secondAssetId
             self.secondAssetId = tmpAssetId
             
-            // The pair has turned over: each amount now sits in the other
-            // field and is written with the decimals of the asset it is in.
-            let firstFormatter = NumberFormatter.inputedAmoutFormatter(with: self.assetManager?.assetInfo(for: self.firstAssetId)?.precision ?? 0)
-            let secondFormatter = NumberFormatter.inputedAmoutFormatter(with: self.assetManager?.assetInfo(for: self.secondAssetId)?.precision ?? 0)
-            let movedToSecond = secondFormatter.stringFromDecimal(self.inputedFirstAmount) ?? ""
-            let movedToFirst = firstFormatter.stringFromDecimal(self.inputedSecondAmount) ?? ""
-            self.view?.set(secondAmountText: movedToSecond)
-            self.view?.set(firstAmountText: movedToFirst)
-            
-            // What is quoted is the amount as the field now shows it, written with its new token's decimals.
+            let movedToSecond = self.inputedFirstAmount
+            let movedToFirst = self.inputedSecondAmount
+            self.view?.set(secondAmountText: movedToSecond.transactionInputText)
+            self.view?.set(firstAmountText: movedToFirst.transactionInputText)
             if typedInFirst {
-                self.inputedSecondAmount = Self.shownAmount(movedToSecond) ?? self.inputedFirstAmount
+                self.inputedSecondAmount = movedToSecond
             } else {
-                self.inputedFirstAmount = Self.shownAmount(movedToFirst) ?? self.inputedSecondAmount
+                self.inputedFirstAmount = movedToFirst
             }
             // The amount typed moved with its token to the other side, and is the one the swap is quoted on from
             // now: asked for at once, not at the next block.
@@ -540,7 +499,8 @@ extension SwapViewModel: LiquidityViewModelProtocol {
         
         let factory = AssetViewModelFactory(walletAssets: assets,
                                             assetManager: assetManager,
-                                            fiatService: fiatService)
+                                            fiatService: fiatService,
+                                            selectedAssetId: firstAssetId)
         
         wireframe?.showChoiсeBaseAsset(on: view?.controller,
                                        assetManager: assetManager,
@@ -558,9 +518,10 @@ extension SwapViewModel: LiquidityViewModelProtocol {
               let fiatService = fiatService,
               let assets = assetManager.getAssetList()?.filter({ $0.identifier != firstAssetId }) else { return }
 
-        let factory = AssetViewModelFactory(walletAssets: assetManager.getAssetList() ?? [],
+        let factory = AssetViewModelFactory(walletAssets: assets,
                                             assetManager: assetManager,
-                                            fiatService: fiatService)
+                                            fiatService: fiatService,
+                                            selectedAssetId: secondAssetId)
         
         wireframe?.showChoiсeBaseAsset(on: view?.controller,
                                        assetManager: assetManager,
@@ -601,10 +562,7 @@ extension SwapViewModel: LiquidityViewModelProtocol {
                                         targetAssetId: secondAssetId,
                                         assetManager: assetManager,
                                         eventCenter: eventCenter,
-                                        // The review states the amounts of the quote itself: what it
-                                        // was asked for and what it answered, in whole units of each
-                                        // asset. An amount entered with more decimals than its asset
-                                        // has is reviewed as the amount that is quoted and signed.
+                                        // Only an exact match between the draft and the quote reaches review.
                                         firstAssetAmount: swapVariant == .desiredInput ? amounts.fromAmount : amounts.toAmount,
                                         secondAssetAmount: swapVariant == .desiredInput ? amounts.toAmount : amounts.fromAmount,
                                         slippageTolerance: slippageTolerance,
@@ -625,7 +583,6 @@ extension SwapViewModel: LiquidityViewModelProtocol {
     /// After each keystroke, which turns Review off on the screen at once: a keystroke that left the request
     /// as it was (a trailing zero) leaves the quote on screen good, and Review comes back as it was.
     func recalculate(field: FocusedField) {
-        if field == .one { quotedFirstText = nil } else { quotedSecondText = nil }
         // The field typed in holds the amount the swap is quoted on, also when the tap on it alone did not
         // make it so (it was empty then, beside an amount waiting for its quote).
         fix(field, keepingOtherAmount: false)
@@ -678,27 +635,6 @@ extension SwapViewModel: PolkaswapMainInteractorOutputProtocol {
             return
         }
 
-        guard let quote = quote else {
-            isRenewingQuote = false
-            invalidateQuote()
-            // The reason is said under Review: the pair has no pool for this amount.
-            failedQuote = (params, selectedMarket)
-            setReviewEnabled(false)
-            view?.update(isNeedLoadingState: false)
-            return
-        }
-        failedQuote = nil
-
-        guard updateButtonState() else {
-            view?.update(isNeedLoadingState: false)
-            return
-        }
-
-        guard params.fromAssetId == firstAssetId, params.toAssetId == secondAssetId else {
-            view?.update(isNeedLoadingState: false)
-            return
-        }
-        
         updateDetails(params: params, quote: quote, dexId: dexId) { [weak self] in
             guard let self else { return }
             self.isRenewingQuote = false
@@ -746,11 +682,9 @@ extension SwapViewModel: AssetProviderObserverProtocol {
 
 extension SwapViewModel {
     
-    /// The balance of `assetId` is not a figure now: no read from the node has ended yet, or the last one could
-    /// not give it. (An asset the read gave no entry for, with nothing wrong, is simply not held.)
-    private func isBalanceUnknown(_ assetId: String) -> Bool {
-        guard !assetId.isEmpty, let assetsProvider else { return false }
-        return assetsProvider.isAwaitingFirstRead || assetsProvider.unavailableBalanceAssetIds(among: [assetId]).contains(assetId)
+    private func swapBalance(for assetId: String) -> BalanceData? {
+        guard let assetsProvider, !assetsProvider.isAwaitingFirstRead else { return nil }
+        return assetsProvider.availableBalance(for: assetId, missingAsZero: true)
     }
 
     /// What stands in the balance's place while it is unknown: "Balance unavailable" after a failed read, and
@@ -760,14 +694,12 @@ extension SwapViewModel {
     }
 
     func updateAssetsBalance() {
-        firstAssetBalanceKnown = !isBalanceUnknown(firstAssetId)
-        secondAssetBalanceKnown = !isBalanceUnknown(secondAssetId)
-        firstAssetBalance = assetsProvider?.getBalances(with: [firstAssetId])
-            .first(where: { $0.identifier == firstAssetId && !$0.isUnavailable })
-            ?? BalanceData(identifier: firstAssetId, balance: AmountDecimal(value: 0))
-        secondAssetBalance = assetsProvider?.getBalances(with: [secondAssetId])
-            .first(where: { $0.identifier == secondAssetId && !$0.isUnavailable })
-            ?? BalanceData(identifier: secondAssetId, balance: AmountDecimal(value: 0))
+        let source = swapBalance(for: firstAssetId)
+        let target = swapBalance(for: secondAssetId)
+        firstAssetBalanceKnown = source != nil
+        secondAssetBalanceKnown = target != nil
+        firstAssetBalance = source ?? .unavailable(identifier: firstAssetId)
+        secondAssetBalance = target ?? .unavailable(identifier: secondAssetId)
     }
 
     func setupFullBalanceText(from balanceData: BalanceData) -> String {
@@ -776,16 +708,9 @@ extension SwapViewModel {
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
-        guard let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = inputedAmount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        return fiatText
+        guard !inputedAmount.isNaN, inputedAmount > 0, let asset = assetManager?.assetInfo(for: assetId) else { return "" }
+        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        return WalletUX.balanceFiatText(amount: inputedAmount, price: price)
     }
     
     func updateDetails(params: PolkaswapMainInteractorQuoteParams? = nil,
@@ -793,6 +718,30 @@ extension SwapViewModel {
                        dexId: UInt32 = 0,
                        completion: (() -> Void)? = nil) {
         
+        // Decode the entire response before waiting on the fee. A bad replacement
+        // must immediately retire the previous amounts and any pending fee.
+        let converted: (AssetInfo, AssetInfo, SwapQuoteAmounts)?
+        if let params {
+            guard matchesCurrentRequest(params) else { return }
+            guard let quote,
+                  let from = assetManager?.assetInfo(for: firstAssetId),
+                  let to = assetManager?.assetInfo(for: secondAssetId),
+                  let amounts = SwapQuoteAmountsFactory().createAmounts(
+                      fromAsset: from, toAsset: to, params: params, quote: quote
+                  ), amounts.toAmount > 0 else {
+                isRenewingQuote = false
+                failedQuote = (params, selectedMarket)
+                invalidateQuote()
+                view?.update(isNeedLoadingState: false)
+                return
+            }
+            failedQuote = nil
+            converted = (from, to, amounts)
+        } else {
+            // The initial fee read has no quote yet.
+            converted = nil
+        }
+
         // Review depends on the quote and the fee. Prices only decorate the
         // amounts: they are read on the side and filled in when they arrive,
         // so a slow or failed price read never holds Review back.
@@ -818,20 +767,10 @@ extension SwapViewModel {
             self.updateAssetsBalance()
             self.fee = fee
             
+            guard let (fromAsset, toAsset, amounts) = converted else { return }
             self.quote = quote
             self.quoteParams = params
             self.dexId = dexId
-            
-            guard let params = params,
-                  let quote = quote,
-                  let fromAsset = self.assetManager?.assetInfo(for: self.firstAssetId),
-                  let toAsset = self.assetManager?.assetInfo(for: self.secondAssetId) else { return }
-            
-            
-            guard let amounts = SwapQuoteAmountsFactory().createAmounts(fromAsset: fromAsset,
-                                                                        toAsset: toAsset,
-                                                                        params: params,
-                                                                        quote: quote) else { return }
             self.amounts = amounts
             
             // The limit as it is signed: whole units of the asset it is in
@@ -903,7 +842,7 @@ extension SwapViewModel {
               firstAssetId != secondAssetId, params.swapVariant == swapVariant, matchesSelectedMarket(params),
               amount > 0, let asset = assetManager?.assetInfo(for: id),
               let precision = Int16(exactly: asset.precision),
-              let raw = amount.toSubstrateAmount(precision: precision) else { return false }
+              let raw = amount.exactSubstrateAmount(precision: precision) else { return false }
         return params.amount == String(raw)
     }
 
@@ -991,10 +930,7 @@ extension SwapViewModel {
         guard amountValue > 0,
               let assetInfo,
               let substratePrecision = Int16(exactly: assetInfo.precision),
-              let substrateAmount = amountValue.toSubstrateAmount(
-                precision: substratePrecision
-              ),
-              substrateAmount > 0 else {
+              let substrateAmount = amountValue.exactSubstrateAmount(precision: substratePrecision) else {
             setReviewEnabled(false)
             // No amount, no quote to wait for (the switch may have started the shimmer for one).
             view?.update(isNeedLoadingState: false)
@@ -1039,10 +975,11 @@ extension SwapViewModel {
             return false
         }
 
-        if swapVariant == .desiredInput && !(inputedFirstAmount > 0) {
-            setReviewEnabled(false)
-            return false
-        } else if swapVariant == .desiredOutput && !(inputedSecondAmount > 0) {
+        let id = swapVariant == .desiredInput ? firstAssetId : secondAssetId
+        let amount = swapVariant == .desiredInput ? inputedFirstAmount : inputedSecondAmount
+        guard let asset = assetManager?.assetInfo(for: id),
+              let precision = Int16(exactly: asset.precision),
+              amount.exactSubstrateAmount(precision: precision) != nil else {
             setReviewEnabled(false)
             return false
         }
@@ -1061,7 +998,7 @@ extension SwapViewModel {
     
     func updateWarningModel() {
         guard let feeAsset = assetManager?.getAssetList()?.first(where: { $0.isFeeAsset }) else { return }
-        guard let feeAssetBalance = assetsProvider?.getBalances(with: [feeAsset.assetId]).first else {
+        guard let feeAssetBalance = swapBalance(for: feeAsset.assetId) else {
             // A balance that is not known says nothing about the fee: a note shown before goes.
             warningViewModel = warningViewModelFactory.insufficientBalanceViewModel(
                 feeAssetSymbol: feeAsset.symbol, feeAmount: fee, isHidden: true)

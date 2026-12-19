@@ -5,6 +5,7 @@ import CryptoKit
 import Foundation
 import IrohaCrypto
 import LocalAuthentication
+import NexusTransferCodec
 import SoraKeystore
 
 struct IrohaConnectWalletContext: Equatable {
@@ -31,6 +32,8 @@ final class IrohaConnectWalletProvider {
         self.selectedAccount = selectedAccount
     }
 
+    // The Connect handshake still only admits Ed25519. The shared scoped
+    // sign method below also serves authenticated Taira transactions.
     func context(for launch: IrohaConnectLaunch) throws -> IrohaConnectWalletContext {
         guard
             let selected = selectedAccount(),
@@ -45,6 +48,9 @@ final class IrohaConnectWalletProvider {
         }
         let matches = snapshot.accounts.filter {
             $0.walletId == selected.address && $0.networkId == launch.networkId
+        }
+        if matches.count == 1, let algorithm = matches.first?.nexusAlgorithm, algorithm != .ed25519 {
+            throw IrohaConnectError.requiresEd25519
         }
         guard
             matches.count == 1,
@@ -78,13 +84,11 @@ final class IrohaConnectWalletProvider {
             selected.address == expected.walletId,
             let snapshot = try store.load(),
             snapshot.selectedWalletId == expected.walletId,
-            snapshot.accounts.filter({
-                $0.walletId == expected.walletId &&
-                    $0.networkId == expected.networkId &&
-                    $0.derivationVersion == 1 &&
-                    $0.publicKey == expected.publicKey &&
-                    $0.address == expected.accountId
-            }).count == 1,
+            let account = snapshot.accounts.first(where: {
+                $0.walletId == expected.walletId && $0.networkId == expected.networkId
+            }),
+            let algorithm = account.nexusAlgorithm,
+            account.publicKey == expected.publicKey, account.address == expected.accountId,
             let configuration = NexusNetworkConfiguration.configuration(for: expected.networkId),
             configuration.satisfiesCurrentTairaContract
         else {
@@ -101,28 +105,17 @@ final class IrohaConnectWalletProvider {
         defer { mnemonic.removeAll(keepingCapacity: false) }
         var derived = try NexusKeyDerivation.derive(
             mnemonic: mnemonic,
-            configuration: configuration
+            configuration: configuration, algorithm: algorithm
         )
-        defer {
-            derived.privateKey.resetBytes(in: derived.privateKey.startIndex ..< derived.privateKey.endIndex)
-            derived.chainCode.resetBytes(in: derived.chainCode.startIndex ..< derived.chainCode.endIndex)
-        }
+        defer { derived.wipe() }
         guard
-            derived.derivationPath == configuration.derivationPath,
+            derived.derivationPath == algorithm.path(in: configuration.derivationProfile),
             derived.publicKey == expected.publicKey,
             derived.address == expected.accountId
         else {
             throw IrohaConnectError.walletUnavailable
         }
-        let signingKey = try Curve25519.Signing.PrivateKey(rawRepresentation: derived.privateKey)
-        guard signingKey.publicKey.rawRepresentation == expected.publicKey else {
-            throw IrohaConnectError.walletUnavailable
-        }
-        let signature = try signingKey.signature(for: message)
-        guard signature.count == 64 else {
-            throw IrohaConnectError.protocolViolation("Ed25519 signing failed")
-        }
-        return signature
+        return try algorithm.sign(message, seed: derived.privateKey, publicKey: expected.publicKey)
     }
 }
 
@@ -139,7 +132,25 @@ struct IrohaConnectSessionResult: Equatable {
     let outbound: [Data]
 }
 
+struct IrohaConnectSignatureResponse {
+    enum Outcome { case signed, expired, unreadable, declined }
+
+    let frame: Data
+    let outcome: Outcome
+}
+
 final class IrohaConnectSessionEngine {
+    private struct PendingSignature {
+        let sequence: UInt64
+        let request: IrohaConnectSigningRequest
+        let receivedAt: Date
+
+        func isFresh(at now: Date) -> Bool {
+            let age = now.timeIntervalSince(receivedAt)
+            return age >= 0 && age < IrohaConnectSessionEngine.requestLifetime
+        }
+    }
+
     private enum State {
         case awaitingOpen
         case awaitingApproval(IrohaConnectAppMetadata?, IrohaConnectPermissions?)
@@ -156,8 +167,9 @@ final class IrohaConnectSessionEngine {
     private var expectedServerSequence: UInt64 = 1
     private var nextWalletSequence: UInt64 = 1
     private var directionKeys: IrohaConnectDirectionKeys?
-    private(set) var pendingRequest: IrohaConnectSigningRequest?
-    private var pendingRequestReceivedAt: Date?
+    private var pendingSignature: PendingSignature?
+    var pendingRequest: IrohaConnectSigningRequest? { pendingSignature?.request }
+    var pendingRequestSequence: UInt64? { pendingSignature?.sequence }
     private(set) var approvedAccount: IrohaConnectWalletContext?
 
     init(launch: IrohaConnectLaunch) {
@@ -264,7 +276,7 @@ final class IrohaConnectSessionEngine {
                 guard envelopeSequence == frame.sequence else {
                     throw closeWithViolation("frame and envelope sequence mismatch")
                 }
-                return try handle(payload, permissions: permissions, now: now)
+                return try handle(payload, sequence: frame.sequence, permissions: permissions, now: now)
             default:
                 throw closeWithViolation("unexpected control frame after approval")
             }
@@ -357,36 +369,26 @@ final class IrohaConnectSessionEngine {
     }
 
     func approvePendingSignature(
+        sequence: UInt64,
         account: IrohaConnectWalletContext,
         signer: (Data) throws -> Data,
         now: Date = Date()
-    ) throws -> Data {
+    ) throws -> IrohaConnectSignatureResponse {
         try requireActive(now)
-        guard
-            let request = pendingRequest,
-            let receivedAt = pendingRequestReceivedAt,
-            account == approvedAccount
-        else {
+        guard let pending = pendingSignature, pending.sequence == sequence, account == approvedAccount else {
             throw closeWithViolation("no matching signature request is pending")
         }
-        if now.timeIntervalSince(receivedAt) < 0 ||
-            now.timeIntervalSince(receivedAt) >= Self.requestLifetime {
-            pendingRequest = nil
-            pendingRequestReceivedAt = nil
-            return try encryptedOutbound(
-                .signError(
-                    code: "REQUEST_EXPIRED",
-                    message: "IrohaConnect request approval token has expired."
-                )
-            )
-        }
+        // Consume the exact reviewed slot before invoking the signing provider.
+        pendingSignature = nil
+        guard pending.isFresh(at: now) else { return try expiredSignature() }
+
+        let request = pending.request
         let review = IrohaConnectSigningReview(request: request)
         guard review.canSign else {
-            pendingRequest = nil
-            pendingRequestReceivedAt = nil
-            return try encryptedOutbound(.signError(
-                code: "UNREADABLE_REQUEST", message: review.unavailableReason
-            ))
+            return try IrohaConnectSignatureResponse(
+                frame: encryptedOutbound(.signError(code: "UNREADABLE_REQUEST", message: review.unavailableReason)),
+                outcome: .unreadable
+            )
         }
         let signature = try signer(request.bytes)
         guard
@@ -400,27 +402,36 @@ final class IrohaConnectSessionEngine {
                 "signature does not match the approved Ed25519 account"
             )
         }
-        pendingRequest = nil
-        pendingRequestReceivedAt = nil
-        return try encryptedOutbound(.signResult(signature: signature))
+        return try IrohaConnectSignatureResponse(
+            frame: encryptedOutbound(.signResult(signature: signature)),
+            outcome: .signed
+        )
     }
 
-    func rejectPendingSignature(now: Date = Date()) throws -> Data {
+    func rejectPendingSignature(
+        sequence: UInt64,
+        now: Date = Date(),
+        timerFired: Bool = false
+    ) throws -> IrohaConnectSignatureResponse {
         try requireActive(now)
-        guard pendingRequest != nil, let receivedAt = pendingRequestReceivedAt else {
-            throw closeWithViolation("no signature request is pending")
+        guard let pending = pendingSignature, pending.sequence == sequence else {
+            throw closeWithViolation("no matching signature request is pending")
         }
-        let expired = now.timeIntervalSince(receivedAt) < 0 ||
-            now.timeIntervalSince(receivedAt) >= Self.requestLifetime
-        pendingRequest = nil
-        pendingRequestReceivedAt = nil
-        return try encryptedOutbound(
-            .signError(
-                code: expired ? "REQUEST_EXPIRED" : "USER_REJECTED",
-                message: expired
-                    ? "IrohaConnect request approval token has expired."
-                    : "Rejected by user."
-            )
+        pendingSignature = nil
+        guard !timerFired, pending.isFresh(at: now) else { return try expiredSignature() }
+        return try IrohaConnectSignatureResponse(
+            frame: encryptedOutbound(.signError(code: "USER_REJECTED", message: "Rejected by user.")),
+            outcome: .declined
+        )
+    }
+
+    private func expiredSignature() throws -> IrohaConnectSignatureResponse {
+        try IrohaConnectSignatureResponse(
+            frame: encryptedOutbound(.signError(
+                code: "REQUEST_EXPIRED",
+                message: "IrohaConnect request approval token has expired."
+            )),
+            outcome: .expired
         )
     }
 
@@ -440,6 +451,7 @@ final class IrohaConnectSessionEngine {
 
     private func handle(
         _ payload: IrohaConnectEnvelopePayload,
+        sequence: UInt64,
         permissions: IrohaConnectPermissions?,
         now: Date
     ) throws -> IrohaConnectSessionResult {
@@ -452,8 +464,7 @@ final class IrohaConnectSessionEngine {
                   permissions?.permits(request) == true else {
                 throw closeWithViolation("signing request exceeds granted permission")
             }
-            pendingRequest = request
-            pendingRequestReceivedAt = now
+            pendingSignature = PendingSignature(sequence: sequence, request: request, receivedAt: now)
             return IrohaConnectSessionResult(event: .signingRequest(request), outbound: [])
         case let .display(title, body):
             guard pendingRequest == nil else {
@@ -586,8 +597,7 @@ final class IrohaConnectSessionEngine {
     private func wipe() {
         directionKeys?.wipe()
         directionKeys = nil
-        pendingRequest = nil
-        pendingRequestReceivedAt = nil
+        pendingSignature = nil
         approvedAccount = nil
     }
 }

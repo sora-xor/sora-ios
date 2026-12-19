@@ -15,6 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import BigInt
 import Foundation
 import UIKit
 import RobinHood
@@ -28,6 +29,33 @@ enum LiquidityConfirmationPreflightError: Swift.Error, Sendable {
     case insufficientLiquidity
     case feeChanged
     case submissionUnknown
+}
+
+extension WalletServiceProtocol {
+    /// Check every required balance before signing. The visible asset list
+    /// may include an unrelated placeholder even when requesting only XOR.
+    @MainActor
+    func liveLiquidityBalances(for ids: Set<String>) async throws -> [String: Decimal] {
+        let rows: [BalanceData] = try await withCheckedThrowingContinuation { continuation in
+            fetchBalance(for: ids.sorted(), runCompletionIn: .main) { result in
+                guard case let .success(rows?)? = result else {
+                    continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
+                    return
+                }
+                continuation.resume(returning: rows)
+            }
+        }
+        var balances = [String: Decimal]()
+        for row in rows where ids.contains(row.identifier) {
+            let amount = row.balance.decimalValue
+            guard !row.isUnavailable, amount.isFinite, amount >= 0, balances[row.identifier] == nil else {
+                throw LiquidityConfirmationPreflightError.unavailable
+            }
+            balances[row.identifier] = amount
+        }
+        guard balances.count == ids.count else { throw LiquidityConfirmationPreflightError.unavailable }
+        return balances
+    }
 }
 
 enum LiquidityTransferInfoFactoryError: Swift.Error {
@@ -67,6 +95,70 @@ final class LiquiditySigningAuthorization: @unchecked Sendable {
     }
 }
 
+/// Keep the two identifiers with their scales from the start of confirmation.
+struct LiquidityPrecisions: Equatable {
+    let base: String
+    let target: String
+    let first: Int16
+    let second: Int16
+
+    init?(base: String, target: String, assets: AssetManagerProtocol) {
+        guard !base.isEmpty, !target.isEmpty, base != target,
+              let a = assets.assetInfo(for: base), a.assetId == base,
+              let b = assets.assetInfo(for: target), b.assetId == target,
+              WalletAssetPrecision.isPossible(a.precision),
+              WalletAssetPrecision.isPossible(b.precision),
+              (WalletAssetPrecision.pinned(for: base) ?? a.precision) == a.precision,
+              (WalletAssetPrecision.pinned(for: target) ?? b.precision) == b.precision else { return nil }
+        self.base = base
+        self.target = target
+        first = Int16(a.precision)
+        second = Int16(b.precision)
+    }
+
+    func matches(_ info: TransferInfo) -> Bool {
+        info.source == base && info.asset == base && info.destination == target &&
+            info.context?[TransactionContextKeys.sourcePrecision] == String(first) &&
+            info.context?[TransactionContextKeys.destinationPrecision] == String(second)
+    }
+}
+
+/// A withdrawal review may contain fractional output units. Represent them
+/// as an exact ratio until the final floor of each signed call argument.
+struct LiquidityQuantity {
+    let numerator: BigUInt
+    let denominator: BigUInt
+
+    init?(_ value: Decimal, precision: Int16) {
+        guard value.isFinite, value > 0, (0...18).contains(precision),
+              let digits = BigUInt((value.significand as NSDecimalNumber).stringValue) else { return nil }
+        let shift = value.exponent + Int(precision)
+        numerator = digits * BigUInt(10).power(max(shift, 0))
+        denominator = BigUInt(10).power(max(-shift, 0))
+        guard numerator > 0, numerator <= ((BigUInt(1) << 128) - 1) * denominator else { return nil }
+    }
+
+    func minimum(_ slippage: PolkaswapSlippage) -> BigUInt? {
+        let units = numerator * BigUInt(10_000 - Int(slippage.basisPoints)) / (denominator * 10_000)
+        return units > 0 ? units : nil
+    }
+
+    func burn(reserve: BigUInt, issuance: BigUInt) -> BigUInt? {
+        guard reserve > 0, issuance > 0 else { return nil }
+        let units = numerator * issuance / (denominator * reserve)
+        return units > 0 && units.bitWidth <= 128 ? units : nil
+    }
+
+    /// Both the reviewed share and the integer burn must produce enough.
+    func permits(shareNumerator: BigUInt, shareDenominator: BigUInt, burn: BigUInt,
+                 reserve: BigUInt, issuance: BigUInt, slippage: PolkaswapSlippage) -> Bool {
+        guard let floor = minimum(slippage) else { return false }
+        let factor = BigUInt(10_000 - Int(slippage.basisPoints))
+        return burn * reserve >= floor * issuance &&
+            shareNumerator * reserve * denominator * 10_000 >= numerator * factor * shareDenominator * issuance
+    }
+}
+
 /// Produces the canonical wire context consumed by the exact liquidity call
 /// builder. Review-stage estimation and final submission both use this factory.
 enum LiquidityTransferInfoFactory {
@@ -87,13 +179,14 @@ enum LiquidityTransferInfoFactory {
                 || transactionType == .liquidityAddToExistingPoolFirstTime else {
             throw LiquidityTransferInfoFactoryError.invalidTransactionType
         }
-        try validate(
+        let scales = try validate(
             baseAssetId: baseAssetId,
             targetAssetId: targetAssetId,
             firstAssetAmount: firstAssetAmount,
             secondAssetAmount: secondAssetAmount,
             fee: fee,
-            assetManager: assetManager
+            assetManager: assetManager,
+            requireExactDeposit: true
         )
         let dex = try dexId(for: baseAssetId)
 
@@ -104,6 +197,8 @@ enum LiquidityTransferInfoFactory {
             fee: fee,
             context: [
                 TransactionContextKeys.transactionType: transactionType.rawValue,
+                TransactionContextKeys.sourcePrecision: String(scales.first),
+                TransactionContextKeys.destinationPrecision: String(scales.second),
                 TransactionContextKeys.firstAssetAmount: AmountDecimal(value: firstAssetAmount).stringValue,
                 TransactionContextKeys.secondAssetAmount: AmountDecimal(value: secondAssetAmount).stringValue,
                 TransactionContextKeys.slippage: slippageTolerance.contextValue,
@@ -124,7 +219,7 @@ enum LiquidityTransferInfoFactory {
         shareOfPool: String = "",
         apy: String = ""
     ) throws -> TransferInfo {
-        try validate(
+        let scales = try validate(
             baseAssetId: poolInfo.baseAssetId,
             targetAssetId: poolInfo.targetAssetId,
             firstAssetAmount: firstAssetAmount,
@@ -147,6 +242,8 @@ enum LiquidityTransferInfoFactory {
             fee: fee,
             context: [
                 TransactionContextKeys.transactionType: TransactionType.liquidityRemoval.rawValue,
+                TransactionContextKeys.sourcePrecision: String(scales.first),
+                TransactionContextKeys.destinationPrecision: String(scales.second),
                 TransactionContextKeys.firstAssetAmount: AmountDecimal(value: firstAssetAmount).stringValue,
                 TransactionContextKeys.secondAssetAmount: AmountDecimal(value: secondAssetAmount).stringValue,
                 TransactionContextKeys.firstReserves: AmountDecimal(value: baseAssetReserves).stringValue,
@@ -165,13 +262,10 @@ enum LiquidityTransferInfoFactory {
         firstAssetAmount: Decimal,
         secondAssetAmount: Decimal,
         fee: Decimal,
-        assetManager: AssetManagerProtocol
-    ) throws {
-        guard !baseAssetId.isEmpty,
-              !targetAssetId.isEmpty,
-              baseAssetId != targetAssetId,
-              assetManager.assetInfo(for: baseAssetId) != nil,
-              assetManager.assetInfo(for: targetAssetId) != nil else {
+        assetManager: AssetManagerProtocol,
+        requireExactDeposit: Bool = false
+    ) throws -> LiquidityPrecisions {
+        guard let scales = LiquidityPrecisions(base: baseAssetId, target: targetAssetId, assets: assetManager) else {
             throw LiquidityTransferInfoFactoryError.invalidAssets
         }
         guard firstAssetAmount > 0,
@@ -179,6 +273,14 @@ enum LiquidityTransferInfoFactory {
               fee >= 0 else {
             throw LiquidityTransferInfoFactoryError.invalidAmounts
         }
+        // Deposits encode both amounts. Withdrawals instead encode a share of the pool.
+        if requireExactDeposit {
+            guard firstAssetAmount.exactTransferUnits(precision: scales.first) != nil,
+                  secondAssetAmount.exactTransferUnits(precision: scales.second) != nil else {
+                throw LiquidityTransferInfoFactoryError.invalidAmounts
+            }
+        }
+        return scales
     }
 
     /// The DEX of the pool's base asset, as read from the chain (XOR and XSTUSD are always

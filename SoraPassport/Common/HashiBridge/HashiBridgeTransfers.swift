@@ -465,7 +465,7 @@ enum HashiBridgeStatusKind: String, Equatable, CaseIterable {
 ///
 /// The file must outlive app updates and must never be the reason a transfer
 /// disappears: a record this build cannot read (written by a newer build, or
-/// damaged) is kept byte for byte and written back; a file that is not JSON at
+/// damaged) is kept as a JSON value and written back; a file that is not JSON at
 /// all is set aside under another name, never deleted.
 final class HashiBridgeStore {
     enum StoreError: Error, Equatable {
@@ -473,8 +473,7 @@ final class HashiBridgeStore {
         case duplicate(String)
         /// The record was saved by someone else since this copy was read.
         case stale
-        /// A file or a record that may hold this Ethereum account's sends cannot be read: no nonce is
-        /// chosen without it.
+        /// A file or record cannot be read or updated unambiguously.
         case unreadable(String)
     }
 
@@ -632,24 +631,34 @@ final class HashiBridgeStore {
         }
         var saved = transfer
         if let index = all.firstIndex(where: { $0.id == transfer.id }) {
+            guard !all[(index + 1)...].contains(where: { $0.id == transfer.id }) else {
+                throw StoreError.unreadable(fileURL(account: transfer.soraAccount).lastPathComponent)
+            }
             guard all[index].revision == transfer.revision else { throw StoreError.stale }
+            guard saved.revision < Int.max else {
+                throw StoreError.unreadable(fileURL(account: transfer.soraAccount).lastPathComponent)
+            }
             saved.revision += 1
             all[index] = saved
         } else {
             all.insert(saved, at: 0)
         }
-        // Old finished transfers go first; nothing unfinished is dropped.
-        while all.count > Self.maximumKept, let index = all.lastIndex(where: { $0.state.isTerminal }) {
+        // The limit is soft. Keep the saved row even when every other row is pending.
+        while all.count > Self.maximumKept,
+              let index = all.lastIndex(where: { $0.id != saved.id && $0.state.isTerminal }) {
             all.remove(at: index)
         }
         var objects: [Any] = []
         // What is returned is the record exactly as it reads back from the file (dates are kept to
         // the second), so a copy in hand always equals the saved one.
-        var stored = saved
+        var stored: HashiBridgeTransfer?
         for item in all.sorted(by: { $0.createdAt > $1.createdAt }) {
             let encoded = try encoder.encode(item)
             if item.id == saved.id { stored = try decoder.decode(HashiBridgeTransfer.self, from: encoded) }
             objects.append(try JSONSerialization.jsonObject(with: encoded))
+        }
+        guard let stored else {
+            throw StoreError.unreadable(fileURL(account: transfer.soraAccount).lastPathComponent)
         }
         objects.append(contentsOf: loaded.unread)
         let data = try JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys])

@@ -46,6 +46,16 @@ extension Decimal {
         return value.stringWithPointSeparator == canonical ? value : nil
     }
 
+    /// Format a transaction value directly from Decimal, keeping every significant fraction digit.
+    var transactionAmountText: String {
+        formatted(.number.locale(LocalizationManager.shared.selectedLocale).precision(.fractionLength(0...38)))
+    }
+
+    /// Editable amounts use the keyboard's decimal separator and no grouping, just like parseLocalizedAmount.
+    var transactionInputText: String {
+        formatted(.number.locale(.current).grouping(.never).precision(.fractionLength(0...38)))
+    }
+
     var stringWithPointSeparator: String {
         let separator = [NSLocale.Key.decimalSeparator: "."]
         var value = self

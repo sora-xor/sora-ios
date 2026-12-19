@@ -31,15 +31,17 @@ final class AccountShareFactory: AccountShareFactoryProtocol {
     }
 
     func createSources(for receiveInfo: ReceiveInfo, qrImage: UIImage) -> [Any] {
-        let locale = localizationManager.selectedLocale
-
-        let asset = assets.first(where: { $0.identifier == receiveInfo.assetId }) ?? assets.first
-        let symbol = asset?.symbol ?? ""
-        let platform = asset?.platform?.value(for: locale) ?? ""
-
-        let message = R.string.localizable
-            .walletAccountShareMessage(/*platform, symbol,*/ preferredLanguages: locale.rLanguages)
-
-        return [qrImage, message, address]
+        let language = localizationManager.selectedLocalization
+        let message: String
+        if let amount = receiveInfo.amount, amount.decimalValue > 0,
+           let asset = assets.first(where: { $0.identifier == receiveInfo.assetId }), !asset.symbol.isEmpty {
+            let format = WalletUX.text("Please send %@ on SORA2", language: language)
+            message = String(format: format, "\(amount.stringValue) \(asset.symbol)")
+        } else {
+            // An address alone carries no amount. Never borrow a different asset's ticker.
+            message = WalletUX.text("wallet.account.share.message", language: language)
+        }
+        // Share extensions may keep only the first text item.
+        return [qrImage, message + "\n" + address]
     }
 }

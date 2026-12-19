@@ -32,7 +32,7 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         let route = ConfirmationRoute()
         let model = ConfirmSendingViewModel(wireframe: route, fiatService: fiat, assetManager: manager,
             detailsFactory: DetailViewModelFactory(assetManager: manager), assetId: asset,
-            recipientAddress: "fixture-recipient", firstAssetAmount: amount, transactionType: .outgoing, fee: fee,
+            recipientAddress: "fixture-recipient", firstAssetAmount: amount, reviewedPrecision: 18, transactionType: .outgoing, fee: fee,
             walletService: WalletService(operationFactory: WalletNetworkOperationFactoryProtocolMock()), assetsProvider: balances)
         if load { model.viewDidLoad() }
         return Fixture(model: model, balances: balances, fiat: fiat, route: route)
@@ -78,6 +78,27 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         XCTAssertEqual(review.amount, "5"); XCTAssertEqual(review.symbol, "XOR"); XCTAssertEqual(review.recipient, "fixture-recipient")
         XCTAssertEqual(try button(fixture.model).title.attributedString.string, WalletUX.format("Send %@", "5 XOR"))
     }
+    func testReviewAmountButtonAndTotalKeepTheLastUnit() throws {
+        let amount = try XCTUnwrap(Decimal(string: "1.000000000000000001"))
+        let fee = try XCTUnwrap(Decimal(string: "0.0007"))
+        let model = make(amount: amount, fee: fee, balances: [WalletAssetId.xor.rawValue: 2]).model
+        let review = try XCTUnwrap(model.items.compactMap { $0 as? SendReviewItem }.first)
+        XCTAssertEqual(review.amount, "1.000000000000000001")
+        XCTAssertEqual(try button(model).title.attributedString.string, "Send 1.000000000000000001 XOR")
+        let amounts = model.items.compactMap { $0 as? ConfirmDetailsItem }
+            .flatMap(\.detailViewModels).map { $0.assetAmountText.attributedString.string }
+        XCTAssertEqual(amounts, ["0.0007 XOR", "1.000700000000000001 XOR"])
+    }
+    func testNetworkFeeAndTotalKeepAllFractionDigits() throws {
+        let fee = try XCTUnwrap(Decimal(string: "0.000700000000000001"))
+        let fixture = make(fee: fee, balances: [WalletAssetId.xor.rawValue: 6])
+        let amounts = fixture.model.items.compactMap { $0 as? ConfirmDetailsItem }
+            .flatMap(\.detailViewModels).map { $0.assetAmountText.attributedString.string }
+        XCTAssertEqual(amounts, ["0.000700000000000001 XOR", "5.000700000000000001 XOR"])
+        let reminder = WarningViewModelFactory().insufficientBalanceViewModel(feeAssetSymbol: "XOR", feeAmount: fee)
+        XCTAssertTrue(reminder.descriptionText.contains(amounts[0]))
+    }
+
     func testReviewTotalsTheFeeOnlyWithTheTokenThatPaysIt() throws {
         func titles(_ model: ConfirmSendingViewModel) -> [String] { model.items.compactMap { $0 as? ConfirmDetailsItem }.flatMap(\.detailViewModels).map(\.title) }
         let total = WalletUX.text("Total including fee")
@@ -114,6 +135,36 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         XCTAssertFalse(try button(fixture.model).isEnable)
         XCTAssertTrue(notice(fixture.model)?.contains("2 more XOR") == true)
     }
+    func testBothShortfallsAreShownAndClearIndependently() throws {
+        let xor = WalletAssetId.xor.rawValue
+        let val = WalletAssetId.val.rawValue
+        let fixture = make(asset: val, fee: 2, balances: [val: 3, xor: 1])
+        XCTAssertEqual(notice(fixture.model), "You need 2 more VAL to send and 1 more XOR for the fee.")
+        XCTAssertFalse(try button(fixture.model).isEnable)
+        LocalizationManager.shared.selectedLocalization = "ja"
+        fixture.model.processBalance(data: [])
+        XCTAssertEqual(notice(fixture.model), "送金にあと2 VAL、手数料にあと1 XOR必要です。")
+        fixture.balances.values[val] = 5
+        fixture.model.processBalance(data: [])
+        XCTAssertEqual(notice(fixture.model), "手数料にあと1 XOR必要です。")
+        XCTAssertFalse(try button(fixture.model).isEnable)
+        fixture.balances.values[xor] = 2
+        fixture.model.processBalance(data: [])
+        XCTAssertNil(notice(fixture.model))
+        XCTAssertTrue(try button(fixture.model).isEnable)
+    }
+    func testAnExpiredQuoteDoesNotClaimTheFeeChanged() {
+        for language in ["en", "ja"] {
+            LocalizationManager.shared.selectedLocalization = language
+            let expired = WalletUX.sendError(NexusToriiError.quoteExpired)
+            let changed = WalletUX.sendError(NexusToriiError.quoteChanged)
+            XCTAssertTrue(expired.contains(language == "en" ? "expired" : "期限"))
+            XCTAssertTrue(changed.contains(language == "en" ? "fee changed" : "手数料が変わり"))
+            for error: NexusToriiError in [.confirmationAlreadySubmitted, .transactionHashMismatch] {
+                XCTAssertTrue(WalletUX.sendError(error).contains(language == "en" ? "Activity" : "アクティビティ"))
+            }
+        }
+    }
     func testMissingFeeBalanceCannotEnableConfirmation() throws {
         let fixture = make(asset: WalletAssetId.val.rawValue, balances: [WalletAssetId.val.rawValue: 10])
         XCTAssertFalse(try button(fixture.model).isEnable)
@@ -137,6 +188,33 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         fixture.model.processBalance(data: [])
         XCTAssertTrue(try button(fixture.model).isEnable)
         XCTAssertNil(notice(fixture.model))
+    }
+    func testConfirmationRejectsCachedAmountsFlaggedUnavailableUntilTheyRecover() throws {
+        let xor = WalletAssetId.xor.rawValue
+        let val = WalletAssetId.val.rawValue
+        for id in [xor, val] {
+            let f = make(asset: val, balances: [val: 8, xor: 5])
+            XCTAssertTrue(try button(f.model).isEnable)
+            f.balances.unavailable = [id]
+            f.model.submit()
+            XCTAssertFalse(try button(f.model).isEnable, id)
+            XCTAssertEqual(notice(f.model), WalletUX.balanceUnavailableText)
+            XCTAssertEqual(f.route.shown, 0)
+            f.balances.unavailable = []
+            f.model.processBalance(data: [])
+            XCTAssertTrue(try button(f.model).isEnable)
+        }
+    }
+    func testConflictingBalanceRowsCannotEnableConfirmation() throws {
+        let xor = WalletAssetId.xor.rawValue
+        let val = WalletAssetId.val.rawValue
+        for id in [val, xor] {
+            let f = make(asset: val, balances: [val: 8, xor: 5])
+            f.balances.duplicate = id
+            f.model.processBalance(data: [])
+            XCTAssertFalse(try button(f.model).isEnable, id)
+            XCTAssertEqual(notice(f.model), WalletUX.balanceUnavailableText)
+        }
     }
     func testSubmitRechecksBalancesEvenBeforeAnObserverUpdate() throws {
         let fixture = make(balances: [WalletAssetId.xor.rawValue: 10])
@@ -179,6 +257,7 @@ final class TransferConfirmationBehaviorTests: XCTestCase {
         for fee in [Decimal.zero, Decimal(-1), Decimal.nan] {
             let fixture = make(fee: fee, balances: [WalletAssetId.xor.rawValue: 10])
             XCTAssertFalse(try button(fixture.model).isEnable)
+            XCTAssertEqual(notice(fixture.model), "Network fee unavailable")
             fixture.model.submit()
             XCTAssertEqual(fixture.route.shown, 0)
         }
@@ -190,10 +269,17 @@ private actor ConfirmationFiat: FiatServiceProtocol {
 }
 private final class ConfirmationBalances: AssetProviderProtocol {
     var values: [String: Decimal]
+    var unavailable = Set<String>()
+    var duplicate: String?
     var additions = 0
     init(values: [String: Decimal]) { self.values = values }
+    func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> { unavailable.intersection(assetIds) }
     func getBalances(with assetIds: [String]) -> [BalanceData] {
-        assetIds.compactMap { id in values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) } }
+        var rows = assetIds.compactMap { id in values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) } }
+        if let duplicate, assetIds.contains(duplicate) {
+            rows.append(BalanceData(identifier: duplicate, balance: AmountDecimal(value: 0)))
+        }
+        return rows
     }
     func add(observer: AssetProviderObserverProtocol) { additions += 1 }
     func remove(observer: AssetProviderObserverProtocol) { additions -= 1 }

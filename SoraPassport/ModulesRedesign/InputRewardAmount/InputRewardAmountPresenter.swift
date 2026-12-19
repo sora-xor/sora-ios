@@ -32,10 +32,75 @@ protocol InputRewardAmountPresenterOutput: AnyObject {
                                 completion: (() -> Void)?)
 }
 
+/// XOR reserves use 18 decimal places. Count and multiply in whole units,
+/// and refuse a result that cannot be displayed and submitted exactly.
+enum ReferralAmounts {
+    static func units(_ value: Decimal, precision: Int16 = 18) -> BigUInt? {
+        guard !value.isNaN, value >= 0 else { return nil }
+        if value == 0 { return 0 }
+        return value.exactTransferUnits(precision: precision)
+    }
+
+    static func display(_ raw: BigUInt, precision: Int16 = 18) -> Decimal? {
+        guard raw.bitWidth <= 128 else { return nil }
+        if raw == 0 { return 0 }
+        guard let result = Decimal.fromSubstrateAmount(raw, precision: precision),
+              units(result, precision: precision) == raw else { return nil }
+        return result
+    }
+
+    static func available(reserved: Decimal, price: Decimal) -> Decimal {
+        guard let balance = units(reserved), let cost = units(price), cost > 0 else { return 0 }
+        return display(balance / cost, precision: 0) ?? 0
+    }
+
+    static func amount(_ count: Decimal, price: Decimal) -> Decimal? {
+        guard let n = units(count, precision: 0), let cost = units(price), cost > 0 else { return nil }
+        return display(n * cost)
+    }
+
+    static func step(_ count: Decimal, increment: Bool) -> Decimal? {
+        guard let n = units(count, precision: 0), increment || n > 0 else { return nil }
+        return display(increment ? n + 1 : n - 1, precision: 0)
+    }
+
+    static func parsedCount(_ text: String) -> Decimal {
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return 0 }
+        let digits = text.drop(while: { $0 == "0" })
+        guard digits.count <= 39, let count = BigUInt(String(digits)) else { return 0 }
+        return display(count, precision: 0) ?? 0
+    }
+
+    struct Review {
+        let amount: Decimal
+        let closingReserve: Decimal
+    }
+
+    static func review(bond: Bool, count: Decimal, price: Decimal, fee: Decimal,
+                       free: Decimal, reserved: Decimal) -> Review? {
+        guard let n = units(count, precision: 0), n > 0,
+              let cost = units(price), cost > 0,
+              let charge = units(fee), charge > 0,
+              let balance = units(free), balance >= charge,
+              let reserve = units(reserved) else { return nil }
+        let principal = n * cost
+        guard let amount = display(principal) else { return nil }
+        let spendable = balance - charge
+        if bond {
+            guard principal <= spendable, let closing = display(reserve + principal) else { return nil }
+            return Review(amount: amount, closingReserve: closing)
+        }
+        guard principal <= reserve, (spendable + principal).bitWidth <= 128,
+              let closing = display(reserve - principal) else { return nil }
+        return Review(amount: amount, closingReserve: closing)
+    }
+}
+
 final class InputRewardAmountPresenter: InvitationsCellDelegate {
     weak var view: InputRewardAmountViewInput?
     weak var output: InputRewardAmountPresenterOutput?
-    private var fee: Decimal
+    private let fee: Decimal
+    private let invitationPrice: Decimal
     private var previousBondedAmount: Decimal
     private var currentBondedAmount: Decimal
     private var type: InputRewardAmountType
@@ -45,20 +110,22 @@ final class InputRewardAmountPresenter: InvitationsCellDelegate {
 
     private var items: [CellViewModel] = []
     private var currentBalance: Decimal = Decimal(0)
-    private var actionButtonIsEnabled: Bool = false
     private var currentInvitationCount: Decimal = 0
-    private var submittedAmount: Decimal?
+    private var pending: ReferralAmounts.Review?
+    private var completed = false
 
     init(fee: Decimal,
+         invitationPrice: Decimal,
          previousBondedAmount: Decimal,
          type: InputRewardAmountType,
          interactor: InputRewardAmountInteractorInputProtocol,
          feeAsset: AssetInfo) {
         self.fee = fee
+        self.invitationPrice = invitationPrice
         self.previousBondedAmount = previousBondedAmount
-        let count = type == .unbond && fee > 0 ? (previousBondedAmount / fee).rounded(mode: .down) : 0
-        self.currentInvitationCount = max(count, 0)
-        self.currentBondedAmount = max(count, 0) * fee
+        let count = type == .unbond ? ReferralAmounts.available(reserved: previousBondedAmount, price: invitationPrice) : 0
+        self.currentInvitationCount = count
+        self.currentBondedAmount = ReferralAmounts.amount(count, price: invitationPrice) ?? 0
         self.type = type
         self.interactor = interactor
         self.feeAsset = feeAsset
@@ -84,11 +151,12 @@ extension InputRewardAmountPresenter: InputRewardAmountInteractorOutputProtocol 
         }
         self.currentBalance = balance
         let balanceText = (NumberFormatter.cryptoAssets.stringFromDecimal(balance) ?? "") + " \(feeAsset.symbol)"
-        let feeAmount = "\(fee) \(feeAsset.symbol)"
-        let actionButtonIsEnabled = submittedAmount == nil && isActionButtonEnabled(currentInvitationCount)
+        let feeAmount = "\(invitationPrice) \(feeAsset.symbol)"
+        let actionButtonIsEnabled = review(currentInvitationCount) != nil
         let item = InvitationsViewModel(title: type.title,
                                         description: type.descriptionText(with: feeAmount) ,
                                         fee: fee,
+                                        invitationPrice: invitationPrice,
                                         feeSymbol: feeAsset.symbol,
                                         balance: balanceText,
                                         bondedAmount: currentBondedAmount,
@@ -104,21 +172,17 @@ extension InputRewardAmountPresenter: InputRewardAmountInteractorOutputProtocol 
 
     func referralBalanceOperationReceived(with result: Result<String, Error>) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            let amount = self.submittedAmount ?? self.currentBondedAmount
-            self.submittedAmount = nil
-            self.viewModel?.isEnabled = self.isActionButtonEnabled(self.currentInvitationCount)
+            guard let self, let submitted = self.pending else { return }
+            self.pending = nil
             if case .success = result {
-                let newBalanceAfterBond = amount + self.previousBondedAmount
-                let newBalanceAfterUnbond = self.previousBondedAmount - amount
-                let balance = self.type == .bond ? newBalanceAfterBond : newBalanceAfterUnbond
-                self.output?.updateReferral(balance: balance)
+                self.completed = true
+                self.output?.updateReferral(balance: submitted.closingReserve)
             }
-            
+            self.viewModel?.isEnabled = self.review(self.currentInvitationCount) != nil
             self.output?.showTransactionDetails(from: self.view?.controller,
                                                 result: result,
                                                 fee: self.fee,
-                                                amount: amount,
+                                                amount: submitted.amount,
                                                 type: self.type != .bond ? .unbond : .bond,
                                                 completion: {
                 self.view?.pop()
@@ -129,33 +193,29 @@ extension InputRewardAmountPresenter: InputRewardAmountInteractorOutputProtocol 
 
 extension InputRewardAmountPresenter: ButtonCellDelegate {
     func buttonTapped() {
-        guard submittedAmount == nil, viewModel?.isEnabled == true, isActionButtonEnabled(currentInvitationCount) else { return }
-        submittedAmount = currentBondedAmount
+        guard viewModel?.isEnabled == true, let terms = review(currentInvitationCount) else { return }
+        pending = terms
         viewModel?.isEnabled = false
-        interactor.sendReferralBalanceRequest(with: type, decimalBalance: currentBondedAmount)
+        interactor.sendReferralBalanceRequest(with: type, decimalBalance: terms.amount)
     }
-    
+
     func isMinusEnabled(_ currentInvitationCount: Decimal) -> Bool {
-        currentInvitationCount > 0
+        ReferralAmounts.step(currentInvitationCount, increment: false) != nil
     }
 
     func isPlusEnabled(_ currentInvitationCount: Decimal) -> Bool {
-        guard validCount(currentInvitationCount), fee > 0 else { return false }
-        switch type {
-        case .bond:
-            return isBalanceEnoughToBond(currentInvitationCount + 1)
-        case .unbond:
-            return isPreviousBondedEnoughToUnbond(currentInvitationCount + 1) && isBalanceEnoughToUnbond()
-        }
+        guard let next = ReferralAmounts.step(currentInvitationCount, increment: true) else { return false }
+        return review(next) != nil
     }
 
     func userChanged(_ currentInvitationCount: Decimal) {
-        guard let viewModel = viewModel else { return }
+        guard let viewModel else { return }
         self.currentInvitationCount = currentInvitationCount
-        currentBondedAmount = currentInvitationCount * fee
-        viewModel.isEnabled = submittedAmount == nil && isActionButtonEnabled(currentInvitationCount)
+        currentBondedAmount = ReferralAmounts.amount(currentInvitationCount, price: invitationPrice) ?? 0
+        viewModel.bondedAmount = currentBondedAmount
+        viewModel.isEnabled = review(currentInvitationCount) != nil
     }
-    
+
     func networkFeeInfoButtonTapped() {
         present(message: R.string.localizable.polkaswapNetworkFeeInfo(preferredLanguages: .currentLocale),
                 title: R.string.localizable.networkFee(preferredLanguages: .currentLocale),
@@ -164,31 +224,9 @@ extension InputRewardAmountPresenter: ButtonCellDelegate {
         )
     }
 
-    private func validCount(_ count: Decimal) -> Bool {
-        count >= 0 && count.rounded(mode: .down) == count
-    }
-
-    private func isActionButtonEnabled(_ invitations: Decimal) -> Bool {
-        guard validCount(invitations), fee > 0 else { return false }
-        switch type {
-        case .bond:
-            return isBalanceEnoughToBond(invitations) && invitations > 0
-        case .unbond:
-            return isBalanceEnoughToUnbond() && isPreviousBondedEnoughToUnbond(invitations) && invitations > 0
-        }
-    }
-
-    private func isBalanceEnoughToBond(_ invitations: Decimal) -> Bool {
-        let bondedAmount = invitations * fee
-        return bondedAmount + fee <= currentBalance
-    }
-
-
-    private func isBalanceEnoughToUnbond() -> Bool {
-        fee <= currentBalance
-    }
-
-    private func isPreviousBondedEnoughToUnbond(_ invitations: Decimal) -> Bool {
-        return invitations * fee <= previousBondedAmount
+    private func review(_ count: Decimal) -> ReferralAmounts.Review? {
+        guard !completed, pending == nil, feeAsset.precision == 18 else { return nil }
+        return ReferralAmounts.review(bond: type == .bond, count: count, price: invitationPrice,
+                                      fee: fee, free: currentBalance, reserved: previousBondedAmount)
     }
 }

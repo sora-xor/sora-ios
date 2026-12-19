@@ -46,8 +46,14 @@ final class InputSendInfoViewModel {
     
     var asset: AssetInfo? {
         didSet {
-            guard let asset = asset else { return }
-            assetImage = RemoteSerializer.shared.image(with: asset.icon ?? "")
+            guard let asset else {
+                assetImage = nil
+                assetSymbol = nil
+                balanceFiatText = nil
+                inputedFiatAmountText = nil
+                return
+            }
+            assetImage = WalletUX.amountFieldIcon(for: asset)
             assetSymbol = asset.symbol
             inputedFiatAmountText = setupInputedFiatText(from: inputedAmount, assetId: asset.assetId)
             setupBalanceDataProvider()
@@ -76,10 +82,14 @@ final class InputSendInfoViewModel {
     private var balanceUnavailable = false
     private weak var wireframe: GenerateQRWireframeProtocol?
     private let accountId: String
+    private let originalAddress: String
+    private let isCurrent: () -> Bool
+    private var selectionID: UUID?
     private var qrEncoder: WalletQREncoderProtocol
     private var sharingFactory: AccountShareFactoryProtocol
     private let marketCapService: MarketCapServiceProtocol
     private var pricesObservation: PIPricesObservation?
+    private var priceTask: Task<Void, Never>?
     
     init(
         address: String,
@@ -91,8 +101,11 @@ final class InputSendInfoViewModel {
         wireframe: GenerateQRWireframeProtocol?,
         qrEncoder: WalletQREncoderProtocol,
         sharingFactory: AccountShareFactoryProtocol,
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        isCurrent: @escaping () -> Bool = { true }
     ) {
+        self.originalAddress = address
+        self.isCurrent = isCurrent
         self.address = address
         self.accountId = accountId
         self.username = username
@@ -104,13 +117,24 @@ final class InputSendInfoViewModel {
         self.sharingFactory = sharingFactory
         self.marketCapService = marketCapService
     }
+
+    deinit {
+        priceTask?.cancel()
+        if pricesObservation != nil { assetsProvider?.remove(observer: self) }
+    }
     
+    var precisionHint: String? {
+        guard let asset, !inputedAmount.isNaN, inputedAmount > 0,
+              let precision = Int16(exactly: asset.precision),
+              inputedAmount.exactSubstrateAmount(precision: precision) == nil else { return nil }
+        return WalletUX.decimalLimit(Int(precision))
+    }
+
     var canCreateRequest: Bool {
-        guard assetManager != nil, fiatService != nil, let asset,
-              let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              inputedAmount > 0, let precision = Int16(exactly: asset.precision),
-              let atomic = inputedAmount.toSubstrateAmount(precision: precision) else { return false }
-        return atomic > 0
+        guard isCurrent(), assetManager != nil, fiatService != nil, let asset,
+              let address, address == originalAddress, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let precision = Int16(exactly: asset.precision) else { return false }
+        return inputedAmount.exactSubstrateAmount(precision: precision) != nil
     }
 
     func transform(input: AnyPublisher<Input, Never>) -> AnyPublisher<Output, Never> {
@@ -124,17 +148,24 @@ final class InputSendInfoViewModel {
         guard let assetManager, let fiatService else { return }
         switch event {
         case .choiseAsset:
+            guard isCurrent() else { return }
+            let id = UUID()
+            selectionID = id
             let assets = assetManager.getAssetList() ?? []
             let factory = AssetViewModelFactory(walletAssets: assets,
                                                 assetManager: assetManager,
-                                                fiatService: fiatService)
+                                                fiatService: fiatService,
+                                                selectedAssetId: asset?.assetId)
             wireframe?.showAssetSelection(assetManager: assetManager,
                                           fiatService: fiatService,
                                           assetViewModelFactory: factory,
                                           assetsProvider: assetsProvider,
                                           assetIds: assets.map { $0.assetId },
                                           marketCapService: marketCapService) { [weak self] selected in
-                self?.asset = assetManager.assetInfo(for: selected)
+                guard let self, selectionID == id else { return }
+                selectionID = nil
+                guard isCurrent() else { return }
+                asset = assetManager.assetInfo(for: selected)
             }
         case .createQr:
             guard canCreateRequest, let asset, let address else { return }
@@ -146,6 +177,7 @@ final class InputSendInfoViewModel {
     }
 
     func viewDidLoad() {
+        guard pricesObservation == nil else { return }
         asset = assetManager?.assetInfo(for: WalletAssetId.xor.rawValue)
         
         loadFiat()
@@ -159,16 +191,18 @@ final class InputSendInfoViewModel {
     }
 
     private func loadFiat() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.fiatData = await self.fiatService?.getFiat() ?? []
+        priceTask?.cancel()
+        priceTask = Task { @MainActor [weak self, fiatService] in
+            let loaded = await fiatService?.getFiat() ?? []
+            guard !Task.isCancelled else { return }
+            self?.fiatData = loaded
         }
     }
     
     func setupBalanceDataProvider() {
         guard let asset else { return }
-        let balance = assetsProvider?.getBalances(with: [asset.assetId]).first { $0.identifier == asset.assetId }
-        balanceUnavailable = balance == nil || assetsProvider?.unavailableBalanceAssetIds(among: [asset.assetId]).contains(asset.assetId) == true
+        let balance = assetsProvider?.availableBalance(for: asset.assetId)
+        balanceUnavailable = balance == nil
         assetBalance = balance ?? BalanceData(identifier: asset.assetId, balance: AmountDecimal(value: 0))
     }
 
@@ -180,16 +214,9 @@ final class InputSendInfoViewModel {
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
-        guard let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = inputedAmount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        return fiatText
+        guard !inputedAmount.isNaN, inputedAmount > 0, let asset = assetManager?.assetInfo(for: assetId) else { return "" }
+        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        return WalletUX.balanceFiatText(amount: inputedAmount, price: price)
     }
 }
 
@@ -206,9 +233,10 @@ extension InputSendInfoViewModel: AssetProviderObserverProtocol {
 extension InputSendInfoViewModel: FiatServiceObserverProtocol {
     func processFiat(data: [PIExactFiatData]) {
         if Thread.isMainThread {
+            priceTask?.cancel()
             fiatData = data
         } else {
-            DispatchQueue.main.async { [weak self] in self?.fiatData = data }
+            DispatchQueue.main.async { [weak self] in self?.processFiat(data: data) }
         }
     }
 }

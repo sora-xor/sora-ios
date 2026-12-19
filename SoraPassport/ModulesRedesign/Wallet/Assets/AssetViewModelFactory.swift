@@ -25,11 +25,14 @@ final class AssetViewModelFactory {
     let walletAssets: [AssetInfo]
     let assetManager: AssetManagerProtocol
     weak var fiatService: FiatServiceProtocol?
+    let selectedAssetId: String?
 
-    init(walletAssets: [AssetInfo], assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol?) {
+    init(walletAssets: [AssetInfo], assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol?,
+         selectedAssetId: String? = nil) {
         self.walletAssets = walletAssets
         self.assetManager = assetManager
         self.fiatService = fiatService
+        self.selectedAssetId = selectedAssetId
     }
 }
 

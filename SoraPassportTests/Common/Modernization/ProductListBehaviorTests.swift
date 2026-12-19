@@ -125,8 +125,8 @@ final class ProductListBehaviorTests: XCTestCase {
                 fiatText: unavailable ? WalletUX.balanceUnavailableText : "$2", mode: .selection, isFavorite: asset.visible), balance: balance, owned: owned)
         result.balanceUnavailable = unavailable; return result
     }
-    private func selection() -> SelectAssetViewModel {
-        let model = SelectAssetViewModel(assetViewModelFactory: AssetViewModelFactory(walletAssets: manager.assets, assetManager: manager, fiatService: fiat),
+    private func selection(current: String? = nil) -> SelectAssetViewModel {
+        let model = SelectAssetViewModel(assetViewModelFactory: AssetViewModelFactory(walletAssets: manager.assets, assetManager: manager, fiatService: fiat, selectedAssetId: current),
             fiatService: fiat, assetManager: manager, assetsProvider: provider, assetIds: manager.assets.map(\.identifier), marketCapService: ProductMarket(), priceInfoService: prices)
         model.setupItems = { [weak self] in self?.shown = $0 }
         return model
@@ -154,9 +154,126 @@ final class ProductListBehaviorTests: XCTestCase {
         let model = selection(); model.assetItems = manager.assets.map { item($0) }; model.isActiveSearch = true
         XCTAssertEqual(identifiers, manager.assets.map(\.identifier))
     }
+    func testPickingCurrentTokenClosesOnceWithoutResettingTheEditor() async throws {
+        let current = manager.assets[1].identifier
+        let model = selection(current: current)
+        var dismissed = [Bool]()
+        model.dismiss = { dismissed.append($0) }
+        model.selectionCompletion = { _ in XCTFail("Reapplying the token would erase the entered amount") }
+        model.viewDidLoad()
+        await settleRows(model)
+        let row = try XCTUnwrap(model.assetItems.first)
+        XCTAssertTrue(row.isCurrentToken)
+        XCTAssertEqual(row.assetInfo.identifier, current)
+        XCTAssertEqual(model.assetItems.filter(\.isCurrentToken).count, 1)
+        row.itemActionTap(with: nil)
+        model.assetItems.last?.itemActionTap(with: nil)
+        XCTAssertEqual(dismissed, [true])
+    }
+    func testPickerPreservesSearchAndRepricesWhenFirstBalanceArrives() async throws {
+        provider.isAwaitingFirstRead = true
+        let model = selection()
+        model.viewDidLoad()
+        await until { model.priceInfo != nil }
+        XCTAssertEqual(provider.additions, 1)
+        XCTAssertEqual(identifiers, manager.assets.map(\.identifier))
+        XCTAssertTrue(model.assetItems.allSatisfy { $0.assetViewModel.balanceIsLoading && !$0.balanceUnavailable })
+        let id = manager.assets[1].identifier
+        model.priceInfo = PriceInfo(fiatData: [PIExactFiatData(id: id, priceUsd: try PIQuantity("0.001"))], marketCapInfo: [])
+        model.isActiveSearch = true
+        model.searchText = "VAL"
+        provider.isAwaitingFirstRead = false
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 2))])
+        await until { model.filteredAssetItems.first?.balance == 2 }
+        XCTAssertEqual(identifiers, [id])
+        let row = try XCTUnwrap(model.filteredAssetItems.first)
+        XCTAssertFalse(row.assetViewModel.balanceIsLoading)
+        XCTAssertEqual(AmountThreshold.spoken(row.assetViewModel.fiatText), "less than $0.01")
+        XCTAssertEqual(prices.calls, 1)
+    }
+    func testPickerNeverValuesFailedUnreadOrDuplicateBalancesAsZero() async {
+        let ids = manager.assets.map(\.identifier)
+        provider.balances = [
+            BalanceData(identifier: ids[0], balance: AmountDecimal(value: 7)),
+            .unavailable(identifier: ids[1], notRead: true),
+            BalanceData(identifier: ids[2], balance: AmountDecimal(value: 0)),
+            BalanceData(identifier: ids[3], balance: AmountDecimal(value: 4)),
+            BalanceData(identifier: ids[3], balance: AmountDecimal(value: 9))
+        ]
+        provider.unavailable = [ids[0]]
+        let model = selection()
+        model.viewDidLoad()
+        await settleRows(model)
+        XCTAssertEqual(identifiers, ids)
+        XCTAssertEqual(model.assetItems.map(\.balanceUnavailable), [true, true, false, true])
+        XCTAssertTrue(model.assetItems.allSatisfy { $0.balance == 0 })
+    }
+    func testExactTickerPrecedesPartialMatchesAndSharedSymbolsStayIdentifiable() async throws {
+        let ids = ["0x123456AAA000000", "0x123456BBB000000"]
+        manager.assets = [AssetInfo(id: "prefix", symbol: "WVAL", chainId: "", precision: 18,
+                                    icon: nil, displayName: "Wrapped VAL", visible: true)] + ids.map {
+            AssetInfo(id: $0, symbol: "VAL", chainId: "", precision: 18, icon: nil, displayName: "Validator", visible: true)
+        }
+        let model = selection()
+        model.assetBlacklist = FixedAssetBlacklist(.empty)
+        model.viewDidLoad()
+        await settleRows(model)
+        model.isActiveSearch = true
+        model.searchText = " val "
+        XCTAssertEqual(identifiers, ids + ["prefix"])
+        XCTAssertEqual(model.filteredAssetItems.compactMap(\.pickerIdentifier), ids)
+        model.searchText = "bbb"
+        XCTAssertEqual(identifiers, [ids[1]])
+        XCTAssertEqual(model.filteredAssetItems.first?.pickerIdentifier, ids[1])
+    }
+    func testPickerCellResetsSelectedAndUnavailableStateOnReuse() {
+        let cell = TokenPickerCell(style: .default, reuseIdentifier: nil)
+        let first = item(manager.assets[1], unavailable: true)
+        first.isCurrentToken = true
+        first.pickerIdentifier = "0x020004…000000"
+        cell.set(item: first, context: nil)
+        XCTAssertTrue(cell.isAccessibilityElement)
+        XCTAssertTrue(cell.accessibilityTraits.contains(.selected))
+        XCTAssertTrue(cell.accessibilityLabel?.contains(first.assetInfo.identifier) == true)
+        XCTAssertEqual(cell.accessibilityValue, WalletUX.balanceUnavailableText)
+        cell.set(item: item(manager.assets[0], balance: 1), context: nil)
+        XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+        XCTAssertEqual(cell.accessibilityLabel, "XOR")
+        XCTAssertEqual(cell.accessibilityValue, "1, $2")
+    }
+    func testPickerRowsFitLongAmountsAndLargeText() {
+        let row = item(manager.assets[1], balance: Decimal(string: "123456789123456789.125")!)
+        row.pickerIdentifier = row.assetInfo.identifier
+        for (width, category) in sizes {
+            let cell = TokenPickerCell(style: .default, reuseIdentifier: nil)
+            if #available(iOS 17.0, *) { cell.traitOverrides.preferredContentSizeCategory = category }
+            cell.set(item: row, context: nil)
+            measureThenLayOut(cell, width: width)
+            let labels = descendants(UILabel.self, in: cell.contentView).filter { !$0.isHidden }
+            XCTAssertTrue(labels.contains { $0.text == NumberFormatter.holdingAmounts.holdingAmountString(row.balance) })
+            for label in labels {
+                let frame = label.convert(label.bounds, to: cell)
+                XCTAssertTrue(cell.bounds.insetBy(dx: -1, dy: -1).contains(frame), "\(frame) in \(cell.bounds)")
+                assertLabelShowsAllItsText(label, "\(width) \(category)")
+            }
+        }
+    }
     func testSelectionNormalizesPastedSearchWhitespace() {
         let model = selection(); model.assetItems = manager.assets.map { item($0) }; model.isActiveSearch = true; model.searchText = "  VAL\n"
         XCTAssertEqual(identifiers, [manager.assets[1].identifier])
+    }
+    func testLookupByAssetIDShowsTheExactIDOnlyWhileSearching() throws {
+        let model = selection()
+        let row = item(manager.assets[1])
+        model.assetItems = [row]
+        model.isActiveSearch = true
+        model.searchText = "  \(row.assetInfo.identifier.uppercased())\n"
+        let cell = TokenPickerCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: try XCTUnwrap(model.filteredAssetItems.first), context: nil)
+        XCTAssertTrue(cell.accessibilityLabel?.contains(row.assetInfo.identifier) == true)
+        model.searchText = ""
+        cell.set(item: row, context: nil)
+        XCTAssertFalse(cell.accessibilityLabel?.contains(row.assetInfo.identifier) == true)
     }
     func testSelectionKeepsSearchAppliedWhenBalancesReplaceRows() {
         let model = selection(); model.assetItems = manager.assets.map { item($0) }; model.isActiveSearch = true; model.searchText = "VAL"
@@ -846,6 +963,27 @@ final class ProductListBehaviorTests: XCTestCase {
         model.isActiveSearch = false; model.setupItems?([]); try await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertTrue(label.isHidden)
     }
+    func testEmptyTokenSearchCanRestoreTheCatalogWithoutClosing() async throws {
+        let screen = previewTokenPicker()
+        screen.loadViewIfNeeded()
+        let search = try XCTUnwrap(screen.navigationItem.searchController)
+        let model = try XCTUnwrap(screen.viewModel as? SelectAssetViewModel)
+        await settleRows(model)
+        screen.willPresentSearchController(search)
+        search.searchBar.text = "no-such-token"
+        screen.updateSearchResults(for: search)
+        let clear = try XCTUnwrap(descendants(UIButton.self, in: screen.view).first { $0.currentTitle == "Clear search" })
+        await until { !clear.isHidden }
+        XCTAssertFalse(clear.isHidden)
+        XCTAssertTrue(model.filteredAssetItems.isEmpty)
+        clear.sendActions(for: .touchUpInside)
+        await until { clear.isHidden }
+        XCTAssertTrue(clear.isHidden)
+        XCTAssertEqual(model.searchText, "")
+        XCTAssertEqual(model.filteredAssetItems.count, model.assetItems.count)
+        XCTAssertFalse(model.filteredAssetItems.isEmpty)
+        XCTAssertEqual(screen.navigationItem.rightBarButtonItem?.accessibilityLabel, "Close")
+    }
     func testAssetListCellRebindsItsTitleAndFavoritePermission() throws {
         let cell = AssetListCell(style: .default, reuseIdentifier: nil)
         cell.set(item: item(manager.assets[1]), context: nil)
@@ -862,9 +1000,38 @@ final class ProductListBehaviorTests: XCTestCase {
         XCTAssertEqual(old, 0); XCTAssertEqual(current, 1)
     }
 }
+/// Exercise the same factory, balance states and search as the transaction pickers.
+@MainActor
+func previewTokenPicker(many: Bool = false) -> ProductListViewController {
+    let manager = ProductAssets()
+    let fiat = ProductFiat()
+    let provider = ProductBalances()
+    let native = [WalletAssetId.xor, .val, .pswap, .tbcd, .xstusd].map(\.rawValue)
+    let amounts: [Decimal] = [12345.678, 320.5, 0.00000001, 0, 750]
+    let tokens = Array(ScreenFitTests.moreTokens.prefix(many ? 20 : 7)) + [("DAI", "Dai Stablecoin", "", "")]
+    manager.assets = tokens.enumerated().map { index, entry in
+        let id = index < native.count ? native[index] : "0x03" + String(format: "%062lx", index + 1)
+        if entry.0 == "KEN" {
+            provider.unavailable.insert(id)
+        } else {
+            let amount = index < amounts.count ? amounts[index] : 0
+            provider.balances.append(BalanceData(identifier: id, balance: AmountDecimal(value: amount)))
+        }
+        return AssetInfo(id: id, symbol: entry.0, chainId: "", precision: 18, icon: nil,
+                         displayName: entry.1, visible: index < 3)
+    }
+    let model = SelectAssetViewModel(
+        assetViewModelFactory: AssetViewModelFactory(walletAssets: manager.assets, assetManager: manager, fiatService: fiat,
+                                                     selectedAssetId: WalletAssetId.xor.rawValue),
+        fiatService: fiat, assetManager: manager, assetsProvider: provider, assetIds: manager.assets.map(\.identifier),
+        marketCapService: ProductMarket(), priceInfoService: provider)
+    model.assetBlacklist = FixedAssetBlacklist(AssetBlacklist(assetIds: [], source: .remote))
+    return ProductListViewController(viewModel: model)
+}
+
 private final class ProductAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
-    let assets = [AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true),
+    var assets = [AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true),
         AssetInfo(id: WalletAssetId.val.rawValue, symbol: "VAL", chainId: "", precision: 18, icon: nil, displayName: "Validator", visible: true),
         AssetInfo(id: "custom-zero", symbol: "ZERO", chainId: "", precision: 18, icon: nil, displayName: "Zero asset", visible: false),
         AssetInfo(id: "custom-unknown", symbol: "UNKNOWN", chainId: "", precision: 18, icon: nil, displayName: "Unread asset", visible: false)]
@@ -884,7 +1051,12 @@ private final class ProductPrices: PriceInfoServiceProtocol {
     var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
     func getPriceInfo(for assets: [String]) async -> PriceInfo { lock.lock(); count += 1; lock.unlock(); return PriceInfo(fiatData: [], marketCapInfo: []) }
 }
-private final class ProductBalances: AssetProviderProtocol {
+private final class ProductBalances: AssetProviderProtocol, PriceInfoServiceProtocol {
+    var isAwaitingFirstRead = false
+    func getPriceInfo(for assetIds: [String]) async -> PriceInfo {
+        let prices = assetIds.prefix(3).map { PIExactFiatData(id: $0, priceUsd: try? PIQuantity("0.1")) }
+        return PriceInfo(fiatData: prices, marketCapInfo: [])
+    }
     var balances: [BalanceData] = []; var unavailable: Set<String> = []; var additions = 0
     func getBalances(with assetIds: [String]) -> [BalanceData] { balances.filter { assetIds.contains($0.identifier) } }
     func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> { unavailable.intersection(assetIds) }

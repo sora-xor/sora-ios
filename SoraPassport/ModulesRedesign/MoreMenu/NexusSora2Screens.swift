@@ -123,6 +123,8 @@ final class NexusBalanceItem: NSObject {
     var faucet: NexusFaucetState?
     var notes: [String]
     var actionHandler: ((NexusBalanceAction) -> Void)?
+    var signingKey: NexusKeyAlgorithm?
+    var chooseKey: (() -> Void)?
 
     init(balanceText: String,
          balanceIsAmount: Bool = true,
@@ -232,6 +234,14 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
         title: WalletUX.text("Get test XOR"),
         image: R.image.wallet.buy(), identifier: "taira.faucet.request", action: .faucet)
 
+    private(set) lazy var keyButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.accessibilityIdentifier = "nexus.key.open"
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).prioritized(.defaultHigh).isActive = true
+        button.addAction(UIAction { [weak self] _ in self?.item?.chooseKey?() }, for: .touchUpInside)
+        return button
+    }()
+
     private let faucetSpinner: UIActivityIndicatorView = {
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.hidesWhenStopped = true
@@ -270,7 +280,7 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
         titleLine.addArrangedSubview(balanceLabel)
         transferableContainerView.addSubview(titleLine)
         containerView.addArrangedSubviews(transferableContainerView, separatorView, actionsStackView,
-                                          faucetStatusLabel, notesLabel)
+                                          faucetStatusLabel, notesLabel, keyButton)
         containerView.setCustomSpacing(16, after: transferableContainerView)
         containerView.setCustomSpacing(24, after: separatorView)
         containerView.setCustomSpacing(16, after: actionsStackView)
@@ -296,6 +306,7 @@ final class NexusBalanceCell: SoramitsuTableViewCell {
 
             actionsStackView.heightAnchor.constraint(equalToConstant: 76),
 
+            keyButton.widthAnchor.constraint(lessThanOrEqualTo: separatorView.widthAnchor),
             faucetStatusLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 24),
             faucetStatusLabel.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
             notesLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 24),
@@ -344,6 +355,18 @@ extension NexusBalanceCell: SoramitsuTableViewCellProtocol {
             return
         }
         self.item = item
+        keyButton.isHidden = item.signingKey == nil
+        if let key = item.signingKey {
+            var config = UIButton.Configuration.plain()
+            config.title = WalletUX.format("Signing key · %@", key.name)
+            config.image = UIImage(systemName: "chevron.forward", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote))
+            config.imagePlacement = .trailing
+            config.imagePadding = 6
+            config.baseForegroundColor = Lit.lacquerText
+            config.titleAlignment = .center
+            keyButton.configuration = config
+            keyButton.accessibilityHint = WalletUX.text("Compare signing keys for this network.")
+        }
         // An amount is the title's size and colour on one line, smaller before it is cut; a note is
         // smaller and secondary and may take a second line.
         balanceLabel.sora.font = item.balanceIsAmount ? FontType.headline2 : FontType.textS
@@ -382,15 +405,22 @@ extension NexusBalanceCell: SoramitsuTableViewCellProtocol {
 // MARK: - Recent activity card (SORA2's RecentActivityCell)
 
 final class NexusActivityItem: NSObject {
-    var rows: [ActivityContentViewModel]
+    /// Several movements can have the same transaction hash. Keep each
+    /// receipt with the exact row that displays its amount and direction.
+    struct Row {
+        let content: ActivityContentViewModel
+        let details: NexusActivityDetailsViewModel.Model
+    }
+
+    let rows: [Row]
     var notice: String?
     /// "Show more", or nil when every transfer is already listed.
     var moreTitle: String?
-    var openDetails: ((String) -> Void)?
+    var openDetails: ((NexusActivityDetailsViewModel.Model) -> Void)?
     var openMore: (() -> Void)?
     var openNotice: (() -> Void)?
 
-    init(rows: [ActivityContentViewModel], notice: String? = nil, moreTitle: String? = nil) {
+    init(rows: [Row], notice: String? = nil, moreTitle: String? = nil) {
         self.rows = rows
         self.notice = notice
         self.moreTitle = moreTitle
@@ -501,7 +531,8 @@ final class NexusActivityCell: SoramitsuTableViewCell {
         fullStackView.semanticContentAttribute = localizationManager.isRightToLeft ? .forceRightToLeft : .forceLeftToRight
 
         // Built as SORA2's RecentActivityCell builds its rows.
-        let views = item.rows.map { model -> ActivityView in
+        let views = item.rows.map { row -> ActivityView in
+            let model = row.content
             let view = ActivityView()
             view.isUserInteractionEnabled = true
             if let image = model.firstAssetImageViewModel {
@@ -531,8 +562,9 @@ final class NexusActivityCell: SoramitsuTableViewCell {
             view.accessibilityTraits = .button
             view.accessibilityLabel = [model.title, model.firstBalanceText.attributedString.string, model.subtitle]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
-            view.sora.addHandler(for: .touchUpInside) { [weak self] in
-                self?.item?.openDetails?(model.txHash)
+            view.sora.addHandler(for: .touchUpInside) { [weak self, weak view] in
+                guard let self, view?.superview === self.fullStackView else { return }
+                self.item?.openDetails?(row.details)
             }
             view.isRightToLeft = localizationManager.isRightToLeft
             return view
@@ -749,8 +781,7 @@ final class NexusReceiveViewModel: ReceiveViewModelProtocol {
     let name: String
     let notice: String?
     private let avatar: UIImage?
-    private let isCurrent: @MainActor () -> Bool
-    private let appEventService = AppEventService()
+    private var isCurrent: @MainActor () -> Bool
     private(set) var item: ReceiveItem?
 
     init(address: String, name: String, notice: String?, avatar: UIImage?,
@@ -762,13 +793,26 @@ final class NexusReceiveViewModel: ReceiveViewModelProtocol {
         self.isCurrent = isCurrent
     }
 
+    /// Retained copy and share callbacks must stop working as soon as this
+    /// address is replaced, even during the dismissal animation.
+    @MainActor
+    func invalidateAddress() {
+        isCurrent = { false }
+    }
+
     func viewDidLoad() {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, isCurrent() else { return }
             let side = UIScreen.main.bounds.width - 112
-            let qrImage = NexusSora2Presentation.qrImage(address, side: side)
+            let textOnly = address.count > 160
+            let qrImage = textOnly ? nil : NexusSora2Presentation.qrImage(address, side: side)
             let item = ReceiveItem(name: name, address: address, qrImage: qrImage,
                                    avatar: avatar, notice: notice)
+            if textOnly {
+                item.showFullAddress = { [weak self] in
+                    Task { @MainActor [weak self] in self?.showFullAddress() }
+                }
+            }
             item.shareHandler = { [weak self] in
                 Task { @MainActor [weak self] in self?.share(qrImage) }
             }
@@ -784,7 +828,34 @@ final class NexusReceiveViewModel: ReceiveViewModelProtocol {
     func copy() {
         guard isCurrent() else { return }
         UIPasteboard.general.string = address
-        NexusSora2Presentation.showCopied(appEventService)
+        view?.didCopyAddress(address)
+    }
+
+    @MainActor
+    private func showFullAddress() {
+        guard isCurrent(), let controller = view?.controller else { return }
+        let page = UIViewController()
+        page.title = name
+        page.view.backgroundColor = Lit.surface
+        let text = UITextView()
+        text.isEditable = false
+        text.isSelectable = true
+        text.text = address
+        text.textContainer.lineBreakMode = .byCharWrapping
+        text.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 14, weight: .regular))
+        text.adjustsFontForContentSizeCategory = true
+        text.textColor = Lit.ink
+        text.backgroundColor = .clear
+        text.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        page.view.addSubview(text)
+        let guide = page.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: guide.topAnchor), text.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: guide.leadingAnchor), text.trailingAnchor.constraint(equalTo: guide.trailingAnchor)
+        ])
+        page.addCloseButton()
+        controller.present(UINavigationController(rootViewController: page), animated: true)
     }
 
     @MainActor
@@ -805,13 +876,15 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
     var otherNetworkNote: ((String) -> SendRecipientNote?)?
     /// Addresses this wallet sent to on this network, newest first. Who sent it something is not listed.
     var recents: [String] = [] {
-        didSet { if pattern.isEmpty { show(recentRows) } }
+        didSet { if recents != oldValue { showMatches() } }
     }
     static let maximumRecentRows = 5
 
     private let ownAddress: String
     private let isValid: (String) -> Bool
-    private var pattern = ""
+    private let actions = SendRecipientActions()
+    // No filter while explaining an own address or offering another network.
+    private var pattern: String? = ""
     private(set) var items: [SendRecipientRow] = []
 
     init(ownAddress: String, isValid: @escaping (String) -> Bool) {
@@ -819,8 +892,20 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
         self.isValid = isValid
     }
 
-    private var recentRows: [SendRecipientRow] {
-        rows(recents.filter { $0 != ownAddress })
+    private func showMatches() {
+        guard let pattern else { return }
+        var seen = Set<String>()
+        let matches = recents.filter {
+            $0 != ownAddress && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                (pattern.isEmpty || $0.range(of: pattern, options: .caseInsensitive) != nil) &&
+                seen.insert($0).inserted
+        }
+        if matches.isEmpty && !pattern.isEmpty {
+            show([.note(SendRecipientNote(
+                text: R.string.localizable.addressNotFound1(preferredLanguages: .currentLocale), isError: true))])
+        } else {
+            show(rows(matches))
+        }
     }
 
     private func rows(_ addresses: [String]) -> [SendRecipientRow] {
@@ -833,14 +918,15 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
     }
 
     func viewDidLoad() {
-        show(recentRows)
+        showMatches()
     }
 
     func search(_ pattern: String) {
+        actions.cancelScan()
         let address = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.pattern = address
         guard !address.isEmpty else {
-            show(recentRows)
+            self.pattern = ""
+            showMatches()
             return
         }
         // A whole valid address is the recipient: there is nothing to pick.
@@ -849,21 +935,17 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
             return
         }
         if let note = otherNetworkNote?(address) {
+            self.pattern = nil
             show([.note(note)])
             return
         }
-        let matches = recents.filter { $0 != ownAddress && $0.range(of: address, options: .caseInsensitive) != nil }
-        guard matches.isEmpty else {
-            show(rows(matches))
-            return
-        }
-        show([.note(SendRecipientNote(
-            text: R.string.localizable.addressNotFound1(preferredLanguages: .currentLocale), isError: true))])
+        self.pattern = address
+        showMatches()
     }
 
     func openQR() {
         guard let controller = view?.controller else { return }
-        let scanner = WalletAddressScanner { [weak self] value in
+        let scanner = WalletAddressScanner(completion: actions.scan { [weak self] value in
             guard let self else { return }
             let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if self.isValid(address) {
@@ -871,24 +953,26 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
             } else {
                 (self.view?.controller as? InputAssetAmountViewController)?.recipientCard.setText(address)
             }
-        }
+        })
         controller.present(UINavigationController(rootViewController: scanner), animated: true)
     }
 
     func select(_ address: String) {
+        actions.cancelScan()
         guard address != ownAddress else {
+            pattern = nil
             show([])
             view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
             return
         }
         pattern = ""
-        show(recentRows)
+        showMatches()
         completion?(address)
     }
 
     private func show(_ items: [SendRecipientRow]) {
-        self.items = items
-        setupItems?(items)
+        self.items = actions.bind(items)
+        setupItems?(self.items)
     }
 }
 
@@ -906,6 +990,7 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
     weak var view: InputAssetAmountViewController?
     var inputedFirstAmount: Decimal = 0 {
         didSet {
+            if inputedFirstAmount != oldValue { view?.show(fee: nil) }
             if !isApplyingPreset { isMaximum = false }
             updateButton()
         }
@@ -931,7 +1016,10 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
     private(set) var warning: String?
     private let xorImage: UIImage?
 
-    init(balance: String?, xorImage: UIImage?) {
+    private let maximumScale: Int
+
+    init(balance: String?, xorImage: UIImage?, networkId: NetworkId) {
+        self.maximumScale = NexusAmountPolicy.maximumScale(for: networkId)
         self.balance = balance
         self.checks = balance == nil ? .checking : .ready
         self.xorImage = xorImage
@@ -980,6 +1068,7 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
     }
 
     func set(recipient: String) {
+        if self.recipient != recipient { view?.show(fee: nil) }
         self.recipient = recipient
         show(recipient: recipient)
         if case .blocked = checks {} else { hideWarning() }
@@ -987,14 +1076,13 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
         if !recipient.isEmpty { view?.focusFirstField() }
     }
 
-    /// The amount as typed, with a "." decimal separator. The network reads
-    /// exact decimals, so the text is never rounded through a number.
+    /// Only a lossless parse of the visible field can be reviewed. Remove insignificant
+    /// trailing zeros so the network counts only the decimals required by the amount.
     var amountText: String {
-        let input = (view?.assetView.textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let separator = Locale.current.decimalSeparator ?? "."
-        let grouping = Locale.current.groupingSeparator ?? ","
-        let ungrouped = grouping == separator ? input : input.replacingOccurrences(of: grouping, with: "")
-        return separator == "." ? ungrouped : ungrouped.replacingOccurrences(of: separator, with: ".")
+        guard let text = view?.assetView.textField.text,
+              let amount = Decimal.parseLocalizedAmount(text, locale: .current),
+              amount == inputedFirstAmount else { return "" }
+        return amount.stringWithPointSeparator
     }
 
     func choiceBaseAssetButtonTapped() {}
@@ -1015,33 +1103,25 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
             showWarning(WalletUX.text("Enter a recipient address and the amount you want to send."))
             return
         }
+        guard step == .ready else { return }
         hideWarning()
+        view?.show(fee: nil)
         onReview?(recipient, amount)
     }
 
     func didSelect(variant: Decimal) {
-        guard !isBusy, !isLocked, let balance,
+        guard !isBusy, !isLocked, !variant.isNaN, variant > 0, variant <= 1, let balance,
               let total = Decimal(string: balance, locale: Locale(identifier: "en_US_POSIX")), total > 0 else { return }
-        let scale = balance.split(separator: ".").dropFirst().first?.count ?? 0
-        var value = total * variant
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &value, scale, .down)
+        let value = total * variant
         isApplyingPreset = true
-        set(amount: rounded, scale: scale)
+        set(amount: value.rounded(with: maximumScale, mode: .down))
         isApplyingPreset = false
         isMaximum = variant == 1
     }
 
-    func set(amount: Decimal, scale: Int = NexusAmountPolicy.maximumScale(for: .taira)) {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale.current
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = scale
-        formatter.roundingMode = .down
-        let text = formatter.string(from: amount as NSDecimalNumber) ?? ""
-        view?.assetView.textField.sora.text = text
+    func set(amount: Decimal) {
+        // Preserve the draft across networks, even when the new network requires fewer decimals.
+        view?.assetView.textField.sora.text = amount.transactionInputText
         inputedFirstAmount = amount
     }
 
@@ -1071,6 +1151,10 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
         view?.updateRecipientView(with: recipient)
     }
 
+    private var exceedsPrecision: Bool {
+        !inputedFirstAmount.isNaN && -inputedFirstAmount.exponent > maximumScale
+    }
+
     /// What the form waits for now, in the order a person fills it in.
     var step: SendStep {
         if isBusy { return .reviewing }
@@ -1082,6 +1166,7 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
         }
         if recipient.isEmpty { return .needsRecipient }
         if inputedFirstAmount.isNaN || inputedFirstAmount <= 0 { return .needsAmount }
+        if exceedsPrecision { return .invalidPrecision }
         guard let balance, let held = Decimal(string: balance, locale: Locale(identifier: "en_US_POSIX")) else {
             return .balanceUnavailable
         }
@@ -1089,7 +1174,9 @@ final class NexusInputAmountViewModel: InputAssetAmountViewModelProtocol {
     }
 
     private func updateButton() {
-        view?.setupButton(isEnabled: step == .ready)
+        let hint = exceedsPrecision ? WalletUX.decimalLimit(maximumScale) : ""
+        view?.updateFirstAsset(fiatText: hint)
+        view?.assetView.inputedFiatAmountLabel.sora.textColor = exceedsPrecision ? .statusError : .fgSecondary
         view?.show(step: step)
     }
 }
@@ -1154,7 +1241,7 @@ final class NexusConfirmSendViewModel: ConfirmViewModelProtocol {
 
     private func render() {
         let amount = SendAmountText.grouped(prepared.request.amount.rawValue)
-        let review = SendReviewItem(imageViewModel: WalletSvgImageViewModel(svgString: xorAsset?.icon ?? ""),
+        let review = SendReviewItem(imageViewModel: WalletSvgImageViewModel(reviewing: xorAsset, id: WalletAssetId.xor.rawValue),
                                     symbol: "XOR",
                                     amount: amount,
                                     fiat: "",
@@ -1228,7 +1315,8 @@ final class NexusSendFlow {
         self.xorAsset = xorAsset
         let image = NexusSora2Presentation.xorImage(xorAsset)
         self.xorImage = image
-        self.amountViewModel = NexusInputAmountViewModel(balance: balance, xorImage: image)
+        self.amountViewModel = NexusInputAmountViewModel(balance: balance, xorImage: image,
+                                                        networkId: configuration.networkId)
         self.recipientViewModel = NexusRecipientSearchViewModel(ownAddress: ownAddress) { address in
             (try? configuration.validate(address: address)) != nil
         }
@@ -1284,10 +1372,13 @@ final class NexusSendFlow {
         self.busy = busy
         amountViewModel.isBusy = busy
         confirmViewModel?.isBusy = busy
+        // A new form can reuse the card while a previous review is finishing.
+        if statusController == nil, amountController?.navigationController !== navigation { return }
         container?.isModalInPresentation = busy
         if statusController == nil {
-            navigation?.topViewController?.navigationItem.rightBarButtonItem?.isEnabled = !busy
-            navigation?.topViewController?.navigationItem.hidesBackButton = busy
+            // Only the form was locked for review. Another screen may now be on top.
+            amountController?.navigationItem.rightBarButtonItem?.isEnabled = !busy
+            amountController?.navigationItem.hidesBackButton = busy
         }
     }
 
@@ -1305,6 +1396,7 @@ final class NexusSendFlow {
     /// Nothing was sent: back to the draft, which needs a new review.
     func showUnsentError(_ message: String) {
         setBusy(false)
+        amountController?.show(fee: nil)
         returnToDraft()
         amountViewModel.showWarning(message)
         UIAccessibility.post(notification: .announcement, argument: message)
@@ -1321,8 +1413,11 @@ final class NexusSendFlow {
         if amountViewModel.isMaximum { amountViewModel.settleMaximum(amount: transfer.request.amount.rawValue) }
         amountController?.show(fee: "\(SendAmountText.grouped(transfer.quote.fee.rawValue)) XOR")
         let viewModel = NexusConfirmSendViewModel(prepared: transfer, total: total, network: network, xorAsset: xorAsset)
-        viewModel.onConfirm = { [weak self] prepared in
-            guard let self, !self.busy, !self.completed else { return }
+        viewModel.onConfirm = { [weak self, weak viewModel] prepared in
+            guard let self, !self.busy, !self.completed,
+                  let viewModel, self.confirmViewModel === viewModel,
+                  let controller = viewModel.view?.controller,
+                  self.navigation?.topViewController === controller else { return }
             self.onConfirm?(prepared)
         }
         let controller = ConfirmViewController(viewModel: viewModel)

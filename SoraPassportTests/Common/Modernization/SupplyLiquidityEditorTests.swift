@@ -49,6 +49,37 @@ import XCTest
     f.model.reviewButtonTapped()
     XCTAssertTrue(f.routes.supplyReviews.isEmpty)
   }
+  func testMovingFocusWithoutEditingKeepsThePendingFee() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    f.model.updateDetails()
+    f.model.focusedField = .two
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.supplyReviews.first?.4, 1)
+  }
+  func testUnavailableDepositBalanceBlocksReviewUntilReadAgain() async {
+    let f = make()
+    await ready(f)
+    f.balances.unavailable = [f.val]
+    f.model.reviewButtonTapped()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    f.balances.unavailable = []
+    f.model.processBalance(data: [])
+    XCTAssertTrue(f.view.enabled)
+  }
+  func testProviderNotificationUpdatesReviewOnMainThread() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    let model = f.model
+    f.balances.values[f.xor] = 0
+    await Task.detached { model.processBalance(data: []) }.value
+    await wait { !f.view.enabled }
+    XCTAssertTrue(f.view.buttonUpdatedOnMain)
+  }
   func testReadyReviewCarriesExactAmountsAndLiveFee() async {
     let f = make()
     await ready(f)
@@ -170,6 +201,45 @@ import XCTest
     f.model.recalculate(field: .two)
     XCTAssertEqual(f.model.inputedFirstAmount, 4)
   }
+  func testMaxWithNoBalanceLeavesTheOppositeFieldAlone() async {
+    let f = make()
+    await ready(f)
+    f.balances.values[f.val] = 0
+    f.model.processBalance(data: [])
+    XCTAssertFalse(f.model.canUseWholeBalance(of: .two))
+    XCTAssertTrue(f.model.canUseWholeBalance(of: .one))
+  }
+  func testPercentageCannotCreateAFractionOfTheSmallestUnit() async {
+    let f = make()
+    await ready(f)
+    f.balances.values[f.val] = Decimal(string: "0.000000000000000003")!
+    f.model.processBalance(data: [])
+    f.model.focusedField = .two
+    f.model.didSelect(variant: 0.5)
+    XCTAssertEqual(f.model.inputedSecondAmount, Decimal(string: "0.000000000000000001"))
+    XCTAssertEqual(f.model.inputedFirstAmount, 0)
+    XCTAssertFalse(f.view.enabled)
+  }
+  func testTypedDepositCannotBeSilentlyTruncatedToWholeUnits() async {
+    for field: FocusedField in [.one, .two] {
+      let f = make()
+      await ready(f)
+      f.model.focusedField = field
+      let amount = Decimal(string: "1.0000000000000000001")!
+      if field == .one {
+        f.model.inputedFirstAmount = amount
+      } else {
+        f.model.inputedSecondAmount = amount
+      }
+      f.model.recalculate(field: field)
+      let done = expectation(description: "deposit validation")
+      f.model.updateDetails { done.fulfill() }
+      await fulfillment(of: [done], timeout: 2)
+      f.model.reviewButtonTapped()
+      XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+      XCTAssertFalse(f.view.enabled)
+    }
+  }
   func testZeroInputBalanceDoesNotOverwriteTheEnteredAmount() async {
     let f = make()
     await ready(f)
@@ -283,6 +353,10 @@ import XCTest
 }
 
 private final class SupplyEditorBalances: AssetProviderProtocol {
+  var unavailable: Set<String> = []
+  func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
+    unavailable.intersection(assetIds)
+  }
   var values: [String: Decimal] = [
     WalletAssetId.xor.rawValue: 10, WalletAssetId.val.rawValue: 20,
     WalletAssetId.pswap.rawValue: 30,
@@ -327,7 +401,11 @@ private final class SupplyEditorView: UIViewController, LiquidityViewProtocol {
   func updateMiddleButton(isEnabled: Bool) {}
   func set(firstAmountText: String) { firstText = firstAmountText }
   func set(secondAmountText: String) { secondText = secondAmountText }
-  func setupButton(isEnabled: Bool) { enabled = isEnabled }
+  var buttonUpdatedOnMain = true
+  func setupButton(isEnabled: Bool) {
+    buttonUpdatedOnMain = buttonUpdatedOnMain && Thread.isMainThread
+    enabled = isEnabled
+  }
   func setAccessoryView(isHidden: Bool) {}
   func setupMarketButton(isLoadingState: Bool) { marketLoading = isLoadingState }
   func focus(field: FocusedField) { focused = field }
@@ -524,6 +602,14 @@ private final class SupplyEditorAssets: AssetManagerProtocol {
         let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
         f.balances.values[f.xor] = 1
         f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.supplyReviews.count, 1)
+    }
+    func testNonXORPairCannotUseUnavailableCachedFeeBalance() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue)
+        await ready(f)
+        f.balances.unavailable = [f.xor]
+        f.model.reviewButtonTapped()
+        XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+        XCTAssertFalse(f.view.enabled)
     }
     func testNonXORPairWithMissingFeeAssetCannotReview() async {
         let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)

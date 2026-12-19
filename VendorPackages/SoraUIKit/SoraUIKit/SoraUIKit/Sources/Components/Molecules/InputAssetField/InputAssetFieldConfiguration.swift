@@ -16,7 +16,7 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     public var assetSymbol: String? {
         didSet {
             owner?.choiceButton.sora.attributedText = SoramitsuTextItem(text: assetSymbol ?? "",
-                                                                        fontData: FontType.displayS,
+                                                                        fontData: FontType.textBoldM,
                                                                         textColor: .fgPrimary,
                                                                         alignment: .left)
             owner?.tokenPad.accessibilityLabel = assetSymbol
@@ -27,6 +27,7 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     public var assetArrow: UIImage? {
         didSet {
             owner?.choiceButton.sora.rightImage = assetArrow
+            owner?.tokenPad.backgroundColor = assetArrow == nil ? .clear : Lit.surface
         }
     }
     
@@ -71,9 +72,9 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     public var text: String? {
         didSet {
             owner?.textField.sora.attributedText = SoramitsuTextItem(text: text ?? "",
-                                                                     fontData: FontType.displayS,
+                                                                     fontData: FontType.displayL,
                                                                      textColor: .fgPrimary,
-                                                                     alignment: .right)
+                                                                     alignment: .left)
         }
     }
     
@@ -164,8 +165,12 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     }
 
     func updateView() {
-        // The card being typed in is outlined in the surface's own shade: in ink it was a black frame.
-        owner?.containerView.layer.borderColor = (state == .focused ? Lit.outline : style.palette.color(state.borderColor)).cgColor
-        owner?.containerView.backgroundColor = style.palette.color(.bgSurface)
+        let outline: UIColor
+        switch state {
+        case .focused: outline = Lit.outline
+        case .fail, .success: outline = style.palette.color(state.borderColor)
+        case .default, .disabled: outline = .clear
+        }
+        owner?.containerView.layer.borderColor = outline.cgColor
     }
 }

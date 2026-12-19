@@ -31,6 +31,239 @@ final class ContactSearchLifecycleTests: XCTestCase {
     private func notes(_ rows: [SendRecipientRow]) -> [SendRecipientNote] { rows.compactMap(\.note) }
     private func recent(_ address: String) -> SendRecipientRow { .choice(SendRecipientChoice(address: address, name: nil) {}) }
     private func tap(_ rows: [SendRecipientRow]) throws { try XCTUnwrap(rows.compactMap(\.choice).first).select() }
+
+    func testAResultFromAnEarlierSearchCannotChooseOrCancelTheCurrentSearch() async throws {
+        let (model, service, _, _) = fixture()
+        var rows: [SendRecipientRow] = [], chosen: [String] = []
+        model.setupItems = { rows = $0 }
+        model.completion = { chosen.append($0.firstName) }
+        model.search("first")
+        await pause(600)
+        try XCTUnwrap(service.completions.first)(.success([contact("first")]))
+        await pause()
+        let old = try XCTUnwrap(rows.first?.choice)
+        model.search("second")
+        old.select()
+        await pause(600)
+        XCTAssertTrue(chosen.isEmpty)
+        XCTAssertEqual(service.queries, ["first", "second"])
+        model.search("")
+    }
+
+    func testReopeningRecentsDoesNotReactivatePreviousRows() async throws {
+        let (model, _, _, _) = fixture(contacts: [contact("one"), contact("two")])
+        var rows: [SendRecipientRow] = [], chosen: [String] = []
+        model.setupItems = { rows = $0 }
+        model.completion = { chosen.append($0.firstName) }
+        model.viewDidLoad()
+        await waitForTitles(["one", "two"], rows: { rows })
+        let before = rows
+        model.search("draft")
+        model.search("")
+        try tap(before)
+        try XCTUnwrap(rows.last?.choice).select()
+        XCTAssertEqual(chosen, ["two"])
+    }
+
+    func testSuggestionsAndNamesStayWithTheWalletThatLoadedThem() async throws {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let other = SearchData(accountId: "other", firstName: "recipient", lastName: "Savings")
+        let (model, _, _, _) = fixture(contacts: [other])
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.completion = { _ in XCTFail("An old wallet's suggestions cannot choose a recipient") }
+        model.viewDidLoad()
+        await waitForTitles(["recipient"], rows: { rows })
+        let previous = rows
+        SelectedWalletSettings.shared.commitInternalValue(nil)
+        try tap(previous)
+        model.search("")
+        XCTAssertTrue(rows.isEmpty)
+        XCTAssertNil(model.name(for: "recipient"))
+    }
+
+    func testChangingWalletDuringSearchDiscardsThePreviousWalletsAnswer() async throws {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let (model, service, _, _) = fixture()
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.search("recipient")
+        await pause(600)
+        SelectedWalletSettings.shared.commitInternalValue(nil)
+        try XCTUnwrap(service.completions.first)(.success([contact("recipient")]))
+        await pause()
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    func testWalletChangeClearsRecentsWithoutAnotherKeystroke() async {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let (model, _, _, _) = fixture(contacts: [contact("previous")])
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.viewDidLoad()
+        await waitForTitles(["previous"], rows: { rows })
+        SelectedWalletSettings.shared.commitInternalValue(nil)
+        model.processSelectedAccountChanged(event: SelectedAccountChanged())
+        XCTAssertTrue(rows.isEmpty)
+        XCTAssertTrue(model.recentRows.isEmpty)
+    }
+
+    func testNetworkOfferRechecksWalletBeforeTheAccountChangeEventArrives() throws {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let (model, _, _, _) = fixture()
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.otherNetworkNote = { _ in
+            SendRecipientNote(text: "Switch", actionTitle: "Switch") { XCTFail("Used old wallet's network offer") }
+        }
+        model.search("other-network")
+        let switchNetwork = try XCTUnwrap(rows.first?.note?.action)
+        SelectedWalletSettings.shared.commitInternalValue(nil)
+        switchNetwork()
+    }
+
+    func testRemoteContactNameDoesNotLabelARowAsMyWallet() async {
+        let peer = SearchData(accountId: "remote", firstName: "address", lastName: "Savings",
+                              context: ContactContext(destination: .remote).toContext())
+        let (model, _, _, _) = fixture(contacts: [peer])
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.viewDidLoad()
+        await waitForTitles(["address"], rows: { rows })
+        XCTAssertNil(rows.first?.choice?.name)
+    }
+
+    func testLocalAccountIdentityTakesPriorityOverNamedRemotePeersBeforeTheRowLimit() async {
+        let remote = ContactContext(destination: .remote).toContext()
+        let local = ContactContext(destination: .local).toContext()
+        let peers = (0..<6).map { SearchData(accountId: "p\($0)", firstName: "peer\($0)", lastName: "P\($0)", context: remote) }
+        let own = SearchData(accountId: "o", firstName: "wallet", lastName: "", context: local)
+        let (model, _, _, _) = fixture(contacts: peers + [own])
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.viewDidLoad()
+        for _ in 0..<100 where rows.isEmpty { await pause(10) }
+        XCTAssertEqual(titles(rows), ["wallet", "peer0", "peer1", "peer2", "peer3"])
+        XCTAssertNil(model.name(for: "peer0"))
+        XCTAssertNil(model.name(for: "wallet"))
+    }
+
+    func testDuplicateRecipientsAndBlankRowsCannotCrowdOutOtherSearchResults() async throws {
+        let (model, service, _, _) = fixture()
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.search("r")
+        await pause(600)
+        try XCTUnwrap(service.completions.first)(.success(
+            [contact("r1"), contact("r1"), contact("  "), contact("r2"), contact("r3"), contact("r4"), contact("r5")]))
+        await pause()
+        XCTAssertEqual(titles(rows), ["r1", "r2", "r3", "r4", "r5"])
+    }
+
+    func testEarlierScannerCannotReplaceANewerScanOrDeliverTwice() throws {
+        let (model, _, _, route) = fixture()
+        var chosen: [String] = []
+        model.completion = { chosen.append($0.firstName) }
+        model.openQR()
+        let first = try XCTUnwrap(route.completion)
+        model.openQR()
+        let second = try XCTUnwrap(route.completion)
+        first(ScanQRResult(firstName: "old"))
+        second(ScanQRResult(firstName: "new"))
+        second(ScanQRResult(firstName: "repeat"))
+        XCTAssertEqual(chosen, ["new"])
+    }
+
+    func testEditingAndClearingInvalidatesAnEarlierScan() {
+        let (model, _, _, route) = fixture()
+        model.completion = { _ in XCTFail("The user has already cleared this draft") }
+        model.openQR()
+        model.search("changed")
+        model.search("")
+        route.completion?(ScanQRResult(firstName: "stale"))
+    }
+
+    func testStaleNetworkOfferCannotSwitchAnEditedRecipient() throws {
+        let (model, _, _, _) = fixture()
+        var rows: [SendRecipientRow] = [], switches = 0
+        model.setupItems = { rows = $0 }
+        model.otherNetworkNote = { _ in SendRecipientNote(text: "Switch", actionTitle: "Switch") { switches += 1 } }
+        model.search("earlier")
+        let old = try XCTUnwrap(rows.first?.note?.action)
+        model.search("latest")
+        old()
+        XCTAssertEqual(switches, 0)
+        rows.first?.note?.action?()
+        XCTAssertEqual(switches, 1)
+    }
+
+    func testLatePasteCannotRestoreTextAfterAnEditAndClear() async {
+        let card = SendRecipientCard()
+        var queries: [String] = []
+        card.onText = { queries.append($0) }
+        card.paste(itemProviders: [NSItemProvider(object: "old" as NSString)])
+        card.setText("new")
+        card.setText("")
+        await pause(200)
+        XCTAssertEqual(card.textField.text, "")
+        XCTAssertEqual(queries, ["new", ""])
+    }
+
+    func testLatePasteCannotOverwriteNewTyping() async {
+        let card = SendRecipientCard()
+        card.paste(itemProviders: [NSItemProvider(object: "old" as NSString)])
+        card.setText("new")
+        await pause(200)
+        XCTAssertEqual(card.textField.text, "new")
+    }
+
+    func testCurrentPasteStillSearchesTheTrimmedAddress() async {
+        let card = SendRecipientCard()
+        var queries: [String] = []
+        card.onText = { queries.append($0) }
+        card.paste(itemProviders: [NSItemProvider(object: "  current\n" as NSString)])
+        for _ in 0..<100 where queries.isEmpty { await pause(10) }
+        XCTAssertEqual(queries, ["current"])
+    }
+
+    func testNexusRecentsRefreshReappliesTheCurrentFilterAndClearsRemovedRows() {
+        let model = NexusRecipientSearchViewModel(ownAddress: "self") { _ in false }
+        model.search("AL")
+        model.recents = ["Bob", "Alice"]
+        XCTAssertEqual(titles(model.items), ["Alice"])
+        model.search("AL")
+        model.recents = ["Bob"]
+        XCTAssertTrue(titles(model.items).isEmpty)
+        XCTAssertEqual(model.items.first?.note?.isError, true)
+    }
+
+    func testNexusRecentsKeepOnlyDistinctNonemptyDestinationsBeforeLimiting() {
+        let model = NexusRecipientSearchViewModel(ownAddress: "self") { _ in false }
+        model.recents = ["", "A", "A", "self", " ", "B", "C", "D", "E", "F"]
+        XCTAssertEqual(titles(model.items), ["A", "B", "C", "D", "E"])
+    }
+
+    func testNexusRemovedSuggestionCannotReplaceCurrentRecipient() throws {
+        let model = NexusRecipientSearchViewModel(ownAddress: "self") { _ in false }
+        var selected: [String] = []
+        model.completion = { selected.append($0) }
+        model.recents = ["old"]
+        let old = try XCTUnwrap(model.items.first?.choice)
+        model.recents = ["latest"]
+        try tap(model.items)
+        old.select()
+        XCTAssertEqual(selected, ["latest"])
+    }
+
+    func testNexusRecentsRefreshDoesNotActOnAWholeAddressTwice() {
+        let model = NexusRecipientSearchViewModel(ownAddress: "self") { $0 == "complete" }
+        var selected: [String] = []
+        model.completion = { selected.append($0) }
+        model.search("complete")
+        model.recents = ["first", "second"]
+        XCTAssertEqual(selected, ["complete"])
+        XCTAssertEqual(titles(model.items), ["first", "second"])
+    }
     func testContactSearchDebouncesEditsAndUsesTheLatestPattern() async {
         let (model, source, _, _) = fixture(); model.search("first"); model.search("second"); model.search("third"); await pause(600)
         XCTAssertEqual(source.queries, ["third"])
@@ -91,9 +324,10 @@ final class ContactSearchLifecycleTests: XCTestCase {
         let model = ContactScreenModel(); let card = form(model).recipientCard; XCTAssertEqual(model.loads, 1)
         card.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.scans, 1)
         card.textField.text = "recipient"; card.textField.sendActions(for: .editingChanged); XCTAssertEqual(model.queries, ["recipient"])
-        XCTAssertTrue(card.pastePad.isHidden, "The room is the text's")
+        XCTAssertTrue(card.pasteButton.isHidden, "The room is the text's")
         card.fieldAction.sendActions(for: .touchUpInside); XCTAssertEqual(model.queries, ["recipient", ""]); XCTAssertEqual(model.scans, 1); XCTAssertEqual(card.textField.text, "")
-        XCTAssertFalse(card.pastePad.isHidden)
+        XCTAssertFalse(card.pasteButton.isHidden)
+        XCTAssertEqual(card.pasteButton.maximumContentSizeCategory, .large)
     }
     func testPastedAddressLosesItsLineBreaksAndIsSearchedAtOnce() {
         let model = ContactScreenModel(); let card = form(model).recipientCard
@@ -124,12 +358,88 @@ final class ContactSearchLifecycleTests: XCTestCase {
         let note = all(card).compactMap { $0 as? SendRecipientNoteView }.first; XCTAssertEqual(note?.label.text, "Search unavailable")
         note?.button?.sendActions(for: .touchUpInside); XCTAssertEqual(retries, 1)
     }
-    func testChosenRecipientFoldsTheCardAndTappingItOpensTheFieldAgain() {
+    func testChosenRecipientCanBeInspectedAndCopiedWithoutClearingIt() {
         let model = ContactScreenModel(), owner = ContactFormModel(search: model); let screen = InputAssetAmountViewController(viewModel: owner); screen.loadViewIfNeeded()
-        let card = screen.recipientCard; XCTAssertTrue(card.chosenView.isHidden)
+        let card = screen.recipientCard; XCTAssertTrue(card.selectedRow.isHidden)
         card.setText("typed"); screen.updateRecipientView(with: "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm")
-        XCTAssertFalse(card.chosenView.isHidden); XCTAssertEqual(card.chosenView.titleLabel.text, "cnVkoGs3…paSRe8qm"); XCTAssertEqual(card.textField.text, "")
-        card.chosenView.sendActions(for: .touchUpInside); XCTAssertEqual(owner.clears, 1)
+        XCTAssertFalse(card.selectedRow.isHidden); XCTAssertEqual(card.chosenView.titleLabel.text, "cnVkoGs3…paSRe8qm"); XCTAssertEqual(card.textField.text, "")
+        let address = card.address
+        var copies: [String] = []
+        card.copyAddress = { copies.append($0) }
+        card.chosenView.sendActions(for: .touchUpInside)
+        XCTAssertEqual(card.chosenView.fullAddress.text, address)
+        XCTAssertTrue(card.chosenView.isShowingAddress)
+        XCTAssertFalse(card.copyButton.isHidden)
+        card.copyButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(copies, [address])
+        XCTAssertEqual(card.address, address)
+        card.chosenView.sendActions(for: .touchUpInside)
+        XCTAssertFalse(card.chosenView.isShowingAddress)
+        XCTAssertTrue(card.copyButton.isHidden)
+        XCTAssertEqual(owner.clears, 0)
+        card.clearRecipientButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(owner.clears, 1)
+    }
+
+    func testRecipientsWithIdenticalPreviewsShowDistinctFullAddressesAndKeepTheirActions() {
+        let card = SendRecipientCard()
+        let first = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+        let second = first.replacingOccurrences(of: "RGdz", with: "BvWa")
+        let other = "cnUVLAjzRsrXrzEiqjxMpBwvb6YgdBy8DKibonvZgtcQY5ZKe"
+        XCTAssertEqual(SendAddress.short(first), SendAddress.short(second))
+        var selected: [String] = []
+        card.show(rows: [first, second, other].map { address in
+            .choice(SendRecipientChoice(address: address, name: "Savings") { selected.append(address) })
+        })
+        let rows = all(card).compactMap { $0 as? SendRecipientRowView }.filter { $0 !== card.chosenView }
+        XCTAssertEqual(rows.filter(\.isShowingAddress).compactMap { $0.fullAddress.text }, [first, second])
+        XCTAssertEqual(rows.last?.subtitleLabel.text, SendAddress.short(other))
+        rows.forEach { $0.sendActions(for: .touchUpInside) }
+        XCTAssertEqual(selected, [first, second, other])
+    }
+
+    func testAddressRefreshKeepsExpandedStateButANewRecipientCannotCopyThePreviousValue() {
+        let card = SendRecipientCard()
+        let original = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+        let next = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+        var copies: [String] = []
+        card.copyAddress = { copies.append($0) }
+        card.show(address: original, name: nil, image: nil)
+        card.chosenView.sendActions(for: .touchUpInside)
+        card.show(address: original, name: "Savings", image: nil)
+        XCTAssertTrue(card.chosenView.isShowingAddress)
+        card.copyButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(copies, [original])
+        card.show(address: next, name: nil, image: nil)
+        XCTAssertFalse(card.chosenView.isShowingAddress)
+        card.copyButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(copies, [original])
+        card.chosenView.sendActions(for: .touchUpInside)
+        card.copyButton.sendActions(for: .touchUpInside)
+        card.show(address: "", name: nil, image: nil)
+        card.copyButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(copies, [original, next])
+    }
+
+    func testLockedOrReplacedNetworkControlsCannotSwitchTheDraft() throws {
+        let bar = SendNetworkPills()
+        let choices = [SendNetworkOption(network: .sora2, title: "SORA2", tag: nil),
+                       SendNetworkOption(network: .taira, title: "Taira", tag: "Testnet")]
+        var selected: [NetworkId] = []
+        bar.onSelect = { selected.append($0) }
+        bar.show(choices, selected: .sora2)
+        let old = try XCTUnwrap(bar.pills.last)
+        bar.isLocked = true
+        XCTAssertTrue(old.accessibilityTraits.contains(.notEnabled))
+        old.sendActions(for: .touchUpInside)
+        bar.show(choices, selected: .sora2)
+        XCTAssertTrue(bar.pills.allSatisfy { !$0.isEnabled })
+        bar.isLocked = false
+        old.sendActions(for: .touchUpInside)
+        bar.pills.first?.sendActions(for: .touchUpInside)
+        XCTAssertTrue(selected.isEmpty)
+        bar.pills.last?.sendActions(for: .touchUpInside)
+        XCTAssertEqual(selected, [.taira])
     }
     /// The provider publishes insertions and refreshes, including the same cached rows more than once.
     /// These routing tests wait for the desired state, not a one-shot notification.

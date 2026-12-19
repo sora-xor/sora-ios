@@ -103,7 +103,8 @@ final class ContactView: SoramitsuView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             row.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            accountImageView.widthAnchor.constraint(equalToConstant: 40),
+            // The read-only request row hides this arranged view at accessibility sizes.
+            accountImageView.widthAnchor.constraint(equalToConstant: 40).prioritized(UILayoutPriority(999)),
             accountImageView.heightAnchor.constraint(equalTo: accountImageView.widthAnchor),
             arrowImageView.heightAnchor.constraint(equalTo: arrowImageView.widthAnchor),
             button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),

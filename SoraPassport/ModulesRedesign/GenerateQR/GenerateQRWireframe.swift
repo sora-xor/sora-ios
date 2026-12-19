@@ -59,8 +59,12 @@ protocol GenerateQRWireframeProtocol: AnyObject {
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?)
+
+    @MainActor
+    func showScanIssue(on controller: UIViewController?, message: String)
 
     @MainActor
     func showFeeEstimationError(
@@ -186,9 +190,13 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?) {
-        sendPreflight(controller, nil) { [self] in
+        guard let sender = SelectedWalletSettings.shared.currentAccount, sender.isSelected else { return }
+        sendPreflight(controller, sender.address) { [self] in
+            guard let current = SelectedWalletSettings.shared.currentAccount, current.isSelected,
+                  WalletCredentialRepair.sameIdentity(current, sender) else { return }
             let viewModel = ConfirmSendingViewModel(wireframe: ConfirmWireframe(),
                                                     fiatService: fiatService,
                                                     assetManager: assetManager,
@@ -196,6 +204,7 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                                                     assetId: assetId,
                                                     recipientAddress: recipientAddress,
                                                     firstAssetAmount: firstAssetAmount,
+                                                    reviewedPrecision: reviewedPrecision,
                                                     transactionType: .outgoing,
                                                     fee: fee,
                                                     walletService: walletService,
@@ -212,6 +221,13 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
 
             controller?.present(containerView, animated: true)
         }
+    }
+
+    @MainActor
+    func showScanIssue(on controller: UIViewController?, message: String) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: R.string.localizable.commonOk(preferredLanguages: .currentLocale), style: .default))
+        controller?.present(alert, animated: true)
     }
 
     @MainActor

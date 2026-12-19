@@ -25,24 +25,33 @@ final class ConfirmAssetView: SoramitsuStackView {
         let view = UIImageView()
         view.translatesAutoresizingMaskIntoConstraints = false
         view.isUserInteractionEnabled = false
-        view.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        view.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        view.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        view.widthAnchor.constraint(equalToConstant: 36).isActive = true
         return view
     }()
     
     public let amountLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldS
+        label.sora.font = FontType.displayM
         label.sora.textColor = .fgPrimary
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.sora.dynamicTextStyle = .title2
+        label.sora.dynamicTextMaximumPointSize = 32
+        label.sora.alignment = .right
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.65
+        label.sora.lineBreakMode = .byCharWrapping
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }()
     
     public let symbolLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldXS
-        label.sora.textColor = .fgSecondary
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.sora.font = FontType.textBoldM
+        label.sora.textColor = .fgPrimary
+        label.sora.dynamicTextStyle = .body
+        label.sora.dynamicTextMaximumPointSize = 24
+        label.sora.numberOfLines = 0
+        label.setContentHuggingPriority(.required, for: .horizontal)
         return label
     }()
 
@@ -50,10 +59,8 @@ final class ConfirmAssetView: SoramitsuStackView {
     init() {
         super.init(frame: .zero)
         setup()
-        sora.alignment = .center
-        sora.axis = .vertical
         spacing = 8
-        layoutMargins = UIEdgeInsets(top: 24, left: 0, bottom: 24, right: 0)
+        layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         isLayoutMarginsRelativeArrangement = true
     }
 
@@ -64,6 +71,38 @@ final class ConfirmAssetView: SoramitsuStackView {
     private func setup() {
         sora.backgroundColor = .custom(uiColor: .clear)
         
-        addArrangedSubviews(imageView, amountLabel, symbolLabel)
+        let token = UIStackView(arrangedSubviews: [imageView, symbolLabel])
+        token.spacing = 8
+        token.alignment = .center
+        addArrangedSubviews(token, amountLabel)
+    }
+
+    override func layoutSubviews() {
+        prepare(forWidth: bounds.width)
+        super.layoutSubviews()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsLayout()
+    }
+
+    func prepare(forWidth width: CGFloat) {
+        guard width > 0 else { return }
+        let size = CGSize(width: 10_000, height: 10_000)
+        let available = width - layoutMargins.left - layoutMargins.right
+        let tokenWidth = 36 + 8 + symbolLabel.sizeThatFits(size).width + 16
+        let naturalWidth = amountLabel.sizeThatFits(size).width
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ||
+            tokenWidth + naturalWidth * 0.93 > available
+        if stacked != (axis == .vertical) {
+            sora.axis = stacked ? .vertical : .horizontal
+            sora.alignment = stacked ? .fill : .center
+        }
+        let wraps = naturalWidth * amountLabel.minimumScaleFactor > available
+        if wraps != (amountLabel.numberOfLines == 0) {
+            amountLabel.sora.numberOfLines = wraps ? 0 : 1
+            amountLabel.adjustsFontSizeToFitWidth = !wraps
+        }
     }
 }

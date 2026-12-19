@@ -47,7 +47,7 @@ final class InputAssetAmountViewController: SoramitsuViewController {
     private let stackView: LitColumnStackView = {
         let stackView = LitColumnStackView()
         stackView.backgroundColor = .clear
-        stackView.spacing = 16
+        stackView.spacing = 12
         stackView.topInset = 12
         stackView.bottomInset = 16
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -91,20 +91,16 @@ final class InputAssetAmountViewController: SoramitsuViewController {
         let field = InputAssetField()
         field.sora.assetArrow = R.image.wallet.arrow()
         field.sora.assetImage = PortfolioGlyphs.emptyTokenImage()
-        // How much is the form's main line: larger than on the swap screen, smaller again before it is cut.
-        field.textField.sora.font = FontType.displayM
-        field.textField.sora.placeholderFont = FontType.displayM
-        field.textField.adjustsFontSizeToFitWidth = true
-        field.textField.minimumFontSize = 13
+        field.sora.fieldTitle = R.string.localizable.amount(preferredLanguages: .currentLocale)
         field.textField.sora.placeholder = "0"
-        field.sora.inputedFiatAmountText = "$0"
+        field.sora.inputedFiatAmountText = ""
         field.translatesAutoresizingMaskIntoConstraints = false
         field.sora.state = .default
         field.textField.keyboardType = .decimalPad
         field.textField.inputAccessoryView = accessoryView
         field.textField.accessibilityIdentifier = "send.amount"
-        field.textField.sora.addHandler(for: .editingChanged) { [weak self] in
-            self?.viewModel.inputedFirstAmount = Decimal.parseLocalizedAmount(field.textField.text ?? "", locale: Locale.current) ?? 0
+        field.textField.sora.addHandler(for: .editingChanged) { [weak self, weak field] in
+            self?.viewModel.inputedFirstAmount = Decimal.parseLocalizedAmount(field?.textField.text ?? "", locale: Locale.current) ?? 0
         }
         field.sora.assetChoiceHandler = { [weak self] in
             self?.viewModel.choiceBaseAssetButtonTapped()
@@ -115,6 +111,7 @@ final class InputAssetAmountViewController: SoramitsuViewController {
     }()
 
     let feeRow = SendFeeRow()
+    private let summaryLayout = ReviewSummaryLayout()
 
     private lazy var warningView: WarningView = {
         let view = WarningView()
@@ -127,6 +124,14 @@ final class InputAssetAmountViewController: SoramitsuViewController {
         let button = SendStepButton()
         button.onTap = { [weak self] step in self?.act(on: step) }
         return button
+    }()
+
+    private lazy var actionBar: UIStackView = {
+        let bar = UIStackView(arrangedSubviews: [stepButton])
+        bar.axis = .vertical
+        bar.spacing = 10
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        return bar
     }()
 
     var viewModel: InputAssetAmountViewModelProtocol
@@ -184,10 +189,10 @@ final class InputAssetAmountViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .bgSurface
         view.addSubviews(scrollView)
         scrollView.addSubview(stackView)
-        view.addSubview(stepButton)
+        view.addSubview(actionBar)
 
         stackView.addArrangedSubview(networkPills)
         stackView.addArrangedSubview(recipientCard)
@@ -201,12 +206,12 @@ final class InputAssetAmountViewController: SoramitsuViewController {
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: stepButton.topAnchor, constant: -8),
+            scrollView.bottomAnchor.constraint(equalTo: actionBar.topAnchor, constant: -8),
 
             // The button ends where the keyboard begins, or at the safe area's end without one.
-            stepButton.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor),
-            stepButton.trailingAnchor.constraint(equalTo: view.litColumnGuide.trailingAnchor),
-            stepButton.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
+            actionBar.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor),
+            actionBar.trailingAnchor.constraint(equalTo: view.litColumnGuide.trailingAnchor),
+            actionBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
 
             scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
@@ -216,22 +221,41 @@ final class InputAssetAmountViewController: SoramitsuViewController {
         ])
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let spacing: CGFloat = view.bounds.height <= 700 ? 8 : 12
+        if stackView.spacing != spacing {
+            stackView.spacing = spacing
+            stackView.topInset = spacing
+        }
+        feeRow.prepare(forWidth: LayoutCanvas.columnWidth(forWidth: view.bounds.width))
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        summaryLayout.update(feeRow, after: assetView, in: stackView, scroll: scrollView, bar: actionBar) { [weak self] in
+            self?.keyboardShown()
+        }
+    }
+
     /// What is being typed in stays in view: on a short phone the keyboard and the button leave little room.
     @objc private func keyboardShown() {
-        let card: UIView
+        let card: UIView, field: UITextField
         if assetView.textField.isFirstResponder {
             card = assetView
+            field = assetView.textField
         } else if recipientCard.textField.isFirstResponder {
             card = recipientCard
+            field = recipientCard.textField
         } else {
             return
         }
         view.layoutIfNeeded()
-        let frame = card.convert(card.bounds, to: scrollView)
-        // A card taller than the room shows its top, where its field is.
-        let room = scrollView.bounds.height - scrollView.adjustedContentInset.top
-        scrollView.scrollRectToVisible(CGRect(x: 0, y: frame.minY - 8, width: 1, height: min(frame.height + 16, room)),
-                                       animated: LitMotion.allowed)
+        let inset = scrollView.adjustedContentInset
+        let room = scrollView.bounds.height - inset.top - inset.bottom
+        let target = card.bounds.height + 16 <= room ? card : field
+        let frame = target.convert(target.bounds, to: scrollView).insetBy(dx: 0, dy: -8)
+        scrollView.scrollRectToVisible(frame, animated: LitMotion.allowed)
     }
 
     private func animateLayout(_ changes: @escaping () -> Void) {
@@ -260,7 +284,7 @@ final class InputAssetAmountViewController: SoramitsuViewController {
         case .needsAmount: focusFirstField()
         case .ready: viewModel.reviewButtonTapped()
         case .blocked: viewModel.retryChecks()
-        case .checking, .notEnough, .balanceUnavailable, .reviewing: break
+        case .checking, .invalidPrecision, .notEnough, .balanceUnavailable, .reviewing: break
         }
     }
 
@@ -301,12 +325,26 @@ extension InputAssetAmountViewController: InputAssetAmountViewProtocol {
 
     func updateFirstAsset(fiatText: String) {
         assetView.sora.inputedFiatAmountText = fiatText
+        updateFiatVisibility()
+    }
+
+    private func updateFiatVisibility() {
+        let redundant: Bool
+        if case .notEnough = step {
+            redundant = assetView.sora.inputedFiatAmountText == R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+        } else {
+            redundant = false
+        }
+        assetView.inputedFiatAmountLabel.isHidden = redundant
     }
 
     func set(firstAmountText: String) {
-        DispatchQueue.main.async {
-            self.assetView.textField.sora.text = firstAmountText == "0" ? "" : firstAmountText
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.set(firstAmountText: firstAmountText) }
+            return
         }
+        // Do not queue a prefill behind the next edit of the field.
+        assetView.textField.sora.text = firstAmountText == "0" ? "" : firstAmountText
     }
 
     func setupButton(isEnabled: Bool) {
@@ -323,6 +361,7 @@ extension InputAssetAmountViewController: InputAssetAmountViewProtocol {
         self.step = step
         loadViewIfNeeded()
         stepButton.show(step)
+        updateFiatVisibility()
         setLocked(step == .reviewing)
     }
 
@@ -332,6 +371,7 @@ extension InputAssetAmountViewController: InputAssetAmountViewProtocol {
             return
         }
         feeRow.show(fee)
+        viewIfLoaded?.setNeedsLayout()
     }
 
     func focusFirstField() {
