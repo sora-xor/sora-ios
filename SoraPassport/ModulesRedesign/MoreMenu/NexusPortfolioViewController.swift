@@ -1894,9 +1894,13 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         let isMaximum = flow.amountViewModel.isMaximum
         // The form can change or leave while the quote is being read.
         // Check the visible field as well as the parsed amount, including
-        // between quotes for Max.
+        // between quotes for Max. Not `mutationReady`: every return to the app
+        // reloads the page and clears it for a moment, which dropped the
+        // review without a word. A change of wallet, network or key is caught
+        // by `networkActionContextIsCurrent()`, and Send checks
+        // `mutationReady` again when it is tapped.
         let draftIsCurrent: @MainActor () -> Bool = { [weak self, weak flow] in
-            guard let self, let flow, self.sendFlow === flow, self.mutationReady,
+            guard let self, let flow, self.sendFlow === flow,
                   let form = flow.amountController, !form.isLeavingWithItsCard,
                   flow.navigation?.topViewController === form else { return false }
             let model = flow.amountViewModel
