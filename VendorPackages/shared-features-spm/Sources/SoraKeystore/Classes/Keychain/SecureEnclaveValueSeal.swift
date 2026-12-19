@@ -302,7 +302,7 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
         case usable(WrappingKeyRecord)
         /// None exists and none may be made: making one failed, or sealed
         /// values already exist whose key is gone (a new key would never open
-        /// them and would hide that). Values are written as before.
+        /// them and would hide that). Covered writes are refused.
         case unavailable(Reason)
         /// A record exists but did not open its proof value this time. Writes
         /// of covered values fail (as a Keychain error) rather than store
@@ -340,21 +340,17 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
         self.hasSealedValues = hasSealedValues
     }
 
-    public func covers(identifier: String) -> Bool { coverage(identifier) }
+    public func covers(identifier: String) -> Bool {
+        KeychainValueSeal.requiresSeal(identifier) || coverage(identifier)
+    }
 
     public func storedValue(for value: Data, identifier: String) throws -> Data {
-        guard coverage(identifier) else { return value }
+        guard covers(identifier: identifier) else { return value }
         switch try keyState() {
         case let .usable(record):
             return try SealedEnvelope.make(value, identifier: identifier, recipient: record.publicKey)
-        case .unavailable:
-            // No key exists and none may be made: written as earlier versions
-            // wrote it, so wallets can still be created and restored.
-            return value
-        case .unproven:
-            // A key exists but did not open just now: an envelope could not be
-            // checked and plain bytes might replace ciphertext. The write
-            // fails and is retried, as when the Keychain refuses one.
+        case .unavailable, .unproven:
+            // No value-bearing request is safe without a usable wrapping key.
             throw KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable)
         }
     }
@@ -401,11 +397,7 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
             record = try keys.makeKey(policy: .deviceOnly)
             try proveRoundTrip(record)
         } catch {
-            // The Enclave did not make or prove a key this time: this value
-            // is written as before. The failure is not remembered: it may
-            // have been a passing one, and the next covered write tries
-            // again, so one bad moment does not leave every later wallet of
-            // this run unsealed.
+            // Refuse this write. The next covered write can retry creation.
             return .unavailable(.creationFailed)
         }
         do {

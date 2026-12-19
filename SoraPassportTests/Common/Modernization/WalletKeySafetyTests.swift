@@ -4976,6 +4976,10 @@ extension WalletInterruptedWriteTests {
     }
 
     func testOnTheRealKeychainAnInterruptedAccountWriteIsCompletedAddOnly() throws {
+        try withIsolatedKeychainSeal { try verifyInterruptedAccountWrite() }
+    }
+
+    private func verifyInterruptedAccountWrite() throws {
         let real = Keychain()
         let entropy = Data((0 ..< 16).map { _ in UInt8.random(in: 0 ... 255) })
         let phrase = try IRMnemonicCreator(language: .english).mnemonic(fromEntropy: entropy).toString()
@@ -4993,14 +4997,13 @@ extension WalletInterruptedWriteTests {
         let entropyTag = KeystoreTag.entropyTagForAddress(account.address)
         let seedTag = KeystoreTag.seedTagForAddress(account.address)
         let secretTag = KeystoreTag.secretKeyTagForAddress(account.address)
-        // Only the items this test creates, for an address it generated.
-        addTeardownBlock {
-            for tag in [entropyTag, seedTag, secretTag] { try? real.deleteKey(for: tag) }
-        }
-        for tag in [entropyTag, seedTag, secretTag] { XCTAssertFalse(try real.checkKey(for: tag)) }
+        let tags = [entropyTag, seedTag, secretTag]
+        for tag in tags { try XCTSkipIf(try real.checkKey(for: tag), "The generated account already exists") }
+        defer { for tag in tags { try? real.deleteKey(for: tag) } }
 
         // The process dies after the first of the three writes.
         XCTAssertThrowsError(try prepare().persist(to: DyingKeychain(base: real, survivingAdds: 1)))
+        XCTAssertTrue(KeychainValueSeal.isSealed(try real.fetchStoredValue(for: entropyTag)))
         XCTAssertEqual(try real.fetchKey(for: entropyTag), entropy)
         XCTAssertFalse(try real.checkKey(for: seedTag))
         XCTAssertFalse(try real.checkKey(for: secretTag))
@@ -5894,6 +5897,20 @@ private final class PINMutationFaultKeychain: KeystoreProtocol {
     func allKeyIdentifiers() throws -> [String] { try base.allKeyIdentifiers() }
 }
 
+/// The test host has no installed provider. Preserve the wallet's coverage
+/// even when the fixture prefixes the physical Keychain tags.
+private func withIsolatedKeychainSeal(prefix: String = "", _ body: () throws -> Void) throws {
+    try KeychainValueSeal.withWriteLock {
+        let previous = KeychainValueSeal.installed
+        defer { KeychainValueSeal.installed = previous }
+        KeychainValueSeal.installed = SecureEnclaveValueSeal(
+            store: InMemoryWrappingKeyStore(), keys: SoftwareWrappingKeys(),
+            covers: { $0.hasPrefix(prefix) && WalletSecretSealPolicy.covers(String($0.dropFirst(prefix.count))) }
+        )
+        try body()
+    }
+}
+
 /// Own namespace only, using the production kSecClassKey / ThisDeviceOnly implementation.
 private final class PINRealKeychainNamespace: KeystoreProtocol {
     let base = Keychain()
@@ -6015,6 +6032,10 @@ extension WalletKeySafetyTests {
 
     func testTwoReinstallBypassFailsOnProductionSimulatorKeychain() throws {
         let keys = PINRealKeychainNamespace()
+        try withIsolatedKeychainSeal(prefix: keys.prefix) { try verifyReinstallOnKeychain(keys) }
+    }
+
+    private func verifyReinstallOnKeychain(_ keys: PINRealKeychainNamespace) throws {
         defer { keys.cleanUp() }
         let settings = PINTestDefaults()
         defer { settings.removeAll() }
@@ -6037,6 +6058,7 @@ extension WalletKeySafetyTests {
         let originalOwner = WalletOwnerPIN(keystore: keys, settings: settings, recoveryGate: gate)
         try originalOwner.prepareInitialSetup(account: victim, operationID: UUID())
         try originalOwner.setInitialPIN("111111", accounts: KeySafetyStore.rows(at: storeURL))
+        XCTAssertTrue(KeychainValueSeal.isSealed(try keys.base.fetchStoredValue(for: keys.prefix + KeystoreTag.pincode.rawValue)))
         let before = try keys.fetchSecretKeyForAddress(victim.address)
         // Account database and preferences of the first install do not survive.
         try simulateUninstall()
@@ -8034,7 +8056,9 @@ final class WalletSecretSealUpdateTests: XCTestCase {
     func testAnInterruptedConversionLeavesEveryKeyReadableAndFinishesNextLaunch() throws {
         let (device, account) = try appStoreInstallation()
         let plain = try device.keychain.bytes()
-        var allowed = 3
+        // Allow the key probe, verifier and recovery checks, the raw replacement
+        // gate's authenticated open, and PIN readback. Interrupt subsequent items.
+        var allowed = 5
         let keys = SoftwareWrappingKeys { _, _ in
             guard allowed > 0 else { throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed) }
             allowed -= 1

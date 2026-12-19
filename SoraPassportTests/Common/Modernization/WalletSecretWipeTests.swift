@@ -592,39 +592,49 @@ private final class RealKeychainProbe: KeystoreProtocol, KeystoreStoredValueAcce
     private let keychain = Keychain()
     private var created: [String] = []
 
-    /// Skips the test when the host Keychain already holds one of `tags`.
+    // Raw legacy and already-sealed fixtures use isolated physical tags.
+    // SealingKeystore still sees the logical wallet tags and enforces their policy.
+    private let namespace = UUID().uuidString
+    private func physical(_ tag: String) -> String {
+        namespace + "." + Data(tag.utf8).base64EncodedString()
+    }
+
+    /// Skip if any physical test tag already exists.
     func skipUnlessAbsent(_ tags: [String]) throws {
-        for tag in tags where try keychain.checkKey(for: tag) {
+        for tag in tags where try keychain.checkKey(for: physical(tag)) {
             throw XCTSkip("The host Keychain already holds \(tag)")
         }
     }
     func addKey(_ key: Data, with identifier: String) throws {
-        let existed = try keychain.checkKey(for: identifier)
-        try keychain.addKey(key, with: identifier)
+        let existed = try keychain.checkKey(for: physical(identifier))
+        try keychain.addKey(key, with: physical(identifier))
         if !existed { created.append(identifier) }
     }
     func updateKey(_ key: Data, with identifier: String) throws {
         guard created.contains(identifier) else { throw NotCreatedHere(tag: identifier) }
-        try keychain.updateKey(key, with: identifier)
+        try keychain.updateKey(key, with: physical(identifier))
     }
     /// The stored bytes as they are: no seal is installed in unit tests, and
     /// a test that seals wraps this probe in a `SealingKeystore`.
-    func fetchKey(for identifier: String) throws -> Data { try keychain.fetchStoredValue(for: identifier) }
-    func fetchStoredValue(for identifier: String) throws -> Data { try keychain.fetchStoredValue(for: identifier) }
+    func fetchKey(for identifier: String) throws -> Data { try keychain.fetchStoredValue(for: physical(identifier)) }
+    func fetchStoredValue(for identifier: String) throws -> Data { try keychain.fetchStoredValue(for: physical(identifier)) }
     func replaceStoredValue(_ value: Data, for identifier: String) throws {
         guard created.contains(identifier) else { throw NotCreatedHere(tag: identifier) }
-        try keychain.replaceStoredValue(value, for: identifier)
+        try keychain.replaceStoredValue(value, for: physical(identifier))
     }
-    func checkKey(for identifier: String) throws -> Bool { try keychain.checkKey(for: identifier) }
-    func allKeyIdentifiers() throws -> [String] { try keychain.allKeyIdentifiers().filter(created.contains) }
+    func checkKey(for identifier: String) throws -> Bool { try keychain.checkKey(for: physical(identifier)) }
+    func allKeyIdentifiers() throws -> [String] {
+        let stored = Set(try keychain.allKeyIdentifiers())
+        return created.filter { stored.contains(physical($0)) }
+    }
     func deleteKey(for identifier: String) throws {
         guard created.contains(identifier) else { throw NotCreatedHere(tag: identifier) }
-        try keychain.deleteKey(for: identifier)
+        try keychain.deleteKey(for: physical(identifier))
         created.removeAll { $0 == identifier }
     }
     /// Removes what this probe created; returns the tags it could not remove.
     func removeCreated() -> [String] {
-        let failed = created.filter { (try? keychain.deleteKey(for: $0)) == nil }
+        let failed = created.filter { (try? keychain.deleteKey(for: physical($0))) == nil }
         created = []
         return failed
     }

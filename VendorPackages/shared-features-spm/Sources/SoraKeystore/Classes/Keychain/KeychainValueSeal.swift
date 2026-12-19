@@ -13,16 +13,15 @@ import Security
 public protocol KeychainValueSealing: AnyObject {
     /// The bytes to store for `value` under `identifier`: an envelope when the
     /// identifier is covered and the wrapping key is usable, `value` itself
-    /// when it is not covered or no usable key exists. Throws when the key
-    /// could not be read just now: the write then fails and is retried, and
-    /// nothing is written in the clear over what is stored.
+    /// when it is outside coverage. Covered writes fail when key material
+    /// is absent or unavailable, or when sealing fails.
     func storedValue(for value: Data, identifier: String) throws -> Data
     /// The plain value of an envelope stored under `identifier`.
     func open(_ envelope: Data, identifier: String) throws -> Data
 }
 
 public enum KeychainSealError: Error, Equatable {
-    /// A sealed value was read while no seal is installed.
+    /// A sealed read or a required write has no permitted seal.
     case noSealInstalled
     /// The envelope is not one this format describes.
     case malformedEnvelope
@@ -39,7 +38,8 @@ public enum KeychainSealError: Error, Equatable {
 }
 
 /// Raw access to the stored bytes, for the code that converts old values in
-/// place and for tests. Never returns or writes through the seal.
+/// place and for tests. Replacements use stored bytes directly. A
+/// production replacement of a covered item must authenticate first.
 public protocol KeystoreStoredValueAccess: AnyObject {
     func fetchStoredValue(for identifier: String) throws -> Data
     func replaceStoredValue(_ value: Data, for identifier: String) throws
@@ -77,11 +77,73 @@ public enum KeychainValueSeal {
         stored.count >= minimumEnvelopeLength && stored.starts(with: magic)
     }
 
+    // This rule applies before a provider is installed, including while
+    // restoring a wallet. Every retired copy inherits its inner policy.
+    private static let protectedNames: Set<String> = [
+        "seedEntropy", "privateKey", "pincode", "wallet-owner-pin-rotation-v1",
+        "wallet-credential-repair-pending-v1",
+    ]
+    private static let protectedSuffixes = ["-entropy", "-seed", "-secretKey", "-deriv", "-ownerPin"]
+    private static let protectedPrefixes = [
+        "wallet-credential-quarantine-v1-", "wallet-credential-repair-receipt-v1-",
+        "wallet-owner-pin-rebind-v1-", "earlierInstallPin-",
+    ]
+
+    public static func requiresSeal(_ identifier: String) -> Bool {
+        legacyCoverage(identifier) || scalarCoverage(identifier)
+    }
+
+    // Preserve historical Swift comparisons including canonical equivalence.
+    private static func legacyCoverage(_ identifier: String) -> Bool {
+        let start = "retired.", end = ".retired"
+        var id = identifier
+        while id.hasPrefix(start), id.hasSuffix(end), id.count > start.count + end.count {
+            let middle = id.dropFirst(start.count).dropLast(end.count)
+            guard let dot = middle.firstIndex(of: "."), middle.index(after: dot) < middle.endIndex else { break }
+            id = String(middle[middle.index(after: dot)...])
+        }
+        return protectedNames.contains(id) ||
+            protectedSuffixes.contains { id.hasSuffix($0) } ||
+            protectedPrefixes.contains { id.hasPrefix($0) && id.count > $0.count }
+    }
+
+    // Keychain tags use the exact UTF-8 bytes. Grapheme boundaries can
+    // absorb the first character of a fixed suffix or the dot of a prefix.
+    private static func scalarCoverage(_ identifier: String) -> Bool {
+        let start = "retired.".unicodeScalars, end = ".retired".unicodeScalars
+        var id = identifier.unicodeScalars[...]
+        while id.starts(with: start), id.suffix(end.count).elementsEqual(end),
+              id.count > start.count + end.count {
+            let middle = id.dropFirst(start.count).dropLast(end.count)
+            guard let dot = middle.firstIndex(of: "."), middle.index(after: dot) < middle.endIndex else { break }
+            id = middle[middle.index(after: dot)...]
+        }
+        return protectedNames.contains { id.elementsEqual($0.unicodeScalars) } ||
+            protectedSuffixes.contains { id.suffix($0.unicodeScalars.count).elementsEqual($0.unicodeScalars) } ||
+            protectedPrefixes.contains { id.starts(with: $0.unicodeScalars) && id.count > $0.unicodeScalars.count }
+    }
+
+    // A raw replacement bypasses store(). Require a successful open for
+    // the actual identifier. A header check alone would allow clear bytes.
+    static func checkReplacement(_ value: Data, identifier: String, sealing: KeychainValueSealing?) throws {
+        guard requiresSeal(identifier) else { return }
+        do {
+            guard let provider = sealing as? SecureEnclaveValueSeal else { throw KeychainSealError.noSealInstalled }
+            var opened = try provider.open(value, identifier: identifier)
+            KeychainSealWipe.wipe(&opened)
+        } catch {
+            throw KeystoreSystemError(status: status(for: error))
+        }
+    }
+
     /// The bytes to store. A failure is a `KeystoreSystemError`, as when the
     /// Keychain itself refuses a write.
     static func store(_ value: Data, identifier: String, sealing: KeychainValueSealing?) throws -> Data {
-        guard let sealing else { return value }
         do {
+            if requiresSeal(identifier), !(sealing is SecureEnclaveValueSeal) {
+                throw KeychainSealError.noSealInstalled
+            }
+            guard let sealing else { return value }
             return try sealing.storedValue(for: value, identifier: identifier)
         } catch {
             throw KeystoreSystemError(status: status(for: error))
@@ -199,6 +261,7 @@ public final class SealingKeystore: KeystoreProtocol, KeystoreStoredValueAccess 
 
     public func replaceStoredValue(_ value: Data, for identifier: String) throws {
         try KeychainValueSeal.withWriteLock {
+            try KeychainValueSeal.checkReplacement(value, identifier: identifier, sealing: sealing)
             if let raw = base as? KeystoreStoredValueAccess { return try raw.replaceStoredValue(value, for: identifier) }
             try base.updateKey(value, with: identifier)
         }

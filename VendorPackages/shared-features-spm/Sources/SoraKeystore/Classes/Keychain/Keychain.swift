@@ -56,7 +56,7 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
     /// Replaces the value, sealed when the installed seal covers `identifier`.
     public func updateKey(_ key: Data, with identifier: String) throws {
         try KeychainValueSeal.withWriteLock {
-            try replaceStoredValue(
+            try updateStoredValue(
                 KeychainValueSeal.store(key, identifier: identifier, sealing: KeychainValueSeal.installed),
                 for: identifier
             )
@@ -66,8 +66,13 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
     /// Replaces the stored bytes exactly as given. One Security update, so a
     /// reader sees either the old bytes or the new ones.
     public func replaceStoredValue(_ key: Data, for identifier: String) throws {
-        KeychainValueSeal.writeLock.lock()
-        defer { KeychainValueSeal.writeLock.unlock() }
+        try KeychainValueSeal.withWriteLock {
+            try KeychainValueSeal.checkReplacement(key, identifier: identifier, sealing: KeychainValueSeal.installed)
+            try updateStoredValue(key, for: identifier)
+        }
+    }
+
+    private func updateStoredValue(_ key: Data, for identifier: String) throws {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }

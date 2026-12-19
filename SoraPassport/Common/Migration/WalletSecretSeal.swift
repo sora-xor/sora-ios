@@ -27,10 +27,32 @@ enum WalletSecretSealPolicy {
     ]
 
     static func covers(_ identifier: String) -> Bool {
-        if let inner = interimRetiredCopy(of: identifier) { return covers(inner) }
-        return sealedIdentifiers.contains(identifier) ||
-            sealedSuffixes.contains { identifier.hasSuffix($0) } ||
-            sealedPrefixes.contains { identifier.hasPrefix($0) && identifier.count > $0.count }
+        scalarCoverage(identifier) || legacyCoverage(identifier)
+    }
+
+    // Keep every previously protected name, including canonical equivalents.
+    private static func legacyCoverage(_ identifier: String) -> Bool {
+        var tag = identifier
+        while let inner = interimRetiredCopy(of: tag) { tag = inner }
+        return sealedIdentifiers.contains(tag) ||
+            sealedSuffixes.contains { tag.hasSuffix($0) } ||
+            sealedPrefixes.contains { tag.hasPrefix($0) && tag.count > $0.count }
+    }
+
+    // Keychain tags use the exact UTF-8 bytes. Grapheme boundaries can
+    // absorb the first character of a fixed suffix or the dot of a prefix.
+    private static func scalarCoverage(_ identifier: String) -> Bool {
+        let start = "retired.".unicodeScalars, end = ".retired".unicodeScalars
+        var id = identifier.unicodeScalars[...]
+        while id.starts(with: start), id.suffix(end.count).elementsEqual(end),
+              id.count > start.count + end.count {
+            let middle = id.dropFirst(start.count).dropLast(end.count)
+            guard let dot = middle.firstIndex(of: "."), middle.index(after: dot) < middle.endIndex else { break }
+            id = middle[middle.index(after: dot)...]
+        }
+        return sealedIdentifiers.contains { id.elementsEqual($0.unicodeScalars) } ||
+            sealedSuffixes.contains { id.suffix($0.unicodeScalars.count).elementsEqual($0.unicodeScalars) } ||
+            sealedPrefixes.contains { id.starts(with: $0.unicodeScalars) && id.count > $0.unicodeScalars.count }
     }
 
     /// The interim recovery build (internal 3.9.2, 2026102401) kept verified
@@ -232,7 +254,7 @@ enum WalletSecretSealMigration {
     /// device) and compared with the plain value, and only then is the plain
     /// value replaced, in one Keychain update, under the Keychain write lock
     /// so no other write lands in between. The result is read back raw and
-    /// opened; any mismatch or failed read puts the plain value back.
+    /// opened. Recovery uses a verified envelope of the original value.
     @discardableResult
     static func run(
         keystore: KeystoreProtocol & KeystoreStoredValueAccess,
@@ -321,7 +343,8 @@ enum WalletSecretSealMigration {
 
     /// Replaces `current` with `envelope` only after the envelope opens to
     /// `plain` through the wrapping key, and only if `current` is still what
-    /// is stored. Puts `current` back on any mismatch or failed read-back.
+    /// is stored. Prepare recovery before entering the write lock. Neither
+    /// update may send the old clear value back to the Keychain.
     static func replaceVerified(
         _ identifier: String,
         current: Data,
@@ -330,42 +353,58 @@ enum WalletSecretSealMigration {
         keystore: KeystoreProtocol & KeystoreStoredValueAccess,
         seal: SecureEnclaveValueSeal
     ) -> Bool {
-        guard var opened = try? seal.open(envelope, identifier: identifier) else { return false }
-        defer { WalletSecretWipe.wipe(&opened) }
-        guard LegacySoraIdentityValidator.constantTimeEqual(opened, plain) else { return false }
+        guard verifies(envelope, as: plain, identifier: identifier, seal: seal) else { return false }
+        let recovery: Data
+        if KeychainValueSeal.isSealed(current) {
+            guard var original = try? seal.open(current, identifier: identifier) else { return false }
+            WalletSecretWipe.wipe(&original)
+            recovery = current
+        } else if LegacySoraIdentityValidator.constantTimeEqual(current, plain) {
+            recovery = envelope
+        } else {
+            // PIN conversion changes the payload. Preserve the original PIN
+            // separately so a failed read-back can restore its exact record.
+            guard let box = try? seal.storedValue(for: current, identifier: identifier),
+                  verifies(box, as: current, identifier: identifier, seal: seal) else { return false }
+            recovery = box
+        }
+
         return KeychainValueSeal.withWriteLock {
             guard var stored = try? keystore.fetchStoredValue(for: identifier) else { return false }
             defer { WalletSecretWipe.wipe(&stored) }
             guard LegacySoraIdentityValidator.constantTimeEqual(stored, current) else { return false }
+            let threw: Bool
             do {
                 try keystore.replaceStoredValue(envelope, for: identifier)
+                threw = false
             } catch {
-                // One Security update: it either happened or it did not. If it
-                // did not, the read is the plain value: zeroed after the check.
-                var after = try? keystore.fetchStoredValue(for: identifier)
-                defer { WalletSecretWipe.wipe(&after) }
-                if after == envelope,
-                   var reopened = try? seal.open(envelope, identifier: identifier) {
-                    defer { WalletSecretWipe.wipe(&reopened) }
-                    if LegacySoraIdentityValidator.constantTimeEqual(reopened, plain) { return true }
+                // A reported error can follow a completed update.
+                threw = true
+            }
+            var after = try? keystore.fetchStoredValue(for: identifier)
+            defer { WalletSecretWipe.wipe(&after) }
+            if after == envelope {
+                if threw {
+                    if verifies(envelope, as: plain, identifier: identifier, seal: seal) { return true }
+                } else if var readBack = try? keystore.fetchKey(for: identifier) {
+                    defer { WalletSecretWipe.wipe(&readBack) }
+                    if LegacySoraIdentityValidator.constantTimeEqual(readBack, plain) { return true }
                 }
-                try? keystore.replaceStoredValue(current, for: identifier)
-                return false
             }
-            // After an update that did not take, this read is the plain value.
-            var raw = try? keystore.fetchStoredValue(for: identifier)
-            defer { WalletSecretWipe.wipe(&raw) }
-            guard raw == envelope, var readBack = try? keystore.fetchKey(for: identifier) else {
-                try? keystore.replaceStoredValue(current, for: identifier)
-                return false
+            // If the update never took effect, leave the original alone.
+            if after.map({ LegacySoraIdentityValidator.constantTimeEqual($0, current) }) != true {
+                try? keystore.replaceStoredValue(recovery, for: identifier)
             }
-            defer { WalletSecretWipe.wipe(&readBack) }
-            guard LegacySoraIdentityValidator.constantTimeEqual(readBack, plain) else {
-                try? keystore.replaceStoredValue(current, for: identifier)
-                return false
-            }
-            return true
+            return false
         }
+    }
+
+    private static func verifies(_ box: Data, as expected: Data, identifier: String,
+                                 seal: SecureEnclaveValueSeal) -> Bool {
+        guard KeychainValueSeal.isSealed(box),
+              var opened = try? seal.open(box, identifier: identifier) else { return false }
+        defer { WalletSecretWipe.wipe(&opened) }
+        return LegacySoraIdentityValidator.constantTimeEqual(opened, expected)
     }
 
     /// Replaces the stored PIN with its verifier, sealed. Deferred (left as
@@ -419,7 +458,7 @@ enum WalletSecretSealMigration {
         if outcome.unreadable > 0 { value += " unreadable=\(outcome.unreadable)" }
         settings.set(value: value, for: diagnosticKey)
         if outcome.failed + outcome.unreadable > 0 {
-            Logger.shared.warning("Wallet seal: \(outcome.failed + outcome.unreadable) item(s) left as they were")
+            Logger.shared.warning("Wallet seal: \(outcome.failed + outcome.unreadable) item(s) could not be verified")
         }
     }
 }
