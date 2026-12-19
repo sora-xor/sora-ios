@@ -77,7 +77,7 @@ final class SwapViewModel {
 
     var firstAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
         didSet {
-            let fiatText = firstAssetBalanceKnown ? setupFullBalanceText(from: firstAssetBalance) : unknownBalanceText(of: firstAssetId)
+            let fiatText = balanceText(known: firstAssetBalanceKnown, balance: firstAssetBalance, of: firstAssetId)
             view?.updateFirstAsset(balance: fiatText)
             checkBalances()
             
@@ -95,7 +95,7 @@ final class SwapViewModel {
     
     var secondAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
         didSet {
-            let fiatText = secondAssetBalanceKnown ? setupFullBalanceText(from: secondAssetBalance) : unknownBalanceText(of: secondAssetId)
+            let fiatText = balanceText(known: secondAssetBalanceKnown, balance: secondAssetBalance, of: secondAssetId)
             view?.updateSecondAsset(balance: fiatText)
         }
     }
@@ -691,6 +691,12 @@ extension SwapViewModel {
     /// nothing yet while the first read is on its way. Never "0".
     private func unknownBalanceText(of assetId: String) -> String {
         assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable")
+    }
+
+    /// A card with no token chosen yet (the receive card when Swap opens) has no balance line.
+    private func balanceText(known: Bool, balance: BalanceData, of assetId: String) -> String {
+        guard !assetId.isEmpty else { return "" }
+        return known ? setupFullBalanceText(from: balance) : unknownBalanceText(of: assetId)
     }
 
     func updateAssetsBalance() {
