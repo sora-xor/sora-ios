@@ -235,9 +235,19 @@ final class WalletNetworkChoiceControl: UIControl {
         address.preferredMaxLayoutWidth = room
         reason.preferredMaxLayoutWidth = room
         balance.textAlignment = stacked ? .natural : .right
-        header.axis = stacked ? .vertical : .horizontal
-        header.alignment = stacked ? .fill : .firstBaseline
-        header.spacing = stacked ? 3 : 6
+        let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
+        let alignment: UIStackView.Alignment = stacked ? .fill : .firstBaseline
+        let spacing: CGFloat = stacked ? 3 : 6
+        if header.axis != axis {
+            header.rearranging {
+                header.axis = axis
+                header.alignment = alignment
+                header.spacing = spacing
+            }
+        } else {
+            header.alignment = alignment
+            header.spacing = spacing
+        }
         spacer.isHidden = stacked
     }
 }

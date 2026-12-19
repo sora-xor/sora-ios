@@ -249,9 +249,19 @@ final class TokenPickerCell: SoramitsuTableViewCell, SoramitsuTableViewCellProto
         let stack = traitCollection.preferredContentSizeCategory.isAccessibilityCategory || needed + 12 > width - 80
         balanceWidth.constant = figure
         balanceWidth.isActive = !stack
-        columns.axis = stack ? .vertical : .horizontal
-        columns.alignment = stack ? .fill : .center
-        columns.spacing = stack ? 4 : 12
+        let axis: NSLayoutConstraint.Axis = stack ? .vertical : .horizontal
+        let alignment: UIStackView.Alignment = stack ? .fill : .center
+        let spacing: CGFloat = stack ? 4 : 12
+        if columns.axis != axis {
+            columns.rearranging {
+                columns.axis = axis
+                columns.alignment = alignment
+                columns.spacing = spacing
+            }
+        } else {
+            columns.alignment = alignment
+            columns.spacing = spacing
+        }
         let trailing: NSTextAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .left : .right
         [amount, value].forEach { $0.textAlignment = stack ? .natural : trailing }
     }

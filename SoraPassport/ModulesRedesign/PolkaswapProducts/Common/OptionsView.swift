@@ -172,7 +172,7 @@ final class OptionsView: SoramitsuView {
         horizontalRule.isActive = false
         verticalRule.isActive = false
         equalColumns.isActive = false
-        stackView.sora.axis = paired ? .horizontal : .vertical
+        stackView.rearranging { stackView.sora.axis = paired ? .horizontal : .vertical }
         equalColumns.isActive = paired
         (paired ? verticalRule : horizontalRule).isActive = true
     }

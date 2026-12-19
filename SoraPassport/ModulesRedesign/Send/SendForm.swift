@@ -240,11 +240,13 @@ final class SendFeeRow: UIView {
         let lines = amount > available ? 0 : 1
         if valueLabel.numberOfLines != lines { valueLabel.sora.numberOfLines = lines }
         guard (row.axis == .vertical) != stacked else { return }
-        // Baseline alignment only applies to the horizontal arrangement.
-        row.alignment = .fill
-        row.spacing = stacked ? 0 : 12
-        row.axis = stacked ? .vertical : .horizontal
-        if !stacked { row.alignment = .firstBaseline }
+        row.rearranging {
+            // Baseline alignment only applies to the horizontal arrangement.
+            row.alignment = .fill
+            row.spacing = stacked ? 0 : 12
+            row.axis = stacked ? .vertical : .horizontal
+            if !stacked { row.alignment = .firstBaseline }
+        }
         valueLabel.sora.alignment = stacked ? .left : .right
     }
 }

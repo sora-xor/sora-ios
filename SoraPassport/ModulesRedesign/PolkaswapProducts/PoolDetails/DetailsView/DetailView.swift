@@ -229,8 +229,10 @@ final class DetailView: SoramitsuControl {
         }
         if stacked != (row.axis == .vertical) {
             row.arrangedSubviews[1].isHidden = stacked
-            row.axis = stacked ? .vertical : .horizontal
-            row.alignment = stacked ? .leading : .center
+            row.rearranging {
+                row.axis = stacked ? .vertical : .horizontal
+                row.alignment = stacked ? .leading : .center
+            }
         }
     }
 

@@ -96,8 +96,10 @@ final class ConfirmAssetView: SoramitsuStackView {
         let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ||
             tokenWidth + naturalWidth * 0.93 > available
         if stacked != (axis == .vertical) {
-            sora.axis = stacked ? .vertical : .horizontal
-            sora.alignment = stacked ? .fill : .center
+            rearranging {
+                sora.axis = stacked ? .vertical : .horizontal
+                sora.alignment = stacked ? .fill : .center
+            }
         }
         let wraps = naturalWidth * amountLabel.minimumScaleFactor > available
         if wraps != (amountLabel.numberOfLines == 0) {
