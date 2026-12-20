@@ -831,7 +831,7 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
-    func testReducedEffectsSplashAndStorageRetryKeepStartupGated() throws {
+    func testReducedEffectsSplashAndStorageRetryKeepStartupGated() async throws {
         let previousEffects = FxPolicy.reduceEffects
         FxPolicy.reduceEffects = true
         defer { FxPolicy.reduceEffects = previousEffects }
@@ -840,7 +840,7 @@ final class WalletUXTests: XCTestCase {
         window.rootViewController = controller
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        controller.viewDidAppear(false)
+        try await waitForWalletOpening { controller.flight != nil }
         // Nothing moves: the mark stands where the scene would have set it down.
         let still = try XCTUnwrap(controller.flight as? SacredRingsView)
         XCTAssertEqual(still.phase, .arrived)
@@ -1365,12 +1365,21 @@ final class WalletUXTests: XCTestCase {
 
 
 
+    private final class OpenedWallet: UIViewController {
+        private(set) var appeared = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+        }
+    }
+
     @MainActor
     func testAuthenticatedWalletOpeningRetriesLateServicesAndLeavesPIN() async throws {
         let fixture = try makeWalletOpeningWindow()
         let window = fixture.window
         defer { fixture.cleanup() }
-        let wallet = UIViewController()
+        let wallet = OpenedWallet()
         var attempts = 0
         var refreshes = 0
         var opened = 0
@@ -1384,7 +1393,8 @@ final class WalletUXTests: XCTestCase {
         }, retryInterval: 0.01, maximumAttempts: 5)
         window.rootViewController = UINavigationController(rootViewController: opening)
         window.makeKeyAndVisible()
-        try await waitForWalletOpening { window.rootViewController === wallet }
+        try await waitForWalletOpening { wallet.appeared }
+        XCTAssertTrue(wallet.appeared)
         XCTAssertTrue(window.rootViewController === wallet)
         XCTAssertEqual(attempts, 3)
         XCTAssertEqual(refreshes, 1)
@@ -1401,7 +1411,7 @@ final class WalletUXTests: XCTestCase {
         var attempts = 0
         var ready = false
         var nodeRequests = 0
-        let wallet = UIViewController()
+        let wallet = OpenedWallet()
         let nodes = UIViewController()
         let opening = WalletOpeningViewController(makeWallet: {
             attempts += 1
@@ -1439,7 +1449,8 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(attempts, 4, "Do not replace a node picker with a background retry")
         ready = true
         navigation.popViewController(animated: false)
-        try await waitForWalletOpening { window.rootViewController === wallet }
+        try await waitForWalletOpening { wallet.appeared }
+        XCTAssertTrue(wallet.appeared)
         XCTAssertTrue(window.rootViewController === wallet)
         XCTAssertEqual(attempts, 5)
     }
@@ -1642,6 +1653,12 @@ final class WalletUXTests: XCTestCase {
             previousWindow?.makeKeyAndVisible()
             UIView.setAnimationsEnabled(animationsWereEnabled)
         })
+    }
+
+    @MainActor
+    private func settleWindow() async throws {
+        // UIKit completes a nonanimated appearance on a later display pass.
+        try await Task.sleep(nanoseconds: 50_000_000)
     }
 
     @MainActor
@@ -1895,16 +1912,16 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
-    func testResumeAuthorizationFailureKeepsOpaqueLockAndAllowsRetry() throws {
+    func testResumeAuthorizationFailureKeepsOpaqueLockAndAllowsRetry() async throws {
         let previousKeyWindow = UIApplication.shared.keyWindow
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
         let original = UIViewController()
         window.rootViewController = original
         window.makeKeyAndVisible()
         let delegate = try XCTUnwrap(UIApplication.shared.delegate as? AppDelegate)
         let previousAppWindow = delegate.window
         delegate.window = window
-        let loadingWindow = UIWindow(frame: window.frame)
+        let loadingWindow = makeSceneHostedWindow(frame: window.frame)
         loadingWindow.windowLevel = .alert
         let spinnerRoot = UIViewController()
         loadingWindow.rootViewController = spinnerRoot
@@ -1924,9 +1941,13 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(attempts, 1)
         XCTAssertFalse(lock.isHidden)
         XCTAssertEqual(lock.rootViewController?.view.backgroundColor, .systemBackground)
+        // Finish each appearance before a retry replaces the lock controller.
+        try await settleWindow()
         retry.sendActions(for: .touchUpInside)
         XCTAssertEqual(attempts, 2)
+        try await settleWindow()
         wireframe.showAuthorizationCompletion(with: false)
+        try await settleWindow()
         XCTAssertEqual(attempts, 3)
         XCTAssertTrue(wireframe.authorizationWindow === lock)
         XCTAssertFalse(lock.isHidden)
@@ -2152,16 +2173,22 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
-    func testEditableSoraTextRetainsDynamicTypeAfterChanges() throws {
+    func testEditableSoraTextRetainsDynamicTypeAfterChanges() async throws {
         let parent = UIViewController()
         let child = UIViewController()
         parent.addChild(child)
         parent.view.addSubview(child.view)
         child.didMove(toParent: parent)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
         window.rootViewController = parent
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKeyAndVisible()
+        }
+        try await settleWindow()
         let field = SoramitsuTextField()
         let textView = SoramitsuTextView()
         let unchanged = SoramitsuTextField()
@@ -2621,15 +2648,25 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
-    func testUncertainSubmissionOnlyOffersActivity() throws {
+    func testUncertainSubmissionOnlyOffersActivity() async throws {
         let (flow, navigation) = try sendFlow()
-        defer { _ = navigation }
+        let (window, cleanup) = try makeWalletOpeningWindow()
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer {
+            navigation.dismiss(animated: false)
+            cleanup()
+        }
+        try await settleWindow()
         flow.amountViewModel.set(recipient: "recipient")
         try enterAmount("1", in: flow)
         flow.onConfirm = { _ in XCTFail("An uncertain submission must not be sent again") }
         flow.onReview = { _, _ in XCTFail("An uncertain submission must not be reviewed again") }
         let message = WalletUX.sendError(NexusToriiError.ambiguousSubmission)
         flow.showUncertainSubmission(message)
+        let details = try XCTUnwrap(flow.resultViewModel?.view?.controller)
+        try await waitForWalletOpening { details.viewIfLoaded?.window === window }
+        XCTAssertTrue(details.viewIfLoaded?.window === window)
         XCTAssertTrue(flow.completed)
         XCTAssertEqual(flow.resultViewModel?.model.note, message)
         XCTAssertEqual(flow.resultViewModel?.model.statusText, WalletUX.status(.submissionUnknown))

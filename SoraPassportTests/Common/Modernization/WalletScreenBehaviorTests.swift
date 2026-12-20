@@ -36,6 +36,8 @@ final class WalletScreenBehaviorTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Complete the root controller's pending appearance before removing it.
+        if window?.isHidden == false { await settle() }
         window?.isHidden = true
         window?.rootViewController = nil
         window = nil
@@ -1069,10 +1071,9 @@ extension WalletScreenBehaviorTests {
 
     func testPickerInfoAndSwitchSheetsDispatchExactlyOnceAfterRebuild() throws {
         func mountSheet(_ controller: UIViewController) {
-            window.rootViewController = controller
-            window.makeKeyAndVisible()
             controller.loadViewIfNeeded()
-            window.layoutIfNeeded()
+            controller.view.frame = window.bounds
+            controller.view.layoutIfNeeded()
         }
         let picker = PortfolioPickerSheet(title: "Pick")
         picker.note = "Choose a wallet"

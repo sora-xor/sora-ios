@@ -505,8 +505,8 @@ enum WalletUnreadableSecrets {
     }
 
     /// Moves aside every covered item that can no longer open, as described
-    /// above, and returns the tags moved. An item is moved only when that is
-    /// certain: its envelope is malformed, its key is gone
+    /// above, and returns the tags moved. An item is moved only if its
+    /// envelope is malformed, its key meets the loss criteria
     /// (`SecureEnclaveValueSeal.isGone`), or it fails its integrity check
     /// twice under a key that works. When any item could not be checked just
     /// now (the Enclave or Keychain refused), nothing moves and this throws,
@@ -566,20 +566,30 @@ enum WalletUnreadableSecrets {
             do {
                 var plain = try seal.open(stored, identifier: tag)
                 WalletSecretWipe.wipe(&plain)
-                return .opens
             } catch KeychainSealError.integrityCheckFailed {
                 // Opened under a key that works, and the bytes do not match:
                 // a damaged envelope, once confirmed.
                 if attempt == 1 { return .dead }
+                continue
             } catch KeychainSealError.malformedEnvelope {
                 return .dead
             } catch {
+                // Even a previously confirmed loss cannot turn a service
+                // refusal on this item into evidence that it is unreadable.
+                guard SecureEnclaveValueSeal.warrantsKeyLossCheck(error) else {
+                    throw KeystoreSystemError(status: errSecInteractionNotAllowed)
+                }
                 if keyGone[keyID] == nil { keyGone[keyID] = seal.isGone(keyID: keyID) }
                 if keyGone[keyID] == true { return .dead }
                 throw KeystoreSystemError(status: errSecInteractionNotAllowed)
             }
+            // One successful open contradicts a loss for this key in either
+            // scan order. Stop before any move if the evidence conflicts.
+            guard keyGone[keyID] != true else { throw KeystoreSystemError(status: errSecInteractionNotAllowed) }
+            keyGone[keyID] = false
+            return .opens
         }
-        return .dead
+        throw KeystoreSystemError(status: errSecInteractionNotAllowed)
     }
 
     private static func stamp() -> String {

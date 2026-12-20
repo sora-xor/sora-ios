@@ -49,11 +49,15 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
             let decoded = try JSONDecoder().decode(RewardDestinationArg.self, from: bytes)
             XCTAssertEqual(try JSONEncoder().encode(decoded), bytes)
         }
-        let bytes = try JSONEncoder().encode(RewardDestinationArg.account(Data([1, 2, 3])))
+        // The runtime's Account payee is an AccountId32.
+        let accountID = Data((1 ... 32).map { UInt8($0) })
+        let bytes = try JSONEncoder().encode(RewardDestinationArg.account(accountID))
         let values = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String])
-        XCTAssertEqual(values, ["Account", "AQID"])
+        XCTAssertEqual(values, ["Account", accountID.base64EncodedString()])
         guard case let .account(account) = try JSONDecoder().decode(RewardDestinationArg.self, from: bytes) else { return XCTFail("Lost account destination") }
-        XCTAssertEqual(account, Data([1, 2, 3]))
+        XCTAssertEqual(account, accountID)
+        XCTAssertThrowsError(try JSONEncoder().encode(RewardDestinationArg.account(Data([1, 2, 3]))))
+        XCTAssertThrowsError(try JSONDecoder().decode(RewardDestinationArg.self, from: Data(#"["Account","AQID"]"#.utf8)))
     }
     func testRewardDestinationsRejectUnknownTagsAndMissingAccounts() {
         for json in [#"["Unknown",null]"#, #"["Account"]"#, #"["Account",1]"#, "[]", "{}"] {

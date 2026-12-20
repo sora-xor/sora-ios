@@ -66,10 +66,10 @@ public extension KeystoreStoredValueAccess {
 /// The process-wide seal and the envelope check shared by every keystore.
 public enum KeychainValueSeal {
     /// First bytes of every envelope: NUL, "SS", format version 1. No value
-    /// written by an earlier version starts with NUL: secrets are at most 64
-    /// bytes, paths are text and every record is JSON.
+    /// in the legacy wallet format should have both this prefix and a full
+    /// header. Short secrets can start with any bytes.
     public static let magic = Data([0x00, 0x53, 0x53, 0x01])
-    /// Magic, key id, ephemeral public key, nonce and tag; ciphertext follows.
+    /// The shortest frame includes magic, key ID, ephemeral public key, nonce and tag.
     public static let minimumEnvelopeLength = 4 + 8 + 65 + 12 + 16
 
     private static let lock = NSLock()
@@ -159,13 +159,22 @@ public enum KeychainValueSeal {
         }
     }
 
+    /// A covered value in the legacy format must read back as itself.
+    /// A reserved header would instead make load try to open an envelope.
+    static func unwrappedValue(_ value: Data) throws -> Data {
+        guard !isSealed(value) else { throw KeychainSealError.malformedEnvelope }
+        return value
+    }
+
     /// The bytes to store. With no seal installed (a device without a Secure
     /// Enclave) a value is stored as earlier versions stored it. A covered
     /// value never goes to a seal of another kind. A failure is a
     /// `KeystoreSystemError`, as when the Keychain itself refuses a write.
     static func store(_ value: Data, identifier: String, sealing: KeychainValueSealing?) throws -> Data {
         do {
-            guard let sealing else { return value }
+            guard let sealing else {
+                return requiresSeal(identifier) ? try unwrappedValue(value) : value
+            }
             if requiresSeal(identifier), !(sealing is SecureEnclaveValueSeal) {
                 throw KeychainSealError.noSealInstalled
             }
@@ -210,6 +219,12 @@ public enum KeychainValueSeal {
         guard isSealed(stored) else { return stored }
         do {
             guard let sealing else { throw KeychainSealError.noSealInstalled }
+            // The same rule as store(): an item every build seals opens only
+            // under the Secure Enclave seal, never under a provider that
+            // could not have written it.
+            if requiresSeal(identifier), !(sealing is SecureEnclaveValueSeal) {
+                throw KeychainSealError.noSealInstalled
+            }
             return try sealing.open(stored, identifier: identifier)
         } catch {
             throw KeystoreSystemError(status: status(for: error))

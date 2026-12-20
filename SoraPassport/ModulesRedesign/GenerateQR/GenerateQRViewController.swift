@@ -147,13 +147,26 @@ final class GenerateQRViewController: SoramitsuViewController {
         navigationItem.backButtonDisplayMode = .minimal
     }
 
+    private lazy var switcherTop = switcherView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+    private lazy var cardTop = scrollView.topAnchor.constraint(equalTo: switcherView.bottomAnchor, constant: 12)
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        // Preserve the QR quiet zone and full button height on a short screen.
+        let short = WalletDisplay.canvas(for: view).size.height < 600
+        let top: CGFloat = short ? 4 : 8
+        let gap: CGFloat = short ? 4 : 12
+        if switcherTop.constant != top { switcherTop.constant = top }
+        if cardTop.constant != gap { cardTop.constant = gap }
+    }
+
     private func setupConstraints() {
         // Keep both tabs reachable when the QR or the wallet address needs to scroll.
         NSLayoutConstraint.activate([
-            switcherView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            switcherTop,
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: switcherView.bottomAnchor, constant: 12),
+            cardTop,
             scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             receiveView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             receiveView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),

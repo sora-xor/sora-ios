@@ -139,6 +139,7 @@ final class ReceiveQRView: SoramitsuView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         sora.backgroundColor = .custom(uiColor: .clear)
+        stack.isHidden = true
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -147,6 +148,10 @@ final class ReceiveQRView: SoramitsuView {
         identity.backgroundColor = .white
         identity.layer.cornerCurve = .continuous
         identity.layer.cornerRadius = Lit.sheetRadius
+        // The screen already positions the card inside its safe area.
+        // Letting the stack adjust its own margins can keep changing the
+        // card's height while UIKit lays out the navigation bar.
+        identity.insetsLayoutMarginsFromSafeArea = false
         identity.isLayoutMarginsRelativeArrangement = true
         identity.layoutMargins = UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0)
         showFull.setTitle(WalletUX.text("Show full address"), for: .normal)

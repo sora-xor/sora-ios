@@ -34,6 +34,39 @@ final class InMemoryWrappingKeyStore: WrappingKeyStoring {
     }
 }
 
+/// A second writer can win an add. Control the immediate read and the
+/// subsequent inventory separately, without involving the device Keychain.
+private final class CompetingWrappingStore: WrappingKeyStoring {
+    var records: [Int: Data] = [:]
+    var winner: (Int, Data) -> Data? = { _, candidate in candidate }
+    var nextScan: (Int, Data) -> Data? = { _, visible in visible }
+    private var awaitingRead: Int?
+    private(set) var attempts: [Int] = []
+
+    func load() throws -> Data? { try load(generation: 0) }
+    func add(_ record: Data) throws { try add(record, generation: 0) }
+
+    func load(generation: Int) throws -> Data? {
+        let observed = records[generation]
+        if awaitingRead == generation, let observed {
+            awaitingRead = nil
+            records[generation] = nextScan(generation, observed)
+        }
+        return observed
+    }
+
+    func add(_ record: Data, generation: Int) throws {
+        attempts.append(generation)
+        // Bound the test even for a resolver that never makes progress.
+        guard attempts.count <= 20, records[generation] == nil else {
+            throw KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable)
+        }
+        records[generation] = winner(generation, record)
+        awaitingRead = generation
+        throw KeychainSealError.wrappingKeyUnavailable(errSecDuplicateItem)
+    }
+}
+
 extension SecureEnclaveValueSeal {
     /// The app's coverage over a software key, as on a simulator.
     static func forTests(store: InMemoryWrappingKeyStore = InMemoryWrappingKeyStore(),
@@ -277,6 +310,27 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertEqual(try base.fetchKey(for: name), Data([2]))
     }
 
+    func testUnsupportedProviderCannotReadACoveredEnvelope() throws {
+        // Sealed by the Secure Enclave seal, then read with a provider that
+        // the write path refuses: the read is refused too, and the envelope
+        // bytes never come back as the secret.
+        let base = InMemoryKeychain()
+        let tag = KeystoreTag.seedTagForAddress(address)
+        let seed = Data(repeating: 7, count: 32)
+        try SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests()).addKey(seed, with: tag)
+        let envelope = try base.fetchKey(for: tag)
+        XCTAssertTrue(KeychainValueSeal.isSealed(envelope))
+        XCTAssertThrowsError(try SealingKeystore(base: base, sealing: PlaintextProvider()).fetchKey(for: tag)) {
+            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
+        }
+        XCTAssertThrowsError(try KeychainValueSeal.load(envelope, identifier: tag, sealing: PlaintextProvider())) {
+            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
+        }
+        // An item outside the vendor policy is still the provider's to open.
+        let name = KeystoreTag.legacyUsername.rawValue
+        XCTAssertEqual(try KeychainValueSeal.load(envelope, identifier: name, sealing: PlaintextProvider()), envelope)
+    }
+
     func testRawReplacementOnlyAcceptsAnEnvelopeThatOpensForThisItem() throws {
         let seal = SecureEnclaveValueSeal.forTests()
         let base = InMemoryKeychain()
@@ -320,7 +374,189 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertEqual(try keystore.fetchKey(for: tag), next)
     }
 
+    // MARK: Ordinary writes at the envelope boundary
+
+    private func framedBytes(count: Int) -> Data {
+        KeychainValueSeal.magic + Data(repeating: 65, count: count - KeychainValueSeal.magic.count)
+    }
+
+    func testUnavailableKeyRefusesAnAmbiguousDerivationBeforeReplacingItsPath() throws {
+        let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        let seal = SecureEnclaveValueSeal.forTests(keys: keys)
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: seal)
+        let tag = KeystoreTag.deriviationTagForAddress(address)
+        let bytes = framedBytes(count: KeychainValueSeal.minimumEnvelopeLength)
+        let path = try XCTUnwrap(String(data: bytes, encoding: .utf8))
+        try wallet.saveDeriviation("//original", address: address)
+        XCTAssertThrowsError(try wallet.saveDeriviation(path, address: address)) {
+            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecDecode)
+        }
+        XCTAssertEqual(try base.fetchKey(for: tag), Data("//original".utf8))
+        XCTAssertEqual(try wallet.fetchDeriviationForAddress(address), "//original")
+    }
+
+    func testUnavailableKeyRejectsAnActualEnvelopeAsOrdinaryInputButKeepsRawArchiveBytes() throws {
+        let tag = KeystoreTag.seedTagForAddress(address)
+        let payload = try SecureEnclaveValueSeal.forTests().storedValue(for: Data([1]), identifier: tag)
+        let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        let seal = SecureEnclaveValueSeal.forTests(keys: keys)
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: seal)
+        XCTAssertThrowsError(try wallet.addKey(payload, with: tag)) {
+            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecDecode)
+        }
+        XCTAssertFalse(try base.checkKey(for: tag))
+        let archive = "unreadable.123." + tag + ".kept"
+        try wallet.addKey(payload, with: archive)
+        XCTAssertEqual(try wallet.fetchStoredValue(for: archive), payload)
+    }
+
+    func testUnwrappedValuesJustOutsideTheEnvelopeFormatStillRoundTrip() throws {
+        let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(keys: keys))
+        let tag = KeystoreTag.deriviationTagForAddress(address)
+        let short = framedBytes(count: KeychainValueSeal.minimumEnvelopeLength - 1)
+        var other = framedBytes(count: KeychainValueSeal.minimumEnvelopeLength + 1)
+        other[other.startIndex] = 1
+        for bytes in [short, other] {
+            try wallet.saveKey(bytes, with: tag)
+            XCTAssertEqual(try base.fetchKey(for: tag), bytes)
+            XCTAssertEqual(try wallet.fetchKey(for: tag), bytes)
+        }
+    }
+
+    func testUsableKeyStillRoundTripsInputsThatLookLikeEnvelopes() throws {
+        let seal = SecureEnclaveValueSeal.forTests()
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: seal)
+        let tag = KeystoreTag.deriviationTagForAddress(address)
+        let box = try seal.storedValue(for: Data([1]), identifier: tag)
+        for bytes in [framedBytes(count: KeychainValueSeal.minimumEnvelopeLength), box] {
+            try wallet.saveKey(bytes, with: tag)
+            XCTAssertNotEqual(try base.fetchKey(for: tag), bytes)
+            XCTAssertEqual(try wallet.fetchKey(for: tag), bytes)
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    func testSimulatorRejectsAmbiguousCoveredValuesWithoutAProvider() throws {
+        let keychain = Keychain()
+        let tag = UUID().uuidString + "-deriv"
+        let value = framedBytes(count: KeychainValueSeal.minimumEnvelopeLength)
+        try KeychainValueSeal.withWriteLock {
+            try XCTSkipIf(try keychain.checkKey(for: tag), "The synthetic test item already exists")
+            let previous = KeychainValueSeal.installed
+            defer {
+                KeychainValueSeal.installed = previous
+                try? keychain.deleteKeyIfExists(for: tag)
+            }
+            KeychainValueSeal.installed = nil
+            XCTAssertThrowsError(try keychain.addKey(value, with: tag)) {
+                XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecDecode)
+            }
+            XCTAssertFalse(try keychain.checkKey(for: tag))
+            let short = Data(value.dropLast())
+            try keychain.saveKey(short, with: tag)
+            XCTAssertThrowsError(try keychain.updateKey(value, with: tag)) {
+                XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecDecode)
+            }
+            XCTAssertEqual(try keychain.fetchKey(for: tag), short)
+        }
+    }
+    #endif
+
     // MARK: Wrapping key
+
+    func testDisappearingWrappingRecordStopsBeforeUnwrappedFallback() throws {
+        let store = CompetingWrappingStore()
+        store.nextScan = { _, _ in nil }
+        let keys = SoftwareWrappingKeys { _, _ in
+            if !store.attempts.isEmpty { throw KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable) }
+        }
+        let seal = SecureEnclaveValueSeal(store: store, keys: keys, covers: { _ in true })
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: seal)
+        try assertRefusedSeedWrite(wallet, base: base)
+        XCTAssertEqual(store.attempts, [0])
+        XCTAssertTrue(store.records.isEmpty)
+    }
+
+    func testChangedWrappingRecordStopsTheConflictingRequestAndAllowsFreshRetry() throws {
+        let store = CompetingWrappingStore()
+        let keys = SoftwareWrappingKeys()
+        let other = try keys.makeKey(policy: .deviceOnly)
+        let encoded = try JSONEncoder().encode(other)
+        store.nextScan = { _, _ in encoded }
+        let seal = SecureEnclaveValueSeal(store: store, keys: keys, covers: { _ in true })
+        let base = InMemoryKeychain()
+        let wallet = SealingKeystore(base: base, sealing: seal)
+        try assertRefusedSeedWrite(wallet, base: base)
+        let seed = Data(repeating: 3, count: 32)
+        try wallet.saveSeed(seed, address: address)
+        XCTAssertEqual(try wallet.fetchSeedForAddress(address), seed)
+        let stored = try base.fetchKey(for: KeystoreTag.seedTagForAddress(address))
+        XCTAssertEqual(try SealedEnvelope.keyID(of: stored), other.keyID)
+        XCTAssertEqual(store.attempts, [0])
+    }
+
+    private func assertRefusedSeedWrite(_ wallet: SealingKeystore, base: InMemoryKeychain,
+                                        file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertThrowsError(try wallet.saveSeed(Data(repeating: 4, count: 32), address: address),
+                             file: file, line: line) {
+            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable, file: file, line: line)
+        }
+        XCTAssertFalse(try base.checkKey(for: KeystoreTag.seedTagForAddress(address)), file: file, line: line)
+    }
+
+    func testRepeatedlyMissingCompetingRecordNeverRetriesTheSameGeneration() throws {
+        let store = CompetingWrappingStore()
+        store.nextScan = { _, _ in nil }
+        let seal = SecureEnclaveValueSeal(store: store, keys: SoftwareWrappingKeys(),
+                                          covers: { _ in true }, hasSealedValues: { true })
+        XCTAssertThrowsError(try seal.sealingState())
+        XCTAssertEqual(store.attempts, [1])
+    }
+
+    func testCompetingAddCannotHideAnEarlierWrappingRecord() throws {
+        let store = CompetingWrappingStore()
+        store.records[4] = Data([0])
+        store.nextScan = { [weak store] _, visible in
+            store?.records[4] = nil
+            return visible
+        }
+        let seal = SecureEnclaveValueSeal(store: store, keys: SoftwareWrappingKeys(), covers: { _ in true })
+        XCTAssertThrowsError(try seal.sealingState()) {
+            XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecNotAvailable))
+        }
+        XCTAssertEqual(store.attempts, [5])
+    }
+
+    func testVisibleCompetingWrappingRecordIsProvenBeforeUse() throws {
+        for ownWrite in [true, false] {
+            let store = CompetingWrappingStore()
+            let keys = SoftwareWrappingKeys()
+            let other = try JSONEncoder().encode(keys.makeKey(policy: .deviceOnly))
+            if !ownWrite { store.winner = { _, _ in other } }
+            let seal = SecureEnclaveValueSeal(store: store, keys: keys, covers: { _ in true })
+            let selected = try XCTUnwrap(seal.wrappingKey())
+            XCTAssertEqual(selected, try SecureEnclaveValueSeal.decode(XCTUnwrap(store.records[0])))
+            XCTAssertEqual(keys.uses, 2)
+            XCTAssertEqual(store.attempts, [0])
+        }
+    }
+
+    func testCompetingAddsVisitEachWrappingSlotAtMostOnce() throws {
+        let store = CompetingWrappingStore()
+        store.winner = { generation, _ in Data([UInt8(generation)]) }
+        let seal = SecureEnclaveValueSeal(store: store, keys: SoftwareWrappingKeys(), covers: { _ in true })
+        XCTAssertEqual(try seal.keyState(), .unavailable(.malformedRecord))
+        XCTAssertEqual(store.attempts, Array(0...16))
+        for slot in 0...16 {
+            XCTAssertEqual(store.records[slot], Data([UInt8(slot)]))
+        }
+    }
 
     func testOneWrappingKeyIsMadeProvenAndNeverReplaced() throws {
         let store = InMemoryWrappingKeyStore()
@@ -729,6 +965,68 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertThrowsError(try WalletUnreadableSecrets.setAside(keystore: SealingKeystore(base: base, sealing: seal),
                                                                   seal: seal))
         XCTAssertEqual(try snapshot(base), stored)
+    }
+
+    /// Two items name the same old key. A newer generation already works.
+    /// A refusal or contradictory evidence during preflight must leave both
+    /// items under their original tags, regardless of enumeration order.
+    private func expectRecoveryToWait(_ failure: @escaping (Int) -> Error?,
+                                      file: StaticString = #filePath, line: UInt = #line) throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let initial = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try initial.saveSeed(Data(repeating: 2, count: 32), address: address)
+        try initial.saveEntropy(Data(repeating: 3, count: 16), address: address)
+        let stored = try snapshot(base)
+        let first = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        var checking = false
+        var count = 0
+        let keys = SoftwareWrappingKeys { record, _ in
+            guard record.keyData == first else { return }
+            guard checking else { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+            count += 1
+            if let error = failure(count) { throw error }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let current = try XCTUnwrap(seal.wrappingKey())
+        XCTAssertNotEqual(current.keyData, first, file: file, line: line)
+        checking = true
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        XCTAssertThrowsError(try WalletUnreadableSecrets.setAside(keystore: keystore, seal: seal),
+                             file: file, line: line)
+        XCTAssertGreaterThan(count, 0, file: file, line: line)
+        XCTAssertTrue(try snapshot(base) == stored, "Recovery changed the active items", file: file, line: line)
+    }
+
+    func testRecoveryWaitsForUnavailableOlderKeyEvenWhenNewerKeyWorks() throws {
+        for refusal: Error in [KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed),
+                               KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable),
+                               KeychainSealError.userPresenceRequired,
+                               NSError(domain: NSOSStatusErrorDomain, code: Int(errSecUserCanceled))] {
+            try expectRecoveryToWait { _ in refusal }
+        }
+    }
+
+    func testRecoveryWaitsIfOneOfTheThreeOldKeyChecksWasInterrupted() throws {
+        for interrupted in 2...4 {
+            try expectRecoveryToWait { use in
+                KeychainSealError.wrappingKeyUnavailable(use == interrupted ? errSecInteractionNotAllowed : errSecAuthFailed)
+            }
+        }
+    }
+
+    func testRecoveryWaitsWhenAnotherItemOpensUnderTheSameKey() throws {
+        for opens in [1, 5] {
+            try expectRecoveryToWait { use in
+                use == opens ? nil : KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed)
+            }
+        }
+    }
+
+    func testRecoveryDoesNotReuseLossDecisionAfterAServiceFailure() throws {
+        try expectRecoveryToWait { use in
+            KeychainSealError.wrappingKeyUnavailable(use == 5 ? errSecNotAvailable : errSecAuthFailed)
+        }
     }
 
     /// A wallet left from an earlier install whose binding happens to use the
