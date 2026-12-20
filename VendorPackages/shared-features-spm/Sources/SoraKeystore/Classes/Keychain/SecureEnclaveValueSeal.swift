@@ -47,15 +47,22 @@ public struct WrappingKeyRecord: Codable, Equatable {
     public var keyID: Data { Data(SHA256.hash(data: publicKey).prefix(8)) }
 }
 
-/// Where the wrapping key record lives.
+/// Where the wrapping key records live. Generation 0 is the installation's
+/// first record. A later generation is added only when no stored key can
+/// seal (`SecureEnclaveValueSeal.keyState`). No record is ever replaced or
+/// removed: every envelope names its key, so each keeps the record it needs.
 public protocol WrappingKeyStoring: AnyObject {
+    /// Generation 0.
     func load() throws -> Data?
-    /// Adds the record. Fails when one already exists: a record is never
-    /// replaced, because every sealed value depends on it.
+    /// Adds generation 0. Fails when one already exists.
     func add(_ record: Data) throws
+    /// Generation 1 or later.
+    func load(generation: Int) throws -> Data?
+    /// Adds generation 1 or later. Fails when that generation already exists.
+    func add(_ record: Data, generation: Int) throws
 }
 
-/// A device-only generic-password item: outside the `kSecClassKey` items the
+/// Device-only generic-password items: outside the `kSecClassKey` items the
 /// wallet scans count, and in no backup that can reach another device.
 public final class KeychainWrappingKeyStore: WrappingKeyStoring {
     public static let service = "co.jp.soramitsu.sora.wallet-seal"
@@ -63,16 +70,25 @@ public final class KeychainWrappingKeyStore: WrappingKeyStoring {
 
     public init() {}
 
-    private var itemQuery: [String: Any] {
+    /// `wrapping-key-v1`, then `wrapping-key-v1.1`, `wrapping-key-v1.2`, ...
+    public static func account(generation: Int) -> String {
+        generation == 0 ? account : account + "." + String(generation)
+    }
+
+    private func itemQuery(generation: Int) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.account,
+            kSecAttrAccount as String: Self.account(generation: generation),
         ]
     }
 
-    public func load() throws -> Data? {
-        var query = itemQuery
+    public func load() throws -> Data? { try load(generation: 0) }
+
+    public func add(_ record: Data) throws { try add(record, generation: 0) }
+
+    public func load(generation: Int) throws -> Data? {
+        var query = itemQuery(generation: generation)
         query[kSecReturnData as String] = kCFBooleanTrue
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -83,8 +99,8 @@ public final class KeychainWrappingKeyStore: WrappingKeyStoring {
         return Data(data)
     }
 
-    public func add(_ record: Data) throws {
-        var item = itemQuery
+    public func add(_ record: Data, generation: Int) throws {
+        var item = itemQuery(generation: generation)
         item[kSecValueData as String] = record
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
@@ -292,27 +308,34 @@ public enum SealedEnvelope {
     }
 }
 
-/// The seal the app installs: one wrapping key per installation, made on the
-/// first write that needs it and never replaced.
+/// The seal the app installs. New values are sealed to the newest stored
+/// key that opens its proof. A key is made on the first write that needs
+/// one; another is added beside the earlier ones only when none of them can
+/// seal (`keyState`). Envelopes open with the record their key id names.
 public final class SecureEnclaveValueSeal: KeychainValueSealing {
-    /// What this process knows about the wrapping key.
+    /// What this process knows about the key new values are sealed to.
     public enum KeyState: Equatable {
-        /// Loaded or made, and proven this process: one value sealed to it
-        /// opened through the key itself.
+        /// Stored and proven this process: one value sealed to it opened
+        /// through the key itself.
         case usable(WrappingKeyRecord)
-        /// None exists and none may be made: making one failed, or sealed
-        /// values already exist whose key is gone (a new key would never open
-        /// them and would hide that). Covered writes are refused.
+        /// No stored key can seal and none could be made now: the Enclave
+        /// refused, or the newest record is malformed. Covered values are
+        /// written as earlier versions wrote them, never over an envelope
+        /// (`KeychainValueSeal.checkUpdate`), and sealed at a later
+        /// launch.
         case unavailable(Reason)
-        /// A record exists but did not open its proof value this time. Writes
-        /// of covered values fail (as a Keychain error) rather than store
-        /// anything in the clear over what may be ciphertext.
+        /// The newest stored key did not open its proof, and a new key did
+        /// not open one either: the Enclave or the Keychain refused just now.
+        /// Covered writes fail as a Keychain error and are retried.
         case unproven
 
         public enum Reason: String, Equatable {
-            case creationFailed, orphanedEnvelopes, malformedRecord
+            case creationFailed, malformedRecord
         }
     }
+
+    /// Generations past this are never made: the state stays as it is.
+    public static let maximumGeneration = 16
 
     public let store: WrappingKeyStoring
     public let keys: WrappingKeyProviding
@@ -325,15 +348,19 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
     }
 
     private let coverage: (String) -> Bool
-    private let hasSealedValues: () -> Bool
+    private let hasSealedValues: () throws -> Bool
     private let lock = NSRecursiveLock()
-    private var proven: WrappingKeyRecord?
-    private var refused: KeyState.Reason?
+    /// The key new values are sealed to, proven this process.
+    private var current: (generation: Int, record: WrappingKeyRecord)?
+    /// Every record read so far, by key id.
+    private var known: [Data: WrappingKeyRecord] = [:]
 
     /// - Parameter hasSealedValues: true when the Keychain already holds an
-    ///   envelope; checked only before a new key would be made.
+    ///   envelope. Asked only when no record is stored at all: a first key
+    ///   then takes generation 1, never the slot of the record those
+    ///   envelopes need. An error counts as true and is not remembered.
     public init(store: WrappingKeyStoring, keys: WrappingKeyProviding,
-                covers: @escaping (String) -> Bool, hasSealedValues: @escaping () -> Bool = { false }) {
+                covers: @escaping (String) -> Bool, hasSealedValues: @escaping () throws -> Bool = { false }) {
         self.store = store
         self.keys = keys
         self.coverage = covers
@@ -346,73 +373,172 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
 
     public func storedValue(for value: Data, identifier: String) throws -> Data {
         guard covers(identifier: identifier) else { return value }
-        switch try keyState() {
+        switch try sealingState() {
         case let .usable(record):
             return try SealedEnvelope.make(value, identifier: identifier, recipient: record.publicKey)
-        case .unavailable, .unproven:
-            // No value-bearing request is safe without a usable wrapping key.
+        case .unavailable:
+            // No key can be made: written as earlier versions wrote it, so a
+            // wallet can still be created and restored. Never over an
+            // envelope: the Keychain write checks what it replaces.
+            return value
+        case .unproven:
+            // A stored key did not open just now: the write fails and is
+            // retried, as when the Keychain refuses one.
             throw KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable)
         }
     }
 
     public func open(_ envelope: Data, identifier: String) throws -> Data {
-        lock.lock()
-        let cached = proven
-        lock.unlock()
-        let record: WrappingKeyRecord
-        if let cached {
-            record = cached
-        } else {
-            guard let data = try store.load() else { throw KeychainSealError.unknownWrappingKey }
-            record = try Self.decode(data)
-        }
+        let record = try record(forKeyID: SealedEnvelope.keyID(of: envelope))
         return try SealedEnvelope.open(envelope, identifier: identifier, recipient: record.publicKey) {
             try keys.sharedSecret(of: record, with: $0, context: authenticationContext())
         }
     }
 
-    /// The installation's wrapping key, made if none exists and none is
-    /// missing. Throws only when the record could not be read just now.
+    /// The record whose key `keyID` names: the current one, one read
+    /// earlier, or one read from the store now.
+    private func record(forKeyID keyID: Data) throws -> WrappingKeyRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        if let current, current.record.keyID == keyID { return current.record }
+        if let record = known[keyID] { return record }
+        for (_, data) in try storedRecords() {
+            guard let record = try? Self.decode(data) else { continue }
+            known[record.keyID] = record
+        }
+        guard let record = known[keyID] else { throw KeychainSealError.unknownWrappingKey }
+        return record
+    }
+
+    /// Every stored record, oldest generation first. Each slot is read on its
+    /// own, so a missing one hides none after it. Throws when one could not
+    /// be read just now.
+    private func storedRecords() throws -> [(generation: Int, data: Data)] {
+        try (0 ... Self.maximumGeneration).compactMap { generation in
+            try load(generation: generation).map { (generation, $0) }
+        }
+    }
+
+    private func load(generation: Int) throws -> Data? {
+        generation == 0 ? try store.load() : try store.load(generation: generation)
+    }
+
+    private func add(_ record: Data, generation: Int) throws {
+        generation == 0 ? try store.add(record) : try store.add(record, generation: generation)
+    }
+
+    /// The key state for a write. A key proven earlier in this process is
+    /// read and proven again first, so nothing is sealed to a key that no
+    /// longer opens or is no longer stored.
+    public func sealingState() throws -> KeyState {
+        lock.lock()
+        defer { lock.unlock() }
+        if let current {
+            let stored = try load(generation: current.generation)
+            if let stored, (try? Self.decode(stored)) == current.record,
+               (try? proveRoundTrip(current.record)) != nil {
+                return .usable(current.record)
+            }
+            self.current = nil
+        }
+        return try keyState()
+    }
+
+    /// The key new values are sealed to. Throws only when a record could not
+    /// be read or stored just now.
+    ///
+    /// - The newest stored record that opens its proof: that one. Records are
+    ///   tried newest first; envelopes of every record keep opening with
+    ///   their own key (`open` picks it by the envelope's key id).
+    /// - None opens: a new key is made and proven. When it opens its proof,
+    ///   the Enclave works and every stored key is gone or broken (an erased
+    ///   iPhone restored from its backup has a new Enclave): the new key is
+    ///   added after the newest slot, and every earlier record stays as it
+    ///   is. When it does not, the Enclave refused just now: `.unproven` (or
+    ///   `.unavailable(.malformedRecord)` when no record is well formed), and
+    ///   nothing changes.
+    /// - None is stored: a first key is made, in generation 0 unless
+    ///   envelopes exist (or the scan could not finish).
+    ///
+    /// Nothing here moves, removes or rewrites a sealed value: envelopes of a
+    /// key that no longer works stay where they are until the person chooses
+    /// to set up this iPhone again (`WalletUnreadableSecrets` in the app).
     public func keyState() throws -> KeyState {
         lock.lock()
         defer { lock.unlock() }
-        if let proven { return .usable(proven) }
-        if let data = try store.load() {
-            guard let record = try? Self.decode(data) else { return .unavailable(.malformedRecord) }
-            do {
-                try proveRoundTrip(record)
-            } catch {
-                return .unproven
+        if let current { return .usable(current.record) }
+        let records = try storedRecords()
+        guard let newest = records.last else {
+            let orphans = (try? hasSealedValues()) ?? true
+            return try makeKey(generation: orphans ? 1 : 0, otherwise: .unavailable(.creationFailed))
+        }
+        var wellFormed = false
+        for stored in records.reversed() {
+            guard let record = try? Self.decode(stored.data) else { continue }
+            wellFormed = true
+            known[record.keyID] = record
+            if (try? proveRoundTrip(record)) != nil {
+                current = (stored.generation, record)
+                return .usable(record)
             }
-            proven = record
-            return .usable(record)
         }
-        if let refused { return .unavailable(refused) }
-        if hasSealedValues() {
-            refused = .orphanedEnvelopes
-            return .unavailable(.orphanedEnvelopes)
-        }
+        return try makeKey(generation: newest.generation + 1,
+                           otherwise: wellFormed ? .unproven : .unavailable(.malformedRecord))
+    }
+
+    private func makeKey(generation: Int, otherwise fallback: KeyState) throws -> KeyState {
+        guard generation <= Self.maximumGeneration else { return fallback }
         let record: WrappingKeyRecord
         do {
             record = try keys.makeKey(policy: .deviceOnly)
             try proveRoundTrip(record)
         } catch {
-            // Refuse this write. The next covered write can retry creation.
-            return .unavailable(.creationFailed)
+            // Not remembered: it may have been a passing refusal, and the
+            // next covered write tries again.
+            return fallback
         }
         do {
-            try store.add(JSONEncoder().encode(record))
+            try add(JSONEncoder().encode(record), generation: generation)
         } catch {
             // Another process may have stored one first: use it if it proves.
             // Otherwise the Keychain refused just now: the write is retried.
-            if try store.load() != nil { return try keyState() }
+            if try load(generation: generation) != nil { return try keyState() }
             throw error
         }
-        guard let stored = try store.load(), try Self.decode(stored) == record else {
+        guard let stored = try load(generation: generation), try Self.decode(stored) == record else {
             throw KeychainSealError.integrityCheckFailed
         }
-        proven = record
+        known[record.keyID] = record
+        current = (generation, record)
         return .usable(record)
+    }
+
+    /// True only when the key `keyID` names can no longer be used on this
+    /// iPhone while the current key works: a complete scan finds no record
+    /// naming it, or its record fails its proof three times a moment apart;
+    /// and the current key proves before and after. False whenever that
+    /// cannot be told now. Never used at launch: only for a choice the
+    /// person makes (`WalletUnreadableSecrets` in the app).
+    public func isGone(keyID: Data) -> Bool {
+        guard case let .usable(current)? = try? sealingState(), current.keyID != keyID else { return false }
+        var gone = false
+        do {
+            let record = try self.record(forKeyID: keyID)
+            gone = true
+            for attempt in 0 ..< 3 {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 0.1) }
+                if (try? proveRoundTrip(record)) != nil {
+                    gone = false
+                    break
+                }
+            }
+        } catch KeychainSealError.unknownWrappingKey {
+            gone = true
+        } catch {
+            return false
+        }
+        guard gone, case let .usable(after)? = try? sealingState(), after.keyID == current.keyID else { return false }
+        return true
     }
 
     /// The proven key, or nil.

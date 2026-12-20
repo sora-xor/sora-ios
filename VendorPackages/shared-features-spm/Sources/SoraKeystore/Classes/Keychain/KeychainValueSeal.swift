@@ -12,16 +12,19 @@ import Security
 /// they are; the app converts them in place (see the app's seal migration).
 public protocol KeychainValueSealing: AnyObject {
     /// The bytes to store for `value` under `identifier`: an envelope when the
-    /// identifier is covered and the wrapping key is usable, `value` itself
-    /// when it is outside coverage. Covered writes fail when key material
-    /// is absent or unavailable, or when sealing fails.
+    /// identifier is covered and a wrapping key is usable, `value` itself when
+    /// it is outside coverage or no key can be made. Throws when a stored key
+    /// could not be used or read just now: the write then fails and is
+    /// retried. A covered value returned unsealed is never written over an
+    /// envelope (`KeychainValueSeal.checkUpdate`).
     func storedValue(for value: Data, identifier: String) throws -> Data
     /// The plain value of an envelope stored under `identifier`.
     func open(_ envelope: Data, identifier: String) throws -> Data
 }
 
 public enum KeychainSealError: Error, Equatable {
-    /// A sealed read or a required write has no permitted seal.
+    /// A sealed value was read while no seal is installed, or a covered write
+    /// went to a seal of a kind the app does not install.
     case noSealInstalled
     /// The envelope is not one this format describes.
     case malformedEnvelope
@@ -38,11 +41,26 @@ public enum KeychainSealError: Error, Equatable {
 }
 
 /// Raw access to the stored bytes, for the code that converts old values in
-/// place and for tests. Replacements use stored bytes directly. A
-/// production replacement of a covered item must authenticate first.
+/// place and for tests. A replacement of a covered item must be an envelope
+/// that opens for that item.
 public protocol KeystoreStoredValueAccess: AnyObject {
     func fetchStoredValue(for identifier: String) throws -> Data
     func replaceStoredValue(_ value: Data, for identifier: String) throws
+    /// Puts back `original`, the exact bytes this item held before the
+    /// caller's own `replaceStoredValue(replaced, ...)`, and only while
+    /// `replaced` is still what is stored: a value another writer stored
+    /// since is never overwritten. False when nothing was put back.
+    func restoreStoredValue(_ original: Data, replacing replaced: Data, for identifier: String) throws -> Bool
+}
+
+public extension KeystoreStoredValueAccess {
+    func restoreStoredValue(_ original: Data, replacing replaced: Data, for identifier: String) throws -> Bool {
+        try KeychainValueSeal.withWriteLock {
+            guard try fetchStoredValue(for: identifier) == replaced else { return false }
+            try replaceStoredValue(original, for: identifier)
+            return try fetchStoredValue(for: identifier) == original
+        }
+    }
 }
 
 /// The process-wide seal and the envelope check shared by every keystore.
@@ -123,10 +141,15 @@ public enum KeychainValueSeal {
             protectedPrefixes.contains { id.starts(with: $0.unicodeScalars) && id.count > $0.unicodeScalars.count }
     }
 
+    /// Covered by the vendor policy or by the installed provider's own.
+    static func isCovered(_ identifier: String, sealing: KeychainValueSealing?) -> Bool {
+        requiresSeal(identifier) || (sealing as? SecureEnclaveValueSeal)?.covers(identifier: identifier) == true
+    }
+
     // A raw replacement bypasses store(). Require a successful open for
     // the actual identifier. A header check alone would allow clear bytes.
     static func checkReplacement(_ value: Data, identifier: String, sealing: KeychainValueSealing?) throws {
-        guard requiresSeal(identifier) else { return }
+        guard isCovered(identifier, sealing: sealing) else { return }
         do {
             guard let provider = sealing as? SecureEnclaveValueSeal else { throw KeychainSealError.noSealInstalled }
             var opened = try provider.open(value, identifier: identifier)
@@ -136,15 +159,44 @@ public enum KeychainValueSeal {
         }
     }
 
-    /// The bytes to store. A failure is a `KeystoreSystemError`, as when the
-    /// Keychain itself refuses a write.
+    /// The bytes to store. With no seal installed (a device without a Secure
+    /// Enclave) a value is stored as earlier versions stored it. A covered
+    /// value never goes to a seal of another kind. A failure is a
+    /// `KeystoreSystemError`, as when the Keychain itself refuses a write.
     static func store(_ value: Data, identifier: String, sealing: KeychainValueSealing?) throws -> Data {
         do {
+            guard let sealing else { return value }
             if requiresSeal(identifier), !(sealing is SecureEnclaveValueSeal) {
                 throw KeychainSealError.noSealInstalled
             }
-            guard let sealing else { return value }
             return try sealing.storedValue(for: value, identifier: identifier)
+        } catch {
+            throw KeystoreSystemError(status: status(for: error))
+        }
+    }
+
+    /// Before an update of a covered item stores `stored`, the envelope it
+    /// replaces must open: one that does not (its key is gone, or its bytes
+    /// are damaged) is never overwritten by an ordinary write, only set aside
+    /// by an explicit restore. And a value about to be stored unsealed (no
+    /// key can be made) never replaces an envelope, which would put a secret
+    /// in the clear where ciphertext was. `current` reads the bytes stored
+    /// now; a missing item is left for the update to report.
+    static func checkUpdate(_ stored: Data, identifier: String, sealing: KeychainValueSealing?,
+                            current: () throws -> Data) throws {
+        guard isCovered(identifier, sealing: sealing) else { return }
+        var existing: Data
+        do {
+            existing = try current()
+        } catch KeystoreError.noKeyFound {
+            return
+        }
+        defer { KeychainSealWipe.wipe(&existing) }
+        guard isSealed(existing) else { return }
+        guard isSealed(stored), let sealing else { throw KeystoreSystemError(status: errSecNotAvailable) }
+        do {
+            var opened = try sealing.open(existing, identifier: identifier)
+            KeychainSealWipe.wipe(&opened)
         } catch {
             throw KeystoreSystemError(status: status(for: error))
         }
@@ -238,7 +290,11 @@ public final class SealingKeystore: KeystoreProtocol, KeystoreStoredValueAccess 
 
     public func updateKey(_ key: Data, with identifier: String) throws {
         try KeychainValueSeal.withWriteLock {
-            try base.updateKey(KeychainValueSeal.store(key, identifier: identifier, sealing: sealing), with: identifier)
+            let stored = try KeychainValueSeal.store(key, identifier: identifier, sealing: sealing)
+            try KeychainValueSeal.checkUpdate(stored, identifier: identifier, sealing: sealing) {
+                try fetchStoredValue(for: identifier)
+            }
+            try base.updateKey(stored, with: identifier)
         }
     }
 
@@ -264,6 +320,17 @@ public final class SealingKeystore: KeystoreProtocol, KeystoreStoredValueAccess 
             try KeychainValueSeal.checkReplacement(value, identifier: identifier, sealing: sealing)
             if let raw = base as? KeystoreStoredValueAccess { return try raw.replaceStoredValue(value, for: identifier) }
             try base.updateKey(value, with: identifier)
+        }
+    }
+
+    public func restoreStoredValue(_ original: Data, replacing replaced: Data, for identifier: String) throws -> Bool {
+        try KeychainValueSeal.withWriteLock {
+            if let raw = base as? KeystoreStoredValueAccess {
+                return try raw.restoreStoredValue(original, replacing: replaced, for: identifier)
+            }
+            guard try base.fetchKey(for: identifier) == replaced else { return false }
+            try base.updateKey(original, with: identifier)
+            return try base.fetchKey(for: identifier) == original
         }
     }
 }

@@ -422,7 +422,12 @@ final class WalletSecretWipeTests: XCTestCase {
         for length in [16, 32, 64, 700] {
             let tag = "wipe-\(length)-secretKey"
             try keys.addKey(Self.patterned(length), with: tag)
-            XCTAssertEqual(sealRecorder.events, [.init(count: length, inPlace: true, erased: true)], "\(length) bytes")
+            // Each write proves the key again first: its 20-byte probe is no
+            // secret, and is wiped all the same.
+            let probe = Data("SORA seal round trip".utf8).count
+            XCTAssertEqual(sealRecorder.events.filter { $0.count != probe },
+                           [.init(count: length, inPlace: true, erased: true)], "\(length) bytes")
+            XCTAssertTrue(sealRecorder.events.allSatisfy { $0.inPlace && $0.erased }, "\(length) bytes")
             sealRecorder.reset()
             XCTAssertTrue(KeychainValueSeal.isSealed(try keys.fetchStoredValue(for: tag)))
             XCTAssertEqual(try keys.fetchKey(for: tag), Self.patterned(length))
@@ -556,7 +561,7 @@ final class WalletSecretWipeTests: XCTestCase {
         var keys: SealingKeystore?
         let seal = SecureEnclaveValueSeal(store: InMemoryWrappingKeyStore(), keys: SoftwareWrappingKeys(),
                                           covers: WalletSecretSealPolicy.covers,
-                                          hasSealedValues: { keys.map { WalletSecretSealPolicy.hasSealedValues(in: $0) } ?? true })
+                                          hasSealedValues: { try keys.map { try WalletSecretSealPolicy.hasSealedValues(in: $0) } ?? true })
         keys = SealingKeystore(base: base, sealing: seal)
         events = []
         XCTAssertNotNil(try seal.wrappingKey(), "no envelope yet, so a key is made")

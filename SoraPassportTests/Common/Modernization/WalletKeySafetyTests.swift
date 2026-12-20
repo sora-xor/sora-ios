@@ -8114,8 +8114,8 @@ final class WalletSecretSealUpdateTests: XCTestCase {
         XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
     }
 
-    /// The stored key does not open (an erased iPhone restored from its
-    /// backup, or a passing refusal): the launch changes nothing, every record
+    /// The Enclave refuses every key for a while (a passing refusal, so no new
+    /// key can be proven either): the launch changes nothing, every record
     /// stays where it is, and once the key opens again the wallet opens behind
     /// its PIN as before.
     func testAKeyThatDoesNotOpenChangesNoRecordAndTheWalletReturnsWhenItOpens() throws {
@@ -8149,6 +8149,66 @@ final class WalletSecretSealUpdateTests: XCTestCase {
                                    recoveryGate: device.isolatedGate())
         XCTAssertNoThrow(try owner.authenticateCurrent(pin, accounts: rows))
         XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
+    }
+
+    /// The same iPhone erased and restored from its encrypted backup: every
+    /// file and Keychain item comes back, the Secure Enclave key does not.
+    /// Launches change nothing and show the recovery screen. When the person
+    /// chooses to set up this iPhone again, the items that no longer open are
+    /// kept aside (never deleted); the wallet then opens read-only and asks
+    /// for a new PIN, exactly as on a new iPhone, and is restored with its
+    /// recovery phrase.
+    func testAnErasedIPhoneRestoredFromItsBackupRestoresItsWalletWithThePhrase() throws {
+        let (device, account) = try appStoreInstallation()
+        let store = InMemoryWrappingKeyStore()
+        var gone: Data?
+        let keys = SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertEqual(try device.startup(), .ready)
+        let sealed = try device.keychain.bytes().filter { WalletSecretSealPolicy.covers($0.key) }
+        XCTAssertFalse(sealed.isEmpty)
+
+        // Erase and restore: the same files, settings and Keychain, a new Enclave.
+        gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertNotEqual(try? device.startup(), .ready)
+        XCTAssertEqual(try device.keychain.bytes().filter { WalletSecretSealPolicy.covers($0.key) }, sealed,
+                       "A launch moves nothing")
+
+        // Set up this iPhone again: the Keychain step of that choice.
+        let seal = try XCTUnwrap(device.seal)
+        let moved = try WalletUnreadableSecrets.setAside(keystore: SealingKeystore(base: device.keychain, sealing: seal),
+                                                         seal: seal)
+        XCTAssertEqual(Set(moved), Set(sealed.keys))
+        let after = try device.keychain.bytes()
+        for (tag, bytes) in sealed {
+            XCTAssertNil(after[tag], tag)
+            let archive = try XCTUnwrap(after.keys.first { WalletUnreadableSecrets.originalTag(of: $0) == tag }, tag)
+            XCTAssertEqual(after[archive], bytes, "Kept exactly as stored: \(tag)")
+        }
+        device.settings.walletMigrationRecoveryRequired = false
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertNil(try LegacySoraSecretResolver.resolve(account: account, keystore: device.walletKeystore))
+        XCTAssertEqual(try device.rootDecision(selected: account), [.pincodeSetup])
+
+        // As on a new iPhone: a new PIN first, then the wallet with its phrase.
+        let rows = try KeySafetyStore.rows(at: device.storeURL)
+        let owner = WalletOwnerPIN(keystore: device.walletKeystore, settings: device.settings,
+                                   recoveryGate: device.isolatedGate())
+        try owner.setInitialPIN("246810", accounts: rows)
+        let gate = device.isolatedGate()
+        try device.migrator(gate: gate).restoreKeysForReadOnlyAccount(address: account.address, mnemonic: phrase12,
+            derivationPath: "", networkStore: device.networkStore(),
+            lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate))
+        XCTAssertNotNil(try LegacySoraSecretResolver.resolve(account: account, keystore: device.walletKeystore))
+        XCTAssertTrue(KeychainValueSeal.isSealed(try device.keychain.base.fetchKey(
+            for: KeystoreTag.secretKeyTagForAddress(account.address))), "Sealed to the new key")
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertEqual(try device.rootDecision(selected: account), [.localAuthentication])
+        XCTAssertNoThrow(try owner.authenticateCurrent("246810", accounts: rows))
+        XCTAssertThrowsError(try owner.authenticateCurrent(pin, accounts: rows), "The old PIN is gone with its key")
     }
 
     /// A 1.x installation: only the global entropy and the Iroha key. Both

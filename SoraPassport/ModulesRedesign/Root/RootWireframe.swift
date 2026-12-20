@@ -853,6 +853,14 @@ final class WalletRecoveryViewController: UIViewController {
                         settings: SettingsManager.shared,
                         expectedMarker: marker,
                         paths: .production(),
+                        // Keychain items that no longer open on this iPhone
+                        // (after an erase and restore, or damaged) would stop
+                        // every restore and new wallet. Kept, never deleted.
+                        preflight: {
+                            if let seal = KeychainValueSeal.installed as? SecureEnclaveValueSeal {
+                                try WalletUnreadableSecrets.setAside(keystore: Keychain(), seal: seal)
+                            }
+                        },
                         closeDatabase: { try? UserDataStorageFacade.shared.databaseService.close() }
                     )
                 }
@@ -1725,11 +1733,27 @@ final class WalletWelcomeBackViewController: UIViewController {
     @objc private func confirmSetUpAgain() {
         guard !isBusy else { return }
         WalletSetUpAgainConfirmation.present(on: self, movesWalletData: false) { [weak self] in
-            // Nothing is moved here: there is no wallet database. The Keychain
-            // items stay.
+            // There is no wallet database here. Keychain items that can no
+            // longer open on this iPhone (after an erase and restore, or
+            // damaged) would stop the new PIN and every import: they are kept
+            // aside, never deleted. Every other Keychain item stays.
             guard let self else { return }
             WalletDatabaseSelfRepair.recordSetUpAgainChoice(self.settings)
-            self.leaveForOnboarding()
+            let keystore = self.keystore
+            self.setBusy(true)
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let seal = KeychainValueSeal.installed as? SecureEnclaveValueSeal,
+                   let raw = keystore as? (KeystoreProtocol & KeystoreStoredValueAccess) {
+                    let lease = WalletLifecycleCoordinator.shared.acquire()
+                    defer { lease.release() }
+                    // A refusal just now moves nothing; choosing this again retries.
+                    _ = try? WalletUnreadableSecrets.setAside(keystore: raw, seal: seal)
+                }
+                DispatchQueue.main.async {
+                    self.setBusy(false)
+                    self.leaveForOnboarding()
+                }
+            }
         }
     }
 

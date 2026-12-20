@@ -54,12 +54,16 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
     }
 
     /// Replaces the value, sealed when the installed seal covers `identifier`.
+    /// A covered item's envelope is replaced only when it opens, and never by
+    /// a value that cannot be sealed now (`KeychainValueSeal.checkUpdate`).
     public func updateKey(_ key: Data, with identifier: String) throws {
         try KeychainValueSeal.withWriteLock {
-            try updateStoredValue(
-                KeychainValueSeal.store(key, identifier: identifier, sealing: KeychainValueSeal.installed),
-                for: identifier
-            )
+            let sealing = KeychainValueSeal.installed
+            let stored = try KeychainValueSeal.store(key, identifier: identifier, sealing: sealing)
+            try KeychainValueSeal.checkUpdate(stored, identifier: identifier, sealing: sealing) {
+                try fetchStoredValue(for: identifier)
+            }
+            try updateStoredValue(stored, for: identifier)
         }
     }
 
@@ -69,6 +73,21 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
         try KeychainValueSeal.withWriteLock {
             try KeychainValueSeal.checkReplacement(key, identifier: identifier, sealing: KeychainValueSeal.installed)
             try updateStoredValue(key, for: identifier)
+        }
+    }
+
+    /// Undoes this process's own `replaceStoredValue(replaced, ...)`: puts
+    /// back the exact `original` bytes (which may be a value stored unsealed
+    /// by an earlier version) only while `replaced` is what is stored.
+    public func restoreStoredValue(_ original: Data, replacing replaced: Data, for identifier: String) throws -> Bool {
+        try KeychainValueSeal.withWriteLock {
+            var stored = try fetchStoredValue(for: identifier)
+            defer { KeychainSealWipe.wipe(&stored) }
+            guard stored == replaced else { return false }
+            try updateStoredValue(original, for: identifier)
+            var after = try fetchStoredValue(for: identifier)
+            defer { KeychainSealWipe.wipe(&after) }
+            return after == original
         }
     }
 
@@ -197,7 +216,13 @@ public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
             }
             return nil
         }
-        return Array(Set(identifiers)).sorted()
+        // One entry per stored tag. Tags are compared by their UTF-8 bytes,
+        // as the Keychain compares them: two canonically equivalent spellings
+        // are two items, and `Set<String>` would keep only one of them.
+        var seen = Set<Data>()
+        return identifiers
+            .filter { seen.insert(Data($0.utf8)).inserted }
+            .sorted { Data($0.utf8).lexicographicallyPrecedes(Data($1.utf8)) }
     }
 
     public func deleteKey(for identifier: String) throws {

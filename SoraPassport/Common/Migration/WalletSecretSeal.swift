@@ -78,24 +78,21 @@ enum WalletSecretSealPolicy {
         let keys: WrappingKeyProviding = SecureEnclaveWrappingKeys()
         #endif
         return SecureEnclaveValueSeal(store: store, keys: keys, covers: covers,
-                                      hasSealedValues: { hasSealedValues(in: Keychain()) })
+                                      hasSealedValues: { try hasSealedValues(in: Keychain()) })
     }
 
-    /// True when any covered item is already an envelope. Read errors count
-    /// as true: a new key is made only when it surely orphans nothing.
-    static func hasSealedValues(in keystore: KeystoreProtocol & KeystoreStoredValueAccess) -> Bool {
-        do {
-            for identifier in try keystore.allKeyIdentifiers().filter(covers) {
-                // Before the first conversion this is the secret itself: zeroed
-                // once its header is checked (`WalletSecretWipe`).
-                var stored = try keystore.fetchStoredValue(for: identifier)
-                defer { WalletSecretWipe.wipe(&stored) }
-                if KeychainValueSeal.isSealed(stored) { return true }
-            }
-            return false
-        } catch {
-            return true
+    /// True when any covered item is already an envelope. Throws when the
+    /// scan could not finish; the seal then treats it as true for that one
+    /// decision and remembers nothing.
+    static func hasSealedValues(in keystore: KeystoreProtocol & KeystoreStoredValueAccess) throws -> Bool {
+        for identifier in try keystore.allKeyIdentifiers().filter(covers) {
+            // Before the first conversion this is the secret itself: zeroed
+            // once its header is checked (`WalletSecretWipe`).
+            var stored = try keystore.fetchStoredValue(for: identifier)
+            defer { WalletSecretWipe.wipe(&stored) }
+            if KeychainValueSeal.isSealed(stored) { return true }
         }
+        return false
     }
 
     /// Called once at launch, before the first Keychain access.
@@ -254,7 +251,8 @@ enum WalletSecretSealMigration {
     /// device) and compared with the plain value, and only then is the plain
     /// value replaced, in one Keychain update, under the Keychain write lock
     /// so no other write lands in between. The result is read back raw and
-    /// opened. Recovery uses a verified envelope of the original value.
+    /// opened; if it does not open to the plain value, the exact original
+    /// bytes are put back, but only over this conversion's own envelope.
     @discardableResult
     static func run(
         keystore: KeystoreProtocol & KeystoreStoredValueAccess,
@@ -267,8 +265,10 @@ enum WalletSecretSealMigration {
         var outcome = Outcome()
         // A key that does not prove (`.unproven`) changes nothing here: every
         // record stays where it is. An erased iPhone restored from its backup
-        // has a new Enclave, so its envelopes stay unreadable until an
-        // explicit restore proves the phrase or backup (see DESIGN.md).
+        // has a new Enclave: the seal adds a new key beside the old one, and
+        // the old key's envelopes stay where they are. Startup cannot read
+        // them and shows the recovery screen; there the person can choose to
+        // set up this iPhone again (`WalletUnreadableSecrets.setAside`).
         let state: SecureEnclaveValueSeal.KeyState
         do {
             state = try seal.keyState()
@@ -343,8 +343,14 @@ enum WalletSecretSealMigration {
 
     /// Replaces `current` with `envelope` only after the envelope opens to
     /// `plain` through the wrapping key, and only if `current` is still what
-    /// is stored. Prepare recovery before entering the write lock. Neither
-    /// update may send the old clear value back to the Keychain.
+    /// is stored. Afterwards:
+    /// - the envelope is stored and reads back as `plain`: done;
+    /// - it is stored but does not read back: `current` is put back exactly,
+    ///   only while that envelope is still what is stored;
+    /// - anything else (the update did not take, the read failed, or another
+    ///   writer stored something since): nothing is touched. Whatever is
+    ///   stored is either the original or this verified envelope, or not
+    ///   this conversion's to undo; the next launch looks again.
     static func replaceVerified(
         _ identifier: String,
         current: Data,
@@ -354,47 +360,27 @@ enum WalletSecretSealMigration {
         seal: SecureEnclaveValueSeal
     ) -> Bool {
         guard verifies(envelope, as: plain, identifier: identifier, seal: seal) else { return false }
-        let recovery: Data
+        // An envelope is replaced only when it opens: one that does not is
+        // never overwritten here.
         if KeychainValueSeal.isSealed(current) {
             guard var original = try? seal.open(current, identifier: identifier) else { return false }
             WalletSecretWipe.wipe(&original)
-            recovery = current
-        } else if LegacySoraIdentityValidator.constantTimeEqual(current, plain) {
-            recovery = envelope
-        } else {
-            // PIN conversion changes the payload. Preserve the original PIN
-            // separately so a failed read-back can restore its exact record.
-            guard let box = try? seal.storedValue(for: current, identifier: identifier),
-                  verifies(box, as: current, identifier: identifier, seal: seal) else { return false }
-            recovery = box
         }
-
         return KeychainValueSeal.withWriteLock {
             guard var stored = try? keystore.fetchStoredValue(for: identifier) else { return false }
             defer { WalletSecretWipe.wipe(&stored) }
             guard LegacySoraIdentityValidator.constantTimeEqual(stored, current) else { return false }
-            let threw: Bool
-            do {
-                try keystore.replaceStoredValue(envelope, for: identifier)
-                threw = false
-            } catch {
-                // A reported error can follow a completed update.
-                threw = true
-            }
+            // A reported error can follow a completed update: what is stored
+            // decides, below.
+            try? keystore.replaceStoredValue(envelope, for: identifier)
             var after = try? keystore.fetchStoredValue(for: identifier)
             defer { WalletSecretWipe.wipe(&after) }
-            if after == envelope {
-                if threw {
-                    if verifies(envelope, as: plain, identifier: identifier, seal: seal) { return true }
-                } else if var readBack = try? keystore.fetchKey(for: identifier) {
-                    defer { WalletSecretWipe.wipe(&readBack) }
-                    if LegacySoraIdentityValidator.constantTimeEqual(readBack, plain) { return true }
-                }
+            guard after == envelope else { return false }
+            if var readBack = try? keystore.fetchKey(for: identifier) {
+                defer { WalletSecretWipe.wipe(&readBack) }
+                if LegacySoraIdentityValidator.constantTimeEqual(readBack, plain) { return true }
             }
-            // If the update never took effect, leave the original alone.
-            if after.map({ LegacySoraIdentityValidator.constantTimeEqual($0, current) }) != true {
-                try? keystore.replaceStoredValue(recovery, for: identifier)
-            }
+            _ = try? keystore.restoreStoredValue(current, replacing: envelope, for: identifier)
             return false
         }
     }
@@ -460,5 +446,147 @@ enum WalletSecretSealMigration {
         if outcome.failed + outcome.unreadable > 0 {
             Logger.shared.warning("Wallet seal: \(outcome.failed + outcome.unreadable) item(s) could not be verified")
         }
+    }
+}
+
+/// Keychain items that do not open on this iPhone. An erased iPhone restored
+/// from its encrypted backup gets its device-only Keychain items back but a
+/// new Secure Enclave, so nothing sealed before the erase opens again; a
+/// damaged envelope does not open either. While such items sit under their
+/// tags every restore stops on them: an add-only restore finds the item
+/// present, a repair reads the original, the PIN screen cannot read the PIN.
+///
+/// Nothing here runs by itself. The person chooses it on the recovery screen
+/// ("Set up this iPhone again"), and it runs before the wallet files are set
+/// aside. Each covered item that does not open now is kept byte for byte, as
+/// it is stored (the original envelope, openable by its own key alone, never
+/// wrapped again), under `unreadable.<time>-<random>.<tag>.kept`, a name the
+/// seal does not cover and no wallet check counts; then the original is
+/// removed. Nothing is ever put back automatically.
+///
+/// The PIN record, owner bindings and PIN journals stay where they are while
+/// the keys of any wallet can still be read: that wallet stays its own PIN's,
+/// and a new PIN can never claim it (`WalletOwnerPIN.setInitialPIN` refuses
+/// while a readable wallet exists).
+enum WalletUnreadableSecrets {
+    static let archivePrefix = "unreadable."
+    static let archiveSuffix = ".kept"
+
+    /// The tag an archive was made from.
+    static func originalTag(of archive: String) -> String? {
+        let bytes = Array(archive.utf8), prefix = Array(archivePrefix.utf8), suffix = Array(archiveSuffix.utf8)
+        guard bytes.count > prefix.count + suffix.count, bytes.starts(with: prefix),
+              bytes.suffix(suffix.count).elementsEqual(suffix) else { return nil }
+        let middle = bytes.dropFirst(prefix.count).dropLast(suffix.count)
+        guard let dot = middle.firstIndex(of: UInt8(ascii: ".")), dot + 1 < middle.endIndex else { return nil }
+        return String(decoding: middle[(dot + 1)...], as: UTF8.self)
+    }
+
+    /// Items that keep the PIN's hold on wallets. Matched both as text and
+    /// on exact scalars, so any doubt keeps the item.
+    static func guardsOwnership(_ tag: String) -> Bool {
+        matches(tag, names: [KeystoreTag.pincode.rawValue, WalletOwnerPIN.rotationTag, WalletCredentialRepair.pendingTag],
+                suffixes: [WalletOwnerPIN.bindingSuffix],
+                prefixes: [WalletOwnerPIN.rebindPrefix, WalletCredentialRepair.receiptPrefix,
+                           WalletRetainedPinGate.earlierInstallPinTagPrefix])
+    }
+
+    /// Items that hold a wallet's signing material, matched the same way.
+    static func holdsWalletKeys(_ tag: String) -> Bool {
+        matches(tag, names: [KeystoreTag.legacyEntropy.rawValue, "privateKey"],
+                suffixes: ["-secretKey", "-entropy", "-seed"], prefixes: [])
+    }
+
+    private static func matches(_ tag: String, names: [String], suffixes: [String], prefixes: [String]) -> Bool {
+        let scalars = tag.unicodeScalars
+        return names.contains { tag == $0 || scalars.elementsEqual($0.unicodeScalars) } ||
+            suffixes.contains { tag.hasSuffix($0) || scalars.suffix($0.unicodeScalars.count).elementsEqual($0.unicodeScalars) } ||
+            prefixes.contains { tag.hasPrefix($0) || scalars.starts(with: $0.unicodeScalars) }
+    }
+
+    /// Moves aside every covered item that can no longer open, as described
+    /// above, and returns the tags moved. An item is moved only when that is
+    /// certain: its envelope is malformed, its key is gone
+    /// (`SecureEnclaveValueSeal.isGone`), or it fails its integrity check
+    /// twice under a key that works. When any item could not be checked just
+    /// now (the Enclave or Keychain refused), nothing moves and this throws,
+    /// as it does while no key works at all. Key items move first; the PIN
+    /// record, bindings and PIN journals only after, once no wallet key item
+    /// is left, so an interruption never leaves a wallet without its PIN.
+    /// Throws when the Keychain refused a write; what was moved stays moved
+    /// and kept, and a retry continues.
+    @discardableResult
+    static func setAside(keystore: KeystoreProtocol & KeystoreStoredValueAccess,
+                         seal: SecureEnclaveValueSeal) throws -> [String] {
+        try KeychainValueSeal.withWriteLock {
+            guard case .usable = try seal.sealingState() else {
+                throw KeystoreSystemError(status: errSecInteractionNotAllowed)
+            }
+            var dead: [(tag: String, stored: Data)] = []
+            var anyWalletReadable = false
+            var keyGone: [Data: Bool] = [:]
+            for tag in try keystore.allKeyIdentifiers() where seal.covers(identifier: tag) {
+                var stored = try keystore.fetchStoredValue(for: tag)
+                switch try state(of: stored, tag: tag, seal: seal, keyGone: &keyGone) {
+                case .opens:
+                    WalletSecretWipe.wipe(&stored)
+                    anyWalletReadable = anyWalletReadable || holdsWalletKeys(tag)
+                case .dead:
+                    dead.append((tag, stored))
+                }
+            }
+            var moved: [String] = []
+            func move(_ item: (tag: String, stored: Data)) throws {
+                let archive = archivePrefix + stamp() + "." + item.tag + archiveSuffix
+                try keystore.addKey(item.stored, with: archive)
+                guard try keystore.fetchStoredValue(for: archive) == item.stored else {
+                    throw KeystoreSystemError(status: errSecDecode)
+                }
+                try keystore.deleteKey(for: item.tag)
+                moved.append(item.tag)
+            }
+            for item in dead where !guardsOwnership(item.tag) { try move(item) }
+            let keysLeft = try keystore.allKeyIdentifiers().contains { holdsWalletKeys($0) }
+            if !anyWalletReadable, !keysLeft {
+                for item in dead where guardsOwnership(item.tag) { try move(item) }
+            }
+            if !moved.isEmpty { Logger.shared.warning("Wallet seal: \(moved.count) unreadable item(s) kept aside") }
+            return moved
+        }
+    }
+
+    private enum ItemState { case opens, dead }
+
+    /// Whether `stored` opens; throws when that cannot be told now.
+    private static func state(of stored: Data, tag: String, seal: SecureEnclaveValueSeal,
+                              keyGone: inout [Data: Bool]) throws -> ItemState {
+        guard KeychainValueSeal.isSealed(stored) else { return .opens }
+        guard let keyID = try? SealedEnvelope.keyID(of: stored) else { return .dead }
+        for attempt in 0 ..< 2 {
+            do {
+                var plain = try seal.open(stored, identifier: tag)
+                WalletSecretWipe.wipe(&plain)
+                return .opens
+            } catch KeychainSealError.integrityCheckFailed {
+                // Opened under a key that works, and the bytes do not match:
+                // a damaged envelope, once confirmed.
+                if attempt == 1 { return .dead }
+            } catch KeychainSealError.malformedEnvelope {
+                return .dead
+            } catch {
+                if keyGone[keyID] == nil { keyGone[keyID] = seal.isGone(keyID: keyID) }
+                if keyGone[keyID] == true { return .dead }
+                throw KeystoreSystemError(status: errSecInteractionNotAllowed)
+            }
+        }
+        return .dead
+    }
+
+    private static func stamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return formatter.string(from: Date()) + "-" + UUID().uuidString.prefix(8).lowercased()
     }
 }

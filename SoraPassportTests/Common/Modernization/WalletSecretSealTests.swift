@@ -6,20 +6,31 @@ import CryptoKit
 import SoraKeystore
 import XCTest
 
-/// The wrapping key record kept in memory, as the Keychain item holds it.
+/// The wrapping key records kept in memory, as the Keychain items hold them:
+/// `record` is generation 0, `generations` the later ones.
 final class InMemoryWrappingKeyStore: WrappingKeyStoring {
     var record: Data?
+    var generations: [Int: Data] = [:]
     var refusesAdd = false
+    /// Set to make every read throw, as a locked Keychain would.
+    var readFailure: OSStatus?
     private(set) var adds = 0
 
-    func load() throws -> Data? { record }
+    func load() throws -> Data? { try load(generation: 0) }
 
-    func add(_ record: Data) throws {
-        guard !refusesAdd, self.record == nil else {
+    func add(_ record: Data) throws { try add(record, generation: 0) }
+
+    func load(generation: Int) throws -> Data? {
+        if let readFailure { throw KeychainSealError.wrappingKeyUnavailable(readFailure) }
+        return generation == 0 ? record : generations[generation]
+    }
+
+    func add(_ record: Data, generation: Int) throws {
+        guard !refusesAdd, try load(generation: generation) == nil else {
             throw KeychainSealError.wrappingKeyUnavailable(errSecDuplicateItem)
         }
         adds += 1
-        self.record = record
+        if generation == 0 { self.record = record } else { generations[generation] = record }
     }
 }
 
@@ -154,7 +165,11 @@ final class WalletSecretSealTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    func testSimulatorKeychainRequiresAnInstalledSealForCoveredWrites() throws {
+    /// With no seal installed (a device without a Secure Enclave) a covered
+    /// value is stored as earlier versions stored it, but never over an
+    /// envelope, and no raw bytes replace one. With the seal, a value is
+    /// sealed and an envelope is replaced only by one that opens.
+    func testSimulatorKeychainNeverPutsAClearValueOverAnEnvelope() throws {
         let keychain = Keychain()
         let tag = UUID().uuidString + "-secretKey"
         let value = Data(repeating: 7, count: 64)
@@ -166,20 +181,14 @@ final class WalletSecretSealTests: XCTestCase {
                 KeychainValueSeal.installed = previous
                 if created { XCTAssertNoThrow(try keychain.deleteKey(for: tag)) }
             }
-            func add() throws {
-                try keychain.addKey(value, with: tag)
-                created = true
-            }
 
             KeychainValueSeal.installed = nil
-            XCTAssertThrowsError(try add()) {
-                XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
-            }
-            XCTAssertFalse(try keychain.checkKey(for: tag))
-            guard !created else { return }
+            try keychain.addKey(value, with: tag)
+            created = true
+            XCTAssertEqual(try keychain.fetchStoredValue(for: tag), value, "No seal: stored as before")
             let seal = SecureEnclaveValueSeal.forTests()
             KeychainValueSeal.installed = seal
-            try add()
+            try keychain.updateKey(value, with: tag)
             let box = try keychain.fetchStoredValue(for: tag)
             XCTAssertTrue(KeychainValueSeal.isSealed(box))
             XCTAssertEqual(try keychain.fetchKey(for: tag), value)
@@ -191,6 +200,7 @@ final class WalletSecretSealTests: XCTestCase {
             XCTAssertThrowsError(try keychain.replaceStoredValue(box, for: tag)) {
                 XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
             }
+            XCTAssertEqual(try keychain.fetchStoredValue(for: tag), box)
             KeychainValueSeal.installed = seal
             XCTAssertThrowsError(try keychain.replaceStoredValue(value, for: tag)) {
                 XCTAssertTrue($0 is KeystoreSystemError)
@@ -202,6 +212,39 @@ final class WalletSecretSealTests: XCTestCase {
             try keychain.replaceStoredValue(box, for: tag)
             XCTAssertEqual(try keychain.fetchKey(for: tag), value)
         }
+    }
+
+    /// Two spellings of one tag that Swift calls equal are two Keychain items:
+    /// both are listed, so a scan visits each.
+    func testSimulatorKeychainListsCanonicallyEquivalentTagsSeparately() throws {
+        let keychain = Keychain()
+        let stem = UUID().uuidString
+        let composed = stem + "-caf\u{E9}-seed"
+        let decomposed = stem + "-cafe\u{301}-seed"
+        XCTAssertEqual(composed, decomposed)
+        XCTAssertNotEqual(Data(composed.utf8), Data(decomposed.utf8))
+        try KeychainValueSeal.withWriteLock {
+            let previous = KeychainValueSeal.installed
+            KeychainValueSeal.installed = nil
+            defer {
+                KeychainValueSeal.installed = previous
+                try? keychain.deleteKey(for: composed)
+                try? keychain.deleteKey(for: decomposed)
+            }
+            try XCTSkipIf(try keychain.checkKey(for: composed) || keychain.checkKey(for: decomposed))
+            try keychain.addKey(Data([1]), with: composed)
+            try keychain.addKey(Data([2]), with: decomposed)
+            let listed = try keychain.allKeyIdentifiers().filter { $0.hasPrefix(stem) }
+            XCTAssertEqual(Set(listed.map { Data($0.utf8) }), [Data(composed.utf8), Data(decomposed.utf8)])
+            XCTAssertEqual(try keychain.fetchKey(for: composed), Data([1]))
+            XCTAssertEqual(try keychain.fetchKey(for: decomposed), Data([2]))
+        }
+        XCTAssertEqual(try Keychain.keyIdentifiers(fromKeychainAttributes: [
+            [kSecAttrApplicationTag as String: Data(composed.utf8)],
+            [kSecAttrApplicationTag as String: Data(decomposed.utf8)],
+            [kSecAttrApplicationTag as String: Data(composed.utf8)],
+        ]).map { Data($0.utf8) }.sorted { $0.lexicographicallyPrecedes($1) },
+            [Data(composed.utf8), Data(decomposed.utf8)].sorted { $0.lexicographicallyPrecedes($1) })
     }
     #endif
 
@@ -297,13 +340,12 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertEqual(store.adds, 1)
     }
 
-    /// A stored key that does not open (an erased iPhone restored from its
-    /// backup has a new Enclave, or a passing Enclave refusal): nothing new is
-    /// sealed to it and nothing is written in the clear over its envelopes;
-    /// covered writes and reads fail as Keychain errors, which every caller
-    /// retries and none takes for a missing or mismatched key. Every record
-    /// stays where it is.
-    func testAStoredKeyThatDoesNotOpenChangesNothingAndFailsAsTheKeychainWould() throws {
+    /// A stored key that does not open while no new key opens either (the
+    /// Enclave refuses just now): nothing new is sealed and nothing is written
+    /// in the clear over its envelopes; covered writes and reads fail as
+    /// Keychain errors, which every caller retries and none takes for a
+    /// missing or mismatched key. Every record stays where it is.
+    func testAStoredKeyThatDoesNotOpenWhileTheEnclaveRefusesChangesNothing() throws {
         let store = InMemoryWrappingKeyStore()
         let base = InMemoryKeychain()
         let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
@@ -326,6 +368,7 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertEqual(try base.fetchKey(for: KeystoreTag.seedTagForAddress(address)), envelope)
         XCTAssertFalse(try base.checkKey(for: KeystoreTag.secretKeyTagForAddress(address)))
         XCTAssertEqual(store.record, record, "The record is never replaced")
+        XCTAssertEqual(store.generations, [:], "No key is added while the Enclave refuses")
         // Values that are not covered are written as always.
         XCTAssertNoThrow(try after.saveKey(Data("name".utf8), with: KeystoreTag.legacyUsername.rawValue))
 
@@ -333,6 +376,71 @@ final class WalletSecretSealTests: XCTestCase {
             lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: isolatedGate()))
         XCTAssertEqual(outcome.key, "unproven")
         XCTAssertEqual(try base.fetchKey(for: KeystoreTag.seedTagForAddress(address)), envelope)
+    }
+
+    /// An erased iPhone restored from its backup: the record comes back but
+    /// its Enclave key is gone, while a new key works. A new generation is
+    /// added beside the old record; new values are sealed to it; the old
+    /// envelopes stay byte for byte, are never overwritten by an ordinary
+    /// write, and are known to be unreadable for good.
+    func testAKeyThatIsGoneWhileTheEnclaveWorksGetsANewGenerationBesideIt() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let seed = KeystoreTag.seedTagForAddress(address)
+        let old = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try old.saveSeed(Data(repeating: 3, count: 32), address: address)
+        let envelope = try base.fetchKey(for: seed)
+        let first = try XCTUnwrap(store.record)
+        let gone = try SecureEnclaveValueSeal.decode(first).keyData
+
+        let keys = SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        guard case let .usable(current) = try seal.keyState() else { return XCTFail("Expected a new key") }
+        XCTAssertNotEqual(current.publicKey, try SecureEnclaveValueSeal.decode(first).publicKey)
+        XCTAssertEqual(store.record, first, "The old record is never replaced")
+        XCTAssertEqual(Array(store.generations.keys), [1])
+
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        let secret = KeystoreTag.secretKeyTagForAddress(address)
+        try keystore.saveSecretKey(Data(repeating: 5, count: 64), address: address)
+        XCTAssertEqual(try keystore.fetchKey(for: secret), Data(repeating: 5, count: 64))
+        XCTAssertTrue(KeychainValueSeal.isSealed(try base.fetchKey(for: secret)))
+
+        XCTAssertThrowsError(try keystore.fetchSeedForAddress(address)) { XCTAssertTrue($0 is KeystoreSystemError) }
+        XCTAssertThrowsError(try keystore.updateKey(Data(repeating: 4, count: 32), with: seed)) {
+            XCTAssertTrue($0 is KeystoreSystemError)
+        }
+        XCTAssertEqual(try base.fetchKey(for: seed), envelope)
+
+        // A later launch reads both records and adds nothing more.
+        let later = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertEqual(try later.keyState(), .usable(current))
+        XCTAssertEqual(Array(store.generations.keys), [1])
+    }
+
+    /// Values sealed to an earlier generation keep opening with their own key
+    /// when it works again.
+    func testEnvelopesOfAnEarlierGenerationOpenWithTheirOwnKey() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let seed = KeystoreTag.seedTagForAddress(address)
+        try SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+            .saveSeed(Data(repeating: 3, count: 32), address: address)
+        let first = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        var refuseFirst = true
+        let keys = SoftwareWrappingKeys { record, _ in
+            if refuseFirst, record.keyData == first { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertNotNil(try seal.wrappingKey())
+        XCTAssertEqual(Array(store.generations.keys), [1])
+        refuseFirst = false
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        XCTAssertEqual(try keystore.fetchSeedForAddress(address), Data(repeating: 3, count: 32))
+        try keystore.updateKey(Data(repeating: 6, count: 32), with: seed)
+        XCTAssertEqual(try keystore.fetchSeedForAddress(address), Data(repeating: 6, count: 32))
     }
 
     func testAWrappingKeyRecordTheKeychainRefusesToStoreFailsTheWriteNotIntoTheClear() throws {
@@ -346,55 +454,281 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertFalse(try base.checkKey(for: KeystoreTag.secretKeyTagForAddress(address)))
     }
 
-    /// Envelopes exist but their record is gone: no new key is made, because
-    /// it would never open them and would hide that they are unreadable.
-    func testNoNewKeyIsMadeOverEnvelopesWhoseKeyIsGone() throws {
+    /// Envelopes exist but their record is gone. A new key is made in
+    /// generation 1, never in the slot of the record they need, so new
+    /// wallets are sealed and can still be created and restored. The orphan
+    /// stays byte for byte: no ordinary write replaces it.
+    func testEnvelopesWhoseRecordIsGoneDoNotStopNewSealedValues() throws {
         let tag = KeystoreTag.seedTagForAddress(address)
         let base = InMemoryKeychain()
-        let original = SecureEnclaveValueSeal.forTests()
-        let prior = try original.storedValue(for: Data([4]), identifier: tag)
+        let prior = try SecureEnclaveValueSeal.forTests().storedValue(for: Data([4]), identifier: tag)
         try base.addKey(prior, with: tag)
         let store = InMemoryWrappingKeyStore()
         let seal = SecureEnclaveValueSeal(store: store, keys: SoftwareWrappingKeys(),
                                           covers: WalletSecretSealPolicy.covers,
-                                          hasSealedValues: { WalletSecretSealPolicy.hasSealedValues(in: base) })
-        XCTAssertEqual(try seal.keyState(), .unavailable(.orphanedEnvelopes))
+                                          hasSealedValues: { try WalletSecretSealPolicy.hasSealedValues(in: base) })
+        guard case .usable = try seal.keyState() else { return XCTFail("Expected a usable key") }
         XCTAssertNil(store.record)
-        XCTAssertThrowsError(try seal.storedValue(for: Data([1, 2, 3]), identifier: tag)) {
-            XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecNotAvailable))
-        }
+        XCTAssertEqual(Array(store.generations.keys), [1])
         let keystore = SealingKeystore(base: base, sealing: seal)
+        let other = "another" + KeystoreTag.seedTagForAddress(address)
+        try keystore.addKey(Data([5]), with: other)
+        XCTAssertTrue(KeychainValueSeal.isSealed(try base.fetchKey(for: other)))
+        XCTAssertEqual(try keystore.fetchKey(for: other), Data([5]))
         XCTAssertThrowsError(try keystore.updateKey(Data([5]), with: tag)) {
             XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
         }
         XCTAssertEqual(try base.fetchKey(for: tag), prior)
-        XCTAssertNil(store.record)
     }
 
-    func testMalformedWrappingRecordRefusesToStoreSecretsAndRemainsIntact() throws {
+    /// A scan that could not finish is not remembered, and it does not stop
+    /// a key from being made: the first key then takes generation 1.
+    func testAnUnfinishedEnvelopeScanIsNotRemembered() throws {
+        var scans = 0
+        let store = InMemoryWrappingKeyStore()
+        let seal = SecureEnclaveValueSeal(store: store, keys: SoftwareWrappingKeys(),
+                                          covers: WalletSecretSealPolicy.covers,
+                                          hasSealedValues: {
+                                              scans += 1
+                                              throw KeystoreSystemError(status: errSecInteractionNotAllowed)
+                                          })
+        store.readFailure = errSecInteractionNotAllowed
+        XCTAssertThrowsError(try seal.keyState()) {
+            XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecInteractionNotAllowed))
+        }
+        XCTAssertEqual(scans, 0, "A record that could not be read is not taken for an absent one")
+        store.readFailure = nil
+        guard case .usable = try seal.keyState() else { return XCTFail("Expected a usable key") }
+        XCTAssertEqual(scans, 1)
+        XCTAssertNil(store.record)
+        XCTAssertEqual(Array(store.generations.keys), [1])
+    }
+
+    /// A malformed record stays as it is, and a new key is added beside it.
+    func testAMalformedWrappingRecordStaysAndANewKeyIsAddedBesideIt() throws {
         let store = InMemoryWrappingKeyStore()
         store.record = Data([0])
         let seal = SecureEnclaveValueSeal.forTests(store: store)
-        XCTAssertEqual(try seal.keyState(), .unavailable(.malformedRecord))
-        XCTAssertThrowsError(try seal.storedValue(for: Data([1]), identifier: KeystoreTag.pincode.rawValue)) {
-            XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecNotAvailable))
-        }
+        guard case .usable = try seal.keyState() else { return XCTFail("Expected a usable key") }
+        let box = try seal.storedValue(for: Data([1]), identifier: KeystoreTag.pincode.rawValue)
+        XCTAssertTrue(KeychainValueSeal.isSealed(box))
         XCTAssertEqual(store.record, Data([0]))
-        XCTAssertEqual(store.adds, 0)
+        XCTAssertEqual(Array(store.generations.keys), [1])
+
+        // When no key can be made either, the state says why and values are
+        // stored as before.
+        let broken = InMemoryWrappingKeyStore()
+        broken.record = Data([0])
+        let refusing = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        let none = SecureEnclaveValueSeal.forTests(store: broken, keys: refusing)
+        XCTAssertEqual(try none.keyState(), .unavailable(.malformedRecord))
+        XCTAssertEqual(try none.storedValue(for: Data([1]), identifier: KeystoreTag.pincode.rawValue), Data([1]))
+        XCTAssertEqual(broken.adds, 0)
     }
 
-    func testAnEnvelopeThatDoesNotOpenIsReportedNeverRewritten() throws {
+    /// An envelope sealed to the current key that does not open (damaged
+    /// bytes) is reported and never rewritten or moved.
+    func testADamagedEnvelopeOfTheCurrentKeyIsReportedNeverRewritten() throws {
         let base = InMemoryKeychain()
-        let other = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests())
-        try other.saveEntropy(Data(repeating: 9, count: 16), address: address)
-        let foreign = try base.fetchKey(for: KeystoreTag.entropyTagForAddress(address))
         let seal = SecureEnclaveValueSeal.forTests()
-        let outcome = WalletSecretSealMigration.run(keystore: SealingKeystore(base: base, sealing: seal), seal: seal,
-            settings: InMemorySettingsManager(),
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        let tag = KeystoreTag.entropyTagForAddress(address)
+        try keystore.saveEntropy(Data(repeating: 9, count: 16), address: address)
+        var damaged = try base.fetchKey(for: tag)
+        damaged[damaged.count - 1] ^= 1
+        try base.updateKey(damaged, with: tag)
+        let outcome = WalletSecretSealMigration.run(keystore: keystore, seal: seal, settings: InMemorySettingsManager(),
             lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: isolatedGate()))
         XCTAssertEqual(outcome.unreadable, 1)
         XCTAssertEqual(outcome.sealed, 0)
-        XCTAssertEqual(try base.fetchKey(for: KeystoreTag.entropyTagForAddress(address)), foreign)
+        XCTAssertEqual(try base.fetchKey(for: tag), damaged)
+
+        // Only the person's choice to set up this iPhone again moves it, kept
+        // byte for byte, so a new wallet or a restore can use the tag.
+        XCTAssertEqual(try WalletUnreadableSecrets.setAside(keystore: keystore, seal: seal), [tag])
+        XCTAssertFalse(try base.checkKey(for: tag))
+        let archive = try XCTUnwrap(try base.allKeyIdentifiers().first { WalletUnreadableSecrets.originalTag(of: $0) == tag })
+        XCTAssertEqual(try base.fetchKey(for: archive), damaged)
+        try keystore.saveEntropy(Data(repeating: 9, count: 16), address: address)
+        XCTAssertEqual(try keystore.fetchEntropyForAddress(address), Data(repeating: 9, count: 16))
+    }
+
+    // MARK: A key this iPhone no longer has
+
+    private func snapshot(_ keychain: InMemoryKeychain) throws -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: keychain.allKeyIdentifiers().map { ($0, try keychain.fetchKey(for: $0)) })
+    }
+
+    /// An erased iPhone restored from its backup: every sealed item comes
+    /// back, its key does not. Launches add a new key and change nothing
+    /// else. When the person chooses to set up this iPhone again, each old
+    /// envelope is kept aside exactly as stored (openable by its own key
+    /// alone), and every restore, new wallet and new PIN works. Nothing is
+    /// ever put back by itself, even once the old key works again.
+    func testAnErasedAndRestoredIPhoneLosesNothingAndCanRestoreItsWallets() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        let other = "cnVkoGs3rEMqLqY27c2nNVXtHkYvn3eAU2bBF1ebCfwhv8Kf"
+        try before.saveEntropy(Data(repeating: 1, count: 16), address: address)
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        try before.saveSecretKey(Data(repeating: 3, count: 64), address: address)
+        try before.saveDeriviation("//soramain", address: address)
+        try before.saveSeed(Data(repeating: 4, count: 32), address: other)
+        try WalletOwnerPIN.storeVerifier(try WalletPINVerifier(pin: "135790"), keystore: before, provenBy: "135790")
+        try before.saveKey(JSONEncoder().encode(WalletOwnerPIN.Binding(pin: "135790")),
+                           with: address + WalletOwnerPIN.bindingSuffix)
+        try before.saveKey(Data("someone".utf8), with: KeystoreTag.legacyUsername.rawValue)
+        let sealedTags = try base.allKeyIdentifiers().filter(WalletSecretSealPolicy.covers)
+        XCTAssertEqual(sealedTags.count, 7)
+        var original: [String: Data] = [:]
+        for tag in sealedTags { original[tag] = try base.fetchKey(for: tag) }
+
+        // The new Enclave: the stored key fails every use, a new one works.
+        let gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        var erased = true
+        let keys = SoftwareWrappingKeys { record, _ in
+            if erased, record.keyData == gone { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        let settings = InMemorySettingsManager()
+        let outcome = WalletSecretSealMigration.run(keystore: keystore, seal: seal, settings: settings,
+            lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: isolatedGate()))
+        XCTAssertEqual(outcome.key, "usable")
+        for tag in sealedTags { XCTAssertEqual(try base.fetchKey(for: tag), original[tag], "Launches move nothing: \(tag)") }
+        XCTAssertEqual(Array(store.generations.keys), [1])
+
+        let moved = try WalletUnreadableSecrets.setAside(keystore: keystore, seal: seal)
+        XCTAssertEqual(Set(moved), Set(sealedTags))
+        for tag in sealedTags { XCTAssertFalse(try base.checkKey(for: tag), tag) }
+        XCTAssertFalse(try keystore.hasRetainedWalletKeys())
+        XCTAssertEqual(try base.fetchKey(for: KeystoreTag.legacyUsername.rawValue), Data("someone".utf8))
+        let archives = try base.allKeyIdentifiers().filter { WalletUnreadableSecrets.originalTag(of: $0) != nil }
+        XCTAssertEqual(archives.count, 7)
+        for archive in archives {
+            let tag = try XCTUnwrap(WalletUnreadableSecrets.originalTag(of: archive))
+            XCTAssertFalse(WalletSecretSealPolicy.covers(archive), archive)
+            XCTAssertFalse(KeychainValueSeal.requiresSeal(archive), archive)
+            XCTAssertEqual(try base.fetchKey(for: archive), original[tag], "Kept exactly as stored: \(tag)")
+        }
+
+        // The wallet is restored with its phrase and a new PIN is set.
+        try keystore.saveEntropy(Data(repeating: 1, count: 16), address: address)
+        try WalletOwnerPIN.storeVerifier(try WalletPINVerifier(pin: "246800"), keystore: keystore, provenBy: "246800")
+        XCTAssertEqual(try keystore.fetchEntropyForAddress(address), Data(repeating: 1, count: 16))
+        XCTAssertTrue(keystore.storedPINOpens(with: "246800"))
+        XCTAssertEqual(try WalletUnreadableSecrets.setAside(keystore: keystore, seal: seal), [])
+
+        // Should the old key ever work again, nothing comes back by itself,
+        // and what was kept still opens with that key alone.
+        erased = false
+        let revived = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        _ = WalletSecretSealMigration.run(keystore: SealingKeystore(base: base, sealing: revived), seal: revived,
+            settings: settings, lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: isolatedGate()))
+        XCTAssertFalse(try base.checkKey(for: KeystoreTag.seedTagForAddress(address)))
+        XCTAssertTrue(keystore.storedPINOpens(with: "246800"))
+        for archive in archives {
+            let tag = try XCTUnwrap(WalletUnreadableSecrets.originalTag(of: archive))
+            XCTAssertNoThrow(try revived.open(try base.fetchKey(for: archive), identifier: tag), tag)
+        }
+    }
+
+    /// While any wallet's keys can be read (an item an earlier version never
+    /// sealed), the PIN record and owner bindings stay even when they do not
+    /// open: a new PIN can never claim that wallet.
+    func testAReadableWalletKeepsThePINAndItsBindingSoANewPINCannotClaimIt() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try base.addKey(Data(repeating: 3, count: 64), with: KeystoreTag.secretKeyTagForAddress(address))
+        let binding = address + WalletOwnerPIN.bindingSuffix
+        try before.saveKey(JSONEncoder().encode(WalletOwnerPIN.Binding(pin: "135790")), with: binding)
+        try WalletOwnerPIN.storeVerifier(try WalletPINVerifier(pin: "135790"), keystore: before, provenBy: "135790")
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        let stored = try snapshot(base)
+
+        let gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        let keys = SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        XCTAssertEqual(try WalletUnreadableSecrets.setAside(keystore: keystore, seal: seal),
+                       [KeystoreTag.seedTagForAddress(address)], "Only the unreadable key item")
+        XCTAssertEqual(try base.fetchKey(for: binding), stored[binding])
+        XCTAssertEqual(try base.fetchKey(for: KeystoreTag.pincode.rawValue), stored[KeystoreTag.pincode.rawValue])
+    }
+
+    /// A stored key that fails while a new one works: launches add the new
+    /// key, seal new values to it and move nothing. The old key's envelopes
+    /// open again as soon as it works.
+    func testAKeyThatFailsMovesNothingAndItsEnvelopesOpenWhenItWorks() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        let first = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        var failing = true
+        let keys = SoftwareWrappingKeys { record, _ in
+            if failing, record.keyData == first { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        let envelope = try base.fetchKey(for: KeystoreTag.seedTagForAddress(address))
+        _ = WalletSecretSealMigration.run(keystore: keystore, seal: seal, settings: InMemorySettingsManager(),
+            lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: isolatedGate()))
+        XCTAssertEqual(try base.fetchKey(for: KeystoreTag.seedTagForAddress(address)), envelope)
+        try keystore.saveSecretKey(Data(repeating: 3, count: 64), address: address)
+        failing = false
+        XCTAssertEqual(try keystore.fetchSeedForAddress(address), Data(repeating: 2, count: 32))
+        XCTAssertEqual(try keystore.fetchSecretKeyForAddress(address), Data(repeating: 3, count: 64))
+    }
+
+    /// With no key that works now (the Enclave refuses every key), choosing
+    /// to set up again moves no Keychain item and says it could not.
+    func testSettingUpAgainMovesNothingWhileNoKeyWorks() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed) }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let stored = try snapshot(base)
+        XCTAssertThrowsError(try WalletUnreadableSecrets.setAside(keystore: SealingKeystore(base: base, sealing: seal),
+                                                                  seal: seal))
+        XCTAssertEqual(try snapshot(base), stored)
+    }
+
+    /// An item's own key refuses once just now, while a newer key works and
+    /// the item's key proves again when checked: the item is not lost, so
+    /// nothing moves at all and the choice says it could not finish.
+    func testSettingUpAgainMovesNothingWhenAnItemCouldNotBeCheckedNow() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        try WalletOwnerPIN.storeVerifier(try WalletPINVerifier(pin: "135790"), keystore: before, provenBy: "135790")
+        let first = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        var failing = true
+        var refusals = 0
+        let keys = SoftwareWrappingKeys { record, _ in
+            guard record.keyData == first else { return }
+            if failing { throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
+            if refusals > 0 {
+                refusals -= 1
+                throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed)
+            }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertNotNil(try seal.wrappingKey())
+        XCTAssertEqual(Array(store.generations.keys), [1])
+        failing = false
+        refusals = 1
+        let stored = try snapshot(base)
+        XCTAssertThrowsError(try WalletUnreadableSecrets.setAside(keystore: SealingKeystore(base: base, sealing: seal),
+                                                                  seal: seal))
+        XCTAssertEqual(try snapshot(base), stored)
     }
 
     /// A wallet left from an earlier install whose binding happens to use the
@@ -415,31 +749,38 @@ final class WalletSecretSealTests: XCTestCase {
         XCTAssertTrue(try owner.currentPINMayOwn(address: "retained"))
     }
 
-    func testFailedCreationRefusesNewSecretsAndPreservesReadableLegacyValues() throws {
+    /// No key can be made (no working Enclave): values are stored as earlier
+    /// versions stored them, so wallets can still be created and restored,
+    /// but never over an envelope.
+    func testWithNoKeyValuesAreStoredAsBeforeButNeverOverAnEnvelope() throws {
         let store = InMemoryWrappingKeyStore()
         let keys = SoftwareWrappingKeys { _, _ in throw KeychainSealError.wrappingKeyUnavailable(errSecAuthFailed) }
         let base = InMemoryKeychain()
         let keystore = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store, keys: keys))
         let tag = KeystoreTag.secretKeyTagForAddress(address)
         let seed = KeystoreTag.seedTagForAddress(address)
+        let entropy = KeystoreTag.entropyTagForAddress(address)
         let legacy = Data(repeating: 1, count: 32)
         try base.addKey(legacy, with: seed)
-        XCTAssertThrowsError(try keystore.addKey(Data(repeating: 2, count: 64), with: tag)) {
+        try keystore.addKey(Data(repeating: 2, count: 64), with: tag)
+        XCTAssertEqual(try base.fetchKey(for: tag), Data(repeating: 2, count: 64))
+        try keystore.updateKey(Data(repeating: 3, count: 32), with: seed)
+        XCTAssertEqual(try keystore.fetchSeedForAddress(address), Data(repeating: 3, count: 32))
+        let envelope = try SecureEnclaveValueSeal.forTests().storedValue(for: Data(repeating: 4, count: 16),
+                                                                         identifier: entropy)
+        try base.addKey(envelope, with: entropy)
+        XCTAssertThrowsError(try keystore.updateKey(Data(repeating: 5, count: 16), with: entropy)) {
             XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
         }
-        XCTAssertFalse(try base.checkKey(for: tag))
-        XCTAssertThrowsError(try keystore.updateKey(Data(repeating: 3, count: 32), with: seed)) {
-            XCTAssertEqual(($0 as? KeystoreSystemError)?.status, errSecNotAvailable)
-        }
-        XCTAssertEqual(try base.fetchKey(for: seed), legacy)
-        XCTAssertEqual(try keystore.fetchSeedForAddress(address), legacy)
-        let name = KeystoreTag.legacyUsername.rawValue
-        try keystore.addKey(Data([4]), with: name)
-        XCTAssertEqual(try base.fetchKey(for: name), Data([4]))
+        XCTAssertEqual(try base.fetchKey(for: entropy), envelope)
         XCTAssertNil(store.record)
+        XCTAssertEqual(store.generations, [:])
     }
 
-    func testAPassingEnclaveFailureDoesNotLeaveLaterValuesUnsealed() throws {
+    /// A refusal while making the first key is not remembered: the value of
+    /// that moment is stored as before (and sealed at a later launch), and the
+    /// next write makes the key.
+    func testAPassingEnclaveFailureIsNotRemembered() throws {
         let store = InMemoryWrappingKeyStore()
         var failures = 1
         let keys = SoftwareWrappingKeys { _, _ in
@@ -449,9 +790,7 @@ final class WalletSecretSealTests: XCTestCase {
         }
         let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
         let identifier = KeystoreTag.seedTagForAddress(address)
-        XCTAssertThrowsError(try seal.storedValue(for: Data([7]), identifier: identifier)) {
-            XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecNotAvailable))
-        }
+        XCTAssertEqual(try seal.storedValue(for: Data([7]), identifier: identifier), Data([7]))
         XCTAssertNil(store.record)
         let base = InMemoryKeychain()
         let keystore = SealingKeystore(base: base, sealing: seal)
@@ -469,10 +808,35 @@ final class WalletSecretSealTests: XCTestCase {
         let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
         XCTAssertEqual(try seal.keyState(), .unavailable(.creationFailed))
         XCTAssertNil(store.record)
-        XCTAssertThrowsError(try seal.storedValue(for: Data([7]), identifier: KeystoreTag.seedTagForAddress(address))) {
+        XCTAssertEqual(try seal.storedValue(for: Data([7]), identifier: KeystoreTag.seedTagForAddress(address)),
+                       Data([7]))
+        XCTAssertNil(store.record)
+    }
+
+    /// A key proven earlier in this process is proven again before a value is
+    /// sealed to it: a key that stopped opening, or whose record is gone, gets
+    /// nothing new.
+    func testAKeyIsProvenAgainBeforeEachSealedWrite() throws {
+        let store = InMemoryWrappingKeyStore()
+        var refuse = false
+        let keys = SoftwareWrappingKeys { _, _ in
+            if refuse { throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed) }
+        }
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        let identifier = KeystoreTag.seedTagForAddress(address)
+        XCTAssertTrue(KeychainValueSeal.isSealed(try seal.storedValue(for: Data([1]), identifier: identifier)))
+        refuse = true
+        XCTAssertThrowsError(try seal.storedValue(for: Data([2]), identifier: identifier)) {
             XCTAssertEqual($0 as? KeychainSealError, .wrappingKeyUnavailable(errSecNotAvailable))
         }
-        XCTAssertNil(store.record)
+        XCTAssertEqual(store.generations, [:])
+        refuse = false
+        let first = try XCTUnwrap(store.record)
+        store.record = nil
+        let box = try seal.storedValue(for: Data([3]), identifier: identifier)
+        XCTAssertNotEqual(try SealedEnvelope.keyID(of: box),
+                          try SecureEnclaveValueSeal.decode(first).keyID, "Never sealed to a record that is gone")
+        XCTAssertEqual(try seal.open(box, identifier: identifier), Data([3]))
     }
 
     // MARK: PIN verifier
@@ -638,7 +1002,9 @@ final class WalletSecretSealTests: XCTestCase {
         }
     }
 
-    func testSameValueRollbackReusesTheVerifiedEnvelope() throws {
+    /// The update took but could not be read back: the verified envelope
+    /// stays (it opens to the same value) and nothing more is written.
+    func testAnUnreadableReadBackLeavesTheVerifiedEnvelopeAlone() throws {
         let seal = SecureEnclaveValueSeal.forTests()
         let old = Data("246810".utf8)
         let tag = KeystoreTag.pincode.rawValue
@@ -646,11 +1012,16 @@ final class WalletSecretSealTests: XCTestCase {
         let item = MigrationItem(old, seal: seal, fault: .rawReadFailed)
         XCTAssertFalse(WalletSecretSealMigration.replaceVerified(tag, current: old, with: box,
                                                                  plain: old, keystore: item, seal: seal))
-        XCTAssertEqual(item.requests, [box, box])
+        XCTAssertEqual(item.requests, [box])
+        item.fault = .none
+        XCTAssertEqual(item.stored, box)
         XCTAssertEqual(try WalletPINRecord.load(item), .legacy("246810"))
     }
 
-    func testInterruptedPINConversionRestoresThePriorPINUnderASeal() throws {
+    /// An interrupted PIN conversion leaves a record the PIN opens: the
+    /// verified verifier when the read-back could not be made, or the exact
+    /// prior record when the stored envelope did not read back as it should.
+    func testInterruptedPINConversionLeavesARecordThePINOpens() throws {
         let seal = SecureEnclaveValueSeal.forTests()
         let pin = "246810"
         let tag = KeystoreTag.pincode.rawValue
@@ -663,16 +1034,24 @@ final class WalletSecretSealTests: XCTestCase {
             let item = MigrationItem(prior, seal: seal, fault: fault)
             var outcome = WalletSecretSealMigration.Outcome()
             XCTAssertThrowsError(try WalletSecretSealMigration.convertPIN(keystore: item, seal: seal, outcome: &outcome))
-            XCTAssertEqual(item.requests.count, 2)
-            XCTAssertTrue(item.requests.allSatisfy(KeychainValueSeal.isSealed))
-            let proposed = try seal.open(XCTUnwrap(item.requests.first), identifier: tag)
-            guard case let .verifier(verifier) = try WalletPINRecord.decode(proposed) else {
+            let proposal = try XCTUnwrap(item.requests.first)
+            XCTAssertTrue(KeychainValueSeal.isSealed(proposal))
+            guard case let .verifier(verifier) = try WalletPINRecord.decode(seal.open(proposal, identifier: tag)) else {
                 return XCTFail("Expected the new PIN verifier")
             }
             XCTAssertTrue(try verifier.matches(pin))
-            XCTAssertEqual(item.stored, try XCTUnwrap(item.requests.last))
-            if prior == sealed { XCTAssertEqual(item.stored, sealed) }
-            XCTAssertEqual(try WalletPINRecord.load(item), .legacy(pin))
+            item.fault = .none
+            switch fault {
+            case .rawReadFailed, .appliedThenUnknown:
+                XCTAssertEqual(item.requests, [proposal], "\(fault)")
+                XCTAssertEqual(item.stored, proposal)
+                XCTAssertEqual(try WalletPINRecord.load(item), .verifier(verifier))
+            default:
+                XCTAssertEqual(item.requests, [proposal, prior], "\(fault): the exact prior bytes")
+                XCTAssertEqual(item.stored, prior)
+                XCTAssertEqual(try WalletPINRecord.load(item), .legacy(pin))
+            }
+            XCTAssertTrue(item.storedPINOpens(with: pin))
         }
     }
 
@@ -696,14 +1075,35 @@ final class WalletSecretSealTests: XCTestCase {
         assertAborted(stored: new, expected: old, proposal: box)
         assertAborted(stored: old, expected: old, proposal: malformed)
         assertAborted(stored: malformed, expected: malformed, proposal: box)
-        // The proposal opens. The software provider refuses the recovery-envelope check.
+        // The proposal opens, then the key refuses the read-back: the exact
+        // original goes back over this conversion's own envelope.
         var attempts = 0
         keys.beforeUse = { _, _ in
             attempts += 1
             if attempts > 1 { throw KeychainSealError.wrappingKeyUnavailable(errSecInteractionNotAllowed) }
         }
-        assertAborted(stored: old, expected: old, proposal: box)
+        let item = MigrationItem(old, seal: seal, fault: .none)
+        XCTAssertFalse(WalletSecretSealMigration.replaceVerified(tag, current: old, with: box,
+                                                                 plain: new, keystore: item, seal: seal))
+        XCTAssertEqual(item.requests, [box, old])
+        XCTAssertEqual(item.stored, old)
         XCTAssertEqual(attempts, 2)
+    }
+
+    /// Another writer changed the item after this conversion's update: its
+    /// value is never overwritten by a rollback.
+    func testARollbackNeverOverwritesAnotherWritersValue() throws {
+        let seal = SecureEnclaveValueSeal.forTests()
+        let tag = KeystoreTag.pincode.rawValue
+        let old = Data("246810".utf8)
+        let box = try seal.storedValue(for: old, identifier: tag)
+        let item = MigrationItem(old, seal: seal, fault: .openedMismatch)
+        let newer = try seal.storedValue(for: Data("135790".utf8), identifier: tag)
+        item.afterFirstRequest = { item.overwrite(newer) }
+        XCTAssertFalse(WalletSecretSealMigration.replaceVerified(tag, current: old, with: box,
+                                                                 plain: old, keystore: item, seal: seal))
+        XCTAssertEqual(item.requests, [box])
+        XCTAssertEqual(item.stored, newer)
     }
 
     /// One synthetic PIN item. Keep every attempted raw replacement, including refusals.
@@ -714,9 +1114,14 @@ final class WalletSecretSealTests: XCTestCase {
         }
         private let tag = KeystoreTag.pincode.rawValue
         private let seal: SecureEnclaveValueSeal
-        private let fault: Fault
+        /// The fault stays until cleared: a test clears it to read the result.
+        var fault: Fault
         private(set) var stored: Data
         private(set) var requests: [Data] = []
+        /// Runs once, at the read-back after the first replacement: another
+        /// writer storing its value between that read and any rollback.
+        var afterFirstRequest: (() -> Void)?
+        func overwrite(_ value: Data) { stored = value }
 
         init(_ stored: Data, seal: SecureEnclaveValueSeal, fault: Fault) {
             self.stored = stored
@@ -739,6 +1144,10 @@ final class WalletSecretSealTests: XCTestCase {
         }
 
         func fetchKey(for identifier: String) throws -> Data {
+            if requests.count == 1, let other = afterFirstRequest {
+                afterFirstRequest = nil
+                other()
+            }
             if requests.count == 1 {
                 if fault == .openedReadFailed { throw KeystoreError.unexpectedFail }
                 if fault == .openedMismatch { return Data([0]) }
