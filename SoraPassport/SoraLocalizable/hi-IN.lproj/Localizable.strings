@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "इस बदलाव को अधिकृत करने के लिए ऐप का मौजूदा PIN दर्ज करें।";
 "Enter a valid PIN." = "मान्य PIN दर्ज करें।";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PIN अपडेट पूरा नहीं हो सका। फिर कोशिश करें। आपके वॉलेट की कुंजियाँ नहीं बदली हैं।";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "आपका नया PIN सहेज लिया गया है। अगली बार ऐप अनलॉक करते समय इसका उपयोग करें। आपके वॉलेट की कुंजियाँ नहीं बदली हैं।";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "इन वॉलेट का कोई स्वामित्व PIN सहेजा नहीं गया है। इन्हें अपने रिकवरी वाक्यांश या Google Drive बैकअप से बहाल करें।";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "वह PIN दर्ज करें जो इन वॉलेट की सुरक्षा करता था। केवल उस PIN के स्वामित्व वाले वॉलेट बहाल होंगे और यह ऐप उसी PIN का उपयोग करेगा।";
 "Enter the PIN that protected the wallets you want to restore." = "वह PIN दर्ज करें जो उन वॉलेट की सुरक्षा करता था जिन्हें आप बहाल करना चाहते हैं।";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "अपना वाक्यांश, सीड, निजी कुंजी या PIN कभी किसी को न भेजें।";
 "No detailed check was recorded by the previous build." = "पिछले बिल्ड ने कोई विस्तृत जाँच दर्ज नहीं की।";
 "No recovery package was published." = "कोई रिकवरी पैकेज प्रकाशित नहीं हुआ।";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "रिकवरी पैकेज साझा नहीं किया गया। यह इस डिवाइस पर इस ऐप के निजी कैश में रहता है।";
 "Open SORA support" = "SORA सहायता खोलें";
 "Original derivation path (optional)" = "मूल व्युत्पत्ति पथ (वैकल्पिक)";
 "Protect the returned wallets" = "वापस लाए गए वॉलेट सुरक्षित करें";

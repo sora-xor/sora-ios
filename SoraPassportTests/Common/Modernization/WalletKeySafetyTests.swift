@@ -5944,7 +5944,14 @@ extension WalletKeySafetyTests {
             try service.setInitialPIN("111111", accounts: accounts)
             let grant = try service.authenticateCurrent("111111", accounts: accounts)
             keys.mutations = 0; keys.failureIndex = interruption
-            XCTAssertThrowsError(try service.rotate(to: "222222", authorization: grant, accounts: accounts))
+            if interruption == 1 {
+                // The journal itself was not written: nothing changed.
+                XCTAssertThrowsError(try service.rotate(to: "222222", authorization: grant, accounts: accounts))
+            } else {
+                // The journal was saved, so the change takes effect whatever is
+                // reported: it is finished at once and reported as done.
+                XCTAssertNoThrow(try service.rotate(to: "222222", authorization: grant, accounts: accounts))
+            }
             keys.failureIndex = nil
             let restarted = WalletOwnerPIN(keystore: keys, settings: settings, recoveryGate: gate)
             try restarted.recoverRotation()

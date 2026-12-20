@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Nhập mã PIN ứng dụng hiện tại để cho phép thay đổi này.";
 "Enter a valid PIN." = "Nhập mã PIN hợp lệ.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Không thể hoàn tất cập nhật mã PIN. Hãy thử lại. Khóa ví của bạn không thay đổi.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Mã PIN mới của bạn đã được lưu. Hãy dùng mã này vào lần mở khóa ứng dụng tiếp theo. Khóa ví của bạn không thay đổi.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Các ví này không có mã PIN sở hữu được lưu. Hãy khôi phục bằng cụm từ khôi phục hoặc bản sao lưu Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Nhập mã PIN từng bảo vệ các ví này. Chỉ các ví thuộc mã PIN đó được khôi phục và ứng dụng sẽ dùng mã PIN đó.";
 "Enter the PIN that protected the wallets you want to restore." = "Nhập mã PIN từng bảo vệ các ví bạn muốn khôi phục.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Không bao giờ gửi cụm từ, seed, khóa riêng hoặc mã PIN cho bất kỳ ai.";
 "No detailed check was recorded by the previous build." = "Bản dựng trước không ghi lại bước kiểm tra chi tiết nào.";
 "No recovery package was published." = "Không có gói khôi phục nào được công bố.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Gói khôi phục chưa được chia sẻ. Gói vẫn nằm trong bộ nhớ đệm riêng của ứng dụng này trên thiết bị này.";
 "Open SORA support" = "Mở hỗ trợ SORA";
 "Original derivation path (optional)" = "Đường dẫn dẫn xuất gốc (không bắt buộc)";
 "Protect the returned wallets" = "Bảo vệ các ví được đưa trở lại";

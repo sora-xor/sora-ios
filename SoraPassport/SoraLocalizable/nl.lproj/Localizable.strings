@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Voer de huidige app-pincode in om deze wijziging goed te keuren.";
 "Enter a valid PIN." = "Voer een geldige pincode in.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "De pincode kon niet worden bijgewerkt. Probeer opnieuw. Je walletsleutels zijn ongewijzigd.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Je nieuwe pincode is opgeslagen. Gebruik die de volgende keer dat je de app ontgrendelt. Je walletsleutels zijn ongewijzigd.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Voor deze wallets is geen eigenaars-PIN opgeslagen. Herstel ze met je herstelzin of Google Drive-back-up.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Voer de pincode in die deze wallets beschermde. Alleen wallets die bij die pincode horen worden hersteld, en deze app gaat die pincode gebruiken.";
 "Enter the PIN that protected the wallets you want to restore." = "Voer de pincode in die de wallets beschermde die je wilt herstellen.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Stuur nooit je zin, seed, privésleutel of pincode naar iemand.";
 "No detailed check was recorded by the previous build." = "De vorige build heeft geen gedetailleerde controle vastgelegd.";
 "No recovery package was published." = "Er is geen herstelpakket gepubliceerd.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Het herstelpakket is niet gedeeld. Het blijft in de privécache van deze app op dit apparaat.";
 "Open SORA support" = "SORA-support openen";
 "Original derivation path (optional)" = "Oorspronkelijk afleidingspad (optioneel)";
 "Protect the returned wallets" = "Bescherm de teruggeplaatste wallets";

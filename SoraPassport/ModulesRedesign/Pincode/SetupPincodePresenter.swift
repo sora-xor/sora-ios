@@ -130,6 +130,17 @@ extension SetupPincodePresenter: PinSetupInteractorOutputProtocol {
             self.savedPinCode = ""
             self.inputedPinCode = ""
             let locale = LocalizationManager.shared.selectedLocale
+            if let failure = error as? WalletOwnerPIN.Failure, failure == .newPINPending {
+                // The change is saved and the next unlock finishes it: say
+                // which PIN to use, then leave as after a completed change.
+                self.wireframe.present(
+                    message: failure.errorDescription,
+                    title: nil,
+                    closeAction: R.string.localizable.commonOk(preferredLanguages: locale.rLanguages),
+                    from: self.view,
+                    completion: { [weak self] in self?.didSavePin() })
+                return
+            }
             if !self.wireframe.present(error: error, from: self.view, locale: locale) {
                 self.wireframe.present(
                     message: WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged."),

@@ -733,6 +733,7 @@
 "Enter the current app PIN to authorize this change." = "Enter the current app PIN to authorize this change.";
 "Enter a valid PIN." = "Enter a valid PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "The PIN update could not be completed. Try again. Your wallet keys are unchanged.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Enter the PIN that protected the wallets you want to restore.";
@@ -797,6 +798,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Never send anyone your phrase, seed, private key, or PIN.";
 "No detailed check was recorded by the previous build." = "No detailed check was recorded by the previous build.";
 "No recovery package was published." = "No recovery package was published.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "The recovery package was not shared. It remains in this app's private cache on this device.";
 "Open SORA support" = "Open SORA support";
 "Original derivation path (optional)" = "Original derivation path (optional)";
 "Protect the returned wallets" = "Protect the returned wallets";

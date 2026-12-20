@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Insira o PIN atual do app para autorizar esta alteração.";
 "Enter a valid PIN." = "Insira um PIN válido.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Não foi possível concluir a atualização do PIN. Tente novamente. As chaves da carteira não foram alteradas.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Seu novo PIN foi salvo. Use-o na próxima vez que desbloquear o app. As chaves da carteira não foram alteradas.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Estas carteiras não têm um PIN de propriedade salvo. Restaure-as com sua frase de recuperação ou um backup do Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Insira o PIN que protegia estas carteiras. Somente as carteiras pertencentes a esse PIN serão restauradas e este app usará esse PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Insira o PIN que protegia as carteiras que deseja restaurar.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Nunca envie a ninguém sua frase, semente, chave privada ou PIN.";
 "No detailed check was recorded by the previous build." = "A versão anterior não registrou uma verificação detalhada.";
 "No recovery package was published." = "Nenhum pacote de recuperação foi publicado.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "O pacote de recuperação não foi compartilhado. Ele permanece no cache privado deste app neste dispositivo.";
 "Open SORA support" = "Abrir o suporte da SORA";
 "Original derivation path (optional)" = "Caminho de derivação original (opcional)";
 "Protect the returned wallets" = "Proteger as carteiras recuperadas";

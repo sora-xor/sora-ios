@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Введите текущий PIN приложения, чтобы разрешить изменение.";
 "Enter a valid PIN." = "Введите допустимый PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Не удалось завершить обновление PIN. Повторите попытку. Ключи кошелька не изменены.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Новый PIN сохранён. Используйте его при следующей разблокировке приложения. Ключи кошелька не изменены.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "У этих кошельков нет сохранённого PIN владельца. Восстановите их с помощью фразы восстановления или копии в Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Введите PIN, защищавший эти кошельки. Будут восстановлены только кошельки, принадлежащие этому PIN, и приложение будет использовать этот PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Введите PIN, защищавший кошельки, которые нужно восстановить.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Никому не отправляйте фразу, сид, закрытый ключ или PIN.";
 "No detailed check was recorded by the previous build." = "Предыдущая сборка не сохранила подробных результатов проверки.";
 "No recovery package was published." = "Пакет восстановления не опубликован.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Пакет восстановления не передан. Он остаётся в закрытом кэше этого приложения на этом устройстве.";
 "Open SORA support" = "Открыть поддержку SORA";
 "Original derivation path (optional)" = "Исходный путь деривации (необязательно)";
 "Protect the returned wallets" = "Защитить возвращаемые кошельки";

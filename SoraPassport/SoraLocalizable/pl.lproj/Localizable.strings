@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Wpisz obecny PIN aplikacji, aby zatwierdzić tę zmianę.";
 "Enter a valid PIN." = "Wpisz prawidłowy PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Nie udało się ukończyć aktualizacji PIN. Spróbuj ponownie. Klucze portfela są bez zmian.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Nowy PIN został zapisany. Użyj go przy następnym odblokowaniu aplikacji. Klucze portfela są bez zmian.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Te portfele nie mają zapisanego PIN właściciela. Przywróć je za pomocą frazy odzyskiwania lub kopii w Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Wpisz PIN, który chronił te portfele. Zostaną przywrócone tylko portfele należące do tego PIN, a aplikacja będzie używać tego PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Wpisz PIN, który chronił portfele do przywrócenia.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Nigdy nie wysyłaj nikomu frazy, ziarna, klucza prywatnego ani PIN.";
 "No detailed check was recorded by the previous build." = "Poprzednia wersja nie zapisała szczegółowej kontroli.";
 "No recovery package was published." = "Nie opublikowano pakietu odzyskiwania.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Pakiet odzyskiwania nie został udostępniony. Pozostaje w prywatnej pamięci podręcznej tej aplikacji na tym urządzeniu.";
 "Open SORA support" = "Otwórz pomoc SORA";
 "Original derivation path (optional)" = "Pierwotna ścieżka wyprowadzania (opcjonalnie)";
 "Protect the returned wallets" = "Chroń przywracane portfele";

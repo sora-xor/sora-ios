@@ -49,6 +49,7 @@ final class HashiBridgeViewController: UIViewController {
     private var isOutgoing = true
     private var loadTask: Task<Void, Never>?
     private var quoteTask: Task<Void, Never>?
+    private(set) var maxTask: Task<Void, Never>?
     private var watchTask: Task<Void, Never>?
     private var outgoingQuote: HashiBridgeOutgoingQuote?
     private var incomingQuote: HashiBridgeIncomingQuote?
@@ -69,6 +70,7 @@ final class HashiBridgeViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        maxTask?.cancel()
         quoteTask?.cancel()
         watchTask?.cancel()
     }
@@ -95,6 +97,7 @@ final class HashiBridgeViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        maxTask?.cancel()
         watchTask?.cancel()
     }
 
@@ -282,6 +285,7 @@ final class HashiBridgeViewController: UIViewController {
     }
 
     private func select(_ option: HashiBridgeTokenOption) async {
+        maxTask?.cancel()
         selected = option
         token = nil
         sourceBalance = nil
@@ -326,6 +330,7 @@ final class HashiBridgeViewController: UIViewController {
     // MARK: Input
 
     private func setDirection(outgoing: Bool) {
+        maxTask?.cancel()
         isOutgoing = outgoing
         recipientField.isHidden = !outgoing
         recipientNote.text = outgoing ? nil : HashiBridgeL10n.toYourSoraAccount
@@ -354,17 +359,27 @@ final class HashiBridgeViewController: UIViewController {
     private func fillMax() {
         guard let decimals = amountDecimals, let option = selected, let token else { return }
         let outgoing = isOutgoing
-        Task { [weak self] in
-            guard let self else { return }
+        maxTask?.cancel()
+        quoteTask?.cancel()
+        outgoingQuote = nil
+        incomingQuote = nil
+        renderFees()
+        updateContinue()
+        maxTask = Task { [weak self, service] in
+            guard !Task.isCancelled else { return }
             do {
-                let maximum = try await self.service.maximumAmount(option: option, outgoing: outgoing)
-                guard self.selected == option, self.isOutgoing == outgoing else { return }
+                let maximum = try await service.maximumAmount(option: option, outgoing: outgoing)
+                guard !Task.isCancelled, let self, self.selected == option, self.isOutgoing == outgoing else { return }
                 let precision = outgoing ? option.precision : token.ethDecimals
                 // With this phone's decimal separator: what Max writes reads back as the same amount.
+                self.maxTask = nil
                 self.amountField.text = HashiBridgeAmountRule.fieldText(maximum, decimals: precision, maximumFractionDigits: decimals)
                 self.inputChanged()
             } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.maxTask = nil
                 self.showError(error)
+                self.requote()
             }
         }
     }
@@ -391,6 +406,7 @@ final class HashiBridgeViewController: UIViewController {
     }
 
     private func inputChanged() {
+        maxTask?.cancel()
         showError(nil)
         requote()
     }

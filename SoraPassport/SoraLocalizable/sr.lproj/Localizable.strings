@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Унеси тренутни PIN апликације да одобриш ову промену.";
 "Enter a valid PIN." = "Унеси важећи PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Ажурирање PIN-а није могло да се заврши. Покушај поново. Кључеви новчаника су непромењени.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Нови PIN је сачуван. Користи га при следећем откључавању апликације. Кључеви новчаника су непромењени.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Ови новчаници немају сачуван власнички PIN. Врати их фразом за опоравак или резервном копијом на Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Унеси PIN који је штитио ове новчанике. Биће враћени само новчаници који припадају том PIN-у, а апликација ће користити тај PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Унеси PIN који је штитио новчанике које желиш да вратиш.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Никада никоме не шаљи фразу, семе, приватни кључ или PIN.";
 "No detailed check was recorded by the previous build." = "Претходна верзија није забележила детаљну проверу.";
 "No recovery package was published." = "Није објављен пакет за опоравак.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Пакет за опоравак није подељен. Остаје у приватном кешу ове апликације на овом уређају.";
 "Open SORA support" = "Отвори подршку SORA";
 "Original derivation path (optional)" = "Оригинална путања извођења (опционо)";
 "Protect the returned wallets" = "Заштити враћене новчанике";

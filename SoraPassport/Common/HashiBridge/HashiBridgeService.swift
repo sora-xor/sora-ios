@@ -303,8 +303,7 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
         try await incomingPrechecks(token: bridged, soraAmount: credited)
         // The credit must be the one confirmed: it goes through the precisions SORA registers the token with, and
         // TBCD's through SORA's denominator too, which can all change after the signature.
-        let factor = transfer.assetId.lowercased() == HashiBridgeContract.tbcdAssetId
-            ? HashiBridgeAmountRule.denominationFactor(assetId: transfer.assetId, denominator: try await sora.denominator()) : 1
+        let factor = try await denominationFactor(for: transfer.assetId)
         let now = try? HashiBridgeAmountRule.expectedSoraAmount(
             ethAmount: BigUInt(transfer.ethAmount) ?? 0, kind: bridged.kind, soraPrecision: bridged.asset.soraPrecision,
             ethDecimals: bridged.ethDecimals, factor: factor)
@@ -392,10 +391,28 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
     }
 
     func resolve(_ option: HashiBridgeTokenOption) async throws -> HashiBridgeToken {
-        if let cached = lock.withLock({ resolved[option.assetId] }) { return cached }
-        // The asset must be in the bridge's registry now, exactly as the option says.
-        guard try await registeredAssets().contains(option.asset) else { throw HashiBridgeError.notRegistered }
-        let asset = option.asset
+        if let cached = lock.withLock({ resolved[option.assetId] }) {
+            guard cached.asset == option.asset else { throw HashiBridgeError.notRegistered }
+            return cached
+        }
+        let matches = try await registeredAssets().filter { $0.assetId == option.assetId }
+        guard matches == [option.asset] else { throw HashiBridgeError.notRegistered }
+        return try await resolveRegistered(option.asset)
+    }
+
+    /// Refresh the registration and the ERC-20 mapping without relying on a prior quote.
+    private func currentToken(assetId: String) async throws -> HashiBridgeToken {
+        let fresh = try await sora.registeredAssets()
+        lock.withLock {
+            registry = fresh
+            resolved.removeAll()
+        }
+        let matches = fresh.filter { $0.assetId == assetId }
+        guard matches.count == 1, let asset = matches.first else { throw HashiBridgeError.notRegistered }
+        return try await resolveRegistered(asset)
+    }
+
+    private func resolveRegistered(_ asset: HashiBridgeRegisteredAsset) async throws -> HashiBridgeToken {
         let token: HashiBridgeToken
         switch asset.kind {
         case .sidechain, .sidechainOwned:
@@ -410,7 +427,11 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
             guard decimals <= 77 else { throw HashiBridgeError.notBridgeable }
             token = HashiBridgeToken(asset: asset, token: address, ethDecimals: Int(decimals))
         }
-        lock.withLock { resolved[option.assetId] = token }
+        guard !token.kind.isOwned || token.ethDecimals == asset.soraPrecision else { throw HashiBridgeError.notBridgeable }
+        try lock.withLock {
+            guard registry?.filter({ $0.assetId == asset.assetId }) == [asset] else { throw HashiBridgeError.notRegistered }
+            resolved[asset.assetId] = token
+        }
         return token
     }
 
@@ -439,6 +460,11 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
         return address
     }
 
+    private func denominationFactor(for assetId: String) async throws -> BigUInt {
+        guard assetId.lowercased() == HashiBridgeContract.tbcdAssetId else { return 1 }
+        return HashiBridgeAmountRule.denominationFactor(assetId: assetId, denominator: try await sora.denominator())
+    }
+
     func maximumAmount(option: HashiBridgeTokenOption, outgoing: Bool) async throws -> BigUInt {
         let token = try await resolve(option)
         if outgoing {
@@ -448,10 +474,9 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
                 let fee = try await submitter.estimateFee(assetId: option.assetId, to: HashiBridgeContract.bridge, amount: balance)
                 balance = balance > fee ? balance - fee : 0
             }
-            if token.kind == .sidechain, option.precision > token.ethDecimals {
-                balance -= balance % HashiBridgeAmountRule.pow10(option.precision - token.ethDecimals)
-            }
-            return balance
+            return HashiBridgeAmountRule.maximumOutgoing(
+                balance: balance, kind: token.kind, soraPrecision: option.precision, ethDecimals: token.ethDecimals,
+                factor: try await denominationFactor(for: option.assetId))
         }
         let owner = try requireEthereumAccount()
         var balance = try await tokenBalance(token, of: owner)
@@ -470,7 +495,9 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
             let reserve = HashiBridgeGasRule.gasLimit(estimate: estimated) * Self.withHeadroom(try await currentFees().maxFeePerGas)
             balance = balance > reserve ? balance - reserve : 0
         }
-        return balance
+        return HashiBridgeAmountRule.maximumIncoming(
+            balance: balance, kind: token.kind, soraPrecision: option.precision, ethDecimals: token.ethDecimals,
+            factor: try await denominationFactor(for: option.assetId))
     }
 
     /// A fee per gas with room for the base fee's largest rise in one block (12.5 %).
@@ -486,9 +513,10 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
                                                    ethDecimals: token.ethDecimals)
         // Said before the PIN, not after it: a transfer that was not sent may still go through.
         try await requireNoWithheldTransfer()
-        let factor = HashiBridgeAmountRule.denominationFactor(assetId: option.assetId, denominator: try await sora.denominator())
+        let factor = try await denominationFactor(for: option.assetId)
         let ethAmount = HashiBridgeAmountRule.ethereumAmount(soraAmount: amount, kind: token.kind, soraPrecision: option.precision,
                                                              ethDecimals: token.ethDecimals, factor: factor)
+        guard ethAmount <= HashiBridgeAmountRule.u256Max else { throw HashiBridgeError.amountNotRepresentable }
         let fee = try await submitter.estimateFee(assetId: option.assetId, to: recipient, amount: amount)
         let balance = try await soraBalance(option)
         guard amount <= balance else { throw HashiBridgeError.insufficientBalance }
@@ -539,8 +567,13 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
         }
         // What Ethereum pays for this amount is read again (TBCD's denominator can change): a payout other than
         // the one confirmed stops here, unsigned.
-        let factor = HashiBridgeAmountRule.denominationFactor(assetId: quote.option.assetId, denominator: try await sora.denominator())
-        guard HashiBridgeAmountRule.ethereumAmount(soraAmount: quote.amount, kind: quote.token.kind, soraPrecision: quote.option.precision,
+        let current = try await currentToken(assetId: quote.option.assetId)
+        guard current == quote.token, current.asset == quote.option.asset else { throw HashiBridgeError.tokenNotAccepted }
+        try HashiBridgeAmountRule.validateOutgoing(quote.amount, kind: current.kind, soraPrecision: current.asset.soraPrecision,
+                                                   ethDecimals: current.ethDecimals)
+        let factor = try await denominationFactor(for: quote.option.assetId)
+        guard quote.ethAmount <= HashiBridgeAmountRule.u256Max,
+              HashiBridgeAmountRule.ethereumAmount(soraAmount: quote.amount, kind: quote.token.kind, soraPrecision: quote.option.precision,
                                                    ethDecimals: quote.token.ethDecimals, factor: factor) == quote.ethAmount else {
             throw HashiBridgeError.costChanged
         }
@@ -798,7 +831,7 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
         let token = try await resolve(option)
         let ethereumAccount = try requireEthereumAccount()
         guard !ethAmount.isZero else { throw HashiBridgeError.invalidAmount }
-        let factor = HashiBridgeAmountRule.denominationFactor(assetId: option.assetId, denominator: try await sora.denominator())
+        let factor = try await denominationFactor(for: option.assetId)
         let soraAmount = try HashiBridgeAmountRule.expectedSoraAmount(ethAmount: ethAmount, kind: token.kind, soraPrecision: option.precision,
                                                                        ethDecimals: token.ethDecimals, factor: factor)
         try await incomingPrechecks(token: token, soraAmount: soraAmount)
@@ -986,17 +1019,12 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
 
     /// The token a saved transfer moves, as the bridge resolves it now; it must still be the saved one.
     private func bridgedToken(of transfer: HashiBridgeTransfer) async throws -> HashiBridgeToken {
-        // Read again, not from this session's cache: SORA may have changed the registration meanwhile.
-        let fresh = try await sora.registeredAssets()
-        lock.withLock {
-            registry = fresh
-            resolved[transfer.assetId] = nil
+        let token = try await currentToken(assetId: transfer.assetId)
+        guard token.token.checksummed == transfer.ethToken, token.kind == transfer.assetKind,
+              transfer.soraPrecision.map({ $0 == token.asset.soraPrecision }) ?? true,
+              transfer.ethDecimals.map({ $0 == token.ethDecimals }) ?? true else {
+            throw HashiBridgeError.tokenNotAccepted
         }
-        guard let asset = fresh.first(where: { $0.assetId == transfer.assetId }) else {
-            throw HashiBridgeError.notRegistered
-        }
-        let token = try await resolve(HashiBridgeTokenOption(asset: asset, symbol: transfer.symbol, name: transfer.symbol, icon: nil))
-        guard token.token.checksummed == transfer.ethToken else { throw HashiBridgeError.tokenNotAccepted }
         return token
     }
 

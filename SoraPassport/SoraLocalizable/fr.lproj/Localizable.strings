@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Saisissez le PIN actuel de l’app pour autoriser cette modification.";
 "Enter a valid PIN." = "Saisissez un PIN valide.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "La mise à jour du PIN n’a pas pu être terminée. Réessayez. Les clés de votre portefeuille sont inchangées.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Votre nouveau PIN a été enregistré. Utilisez-le la prochaine fois que vous déverrouillez l’app. Les clés de votre portefeuille sont inchangées.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Ces portefeuilles n’ont pas de PIN de propriété enregistré. Restaurez-les avec votre phrase de récupération ou une sauvegarde Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Saisissez le PIN qui protégeait ces portefeuilles. Seuls les portefeuilles appartenant à ce PIN seront restaurés et cette app utilisera ce PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Saisissez le PIN qui protégeait les portefeuilles à restaurer.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "N’envoyez jamais à quiconque votre phrase, graine, clé privée ou PIN.";
 "No detailed check was recorded by the previous build." = "La version précédente n’a enregistré aucune vérification détaillée.";
 "No recovery package was published." = "Aucun paquet de récupération n’a été publié.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Le paquet de récupération n’a pas été partagé. Il reste dans le cache privé de cette app sur cet appareil.";
 "Open SORA support" = "Ouvrir l’assistance SORA";
 "Original derivation path (optional)" = "Chemin de dérivation d’origine (facultatif)";
 "Protect the returned wallets" = "Protéger les portefeuilles récupérés";

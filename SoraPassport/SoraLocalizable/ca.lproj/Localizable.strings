@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Introdueix el PIN actual de l'app per autoritzar aquest canvi.";
 "Enter a valid PIN." = "Introdueix un PIN vàlid.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "No s'ha pogut completar l'actualització del PIN. Torna-ho a provar. Les claus de la cartera no han canviat.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "S'ha desat el PIN nou. Fes-lo servir la propera vegada que desbloquegis l'app. Les claus de la cartera no han canviat.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Aquestes carteres no tenen cap PIN de propietat desat. Restaura-les amb la frase de recuperació o la còpia de Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Introdueix el PIN que protegia aquestes carteres. Només es restauraran les carteres que pertanyen a aquest PIN i l'app farà servir aquest PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Introdueix el PIN que protegia les carteres que vols restaurar.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "No enviïs mai a ningú la frase, la llavor, la clau privada ni el PIN.";
 "No detailed check was recorded by the previous build." = "La compilació anterior no va registrar cap comprovació detallada.";
 "No recovery package was published." = "No s'ha publicat cap paquet de recuperació.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "El paquet de recuperació no s'ha compartit. Roman a la memòria cau privada d'aquesta app en aquest dispositiu.";
 "Open SORA support" = "Obre el suport de SORA";
 "Original derivation path (optional)" = "Ruta de derivació original (opcional)";
 "Protect the returned wallets" = "Protegeix les carteres retornades";

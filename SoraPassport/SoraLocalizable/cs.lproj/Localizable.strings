@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Zadejte aktuální PIN aplikace pro schválení této změny.";
 "Enter a valid PIN." = "Zadejte platný PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Aktualizaci PINu se nepodařilo dokončit. Zkuste to znovu. Klíče vaší peněženky se nezměnily.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Nový PIN byl uložen. Použijte ho při příštím odemknutí aplikace. Klíče vaší peněženky se nezměnily.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Tyto peněženky nemají uložený PIN vlastníka. Obnovte je pomocí obnovovací fráze nebo zálohy na Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Zadejte PIN, který chránil tyto peněženky. Obnoví se pouze peněženky vlastněné tímto PINem a aplikace bude používat tento PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Zadejte PIN, který chránil peněženky, jež chcete obnovit.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Nikomu nikdy neposílejte svou frázi, seed, soukromý klíč ani PIN.";
 "No detailed check was recorded by the previous build." = "Předchozí sestavení nezaznamenalo žádnou podrobnou kontrolu.";
 "No recovery package was published." = "Nebyl zveřejněn žádný balíček pro obnovu.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Balíček pro obnovu nebyl sdílen. Zůstává v soukromé mezipaměti této aplikace na tomto zařízení.";
 "Open SORA support" = "Otevřít podporu SORA";
 "Original derivation path (optional)" = "Původní derivační cesta (volitelné)";
 "Protect the returned wallets" = "Chraňte vrácené peněženky";

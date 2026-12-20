@@ -324,7 +324,10 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
     }
 
     func updatePin(pin: String, completion: (() -> Void)?) {
-        guard let authorization else { presenter?.didUnexpectedFail(); return }
+        guard let authorization else {
+            presenter?.didFailPinUpdate(WalletOwnerPIN.Failure.authenticationRequired)
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 let lease = WalletLifecycleCoordinator.shared.acquire()
@@ -336,10 +339,14 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
                 case .success:
                     self.authorization = nil
                     completion?()
-                case .failure:
+                case .failure(let error):
+                    // One check of the current PIN allows one change: a retry
+                    // starts again from that PIN, which still applies unless
+                    // the change was saved (`newPINPending`).
+                    self.authorization = nil
                     self.pincode = nil
-                    self.state = .unexpectedFail
-                    self.presenter?.didUnexpectedFail()
+                    self.state = .waitingPincode
+                    self.presenter?.didFailPinUpdate(error)
                 }
             }
         }

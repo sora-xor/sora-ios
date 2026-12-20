@@ -501,6 +501,7 @@ enum HashiBridgeAmountRule {
 
     /// The pallet's balances are u128.
     static let u128Max = (BigUInt(1) << 128) - 1
+    static let u256Max = (BigUInt(1) << 256) - 1
 
     /// The pallet's bridge denomination factor: TBCD carries the Denomination
     /// pallet's denominator (10^38 on mainnet); XOR's Thischain registration
@@ -510,16 +511,19 @@ enum HashiBridgeAmountRule {
     }
 
     /// Fraction digits the amount field takes for an outgoing transfer:
-    /// Sidechain assets stop at the Ethereum decimals (`NonZeroDust` otherwise).
+    /// assets with a registered Ethereum token (Sidechain, SidechainOwned)
+    /// stop at the Ethereum decimals. The pallet converts their precision:
+    /// Sidechain fails with `NonZeroDust`; SidechainOwned drops the digits
+    /// below, which SORA still debits (see `ethereumAmount`).
     static func outgoingDecimals(kind: HashiBridgeAssetKind, soraPrecision: Int, ethDecimals: Int) -> Int {
-        kind == .sidechain ? min(soraPrecision, ethDecimals) : soraPrecision
+        kind == .thischain ? soraPrecision : min(soraPrecision, ethDecimals)
     }
 
     /// Rejects (never truncates) a SORA amount with digits below the Ethereum decimals.
     static func validateOutgoing(_ amount: BigUInt, kind: HashiBridgeAssetKind, soraPrecision: Int, ethDecimals: Int) throws {
         guard !amount.isZero else { throw HashiBridgeError.invalidAmount }
         guard amount <= u128Max else { throw HashiBridgeError.amountNotRepresentable }
-        guard kind == .sidechain, soraPrecision > ethDecimals else { return }
+        guard kind != .thischain, soraPrecision > ethDecimals else { return }
         guard (amount % pow10(soraPrecision - ethDecimals)).isZero else { throw HashiBridgeError.amountHasExcessDigits }
     }
 
@@ -536,6 +540,26 @@ enum HashiBridgeAmountRule {
         return amount * factor
     }
 
+    /// Max spends only whole steps after fees. Each step must fit on both chains.
+    static func maximumOutgoing(balance: BigUInt, kind: HashiBridgeAssetKind, soraPrecision: Int,
+                                ethDecimals: Int, factor: BigUInt) -> BigUInt {
+        let step: BigUInt = kind == .thischain ? 1 : pow10(soraPrecision - ethDecimals)
+        let payout = ethereumAmount(soraAmount: step, kind: kind, soraPrecision: soraPrecision,
+                                    ethDecimals: ethDecimals, factor: max(factor, 1))
+        let steps = min(min(balance, u128Max) / step, u256Max / payout)
+        return steps * step
+    }
+
+    /// The pallet bounds both the amount after denomination and the final credit.
+    static func maximumIncoming(balance: BigUInt, kind: HashiBridgeAssetKind, soraPrecision: Int,
+                                ethDecimals: Int, factor: BigUInt) -> BigUInt {
+        let denominated: BigUInt = kind == .sidechain ? pow10(ethDecimals - soraPrecision) : 1
+        let credit: BigUInt = kind == .sidechain ? pow10(soraPrecision - ethDecimals) : 1
+        let step = max(factor, 1) * denominated
+        let steps = min(min(balance, u256Max) / step, u128Max / denominated, u128Max / credit)
+        return steps * step
+    }
+
     /// What SORA credits for an Ethereum deposit, in SORA base units, or a
     /// throw when the deposit is not exactly representable: ÷ factor with zero
     /// remainder, then (Sidechain only) precision conversion with zero
@@ -543,7 +567,7 @@ enum HashiBridgeAmountRule {
     static func expectedSoraAmount(ethAmount: BigUInt, kind: HashiBridgeAssetKind, soraPrecision: Int,
                                    ethDecimals: Int, factor: BigUInt) throws -> BigUInt {
         let divisor = max(factor, 1)
-        guard (ethAmount % divisor).isZero else { throw HashiBridgeError.amountNotRepresentable }
+        guard ethAmount <= u256Max, (ethAmount % divisor).isZero else { throw HashiBridgeError.amountNotRepresentable }
         var amount = ethAmount / divisor
         guard amount <= u128Max else { throw HashiBridgeError.amountNotRepresentable }
         if kind == .sidechain {

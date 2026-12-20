@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Hyväksy tämä muutos antamalla sovelluksen nykyinen PIN-koodi.";
 "Enter a valid PIN." = "Anna kelvollinen PIN-koodi.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PIN-koodin päivitystä ei voitu viimeistellä. Yritä uudelleen. Lompakkosi avaimet eivät muuttuneet.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Uusi PIN-koodisi tallennettiin. Käytä sitä, kun avaat sovelluksen seuraavan kerran. Lompakkosi avaimet eivät muuttuneet.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Näille lompakoille ei ole tallennettu omistajan PIN-koodia. Palauta ne palautuslauseella tai Google Drive -varmuuskopiolla.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Anna näitä lompakoita suojannut PIN-koodi. Vain kyseiselle PIN-koodille kuuluvat lompakot palautetaan, ja sovellus käyttää tätä PIN-koodia.";
 "Enter the PIN that protected the wallets you want to restore." = "Anna palautettavia lompakoita suojannut PIN-koodi.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Älä koskaan lähetä lausettasi, siementäsi, yksityistä avaintasi tai PIN-koodiasi kenellekään.";
 "No detailed check was recorded by the previous build." = "Edellinen koontiversio ei tallentanut yksityiskohtaista tarkistusta.";
 "No recovery package was published." = "Palautuspakettia ei julkaistu.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Palautuspakettia ei jaettu. Se jää tämän sovelluksen yksityiseen välimuistiin tällä laitteella.";
 "Open SORA support" = "Avaa SORA-tuki";
 "Original derivation path (optional)" = "Alkuperäinen johtamispolku (valinnainen)";
 "Protect the returned wallets" = "Suojaa takaisin siirretyt lompakot";

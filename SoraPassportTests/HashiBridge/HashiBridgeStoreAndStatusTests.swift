@@ -305,6 +305,46 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
         XCTAssertFalse(screen.renderHistory())
     }
 
+    /// A Max response can arrive after another edit on the same token and direction.
+    @MainActor
+    func testMaxLeavesANewerTypedAmountAlone() async throws {
+        let harness = HashiBridgeTestHarness()
+        let screen = HashiBridgeViewController(service: try harness.makeService(), initialAssetId: World.pswap)
+        screen.loadViewIfNeeded()
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        defer {
+            screen.beginAppearanceTransition(false, animated: false)
+            screen.endAppearanceTransition()
+        }
+        func find(_ identifier: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == identifier { return view }
+            for subview in view.subviews {
+                if let match = find(identifier, in: subview) { return match }
+            }
+            return nil
+        }
+        let button = try XCTUnwrap(find("hashi.max", in: screen.view) as? UIButton)
+        let field = try XCTUnwrap(find("hashi.amount", in: screen.view) as? UITextField)
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            button.sendActions(for: .touchUpInside)
+            await screen.maxTask?.value
+            if !(field.text ?? "").isEmpty { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        } while Date() < deadline
+        XCTAssertEqual(HashiBridgeAmountRule.parse(field.text ?? "", decimals: 18), World.units(1000))
+
+        button.sendActions(for: .touchUpInside)
+        let pending = try XCTUnwrap(screen.maxTask)
+        field.text = "13"
+        field.sendActions(for: .editingChanged)
+        await pending.value
+        XCTAssertEqual(field.text, "13")
+        XCTAssertTrue(harness.ethereum.sent.isEmpty)
+        XCTAssertEqual(harness.submitter.prepared, 0)
+    }
+
     /// The direction switches both ways and shows the side it is on: the control's selection moved with the
     /// form only one way before (its pill stayed on SORA → Ethereum and a tap there was ignored).
     @MainActor

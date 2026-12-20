@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Bu dəyişikliyə icazə vermək üçün tətbiqin cari PIN-ini daxil edin.";
 "Enter a valid PIN." = "Etibarlı PIN daxil edin.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PIN yeniləməsini tamamlamaq mümkün olmadı. Yenidən cəhd edin. Pulqabı açarlarınız dəyişməyib.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Yeni PIN-iniz yadda saxlanıldı. Tətbiqi növbəti dəfə açarkən ondan istifadə edin. Pulqabı açarlarınız dəyişməyib.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Bu pulqabıların saxlanılmış sahiblik PIN-i yoxdur. Onları bərpa ifadəsi və ya Google Drive ehtiyat nüsxəsi ilə bərpa edin.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Bu pulqabıları qoruyan PIN-i daxil edin. Yalnız həmin PIN-ə aid pulqabılar bərpa ediləcək və tətbiq həmin PIN-dən istifadə edəcək.";
 "Enter the PIN that protected the wallets you want to restore." = "Bərpa etmək istədiyiniz pulqabıları qoruyan PIN-i daxil edin.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "İfadənizi, toxumu, şəxsi açarı və ya PIN-i heç vaxt heç kimə göndərməyin.";
 "No detailed check was recorded by the previous build." = "Əvvəlki yığım ətraflı yoxlama qeydə almayıb.";
 "No recovery package was published." = "Heç bir bərpa paketi dərc edilməyib.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Bərpa paketi paylaşılmayıb. O, bu cihazda tətbiqin şəxsi keşində qalır.";
 "Open SORA support" = "SORA dəstəyini aç";
 "Original derivation path (optional)" = "Orijinal törətmə yolu (istəyə bağlı)";
 "Protect the returned wallets" = "Geri qaytarılan pulqabıları qoruyun";

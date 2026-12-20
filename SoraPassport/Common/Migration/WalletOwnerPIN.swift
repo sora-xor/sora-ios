@@ -21,6 +21,9 @@ final class WalletOwnerPIN {
 
     enum Failure: LocalizedError, Equatable {
         case invalidRecord, authenticationRequired, persistenceFailed, invalidPIN
+        /// A PIN change whose journal is saved but could not be finished yet.
+        /// The next unlock finishes it first, so the new PIN is the one to use.
+        case newPINPending
         var errorDescription: String? {
             switch self {
             case .authenticationRequired:
@@ -29,6 +32,8 @@ final class WalletOwnerPIN {
                 return WalletUX.text("Enter a valid PIN.")
             case .invalidRecord, .persistenceFailed:
                 return WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged.")
+            case .newPINPending:
+                return WalletUX.text("Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged.")
             }
         }
     }
@@ -167,22 +172,36 @@ final class WalletOwnerPIN {
         return try action()
     }
 
+    /// What `read` and `recoverRotation` accept; `save` and `saveRotation`
+    /// refuse to write anything beyond it.
+    private static let maximumRecordBytes = 1024 * 1024
+    private static let maximumRotationBindings = 4096
+
     /// The encoded record and its read-back are zeroed once compared: a
     /// rotation journal can hold a PIN, and every record holds verifiers.
+    /// A record its reader would refuse is never written.
     private func save<T: Codable>(_ value: T, tag: String) throws {
         var bytes = try JSONEncoder().encode(value)
         defer { WalletSecretWipe.wipe(&bytes) }
+        guard bytes.count < Self.maximumRecordBytes else { throw Failure.invalidRecord }
         try keystore.saveKey(bytes, with: tag)
         var readBack = try keystore.fetchKey(for: tag)
         defer { WalletSecretWipe.wipe(&readBack) }
         guard readBack == bytes else { throw Failure.persistenceFailed }
     }
 
+    /// A journal `recoverRotation` would refuse is never written: it would
+    /// stop every later PIN check.
+    private func saveRotation(_ transaction: Rotation) throws {
+        guard transaction.bindings.count <= Self.maximumRotationBindings else { throw Failure.invalidRecord }
+        try save(transaction, tag: Self.rotationTag)
+    }
+
     /// The bytes read are zeroed once decoded.
     private func read<T: Decodable>(_ type: T.Type, tag: String) throws -> T? {
         guard var data = try keystore.loadIfKeyExists(tag) else { return nil }
         defer { WalletSecretWipe.wipe(&data) }
-        guard data.count < 1024 * 1024 else { throw Failure.invalidRecord }
+        guard data.count < Self.maximumRecordBytes else { throw Failure.invalidRecord }
         return try JSONDecoder().decode(type, from: data)
     }
 
@@ -191,7 +210,7 @@ final class WalletOwnerPIN {
     func recoverRotation() throws {
         try Self.synchronized {
             guard let transaction = try read(Rotation.self, tag: Self.rotationTag) else { return }
-            guard transaction.bindings.count <= 4096 else { throw Failure.invalidRecord }
+            guard transaction.bindings.count <= Self.maximumRotationBindings else { throw Failure.invalidRecord }
             // Version 1 names the PIN; version 2 its verifier, whose own binding
             // is the one every wallet in the transaction gets.
             let pin: String?
@@ -345,8 +364,7 @@ final class WalletOwnerPIN {
                 guard verifier.isWellFormed else { throw Failure.invalidRecord }
                 let updates = Dictionary(uniqueKeysWithValues: unbound.map { ($0, verifier.binding) })
                 if !updates.isEmpty || verifier != recorded {
-                    try save(Rotation(version: 2, pinVerifier: verifier, bindings: updates, finishSetup: false),
-                             tag: Self.rotationTag)
+                    try saveRotation(Rotation(version: 2, pinVerifier: verifier, bindings: updates, finishSetup: false))
                     try recoverRotation()
                 }
                 return Authorization(generation: WalletPINRecord.verifier(verifier).generation,
@@ -559,8 +577,27 @@ final class WalletOwnerPIN {
             authorization.consumed = true
             do { try writeRotation(pin, accounts: accounts, finishSetup: false) }
             catch {
-                if (try? keystore.checkKey(for: Self.rotationTag)) == false { authorization.consumed = false }
-                throw error
+                let writeError = error
+                switch try? keystore.checkKey(for: Self.rotationTag) {
+                case false?:
+                    authorization.consumed = false
+                    throw writeError
+                case nil:
+                    throw writeError
+                case true?:
+                    // The saved journal is the change: the next unlock finishes
+                    // it before checking any PIN. Finish it now if possible;
+                    // otherwise say so, never that the old PIN still applies.
+                    do {
+                        try recoverRotation()
+                    } catch is DecodingError {
+                        throw writeError
+                    } catch Failure.invalidRecord {
+                        throw writeError
+                    } catch {
+                        throw Failure.newPINPending
+                    }
+                }
             }
         }
     }
@@ -575,9 +612,8 @@ final class WalletOwnerPIN {
         guard verifier.isWellFormed else { throw Failure.invalidRecord }
         var bindings: [String: Binding] = [:]
         for account in accounts { bindings[account.address] = verifier.binding }
-        try save(Rotation(version: 2, pinVerifier: verifier, bindings: bindings, finishSetup: finishSetup,
-                          setupIntents: setupIntents),
-                 tag: Self.rotationTag)
+        try saveRotation(Rotation(version: 2, pinVerifier: verifier, bindings: bindings, finishSetup: finishSetup,
+                                  setupIntents: setupIntents))
         try recoverRotation()
     }
 

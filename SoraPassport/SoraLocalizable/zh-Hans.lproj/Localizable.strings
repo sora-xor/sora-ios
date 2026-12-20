@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "输入当前的应用 PIN 以授权此更改。";
 "Enter a valid PIN." = "请输入有效的 PIN。";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "无法完成 PIN 更新。请重试。您的钱包密钥未被更改。";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "您的新 PIN 已保存。下次解锁应用时请使用新 PIN。您的钱包密钥未被更改。";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "这些钱包没有保存的所有权 PIN。请使用恢复助记词或 Google Drive 备份恢复。";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "输入曾保护这些钱包的 PIN。仅恢复属于该 PIN 的钱包，此应用将使用该 PIN。";
 "Enter the PIN that protected the wallets you want to restore." = "输入曾保护您要恢复的钱包的 PIN。";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "切勿向任何人发送助记词、种子、私钥或 PIN。";
 "No detailed check was recorded by the previous build." = "上一版本未记录详细检查结果。";
 "No recovery package was published." = "未发布任何恢复包。";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "恢复包未被分享。它仍保留在此设备上本应用的私有缓存中。";
 "Open SORA support" = "打开 SORA 支持";
 "Original derivation path (optional)" = "原始派生路径（可选）";
 "Protect the returned wallets" = "保护返回的钱包";

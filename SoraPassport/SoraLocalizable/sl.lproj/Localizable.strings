@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Za odobritev te spremembe vnesi trenutni PIN aplikacije.";
 "Enter a valid PIN." = "Vnesi veljaven PIN.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Posodobitve PIN-a ni bilo mogoče dokončati. Poskusi znova. Ključi tvoje denarnice so nespremenjeni.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Tvoj novi PIN je shranjen. Uporabi ga ob naslednjem odklepanju aplikacije. Ključi tvoje denarnice so nespremenjeni.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Te denarnice nimajo shranjenega lastniškega PIN-a. Obnovi jih z obnovitveno frazo ali varnostno kopijo v Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Vnesi PIN, ki je ščitil te denarnice. Obnovljene bodo samo denarnice, ki pripadajo temu PIN-u, in aplikacija bo uporabljala ta PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Vnesi PIN, ki je ščitil denarnice, ki jih želiš obnoviti.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Nikomur nikoli ne pošiljaj fraze, semena, zasebnega ključa ali PIN-a.";
 "No detailed check was recorded by the previous build." = "Prejšnja izdaja ni zabeležila podrobnega preverjanja.";
 "No recovery package was published." = "Objavljen ni bil noben obnovitveni paket.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Obnovitveni paket ni bil deljen. Ostane v zasebnem predpomnilniku te aplikacije na tej napravi.";
 "Open SORA support" = "Odpri podporo SORA";
 "Original derivation path (optional)" = "Prvotna pot izpeljave (neobvezno)";
 "Protect the returned wallets" = "Zaščiti vrnjene denarnice";

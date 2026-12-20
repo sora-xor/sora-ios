@@ -3239,7 +3239,12 @@ struct NexusNetworkConfiguration: Codable, Equatable {
     func validate(address: String) throws {
         // Wire validity is independent of the current network policy. Check
         // live admission separately at the point of use, including for recipients.
-        _ = try IrohaAddressCodec.parse(address, expectedDiscriminant: i105Discriminant)
+        let details = try IrohaAddressCodec.parse(address, expectedDiscriminant: i105Discriminant)
+        // The codec still decodes an all-zero Ed25519 key (history rows can
+        // name one); an address used here must hold a key its algorithm accepts.
+        guard details.algorithm.accepts(try Data(hex: details.publicKeyHex)) else {
+            throw IrohaAddressError(code: .invalidHexAddress)
+        }
     }
 }
 

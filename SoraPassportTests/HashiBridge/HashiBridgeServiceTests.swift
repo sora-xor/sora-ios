@@ -182,6 +182,90 @@ final class HashiBridgeServiceTests: XCTestCase {
         XCTAssertTrue(harness.ethereum.sent.isEmpty)
     }
 
+    func testMaximumIncomingUsesWholeDenominationsAndCurrentFactor() async throws {
+        listTbcd()
+        let service = try harness.makeService()
+        let option = World.option(Self.tbcd)
+        let key = FakeHashiEthereum.tokenKey(Self.tbcdToken, World.ethereumAccount)
+        harness.sora.denominatorValue = 100
+        harness.ethereum.tokenBalances[key] = 201
+        let maximum = try await service.maximumAmount(option: option, outgoing: false)
+        XCTAssertEqual(maximum, 200)
+        await assertHashiThrows(.amountNotRepresentable) {
+            try await service.quoteIncoming(option: option, ethAmount: 201)
+        }
+        harness.ethereum.tokenBalances[key] = 99
+        let tooSmall = try await service.maximumAmount(option: option, outgoing: false)
+        XCTAssertEqual(tooSmall, 0)
+        harness.sora.denominatorValue = 7
+        let changed = try await service.maximumAmount(option: option, outgoing: false)
+        XCTAssertEqual(changed, 98)
+    }
+
+    func testMaximumIncomingFitsConvertedCredit() async throws {
+        let service = try harness.makeService()
+        let key = FakeHashiEthereum.tokenKey(World.usdtToken, World.ethereumAccount)
+        let limit = HashiBridgeAmountRule.u128Max / BigUInt(10).power(12)
+        harness.ethereum.tokenBalances[key] = limit + 1
+        let maximum = try await service.maximumAmount(option: World.option(World.usdt), outgoing: false)
+        XCTAssertEqual(maximum, limit)
+    }
+
+    func testCachedTokenCannotOverrideOptionPrecision() async throws {
+        let service = try harness.makeService()
+        _ = try await service.resolve(World.option(World.usdt))
+        let stale = HashiBridgeTokenOption(
+            asset: .init(assetId: World.usdt, kind: .sidechain, soraPrecision: 6,
+                         registryToken: World.usdtToken, registryDecimals: 6),
+            symbol: "USDT", name: "USDT", icon: nil)
+        await assertHashiThrows(.notRegistered) {
+            try await service.maximumAmount(option: stale, outgoing: true)
+        }
+    }
+
+    func testCannotResolveAmbiguousRegistryOrInconsistentOwnedPrecision() async throws {
+        harness.sora.assets.append(World.option(World.usdt).asset)
+        let service = try harness.makeService()
+        await assertHashiThrows(.notRegistered) { try await service.resolve(World.option(World.usdt)) }
+        harness.ethereum.decimals[World.pswapToken] = 6
+        await assertHashiThrows(.notBridgeable) { try await service.resolve(World.option(World.pswap)) }
+    }
+
+    func testOutgoingRegistrationChangesBeforeSigning() async throws {
+        let service = try harness.makeService()
+        let quote = try await outgoingQuote(service)
+        harness.ethereum.sidechainTokens[World.pswap] = World.outsider
+        await assertHashiThrows(.tokenNotAccepted) { try await service.authorizedStartOutgoing(quote) }
+        XCTAssertEqual(harness.submitter.prepared, 0)
+        XCTAssertTrue(service.transfers().isEmpty)
+    }
+
+    func testOutgoingRegistryDecimalsChangeBeforeSigning() async throws {
+        let service = try harness.makeService()
+        let quote = try await outgoingQuote(service, asset: World.usdt)
+        harness.sora.assets = World.assets.map {
+            $0.assetId == World.usdt ? HashiBridgeRegisteredAsset(assetId: World.usdt, kind: .sidechain, soraPrecision: 18,
+                                                                  registryToken: World.usdtToken, registryDecimals: 7) : $0
+        }
+        await assertHashiThrows(.tokenNotAccepted) { try await service.authorizedStartOutgoing(quote) }
+        XCTAssertEqual(harness.submitter.prepared, 0)
+        XCTAssertTrue(service.transfers().isEmpty)
+    }
+
+    func testMaximumAndQuoteRespectEthereumPayoutWidth() async throws {
+        let asset = HashiBridgeRegisteredAsset(assetId: World.dai, kind: .sidechain, soraPrecision: 0,
+                                               registryToken: World.daiToken, registryDecimals: 77)
+        let option = HashiBridgeTokenOption(asset: asset, symbol: "DAI", name: "DAI", icon: nil)
+        harness.sora.assets = [asset]
+        let service = try harness.makeService()
+        let maximum = try await service.maximumAmount(option: option, outgoing: true)
+        XCTAssertEqual(maximum, 1)
+        await assertHashiThrows(.amountNotRepresentable) {
+            try await service.quoteOutgoing(option: option, amount: 2, recipient: World.outsider)
+        }
+        XCTAssertEqual(harness.submitter.prepared, 0)
+    }
+
     func testMaximumLeavesTheFeeBehind() async throws {
         let service = try harness.makeService()
         let xor = try await service.maximumAmount(option: World.option(World.xor), outgoing: true)

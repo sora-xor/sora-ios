@@ -518,6 +518,7 @@
 "Enter the current app PIN to authorize this change." = "Gib die aktuelle App-PIN ein, um diese Änderung zu genehmigen.";
 "Enter a valid PIN." = "Gib eine gültige PIN ein.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Die PIN-Aktualisierung konnte nicht abgeschlossen werden. Versuche es erneut. Deine Wallet-Schlüssel sind unverändert.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Deine neue PIN wurde gespeichert. Verwende sie beim nächsten Entsperren der App. Deine Wallet-Schlüssel sind unverändert.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Für diese Wallets ist keine Eigentümer-PIN gespeichert. Stelle sie mit deiner Wiederherstellungsphrase oder Google Drive-Sicherung wieder her.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Gib die PIN ein, die diese Wallets geschützt hat. Nur Wallets, die dieser PIN gehören, werden wiederhergestellt. Diese App verwendet anschließend diese PIN.";
 "Enter the PIN that protected the wallets you want to restore." = "Gib die PIN ein, die die wiederherzustellenden Wallets geschützt hat.";
@@ -566,6 +567,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Sende niemandem deine Phrase, deinen Seed, privaten Schlüssel oder deine PIN.";
 "No detailed check was recorded by the previous build." = "Die vorherige Version hat keine detaillierte Prüfung aufgezeichnet.";
 "No recovery package was published." = "Es wurde kein Wiederherstellungspaket veröffentlicht.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Das Wiederherstellungspaket wurde nicht geteilt. Es bleibt im privaten Cache dieser App auf diesem Gerät.";
 "Open SORA support" = "SORA-Support öffnen";
 "Original derivation path (optional)" = "Ursprünglicher Ableitungspfad (optional)";
 "Protect the returned wallets" = "Zurückgeholte Wallets schützen";

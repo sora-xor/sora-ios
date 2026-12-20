@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Masukkan PIN aplikasi saat ini untuk mengizinkan perubahan ini.";
 "Enter a valid PIN." = "Masukkan PIN yang valid.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "Pembaruan PIN tidak dapat diselesaikan. Coba lagi. Kunci dompet Anda tidak berubah.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "PIN baru Anda telah disimpan. Gunakan saat Anda membuka aplikasi berikutnya. Kunci dompet Anda tidak berubah.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Dompet-dompet ini tidak memiliki PIN kepemilikan yang tersimpan. Pulihkan dengan frasa pemulihan atau cadangan Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Masukkan PIN yang melindungi dompet-dompet ini. Hanya dompet yang dimiliki PIN tersebut yang akan dipulihkan, dan aplikasi ini akan menggunakan PIN tersebut.";
 "Enter the PIN that protected the wallets you want to restore." = "Masukkan PIN yang melindungi dompet yang ingin Anda pulihkan.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Jangan pernah mengirim frasa, seed, kunci pribadi, atau PIN Anda kepada siapa pun.";
 "No detailed check was recorded by the previous build." = "Tidak ada pemeriksaan terperinci yang dicatat oleh build sebelumnya.";
 "No recovery package was published." = "Tidak ada paket pemulihan yang dipublikasikan.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Paket pemulihan tidak dibagikan. Paket tetap berada di cache pribadi aplikasi ini di perangkat ini.";
 "Open SORA support" = "Buka dukungan SORA";
 "Original derivation path (optional)" = "Jalur derivasi asli (opsional)";
 "Protect the returned wallets" = "Lindungi dompet yang dikembalikan";

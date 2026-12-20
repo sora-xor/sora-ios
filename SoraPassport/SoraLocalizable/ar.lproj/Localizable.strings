@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "أدخل رمز PIN الحالي للتطبيق للسماح بهذا التغيير.";
 "Enter a valid PIN." = "أدخل رمز PIN صالحًا.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "تعذر إكمال تحديث رمز PIN. حاول مجددًا. مفاتيح محفظتك لم تتغير.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "تم حفظ رمز PIN الجديد. استخدمه في المرة القادمة التي تفتح فيها التطبيق. مفاتيح محفظتك لم تتغير.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "لا يوجد رمز PIN ملكية محفوظ لهذه المحافظ. استعدها بعبارة الاسترداد أو نسخة Google Drive الاحتياطية.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "أدخل رمز PIN الذي كان يحمي هذه المحافظ. ستُستعاد فقط المحافظ المملوكة لذلك الرمز، وسيستخدم التطبيق ذلك الرمز.";
 "Enter the PIN that protected the wallets you want to restore." = "أدخل رمز PIN الذي كان يحمي المحافظ التي تريد استعادتها.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "لا ترسل العبارة أو البذرة أو المفتاح الخاص أو رمز PIN إلى أي شخص أبدًا.";
 "No detailed check was recorded by the previous build." = "لم تُسجل النسخة البرمجية السابقة فحصًا تفصيليًا.";
 "No recovery package was published." = "لم تُنشر أي حزمة استرداد.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "لم تتم مشاركة حزمة الاسترداد. تبقى في ذاكرة التخزين المؤقت الخاصة بهذا التطبيق على هذا الجهاز.";
 "Open SORA support" = "فتح دعم SORA";
 "Original derivation path (optional)" = "مسار الاشتقاق الأصلي (اختياري)";
 "Protect the returned wallets" = "حماية المحافظ المُعادة";

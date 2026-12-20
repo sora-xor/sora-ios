@@ -44,12 +44,17 @@ protocol LocalAuthInteractorOutputProtocol: AnyObject {
     func didRequireEnrollmentDecision(type: AvailableBiometryType, completion: @escaping (Bool) -> Void)
     /// A pending PIN check or enrollment choice was discarded on backgrounding.
     func didInvalidatePendingPin()
+    /// Changing the PIN failed. `WalletOwnerPIN.Failure.newPINPending` means the
+    /// change is saved and in effect; after any other error the current PIN applies
+    /// and a new change needs a new check of it.
+    func didFailPinUpdate(_ error: Error)
 }
 
 extension LocalAuthInteractorOutputProtocol {
     func setupPinCodeSymbols(with count: Int) {}
     func didRequireOwnerPinEntry() {}
     func didInvalidatePendingPin() {}
+    func didFailPinUpdate(_ error: Error) { didUnexpectedFail() }
 }
 
 extension LocalAuthInteractor {

@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "برای اجازه دادن به این تغییر، PIN فعلی برنامه را وارد کنید.";
 "Enter a valid PIN." = "یک PIN معتبر وارد کنید.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "به‌روزرسانی PIN کامل نشد. دوباره تلاش کنید. کلیدهای کیف پول شما تغییر نکرده‌اند.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "PIN جدید شما ذخیره شد. دفعه بعد که قفل برنامه را باز می‌کنید از آن استفاده کنید. کلیدهای کیف پول شما تغییر نکرده‌اند.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "این کیف پول‌ها PIN مالکیت ذخیره‌شده ندارند. آن‌ها را با عبارت بازیابی یا نسخه پشتیبان Google Drive بازیابی کنید.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "PIN محافظ این کیف پول‌ها را وارد کنید. فقط کیف پول‌های متعلق به آن PIN بازیابی می‌شوند و این برنامه از همان PIN استفاده خواهد کرد.";
 "Enter the PIN that protected the wallets you want to restore." = "PIN محافظ کیف پول‌هایی را که می‌خواهید بازیابی کنید وارد کنید.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "هرگز عبارت، بذر، کلید خصوصی یا PIN خود را برای کسی نفرستید.";
 "No detailed check was recorded by the previous build." = "نسخه ساخت قبلی بررسی دقیقی ثبت نکرده است.";
 "No recovery package was published." = "هیچ بسته بازیابی منتشر نشد.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "بسته بازیابی به اشتراک گذاشته نشد. این بسته در حافظه پنهان خصوصی این برنامه روی این دستگاه می‌ماند.";
 "Open SORA support" = "باز کردن پشتیبانی SORA";
 "Original derivation path (optional)" = "مسیر مشتق‌سازی اصلی (اختیاری)";
 "Protect the returned wallets" = "محافظت از کیف پول‌های بازگردانده‌شده";

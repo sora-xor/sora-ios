@@ -1009,9 +1009,17 @@ final class WalletRecoveryViewController: UIViewController {
                     self?.presentRecoveryExport(packageURL)
                 }
             } catch {
+                let message = error.localizedDescription
+                let packageStayedPrivate: Bool
+                if case WalletRecoveryExportError.publicationWithdrawalFailed = error {
+                    packageStayedPrivate = true
+                } else {
+                    packageStayedPrivate = false
+                }
                 DispatchQueue.main.async {
                     self?.finishRecoveryExport(
-                        error: error.localizedDescription
+                        error: message,
+                        packageStayedPrivate: packageStayedPrivate
                     )
                 }
             }
@@ -1041,12 +1049,16 @@ final class WalletRecoveryViewController: UIViewController {
         present(activity, animated: true)
     }
 
-    private func finishRecoveryExport(error: String) {
+    /// `packageStayedPrivate`: the package was published, then could not be
+    /// withdrawn, so it still exists in this app's private Caches folder.
+    /// It was never shared, but saying none was published would be false.
+    private func finishRecoveryExport(error: String, packageStayedPrivate: Bool) {
         isExporting = false
         exportButton.isEnabled = true
         exportProgress.stopAnimating()
-        exportStatusLabel.text =
-            WalletUX.text("No recovery package was published.")
+        exportStatusLabel.text = packageStayedPrivate
+            ? WalletUX.text("The recovery package was not shared. It remains in this app's private cache on this device.")
+            : WalletUX.text("No recovery package was published.")
         exportStatusLabel.isHidden = false
 
         let alert = UIAlertController(

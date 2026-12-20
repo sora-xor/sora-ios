@@ -594,6 +594,7 @@
 "Enter the current app PIN to authorize this change." = "この変更を承認するには、現在のアプリのPINを入力してください。";
 "Enter a valid PIN." = "有効なPINを入力してください。";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PINの更新を完了できませんでした。もう一度お試しください。ウォレットの鍵は変更されていません。";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "新しいPINを保存しました。次にアプリのロックを解除するときから、このPINを使ってください。ウォレットの鍵は変更されていません。";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "これらのウォレットには所有者のPINが保存されていません。リカバリーフレーズまたはGoogleドライブのバックアップで復元してください。";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "これらのウォレットを保護していたPINを入力してください。そのPINに紐づくウォレットだけを復元し、このアプリもそのPINを使用します。";
 "Enter the PIN that protected the wallets you want to restore." = "復元するウォレットを保護していたPINを入力してください。";
@@ -658,6 +659,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "復元フレーズ、シード、秘密鍵、PINを誰にも送信しないでください。";
 "No detailed check was recorded by the previous build." = "以前のビルドでは詳細な確認結果が記録されていません。";
 "No recovery package was published." = "復元パッケージは作成されませんでした。";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "復元パッケージは共有されていません。このデバイス上の、このアプリ専用のキャッシュに残っています。";
 "Open SORA support" = "SORAサポートを開く";
 "Original derivation path (optional)" = "元の派生パス（任意）";
 "Protect the returned wallets" = "戻すウォレットを保護";

@@ -199,6 +199,16 @@ final class PinSetupPresenterLifecycleTests: XCTestCase {
         await settle(); XCTAssertEqual(p.savedPinCode, ""); XCTAssertEqual(p.inputedPinCode, ""); XCTAssertEqual(v.circles.last, 0)
         XCTAssertEqual(r.errors, 1); XCTAssertTrue(r.messages.last?.contains("wallet keys are unchanged") == true); XCTAssertFalse(r.messages.joined().contains("sensitive detail"))
     }
+    /// A change whose journal is saved takes effect at the next unlock: the
+    /// editor says to use the new PIN, never to try again, and closes as after
+    /// a completed change once the message is dismissed.
+    func testPendingPINChangeSaysToUseTheNewPINAndClosesTheEditor() async {
+        let (p,_,_,r) = fixture(); p.isNeedChangePinCode = true; p.savedPinCode = "123456"; p.inputedPinCode = "123456"
+        p.didReceiveConfigError(WalletOwnerPIN.Failure.newPINPending); await settle()
+        XCTAssertEqual(r.errors, 0); XCTAssertEqual(r.messages, [WalletOwnerPIN.Failure.newPINPending.localizedDescription])
+        XCTAssertFalse(r.messages.joined().contains("Try again")); XCTAssertEqual(p.savedPinCode, ""); XCTAssertTrue(r.routes.isEmpty)
+        r.closeMessage?(); await settle(); XCTAssertEqual(r.routes, ["dismiss"])
+    }
     func testRecognizedSaveErrorDoesNotPresentASecondAlert() async {
         let (p,_,_,r) = fixture(); r.recognizesError = true; p.didReceiveConfigError(NSError(domain: "fixture", code: 1)); await settle()
         XCTAssertEqual(r.errors, 1); XCTAssertTrue(r.messages.isEmpty)
@@ -238,6 +248,7 @@ private final class PinPresenterView: UIViewController, PinSetupViewProtocol {
 }
 private final class PinPresenterRoute: PinSetupWireframeProtocol {
     var routes: [String] = [], messages: [String] = []; var recognizesError = false, errors = 0
+    var closeMessage: (() -> Void)?
     func dismiss(from view: PinSetupViewProtocol?) { routes.append("dismiss") }
     func showMain(from view: PinSetupViewProtocol?) { routes.append("main") }
     func showSignup(from view: PinSetupViewProtocol?) { routes.append("signup") }
@@ -245,7 +256,7 @@ private final class PinPresenterRoute: PinSetupWireframeProtocol {
     func present(error: Error, from view: ControllerBackedProtocol?, locale: Locale?) -> Bool { errors += 1; return recognizesError }
     func present(error: Error, from view: ControllerBackedProtocol?, locale: Locale?, completion: @escaping () -> Void) -> Bool { present(error: error, from: view, locale: locale) }
     func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?) { messages.append(message ?? "") }
-    func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?, completion: @escaping () -> Void) { messages.append(message ?? "") }
+    func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?, completion: @escaping () -> Void) { messages.append(message ?? ""); closeMessage = completion }
     func present(viewModel: AlertPresentableViewModel, style: UIAlertController.Style, from view: ControllerBackedProtocol?) { XCTFail("Unexpected custom alert") }
 }
 
@@ -382,8 +393,21 @@ final class LocalAuthLifecycleBoundaryTests: XCTestCase {
     }
     func testInvalidReplacementPinFailsWithoutChangingTheExistingSecret() async throws {
         let f = try fixture(); await authenticate(f); f.subject.updatePin(pin: "bad", completion: { XCTFail("Invalid PIN saved") })
-        await waitUntil { f.output.failures == 1 }; XCTAssertEqual(f.subject.state, .unexpectedFail); XCTAssertNil(f.subject.pincode)
+        await waitUntil { f.output.failures == 1 }; XCTAssertEqual(f.subject.state, .waitingPincode); XCTAssertNil(f.subject.pincode)
+        XCTAssertEqual(f.output.updateErrors.last as? WalletOwnerPIN.Failure, .invalidPIN)
         XCTAssertEqual(try f.store.keychain.fetchKey(for: KeystoreTag.pincode.rawValue), Data("123456".utf8))
+    }
+    /// A failed change leaves the screen able to take the current PIN again; the
+    /// first check's grant is spent, so only a new check allows another change.
+    func testFailedChangeReturnsToTheCurrentPinAndOnlyANewCheckAllowsAnotherChange() async throws {
+        let f = try fixture(); await authenticate(f); f.subject.updatePin(pin: "bad", completion: { XCTFail("Invalid PIN saved") })
+        await waitUntil { f.output.failures == 1 }
+        f.subject.updatePin(pin: "654321", completion: { XCTFail("A spent grant changed the PIN") })
+        XCTAssertEqual(f.output.failures, 2)
+        XCTAssertEqual(f.output.updateErrors.last as? WalletOwnerPIN.Failure, .authenticationRequired)
+        await authenticate(f); XCTAssertEqual(f.output.completions, 2)
+        var saved = false; f.subject.updatePin(pin: "654321") { saved = true }; await waitUntil { saved }
+        XCTAssertTrue(f.store.keychain.storedPINOpens(with: "654321"))
     }
     // MARK: Face ID and Touch ID accept only the enrollment set the owner approved with the PIN
 
@@ -709,6 +733,8 @@ private final class AuthBoundaryOutput: LocalAuthInteractorOutputProtocol {
     func didEnterWrongPincode() { wrong += 1 }; func blockUserInputUntil(date: Date) { blocks.append(date) }
     func reachedLastChancePinInput() { lastChance += 1 }; func didChangeState(from state: LocalAuthInteractor.LocalAuthState) { states.append(state) }
     func didCompleteAuth() { completions += 1 }; func didUnexpectedFail() { failures += 1 }; func setupPinCodeSymbols(with count: Int) { lengths.append(count) }
+    var updateErrors: [Error] = []
+    func didFailPinUpdate(_ error: Error) { updateErrors.append(error); failures += 1 }
     func didRequireOwnerPinEntry() { ownerPinRequests += 1 }
     var decisions: [(Bool) -> Void] = []
     func didRequireEnrollmentDecision(type: AvailableBiometryType, completion: @escaping (Bool) -> Void) { decisions.append(completion) }
@@ -816,4 +842,56 @@ final class BiometryEnrollmentApprovalTests: XCTestCase {
         XCTAssertFalse(auth.isEnrollmentApproved); XCTAssertEqual(unlock(auth), false)
         auth.approveCurrentEnrollment(); XCTAssertEqual(unlock(auth), true, "The owner's yes does")
     }
+}
+
+/// The four-digit upgrade on the unlock screen: a failed change never leaves
+/// both entries full and the keypad silent.
+final class InputPincodeUpgradeFailureTests: XCTestCase {
+    private var oldLanguage = "en"
+    override func setUp() { super.setUp(); oldLanguage = LocalizationManager.shared.selectedLocalization; LocalizationManager.shared.selectedLocalization = "en" }
+    override func tearDown() { LocalizationManager.shared.selectedLocalization = oldLanguage; super.tearDown() }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; try? await Task.sleep(nanoseconds: 20_000_000) }
+    private func enter(_ text: String, into p: InputPincodePresenter) { text.forEach { p.padButtonTapped(with: String($0)) } }
+    /// Verified with the old four-digit PIN, then both new entries typed.
+    private func upgrading() async -> (InputPincodePresenter, PinPresenterView, UpgradeInput, PinPresenterRoute) {
+        let p = InputPincodePresenter(), v = PinPresenterView(), i = UpgradeInput(), r = PinPresenterRoute()
+        p.view = v; p.interactor = i; p.wireframe = r
+        p.setupPinCodeSymbols(with: 4); p.didCompleteAuth(); await settle()
+        XCTAssertEqual(p.mode, .create)
+        enter("654321", into: p); enter("654321", into: p)
+        XCTAssertEqual(i.updates, ["654321"]); XCTAssertTrue(r.routes.isEmpty)
+        return (p, v, i, r)
+    }
+    func testSavedChangeSaysToUseTheNewPinAndOpensTheWallet() async {
+        let (p, _, i, r) = await upgrading()
+        p.didFailPinUpdate(WalletOwnerPIN.Failure.newPINPending); await settle()
+        XCTAssertEqual(r.messages, [WalletOwnerPIN.Failure.newPINPending.localizedDescription])
+        XCTAssertFalse(r.messages.joined().contains("Try again")); XCTAssertTrue(r.routes.isEmpty)
+        XCTAssertEqual(p.savedPinCode, ""); XCTAssertEqual(p.inputedPinCode, ""); XCTAssertEqual(i.starts, 0)
+        r.closeMessage?(); await settle(); XCTAssertEqual(r.routes, ["main"])
+    }
+    func testFailedChangeSaysSoAndTakesTheCurrentPinAgain() async {
+        let (p, v, i, r) = await upgrading()
+        p.didFailPinUpdate(WalletOwnerPIN.Failure.persistenceFailed); await settle()
+        XCTAssertEqual(r.messages, [WalletOwnerPIN.Failure.persistenceFailed.localizedDescription]); XCTAssertTrue(r.routes.isEmpty)
+        XCTAssertEqual(p.mode, .verify); XCTAssertEqual(p.savedPinCode, ""); XCTAssertEqual(p.inputedPinCode, "")
+        XCTAssertEqual(v.circles.last, 0); XCTAssertEqual(i.starts, 1); XCTAssertGreaterThanOrEqual(i.lengthRequests, 1)
+        p.setupPinCodeSymbols(with: 4); enter("1234", into: p)
+        XCTAssertEqual(i.processed, ["1234"]); XCTAssertEqual(i.updates, ["654321"])
+    }
+    func testUnrecognizedFailureShowsNoDetailOfTheError() async {
+        let (p, _, i, r) = await upgrading()
+        p.didFailPinUpdate(NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "sensitive detail"])); await settle()
+        XCTAssertEqual(r.messages.count, 1); XCTAssertTrue(r.messages[0].contains("wallet keys are unchanged"))
+        XCTAssertFalse(r.messages.joined().contains("sensitive detail")); XCTAssertEqual(i.starts, 1); XCTAssertTrue(r.routes.isEmpty)
+    }
+}
+private final class UpgradeInput: LocalAuthInteractorInputProtocol {
+    var allowManualBiometryAuth: Bool { false }
+    var starts = 0, lengthRequests = 0, processed: [String] = [], updates: [String] = []
+    func startAuth(completion: (() -> Void)?) { starts += 1 }
+    func process(pin: String) { processed.append(pin) }
+    func getPinCodeCount() { lengthRequests += 1 }
+    func getInputBlockDate() -> Date? { nil }
+    func updatePin(pin: String, completion: (() -> Void)?) { updates.append(pin) }
 }

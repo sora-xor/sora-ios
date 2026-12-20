@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "יש להזין את קוד ה-PIN הנוכחי של האפליקציה כדי לאשר את השינוי.";
 "Enter a valid PIN." = "יש להזין קוד PIN תקין.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "לא ניתן היה להשלים את עדכון קוד ה-PIN. יש לנסות שוב. מפתחות הארנק לא השתנו.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "קוד ה-PIN החדש נשמר. יש להשתמש בו בפעם הבאה שפותחים את האפליקציה. מפתחות הארנק לא השתנו.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "לארנקים האלה אין קוד PIN בעלות שמור. יש לשחזר אותם באמצעות ביטוי השחזור או גיבוי Google Drive.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "יש להזין את קוד ה-PIN שהגן על הארנקים האלה. רק ארנקים השייכים לקוד הזה ישוחזרו, והאפליקציה תשתמש בקוד הזה.";
 "Enter the PIN that protected the wallets you want to restore." = "יש להזין את קוד ה-PIN שהגן על הארנקים שרוצים לשחזר.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "לעולם אין לשלוח לאיש ביטוי, זרע, מפתח פרטי או קוד PIN.";
 "No detailed check was recorded by the previous build." = "הבנייה הקודמת לא רשמה בדיקה מפורטת.";
 "No recovery package was published." = "לא פורסמה חבילת שחזור.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "חבילת השחזור לא שותפה. היא נשארת במטמון הפרטי של האפליקציה במכשיר הזה.";
 "Open SORA support" = "פתיחת תמיכת SORA";
 "Original derivation path (optional)" = "נתיב הגזירה המקורי (אופציונלי)";
 "Protect the returned wallets" = "הגנה על הארנקים שהוחזרו";

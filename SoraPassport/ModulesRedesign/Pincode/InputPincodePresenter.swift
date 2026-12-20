@@ -17,6 +17,7 @@
 
 import Foundation
 import UIKit
+import SoraFoundation
 import SoraUIKit
 
 enum InputMode {
@@ -202,6 +203,35 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
             self?.wireframe.showSignup(from: self?.view)
+        }
+    }
+
+    /// The upgrade to six digits could not be finished. Never leave both entries
+    /// full and the keypad silent: a saved change is in effect, so say which PIN
+    /// to use and open the wallet; otherwise say so and start over from the
+    /// current PIN.
+    func didFailPinUpdate(_ error: Error) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.savedPinCode = ""
+            self.inputedPinCode = ""
+            let locale = LocalizationManager.shared.selectedLocale
+            let close = R.string.localizable.commonOk(preferredLanguages: locale.rLanguages)
+            let failure = error as? WalletOwnerPIN.Failure
+            if failure == .newPINPending {
+                self.wireframe.present(
+                    message: failure?.errorDescription, title: nil, closeAction: close, from: self.view,
+                    completion: { [weak self] in self?.wireframe.showMain(from: self?.view) })
+                return
+            }
+            self.wireframe.present(
+                message: failure?.errorDescription
+                    ?? WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged."),
+                title: R.string.localizable.operationErrorTitle(preferredLanguages: locale.rLanguages),
+                closeAction: close, from: self.view)
+            self.isCheckingPin = false
+            self.verificationPinLength = nil
+            self.start()
         }
     }
 

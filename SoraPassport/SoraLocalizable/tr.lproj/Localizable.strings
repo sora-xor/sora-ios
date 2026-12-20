@@ -521,6 +521,7 @@
 "Enter the current app PIN to authorize this change." = "Bu değişikliği onaylamak için mevcut uygulama PIN'ini girin.";
 "Enter a valid PIN." = "Geçerli bir PIN girin.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PIN güncellemesi tamamlanamadı. Yeniden deneyin. Cüzdan anahtarlarınız değişmedi.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Yeni PIN'iniz kaydedildi. Uygulamanın kilidini bir sonraki açışınızda bunu kullanın. Cüzdan anahtarlarınız değişmedi.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Bu cüzdanların kayıtlı bir sahiplik PIN'i yok. Kurtarma ifadeniz veya Google Drive yedeğinizle geri yükleyin.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Bu cüzdanları koruyan PIN'i girin. Yalnızca bu PIN'e ait cüzdanlar geri yüklenecek ve uygulama bu PIN'i kullanacak.";
 "Enter the PIN that protected the wallets you want to restore." = "Geri yüklemek istediğiniz cüzdanları koruyan PIN'i girin.";
@@ -569,6 +570,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "İfadenizi, seed'inizi, özel anahtarınızı veya PIN'inizi asla kimseye göndermeyin.";
 "No detailed check was recorded by the previous build." = "Önceki derleme ayrıntılı bir kontrol kaydetmedi.";
 "No recovery package was published." = "Hiçbir kurtarma paketi yayımlanmadı.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Kurtarma paketi paylaşılmadı. Bu cihazda bu uygulamanın özel önbelleğinde kalır.";
 "Open SORA support" = "SORA desteğini aç";
 "Original derivation path (optional)" = "Orijinal türetme yolu (isteğe bağlı)";
 "Protect the returned wallets" = "Geri getirilen cüzdanları koruyun";

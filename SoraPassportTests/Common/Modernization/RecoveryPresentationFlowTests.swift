@@ -526,6 +526,17 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Recovery export stopped safely")
         XCTAssertTrue(texts(c).contains("No recovery package was published.")); XCTAssertTrue(try button("Create protected recovery export", c).isEnabled)
     }
+    /// A package that was published and then could not be withdrawn exists:
+    /// the screen must not say none was published. It was never shared.
+    func testExportWhoseWithdrawalFailedSaysThePackageStayedPrivateAndWasNotShared() async throws {
+        let c = await openRecovery { $0.exportPackage = { throw WalletRecoveryExportError.publicationWithdrawalFailed } }
+        try tap("Create protected recovery export", c); try await choose("Create export", c)
+        await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Recovery export stopped safely")
+        XCTAssertFalse(texts(c).contains("No recovery package was published."))
+        XCTAssertTrue(texts(c).contains("The recovery package was not shared. It remains in this app's private cache on this device."))
+        XCTAssertFalse(c.presentedViewController is UIActivityViewController)
+        XCTAssertTrue(try button("Create protected recovery export", c).isEnabled)
+    }
     func testExportSuccessPresentsThePackageShareSheetAndStopsProgress() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: directory) }

@@ -113,8 +113,7 @@ final class HashiBridgeLogicTests: XCTestCase {
                                                                         soraPrecision: 18, ethDecimals: 6)) { error in
             XCTAssertEqual(error as? HashiBridgeError, .amountHasExcessDigits)
         }
-        // Owned assets have no dust rule; zero is never valid.
-        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(1, kind: .sidechainOwned, soraPrecision: 18, ethDecimals: 6))
+        // Zero is never valid.
         XCTAssertThrowsError(try HashiBridgeAmountRule.validateOutgoing(0, kind: .thischain, soraPrecision: 18, ethDecimals: 18))
         // Typed input with too many digits is refused, never cut.
         XCTAssertEqual(HashiBridgeAmountRule.parse("1.234567", decimals: 6), BigUInt(1_234_567))
@@ -149,6 +148,50 @@ final class HashiBridgeLogicTests: XCTestCase {
                        WalletUX.text("Type the amount with one decimal separator and no thousands separators."))
         XCTAssertNil(HashiBridgeAmountRule.parse("-1", decimals: 6))
         XCTAssertEqual(HashiBridgeAmountRule.format(BigUInt("2724999999999999994633471"), decimals: 18, maximumFractionDigits: 4), "2724999.9999")
+    }
+
+    /// The pallet converts precision for a SidechainOwned token too and drops
+    /// the remainder without `NonZeroDust` (that check is for Sidechain only),
+    /// so the wallet refuses those digits: SORA would debit them and Ethereum
+    /// would never pay them.
+    func testOwnedOutgoingRejectsDigitsBelowEthereumDecimals() throws {
+        XCTAssertEqual(HashiBridgeAmountRule.outgoingDecimals(kind: .sidechainOwned, soraPrecision: 18, ethDecimals: 6), 6)
+        XCTAssertThrowsError(try HashiBridgeAmountRule.validateOutgoing(1, kind: .sidechainOwned, soraPrecision: 18,
+                                                                        ethDecimals: 6)) { error in
+            XCTAssertEqual(error as? HashiBridgeError, .amountHasExcessDigits)
+        }
+        XCTAssertThrowsError(try HashiBridgeAmountRule.validateOutgoing(BigUInt("1234560000000000001"), kind: .sidechainOwned,
+                                                                        soraPrecision: 18, ethDecimals: 6))
+        let whole = BigUInt("1234560000000000000")
+        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(whole, kind: .sidechainOwned, soraPrecision: 18, ethDecimals: 6))
+        XCTAssertEqual(HashiBridgeAmountRule.ethereumAmount(soraAmount: whole, kind: .sidechainOwned, soraPrecision: 18,
+                                                            ethDecimals: 6, factor: 1), BigUInt(1_234_560))
+        // VAL (18 on both sides) keeps every digit; Thischain assets have no precision change.
+        XCTAssertEqual(HashiBridgeAmountRule.outgoingDecimals(kind: .sidechainOwned, soraPrecision: 18, ethDecimals: 18), 18)
+        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(1, kind: .sidechainOwned, soraPrecision: 18, ethDecimals: 18))
+        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(1, kind: .thischain, soraPrecision: 18, ethDecimals: 6))
+        // An Ethereum token with more decimals than SORA loses nothing.
+        XCTAssertEqual(HashiBridgeAmountRule.outgoingDecimals(kind: .sidechainOwned, soraPrecision: 6, ethDecimals: 18), 6)
+        XCTAssertNoThrow(try HashiBridgeAmountRule.validateOutgoing(1, kind: .sidechainOwned, soraPrecision: 6, ethDecimals: 18))
+    }
+
+    func testMaximumHonorsPrecisionAndChainBoundsInBothDirections() throws {
+        typealias Rule = HashiBridgeAmountRule
+        let maxSora = Rule.u128Max
+        let maxEth = (BigUInt(1) << 256) - 1
+        let high = Rule.maximumIncoming(balance: maxEth, kind: .sidechain, soraPrecision: 2, ethDecimals: 4, factor: 3)
+        XCTAssertEqual(high, maxSora / 100 * 300)
+        XCTAssertEqual(try Rule.expectedSoraAmount(ethAmount: high, kind: .sidechain, soraPrecision: 2,
+                                                   ethDecimals: 4, factor: 3), maxSora / 100)
+        XCTAssertThrowsError(try Rule.expectedSoraAmount(ethAmount: high + 300, kind: .sidechain, soraPrecision: 2,
+                                                         ethDecimals: 4, factor: 3))
+        XCTAssertEqual(Rule.maximumIncoming(balance: 299, kind: .sidechain, soraPrecision: 2, ethDecimals: 4, factor: 3), 0)
+        XCTAssertEqual(Rule.maximumOutgoing(balance: 299, kind: .sidechainOwned, soraPrecision: 4, ethDecimals: 2, factor: 3), 200)
+        XCTAssertEqual(Rule.maximumOutgoing(balance: maxEth, kind: .thischain, soraPrecision: 18, ethDecimals: 18,
+                                             factor: maxSora), maxSora)
+        XCTAssertEqual(Rule.maximumOutgoing(balance: 2, kind: .sidechain, soraPrecision: 0, ethDecimals: 77, factor: 1), 1)
+        XCTAssertThrowsError(try Rule.expectedSoraAmount(ethAmount: maxEth + 1, kind: .thischain, soraPrecision: 18,
+                                                         ethDecimals: 18, factor: maxEth + 1))
     }
 
     func testEthereumAmountsFollowThePallet() throws {

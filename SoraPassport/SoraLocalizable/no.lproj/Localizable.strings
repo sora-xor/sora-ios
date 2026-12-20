@@ -518,6 +518,7 @@
 "Enter the current app PIN to authorize this change." = "Skriv inn gjeldende app-PIN for å godkjenne denne endringen.";
 "Enter a valid PIN." = "Skriv inn en gyldig PIN-kode.";
 "The PIN update could not be completed. Try again. Your wallet keys are unchanged." = "PIN-oppdateringen kunne ikke fullføres. Prøv igjen. Lommeboknøklene dine er uendret.";
+"Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged." = "Den nye PIN-koden din er lagret. Bruk den neste gang du låser opp appen. Lommeboknøklene dine er uendret.";
 "These wallets have no saved ownership PIN. Restore them with your recovery phrase or Google Drive backup." = "Disse lommebøkene har ingen lagret eier-PIN. Gjenopprett dem med gjenopprettingsfrasen eller Google Drive-sikkerhetskopien.";
 "Enter the PIN that protected these wallets. Only wallets owned by that PIN will be restored, and this app will use that PIN." = "Skriv inn PIN-koden som beskyttet disse lommebøkene. Bare lommebøker som tilhører denne PIN-koden, gjenopprettes, og denne appen vil bruke den PIN-koden.";
 "Enter the PIN that protected the wallets you want to restore." = "Skriv inn PIN-koden som beskyttet lommebøkene du vil gjenopprette.";
@@ -566,6 +567,7 @@
 "Never send anyone your phrase, seed, private key, or PIN." = "Send aldri frasen, seedet, den private nøkkelen eller PIN-koden din til noen.";
 "No detailed check was recorded by the previous build." = "Ingen detaljert kontroll ble registrert av den forrige apputgaven.";
 "No recovery package was published." = "Ingen gjenopprettingspakke ble publisert.";
+"The recovery package was not shared. It remains in this app's private cache on this device." = "Gjenopprettingspakken ble ikke delt. Den blir liggende i denne appens private hurtigbuffer på denne enheten.";
 "Open SORA support" = "Åpne SORA-brukerstøtte";
 "Original derivation path (optional)" = "Opprinnelig utledningsbane (valgfritt)";
 "Protect the returned wallets" = "Beskytt lommebøkene som legges tilbake";

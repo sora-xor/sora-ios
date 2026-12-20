@@ -226,6 +226,26 @@ final class NexusSigningKeyTests: XCTestCase {
         XCTAssertTrue(found)
     }
 
+    /// An I105 address whose Ed25519 key is all zero bytes decodes (history
+    /// still reads it), but no transfer can reach it: the send sheet must
+    /// refuse it up front instead of failing late with a generic error.
+    func testAddressValidationRefusesAnAllZeroEd25519Key() throws {
+        let taira = try XCTUnwrap(NexusNetworkConfiguration.taira)
+        for network in [taira, NexusNetworkConfiguration.minamoto] {
+            let zero = try IrohaAddressCodec.encode(publicKey: Data(count: 32),
+                                                    chainDiscriminant: network.i105Discriminant)
+            XCTAssertEqual(try IrohaAddressCodec.parse(zero, expectedDiscriminant: network.i105Discriminant).algorithm,
+                           .ed25519)
+            XCTAssertThrowsError(try network.validate(address: zero), network.displayName)
+            let real = try IrohaAddressCodec.encode(publicKey: Data(repeating: 0x42, count: 32),
+                                                    chainDiscriminant: network.i105Discriminant)
+            XCTAssertNoThrow(try network.validate(address: real), network.displayName)
+            let longKey = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "12", count: 1952),
+                                                       chainDiscriminant: network.i105Discriminant)
+            XCTAssertNoThrow(try network.validate(address: longKey), network.displayName)
+        }
+    }
+
     func testSigningPolicyRequiresConsistentNodeAndChainEvidence() throws {
         let node: NexusJSONValue = .object(["crypto": .object([
             "sm": .object(["allowed_signing": .array([.string("ml-dsa"), .string("ml-dsa-87")])]),
