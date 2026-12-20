@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Мост одобрил сумму, отличную от ожидаемой в этом переводе. Вы получите сумму, показанную здесь.";
 "Type the amount with one decimal separator and no thousands separators." = "Введите сумму с одним десятичным разделителем и без разделителей тысяч.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "У этого аккаунта есть незавершённый перевод через мост HASHI. Удаление аккаунта удалит ключ, который его завершает. Сначала завершите перевод, затем повторите попытку. Ничего не удалено.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Сейчас не удалось проверить PIN. Ключи кошелька не изменены. Повторите попытку.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Не удалось сохранить кошелёк на этом iPhone. Фраза восстановления не изменена. Повторите попытку.";

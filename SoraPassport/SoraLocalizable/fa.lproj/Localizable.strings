@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "پل مقداری متفاوت با آنچه این انتقال انتظار داشت تأیید کرده است. مقدار نمایش‌داده‌شده در اینجا را دریافت می‌کنید.";
 "Type the amount with one decimal separator and no thousands separators." = "مقدار را با یک جداکننده اعشار و بدون جداکننده هزارگان وارد کنید.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "این حساب یک انتقال ناتمام پل HASHI دارد. حذف حساب کلیدی را که آن را تمام می‌کند حذف می‌کند. ابتدا انتقال را تمام کنید، سپس دوباره تلاش کنید. چیزی حذف نشد.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "اکنون بررسی PIN ممکن نشد. کلیدهای کیف پول شما تغییر نکرده‌اند. دوباره تلاش کنید.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "کیف پول در این iPhone ذخیره نشد. عبارت بازیابی شما تغییر نکرده است. دوباره تلاش کنید.";

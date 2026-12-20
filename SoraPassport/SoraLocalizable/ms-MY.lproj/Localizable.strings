@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Jambatan meluluskan jumlah yang berbeza daripada yang dijangka oleh pemindahan ini. Anda menerima jumlah yang ditunjukkan di sini.";
 "Type the amount with one decimal separator and no thousands separators." = "Taip jumlah dengan satu pemisah perpuluhan dan tanpa pemisah ribu.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Akaun ini mempunyai pemindahan jambatan HASHI yang belum selesai. Mengalih keluar akaun akan mengalih keluar kunci yang menyelesaikannya. Selesaikan pemindahan dahulu, kemudian cuba lagi. Tiada apa-apa yang dialih keluar.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN tidak dapat disemak sekarang. Kunci dompet anda tidak berubah. Cuba lagi.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Dompet tidak dapat disimpan pada iPhone ini. Frasa pemulihan anda tidak berubah. Cuba lagi.";

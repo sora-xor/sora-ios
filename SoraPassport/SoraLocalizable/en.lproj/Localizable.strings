@@ -1252,3 +1252,5 @@
 "This Taira address is too long for one QR code. Copy or share the full text with a sender on Taira." = "This Taira address is too long for one QR code. Copy or share the full text with a sender on Taira.";
 "Key unavailable" = "Key unavailable";
 "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds." = "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "The PIN could not be checked just now. Your wallet keys are unchanged. Try again.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again.";

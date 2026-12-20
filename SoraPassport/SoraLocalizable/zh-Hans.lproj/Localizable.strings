@@ -910,3 +910,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "跨链桥批准的数量与这笔转账预期的不同。你将收到此处显示的数量。";
 "Type the amount with one decimal separator and no thousands separators." = "请输入只含一个小数点、不含千位分隔符的数量。";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "此账户有一笔尚未完成的 HASHI 跨链桥转账。移除账户会同时移除完成它所需的密钥。请先完成转账，然后重试。未移除任何内容。";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "暂时无法验证 PIN。您的钱包密钥未被更改。请重试。";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "无法在此 iPhone 上保存钱包。您的助记词未被更改。请重试。";

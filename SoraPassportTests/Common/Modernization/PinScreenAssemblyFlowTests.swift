@@ -364,9 +364,13 @@ final class LocalAuthLifecycleBoundaryTests: XCTestCase {
         await authenticate(f); f.biometry.complete(true); await Task.yield()
         XCTAssertEqual(f.output.completions, 1); XCTAssertEqual(f.subject.state, .completed)
     }
-    func testPreparationFailurePreventsBiometryAndMarksUnexpectedFailure() async throws {
+    /// A failed preparation skips Face ID and is reported, and the PIN screen
+    /// still takes a typed PIN (before, it ignored every PIN from then on).
+    func testPreparationFailurePreventsBiometryButATypedPINStillWorks() async throws {
         let f = try fixture(accounts: { throw AuthBoundaryFailure.unavailable }); f.subject.startAuth(completion: nil)
-        await waitUntil { f.output.failures == 1 }; XCTAssertEqual(f.subject.state, .unexpectedFail); XCTAssertEqual(f.biometry.requests, 0)
+        await waitUntil { f.output.failures == 1 }; XCTAssertEqual(f.subject.state, .waitingPincode); XCTAssertEqual(f.biometry.requests, 0)
+        await authenticate(f)
+        XCTAssertEqual(f.output.completions, 1); XCTAssertEqual(f.subject.state, .completed)
     }
     func testSecondWrongPinShowsTheLastChanceAndThirdAddsABlockDate() async throws {
         let f = try fixture(failCount: 1); await authenticate(f, pin: "000000")

@@ -176,6 +176,10 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
 
     func blockUserInputUntil(date: Date) {
         DispatchQueue.main.async { [weak self] in
+            // The typed PIN was not checked; once the wait ends the keypad
+            // takes a new one.
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
             self?.view?.blockUserInputUntil(date: date)
         }
     }
@@ -200,9 +204,24 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
         }
     }
 
+    /// The PIN could not be checked for a reason other than a wrong PIN: the
+    /// Keychain refused a read or a write just now. Nothing was changed. Say
+    /// so and keep the keypad working, so the same PIN can be typed again.
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
-            self?.wireframe.showSignup(from: self?.view)
+            guard let self else { return }
+            self.inputedPinCode = ""
+            self.isCheckingPin = false
+            self.isLoadingPinLength = false
+            let locale = LocalizationManager.shared.selectedLocale
+            self.wireframe.present(
+                message: WalletUX.text("The PIN could not be checked just now. Your wallet keys are unchanged. Try again."),
+                title: R.string.localizable.operationErrorTitle(preferredLanguages: locale.rLanguages),
+                closeAction: R.string.localizable.commonOk(preferredLanguages: locale.rLanguages),
+                from: self.view)
+            guard self.mode == .verify else { return }
+            self.view?.setupTitleLabel(text: self.verificationPinLength == nil
+                ? "PIN unavailable. Unlock your iPhone, then tap a number to retry." : self.verifyTitle)
         }
     }
 

@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "ब्रिज ने इस ट्रांसफ़र की अपेक्षा से अलग राशि स्वीकृत की है। आपको यहाँ दिखाई गई राशि मिलेगी।";
 "Type the amount with one decimal separator and no thousands separators." = "राशि एक दशमलव विभाजक के साथ और हज़ार के विभाजक के बिना लिखें।";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "इस खाते का एक HASHI ब्रिज ट्रांसफ़र पूरा नहीं हुआ है। खाता हटाने से वह कुंजी भी हट जाएगी जो इसे पूरा करती है। पहले ट्रांसफ़र पूरा करें, फिर दोबारा कोशिश करें। कुछ भी नहीं हटाया गया।";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "अभी PIN जाँचा नहीं जा सका। आपके वॉलेट की कुंजियाँ नहीं बदली हैं। फिर कोशिश करें।";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "वॉलेट इस iPhone पर सहेजा नहीं जा सका। आपका रिकवरी वाक्यांश नहीं बदला है। फिर कोशिश करें।";

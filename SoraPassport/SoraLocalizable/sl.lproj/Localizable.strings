@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Most je odobril drugačen znesek, kot ga je pričakoval ta prenos. Prejmete znesek, prikazan tukaj.";
 "Type the amount with one decimal separator and no thousands separators." = "Vnesite znesek z enim decimalnim ločilom in brez ločil tisočic.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Ta račun ima nedokončan prenos prek mostu HASHI. Odstranitev računa bi odstranila ključ, ki ga dokonča. Najprej dokončajte prenos, nato poskusite znova. Nič ni bilo odstranjeno.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN-a trenutno ni bilo mogoče preveriti. Ključi tvoje denarnice so nespremenjeni. Poskusi znova.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Denarnice ni bilo mogoče shraniti v ta iPhone. Tvoja obnovitvena fraza je nespremenjena. Poskusi znova.";

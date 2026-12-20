@@ -1870,6 +1870,30 @@ final class WalletUXTests: XCTestCase {
         XCTAssertGreaterThan(feedback.frame.height, feedback.font.lineHeight)
     }
 
+    /// A PIN check that fails for a reason other than a wrong PIN (the
+    /// Keychain refused just now) says so and keeps the keypad working: the
+    /// same PIN can be typed again at once.
+    @MainActor
+    func testAFailedPINCheckSaysSoAndKeepsTheKeypadWorking() async throws {
+        let input = InputPincodePresenter()
+        let view = WalletUXPINViewSpy()
+        let auth = WalletUXLocalAuthSpy()
+        let wireframe = WalletUXPINWireframeSpy()
+        input.view = view; input.interactor = auth; input.wireframe = wireframe
+        input.start()
+        input.setupPinCodeSymbols(with: 6)
+        for _ in 0 ..< 6 { input.padButtonTapped(with: "4") }
+        XCTAssertEqual(auth.submitted, ["444444"])
+        input.didUnexpectedFail()
+        await drainPINCallbacks()
+        XCTAssertEqual(wireframe.fallbackMessage,
+                       WalletUX.text("The PIN could not be checked just now. Your wallet keys are unchanged. Try again."))
+        XCTAssertTrue(wireframe.fallbackView === view)
+        XCTAssertEqual(wireframe.mainCount, 0)
+        for _ in 0 ..< 6 { input.padButtonTapped(with: "4") }
+        XCTAssertEqual(auth.submitted, ["444444", "444444"], "The keypad still takes the PIN")
+    }
+
     @MainActor
     func testResumeAuthorizationFailureKeepsOpaqueLockAndAllowsRetry() throws {
         let previousKeyWindow = UIApplication.shared.keyWindow

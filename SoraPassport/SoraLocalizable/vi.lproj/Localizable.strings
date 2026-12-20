@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Cầu nối đã phê duyệt số lượng khác với số lượng giao dịch này dự kiến. Bạn nhận số lượng hiển thị ở đây.";
 "Type the amount with one decimal separator and no thousands separators." = "Nhập số lượng với một dấu thập phân và không có dấu phân cách hàng nghìn.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Tài khoản này có một giao dịch cầu nối HASHI chưa hoàn tất. Xóa tài khoản sẽ xóa khóa dùng để hoàn tất giao dịch đó. Hãy hoàn tất giao dịch trước rồi thử lại. Chưa có gì bị xóa.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Không thể kiểm tra mã PIN lúc này. Khóa ví của bạn không thay đổi. Hãy thử lại.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Không thể lưu ví trên iPhone này. Cụm từ khôi phục của bạn không thay đổi. Hãy thử lại.";

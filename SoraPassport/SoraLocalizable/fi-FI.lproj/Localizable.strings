@@ -908,3 +908,5 @@
 "The bridge approved a different amount than this transfer expected. You receive the amount shown here." = "Silta hyväksyi eri määrän kuin tämä siirto odotti. Saat tässä näkyvän määrän.";
 "Type the amount with one decimal separator and no thousands separators." = "Kirjoita määrä yhdellä desimaalierottimella ja ilman tuhaterottimia.";
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Tällä tilillä on keskeneräinen HASHI-sillan siirto. Tilin poistaminen poistaisi avaimen, jolla siirto viedään loppuun. Vie siirto ensin loppuun ja yritä sitten uudelleen. Mitään ei poistettu.";
+"The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN-koodia ei voitu juuri nyt tarkistaa. Lompakkosi avaimet eivät muuttuneet. Yritä uudelleen.";
+"The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Lompakkoa ei voitu tallentaa tähän iPhoneen. Palautuslauseesi ei muuttunut. Yritä uudelleen.";

@@ -305,7 +305,13 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
                     self.performBiometryAuth(completion: completion)
                 }
             } catch {
-                DispatchQueue.main.async { self.state = .unexpectedFail; self.presenter?.didUnexpectedFail() }
+                // A typed PIN still works: preparation runs again with it. A
+                // PIN typed meanwhile is being checked and is left alone.
+                DispatchQueue.main.async {
+                    guard self.state == .checkingBiometry else { return }
+                    self.state = .waitingPincode
+                    self.presenter?.didUnexpectedFail()
+                }
             }
         }
     }
