@@ -159,6 +159,36 @@ final class WalletScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(wireframe.alerts.count, 1)
     }
 
+    /// Saving the confirmed wallet can fail (the Keychain refused a write).
+    /// The person is told, and can save it again or go through the check again.
+    func testAFailedSaveIsShownAndCanBeRetriedOrRestarted() throws {
+        struct Refused: Error {}
+        let model = ConfirmPassphraseViewModel(mnemonic: Array(words.prefix(12)))
+        let interactor = ConfirmationRecorder()
+        let wireframe = ConfirmationRouteRecorder()
+        model.interactor = interactor
+        model.wireframe = wireframe
+        model.setup()
+        for _ in 0 ..< 3 {
+            let item = try XCTUnwrap(model.numbersItem)
+            let index = try XCTUnwrap(model.quiz?.correctAnswers[model.currentStage])
+            item.tryHandler?(model.mnemonic[index - 1])
+        }
+        XCTAssertEqual(interactor.completions, 1)
+        model.didReceive(error: Refused())
+        let deadline = Date().addingTimeInterval(2)
+        while wireframe.alerts.isEmpty && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let alert = try XCTUnwrap(wireframe.alerts.last)
+        XCTAssertEqual(alert.message, WalletUX.text(
+            "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again."))
+        XCTAssertEqual(alert.actions.count, 2)
+        alert.actions[0].handler?()
+        XCTAssertEqual(interactor.completions, 2, "Try again saves the same wallet again")
+        alert.actions[1].handler?()
+        XCTAssertEqual(model.currentStage, 0, "Cancel goes through the check again")
+        XCTAssertNotNil(model.numbersItem)
+    }
+
     func testRecoverySetupRestartsProgressAndIgnoresDetachedCellEvents() throws {
         let model = ConfirmPassphraseViewModel(mnemonic: Array(words.prefix(12)))
         let interactor = ConfirmationRecorder()
