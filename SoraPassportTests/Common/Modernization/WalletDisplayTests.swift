@@ -481,6 +481,10 @@ final class WalletDisplayTests: XCTestCase {
         let widest = hero.contentView.subviews.map { $0.frame.maxX }.sorted()
         XCTAssertEqual(widest.last, 669)
         XCTAssertTrue(hero.contentView.subviews.contains { $0.frame.minX == 70 && $0.frame.maxX == 599 })
+        let sky = try XCTUnwrap(hero.contentView.subviews.first { $0 is PortfolioSkyView } as? PortfolioSkyView)
+        XCTAssertEqual(sky.ringsFrame.width, 669)
+        let card = try XCTUnwrap(hero.contentView.subviews.first { $0.frame.minX == 70 && $0.frame.maxX == 599 })
+        XCTAssertEqual(sky.frame.maxY - card.frame.minY, 46, accuracy: 0.01, "the rings go on behind the card's top edge")
 
         let list = try XCTUnwrap(controller.tableView.visibleCells.first { !($0 is PortfolioHeroCell) })
         XCTAssertEqual(list.frame.minX, 54)

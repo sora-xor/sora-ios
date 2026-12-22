@@ -83,6 +83,20 @@ final class WalletDashboardFlowTests: XCTestCase {
     func testPortfolioHomeReadsOnlyWhileVisible() { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.loadViewIfNeeded(); XCTAssertEqual(f.source.starts, 0); screen.viewWillAppear(false); screen.viewDidAppear(false); XCTAssertEqual(f.source.starts, 1); XCTAssertEqual(f.source.stops, 0); screen.viewDidDisappear(false); XCTAssertEqual(f.source.stops, 1) }
     func testPortfolioRefreshesWhenTheAssetListCloses() async { let f = make(); load(f); f.model.updateAssets(updatedSection: .pools); await wait(); XCTAssertEqual(f.source.refreshes, 0); f.model.updateAssets(updatedSection: .assets); await wait(); XCTAssertEqual(f.source.refreshes, 1) }
     func testPortfolioHomeRunsUnderTheStatusBar() { do { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.additionalSafeAreaInsets.top = 47; let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)); window.rootViewController = screen; window.isHidden = false; screen.view.layoutIfNeeded(); let table = screen.view.subviews.first { $0 is SoramitsuTableView }; XCTAssertGreaterThan(screen.view.safeAreaInsets.top, 0); XCTAssertEqual(table?.frame.minY ?? -1, 0, accuracy: 0.5); window.isHidden = true } }
+    func testTheHerosRingsCrossBothPagesOfAWideScreen() throws {
+        let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669)); window.rootViewController = screen
+        window.isHidden = false; defer { window.isHidden = true }
+        screen.view.layoutIfNeeded()
+        try XCTSkipUnless(screen.view.bounds.width == 951, "this host does not lay a window out at the open screen's size")
+        XCTAssertTrue(screen.isTwoPage)
+        let left = try XCTUnwrap(screen.view.subviews.first { $0 is SoramitsuTableView } as? SoramitsuTableView)
+        XCTAssertFalse(left.clipsToBounds, "the page's edge does not cut the rings")
+        XCTAssertEqual(left.frame.width + f.model.portfolioHome.heroItem.skyOverhang, 951, accuracy: 0.5)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844); window.layoutIfNeeded(); screen.view.layoutIfNeeded()
+        XCTAssertFalse(screen.isTwoPage); XCTAssertTrue(left.clipsToBounds)
+        XCTAssertEqual(f.model.portfolioHome.heroItem.skyOverhang, 0)
+    }
     func testRealDashboardControllerLoadsOnlyOneTableAndBindsItsModel() { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.loadViewIfNeeded(); screen.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844); screen.view.layoutIfNeeded(); XCTAssertEqual(screen.view.subviews.filter { $0 is SoramitsuTableView }.count, 1); XCTAssertEqual(f.model.walletItems.count, 4) }
     func testPortfolioRouterForwardsSendToTheWalletNetworkChoice() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSend(from: f.view); XCTAssertEqual(f.route.calls, ["showSend"]) }
     func testPortfolioReceiveForwardsTheSelectedAddressAndName() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view); XCTAssertEqual(f.route.qrAddress, owner.address); XCTAssertEqual(f.route.qrName, owner.username) }

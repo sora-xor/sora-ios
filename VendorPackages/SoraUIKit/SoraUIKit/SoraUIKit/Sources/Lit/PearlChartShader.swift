@@ -6,7 +6,7 @@ struct PearlChartUniforms {
     static let groupLimit = 12
     static let networkLimit = 4
 
-    /// x, y: size; z: pixels per point; w: over how much the two outer discs sink away at the bottom.
+    /// x, y: size; z: pixels per point; w: the widest disc, counted from the collar (0).
     var view = SIMD4<Float>(repeating: 0)
     /// x, y: the mark's centre; z: its radius; w: 1 on a dark page.
     var center = SIMD4<Float>(repeating: 0)
@@ -36,8 +36,8 @@ struct PearlChartUniforms {
 
 /// The Wallet home's hero, drawn per pixel: the SORA mark, a disc of cut red glass with 天 let into it in white, on a
 /// stack of discs of mother of pearl. Two of them are charts, with pieces of dyed shell let into their white: the
-/// outer one shows what is held, the inner one the networks it is held on. The shell is the launch scene's.
-/// Android's shader is generated from this source.
+/// outer one shows what is held, the inner one the networks it is held on. Round them plain rings go on to the edges
+/// of the header. The shell is the launch scene's. Android's shader is generated from this source.
 enum PearlChartShader {
     static let source = #"""
     #include <metal_stdlib>
@@ -72,7 +72,8 @@ enum PearlChartShader {
 
     // Lengths are in points. STEP is how far each disc stands above the one it lies on.
     #define STEP 3.4
-    #define LEVELS 5.0
+    #define WIDTH 25.0
+    #define WIDENING 1.0
     #define CORNER 2.6
     #define GAP 2.2
 
@@ -125,23 +126,24 @@ enum PearlChartShader {
         if (i < 0.5) return radii.x;
         if (i < 1.5) return radii.y;
         if (i < 2.5) return radii.z;
-        if (i < 3.5) return radii.w;
-        return radii.z * (i < 4.5 ? 1.42 : 1.86);
+        // From the base outwards the rings go on for as far as the header does, each a little wider than the last.
+        float k = max(i - 3.0, 0.0);
+        return radii.w + k * (WIDTH + WIDENING * k);
     }
 
-    // How far disc i has come out from under the mark. The outermost leaves first, as a ripple does.
+    // How far disc i has come out from under the mark. The outer ones leave first, as a ripple does.
     float discSpread(float i, float rise) {
-        float start = 0.05 * (LEVELS - i);
-        float end = 0.76 + 0.04 * i;
+        float start = 0.05 * max(5.0 - i, 0.0);
+        float end = min(0.76 + 0.04 * i, 1.0);
         return backOut(sat((rise - start) / (end - start)));
     }
 
-    // The pulse that runs out from the mark while balances are read.
+    // The pulse that runs out from the mark while balances are read. It dies away on the outer rings.
     float pulseAt(float index, float clock) {
         if (clock < 0.0) return 0.0;
-        float head = fract(clock / 1.9) * 11.0 - 2.5;
+        float head = fract(clock / 1.9) * 14.0 - 2.5;
         float x = head - index;
-        return exp(-x * x * 0.9) * ss(0.0, 0.2, clock);
+        return exp(-x * x * 0.9) * ss(0.0, 0.2, clock) * ss(11.0, 7.0, index);
     }
 
     // The shell's films at a point: the colours they send back (mean taken out) and how bright the silk is.
@@ -277,6 +279,7 @@ enum PearlChartShader {
         float2 frag = in.position.xy / scale;
         float2 mid = u.center.xy;
         float unit = u.center.z;
+        float widest = u.view.w;
         float dark = u.center.w;
         float rise = u.state.x;
         float sweepIn = u.state.y;
@@ -296,21 +299,20 @@ enum PearlChartShader {
         float alpha = 0.0;
         float2 rel = frag - mid;
 
-        // Nothing of the scene reaches past the widest disc and its shadow.
-        if (length(rel) < u.discs.z * 1.86 + 30.0) {
+        // Nothing of the scene reaches past the widest disc and its shadow: it covers the header once it has spread.
+        if (length(rel) < discRadius(widest, u.discs) * discSpread(widest, rise) + 60.0) {
             float markR = unit * (1.0 + 0.03 * pulseAt(0.0, clock));
             float markD = length(rel);
-            float top = LEVELS * STEP;
+            float top = widest * STEP;
 
             // The disc on top here, if one covers this point whole: nothing under it needs working out.
-            float uppermost = markD < markR - 1.0 ? -1.0 : 9.0;
-            for (int n = 0; n < 4; n++) {
+            float uppermost = markD < markR - 1.0 ? -1.0 : 99.0;
+            for (int n = 0; n < 24; n++) {
                 float j = float(n);
+                if (uppermost < 98.0 || j > widest + 0.5) break;
                 float spreadJ = discSpread(j, rise);
-                float hereJ = (LEVELS - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock);
-                if (length(frag - mid - lean * (hereJ - top)) < discRadius(j, u.discs) * spreadJ - 1.0) {
-                    uppermost = min(uppermost, j);
-                }
+                float hereJ = (widest - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock);
+                if (length(frag - mid - lean * (hereJ - top)) < discRadius(j, u.discs) * spreadJ - 1.0) uppermost = j;
             }
 
             float2 at = rel / 46.0;
@@ -324,19 +326,22 @@ enum PearlChartShader {
             }
             float2 glance = u.pose.zw * 2.0 + lean * 0.8;
 
-            for (int n = 0; n < 6; n++) {
-                float i = 5.0 - float(n);
-                if (i > uppermost + 0.5) continue;
+            // From that disc up: the ones above it that end near here throw their shadows on it.
+            float lowest = min(uppermost, widest);
+            for (int n = 0; n < 5; n++) {
+                float i = lowest - float(n);
+                if (i < -0.5) break;
                 float spread = discSpread(i, rise);
                 float wave = pulseAt(i + 1.0, clock);
-                float here = (LEVELS - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave;
+                float here = (widest - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave;
                 float radius = discRadius(i, u.discs) * spread;
                 float2 off = frag - mid - lean * (here - top);
                 float dist = length(off);
+                // Too far inside this point to throw a shadow on it.
+                if (dist > radius + 20.0) continue;
                 float2 dirn = off / max(dist, 0.001);
-                // The two outer discs sink into the page, and are gone before the sky's bottom edge, which the card overlaps.
-                float body = 1.0;
-                if (i > 3.5) body = (i > 4.5 ? 0.34 : 0.62) * ss(u.view.y, u.view.y - u.view.w, frag.y);
+                // Outside the chart's own discs the shell is thin and the page shows through it, more so the farther out.
+                float body = i < 3.5 ? 1.0 : max(0.86 - 0.03 * (i - 4.0), 0.70);
                 body *= step(0.002, spread);
 
                 // The shadow it throws on what is under it: a soft one with the light, a tight one all round.
@@ -432,10 +437,6 @@ enum PearlChartShader {
             }
         }
 
-        // The last of the shadow runs out before the edge.
-        float fade = ss(u.view.y, u.view.y - 8.0, frag.y);
-        col *= fade;
-        alpha *= fade;
         // A grain below one code value keeps the long gradients from banding.
         float grain = (hash21(in.position.xy) - 0.5) / 255.0 * 1.4;
         col = clamp(col + grain * alpha, float3(0.0, 0.0, 0.0), float3(alpha, alpha, alpha));

@@ -84,6 +84,39 @@ public enum PearlChartGeometry {
     /// How far the stack leans at full deflection, per point of height, and how far the lamp moves.
     public static let lean: CGFloat = 0.75
     static let lamp: CGFloat = 0.5
+    /// Round the base plain rings go on to the edges of the header. How wide the first one is, less what every ring
+    /// adds, and how much wider each is than the one before by half: ring k ends k * (ringWidth + ringWidening * k)
+    /// beyond the base.
+    static let ringWidth: CGFloat = 25
+    static let ringWidening: CGFloat = 1
+    /// The most discs the shader looks through.
+    static let discLimit = 24
+
+    /// The radius of a disc, counted from the collar (0) outwards: the inner ring's, the outer ring's, the base, and
+    /// the rings round it.
+    public static func radius(ofDisc index: Int) -> CGFloat {
+        switch index {
+        case ...0: return collarRadius
+        case 1: return networkDisc
+        case 2: return groupDisc
+        default:
+            let ring = CGFloat(index - 3)
+            return baseRadius + ring * (ringWidth + ringWidening * ring)
+        }
+    }
+
+    /// The first disc that covers everything up to `reach` from the mark, however the stack leans.
+    public static func widestDisc(reaching reach: CGFloat) -> Int {
+        (3..<discLimit).first { index in
+            let slide = CGFloat(index) * step * lean * CGFloat(2).squareRoot()
+            return radius(ofDisc: index) >= reach + slide + 4
+        } ?? discLimit - 1
+    }
+
+    /// How much of a ring outside the base is there: its shell is thin, and the page shows through.
+    public static func body(ofDisc index: Int) -> CGFloat {
+        index < 4 ? 1 : max(0.86 - 0.03 * CGFloat(index - 4), 0.70)
+    }
 }
 
 /// Draws the ring chart with `PearlChartShader` into a Metal layer. Frames are drawn only while something moves: the
@@ -137,8 +170,11 @@ public final class PearlChartView: UIView {
     public var markCenter: CGPoint = .zero { didSet { if markCenter != oldValue { setNeedsFrame() } } }
     public var tilt: CGPoint = .zero { didSet { if tilt != oldValue { setNeedsFrame() } } }
     public var isDarkPage = false { didSet { if isDarkPage != oldValue { setNeedsFrame() } } }
-    /// Over how much of its height, at the bottom, the two outer discs sink into the page.
-    public var bottomFade: CGFloat = 40
+    /// How much of the view, from its top, is out of sight and need not be drawn.
+    public var hiddenTop: CGFloat = 0 { didSet { if hiddenTop != oldValue { setNeedsFrame() } } }
+    /// The widest disc: it covers the view's farthest corner. It grows when the mark moves away from a corner and
+    /// starts again only with a new size, so the discs are not counted anew while the phone turns.
+    private var widestDisc = 0
 
     /// Whether a sheen goes round the rings. When off it fades out and the view stops drawing.
     public var isSheenRunning = false { didSet { if isSheenRunning != oldValue { updateLink() } } }
@@ -400,6 +436,7 @@ public final class PearlChartView: UIView {
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
             metalLayer.drawableSize = size
+            widestDisc = 0
         }
     }
 
@@ -533,6 +570,9 @@ public final class PearlChartView: UIView {
             return
         }
         encoder.setRenderPipelineState(renderer.state)
+        let width = drawable.texture.width, height = drawable.texture.height
+        let skipped = min(max(Int(hiddenTop * metalLayer.contentsScale), 0), height - 1)
+        encoder.setScissorRect(MTLScissorRect(x: 0, y: skipped, width: width, height: height - skipped))
         let packed = uniforms.packed
         encoder.setFragmentBytes(packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -553,7 +593,9 @@ public final class PearlChartView: UIView {
 
     private func fillUniforms(scale: CGFloat) {
         typealias Geometry = PearlChartGeometry
-        uniforms.view = SIMD4(Float(bounds.width), Float(bounds.height), Float(scale), Float(bottomFade))
+        let reach = hypot(max(markCenter.x, bounds.width - markCenter.x), max(markCenter.y, bounds.height - markCenter.y))
+        widestDisc = max(widestDisc, Geometry.widestDisc(reaching: reach))
+        uniforms.view = SIMD4(Float(bounds.width), Float(bounds.height), Float(scale), Float(widestDisc))
         uniforms.center = SIMD4(Float(markCenter.x), Float(markCenter.y), Float(Geometry.markRadius), isDarkPage ? 1 : 0)
         uniforms.pose = SIMD4(Float(tilt.x * Geometry.lean), Float(tilt.y * Geometry.lean),
                               Float(tilt.x * Geometry.lamp), Float(tilt.y * Geometry.lamp))

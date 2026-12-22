@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 @testable import SoraUIKit
+import Metal
 import UIKit
 import XCTest
 @testable import SoraPassport
@@ -327,6 +328,97 @@ final class LitMaterialsTests: XCTestCase {
         XCTAssertLessThan(Geometry.networkDisc, Geometry.groupMiddle - Geometry.groupHalf)
         XCTAssertLessThan(Geometry.groupMiddle + Geometry.groupHalf, Geometry.groupDisc)
         XCTAssertLessThan(Geometry.groupDisc, Geometry.baseRadius)
+        let radii = (0..<Geometry.discLimit).map(Geometry.radius(ofDisc:))
+        XCTAssertEqual(Array(radii.prefix(4)), [Geometry.collarRadius, Geometry.networkDisc, Geometry.groupDisc, Geometry.baseRadius])
+        let widths = zip(radii.dropFirst(3), radii.dropFirst(4)).map { $1 - $0 }
+        XCTAssertEqual(widths, widths.sorted(), "each ring round the chart is wider than the one before it")
+        XCTAssertGreaterThan(widths.first ?? 0, 20)
+    }
+
+    func testTheWidestDiscCoversTheHeaderHoweverTheStackLeans() {
+        typealias Geometry = PearlChartGeometry
+        for reach in stride(from: CGFloat(150), through: 900, by: 10) {
+            let widest = Geometry.widestDisc(reaching: reach)
+            let slide = CGFloat(widest) * Geometry.networkDepth * Geometry.lean * CGFloat(2).squareRoot()
+            XCTAssertGreaterThanOrEqual(Geometry.radius(ofDisc: widest) - slide, reach, "\(reach)")
+            XCTAssertLessThan(widest, Geometry.discLimit)
+        }
+    }
+
+    func testTheShaderCountsTheRingsAsTheGeometryDoes() {
+        typealias Geometry = PearlChartGeometry
+        for line in ["#define STEP \(Double(Geometry.networkDepth))", "#define WIDTH \(Double(Geometry.ringWidth))",
+                     "#define WIDENING \(Double(Geometry.ringWidening))", "n < \(Geometry.discLimit); n++"] {
+            XCTAssertTrue(PearlChartShader.source.contains(line), line)
+        }
+    }
+
+    /// The header as the shader draws it at one point per pixel, read back: how much of the page each pixel covers.
+    private func coverage(_ size: CGSize, mark: CGPoint, tilt: CGPoint = .zero, rise: Float = 1) throws -> (Int, Int) -> CGFloat {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+            throw XCTSkip("no Metal device on this host")
+        }
+        typealias Geometry = PearlChartGeometry
+        let library = try device.makeLibrary(source: PearlChartShader.source, options: nil)
+        let state = MTLRenderPipelineDescriptor()
+        state.vertexFunction = library.makeFunction(name: "pearlVertex")
+        state.fragmentFunction = library.makeFunction(name: "pearlFragment")
+        state.colorAttachments[0].pixelFormat = .bgra8Unorm
+        let pipeline = try device.makeRenderPipelineState(descriptor: state)
+        let width = Int(size.width), height = Int(size.height), row = (width * 4 + 255) / 256 * 256
+        let picture = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        picture.usage = .renderTarget
+        picture.storageMode = .private
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: picture))
+        let bytes = try XCTUnwrap(device.makeBuffer(length: row * height, options: .storageModeShared))
+        var uniforms = PearlChartUniforms()
+        let reach = hypot(max(mark.x, size.width - mark.x), max(mark.y, size.height - mark.y))
+        uniforms.view = SIMD4(Float(width), Float(height), 1, Float(Geometry.widestDisc(reaching: reach)))
+        uniforms.center = SIMD4(Float(mark.x), Float(mark.y), Float(Geometry.markRadius), 0)
+        uniforms.pose = SIMD4(Float(tilt.x * Geometry.lean), Float(tilt.y * Geometry.lean), 0, 0)
+        uniforms.state = SIMD4(rise, 1, 0, -1)
+        uniforms.bands = SIMD4(Float(Geometry.groupMiddle), Float(Geometry.groupHalf), Float(Geometry.networkMiddle), Float(Geometry.networkHalf))
+        uniforms.discs = SIMD4(Float(Geometry.collarRadius), Float(Geometry.networkDisc), Float(Geometry.groupDisc), Float(Geometry.baseRadius))
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let commands = try XCTUnwrap(queue.makeCommandBuffer())
+        let encoder = try XCTUnwrap(commands.makeRenderCommandEncoder(descriptor: pass))
+        encoder.setRenderPipelineState(pipeline)
+        let packed = uniforms.packed
+        encoder.setFragmentBytes(packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        let copy = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        copy.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: width, height: height, depth: 1), to: bytes, destinationOffset: 0,
+                  destinationBytesPerRow: row, destinationBytesPerImage: row * height)
+        copy.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        return { x, y in CGFloat(bytes.contents().load(fromByteOffset: y * row + x * 4 + 3, as: UInt8.self)) / 255 }
+    }
+
+    func testTheRingsFillTheHeaderToEveryEdge() throws {
+        // The smallest phone, a phone with an island, the largest one, and a tablet on its side.
+        for (width, inset) in [(320, 20), (402, 62), (440, 62), (1366, 24)] as [(CGFloat, CGFloat)] {
+            let size = CGSize(width: width, height: inset + PortfolioTheme.Sky.height + PortfolioTheme.Sky.skirt)
+            let mark = CGPoint(x: width / 2, y: inset + PortfolioTheme.Sky.centerY)
+            for tilt in [CGPoint.zero, CGPoint(x: 1, y: 1), CGPoint(x: -1, y: 1), CGPoint(x: 1, y: -1)] {
+                let covered = try coverage(size, mark: mark, tilt: tilt)
+                var least: CGFloat = 1
+                for x in 0..<Int(size.width) { least = min(least, covered(x, 0), covered(x, Int(size.height) - 1)) }
+                for y in 0..<Int(size.height) { least = min(least, covered(0, y), covered(Int(size.width) - 1, y)) }
+                XCTAssertGreaterThan(least, 0.65, "\(width) wide, leaning \(tilt): the page shows bare at the edge")
+            }
+        }
+    }
+
+    func testBeforeTheRingsSpreadThePageIsBare() throws {
+        let covered = try coverage(CGSize(width: 402, height: 352), mark: CGPoint(x: 201, y: 206), rise: 0)
+        XCTAssertEqual(covered(0, 0), 0, accuracy: 0.01)
+        XCTAssertGreaterThan(covered(201, 206), 0.99, "the mark is there from the start")
     }
 
     func testRingPlacesSurviveTheLean() {

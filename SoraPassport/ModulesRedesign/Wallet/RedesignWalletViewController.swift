@@ -136,12 +136,16 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
                 if !wanted { sideTableView.sora.sections = [] }
             }
             portfolioBinding?.listTableView = wanted ? sideTableView : nil
+            // The hero's rings run on under the page beside it.
+            tableView.clipsToBounds = !wanted
             show(items)
         }
         if let pages, isTwoPage {
             leftPageWidth.constant = pages.left.width
             rightPageLeading.constant = pages.right.minX
         }
+        let overhang = isTwoPage ? max(view.bounds.width - leftPageWidth.constant, 0) : 0
+        viewModel.portfolioHome.heroItem.skyOverhang = overhang
     }
 
     override func viewWillLayoutSubviews() {

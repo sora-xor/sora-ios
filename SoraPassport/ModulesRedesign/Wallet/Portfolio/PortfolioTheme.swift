@@ -97,8 +97,15 @@ enum PortfolioTheme {
         static let rise: CFTimeInterval = 0.9
         static let laying: CFTimeInterval = 1.1
         static let cardOverlap: CGFloat = 10
-        /// How far the two outer discs reach above the sky's bottom before they begin to sink into the page.
-        static let bottomFade: CGFloat = 40
+        /// The rings fill everything above the card. They go on this far below `height`, behind the card and beside
+        /// it, and sink into the page on the way, from the card's top edge down.
+        static let skirt: CGFloat = 36
+        /// How far they go on above the screen's top, where a page pulled down shows them, and over how much of that
+        /// they end.
+        static let overscan: CGFloat = 160
+        static let overscanFade: CGFloat = 40
+        /// How much of `overscan` is always drawn, for the first moment of a pull.
+        static let overscanReady: CGFloat = 24
     }
 
     enum Depth {

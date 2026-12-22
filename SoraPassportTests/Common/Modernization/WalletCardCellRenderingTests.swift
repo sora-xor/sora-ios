@@ -308,6 +308,46 @@ import XCTest
         XCTAssertEqual(positions.last, 195)
         plain.applyTheme(dark: true)
     }
+    func testTheRingsRunFromAboveTheScreenToBehindTheCard() throws {
+        let view = sky(); let chart = try XCTUnwrap(descendants(PearlChartView.self, view).first)
+        XCTAssertEqual(view.ringsFrame, CGRect(x: 0, y: -160, width: 390, height: 560))
+        XCTAssertEqual(chart.frame, view.ringsFrame)
+        XCTAssertEqual(chart.markCenter, CGPoint(x: view.markCenter.x, y: view.markCenter.y + 160), "the mark has not moved")
+        // Whole down to the card's top edge, and only then into the page.
+        let edges = try XCTUnwrap(view.layer.mask as? CAGradientLayer)
+        XCTAssertEqual(edges.frame, view.ringsFrame)
+        let stops = try XCTUnwrap(edges.locations).map { CGFloat(truncating: $0) * 560 - 160 }
+        XCTAssertLessThan(stops[1], 0, "the screen's top edge is covered")
+        XCTAssertEqual(stops[2], 400 - PortfolioTheme.Sky.skirt - PortfolioTheme.Sky.cardOverlap, accuracy: 0.01)
+        XCTAssertEqual(stops[3], 400, accuracy: 0.01)
+    }
+    func testTheRingsAboveTheScreenAreDrawnOnlyWhileThePageIsPulledDown() throws {
+        let view = sky(); let chart = try XCTUnwrap(descendants(PearlChartView.self, view).first)
+        XCTAssertEqual(chart.hiddenTop, 136)
+        view.setScroll(offset: -1); XCTAssertEqual(chart.hiddenTop, 0)
+        view.setScroll(offset: 60); XCTAssertEqual(chart.hiddenTop, 136)
+    }
+    func testTheRingsRunOnOverThePageBesideTheHero() throws {
+        let view = sky(); let chart = try XCTUnwrap(descendants(PearlChartView.self, view).first); let mark = view.markCenter
+        view.overhang = 500; view.layoutIfNeeded()
+        XCTAssertEqual(chart.frame, CGRect(x: 0, y: -160, width: 890, height: 560)); XCTAssertEqual(chart.markCenter.x, mark.x)
+        view.semanticContentAttribute = .forceRightToLeft; view.overhang = 400; view.layoutIfNeeded()
+        XCTAssertEqual(chart.frame, CGRect(x: -400, y: -160, width: 790, height: 560)); XCTAssertEqual(chart.markCenter.x, mark.x + 400)
+        XCTAssertEqual(view.markCenter, mark); XCTAssertEqual(view.pieceKey(at: point(0.1, in: view)), "first")
+    }
+    func testThePlainRingsReachTheCornersToo() throws {
+        let plain = PortfolioPlainRings(); let frame = CGRect(x: 0, y: -160, width: 390, height: 560)
+        plain.layer.frame = CGRect(x: 0, y: 0, width: 390, height: 400)
+        for center in [CGPoint(x: 195, y: 206), CGPoint(x: 195, y: 164)] {
+            plain.reach(frame, from: center)
+            plain.place(PortfolioRingPose(center: center, tilt: CGPoint(x: 1, y: 1)))
+            let widest = try XCTUnwrap(plain.layer.sublayers?.first)
+            for corner in [CGPoint(x: 0, y: -160), CGPoint(x: 390, y: -160), CGPoint(x: 0, y: 400), CGPoint(x: 390, y: 400)] {
+                XCTAssertLessThan(hypot(corner.x - widest.position.x, corner.y - widest.position.y), widest.cornerRadius, "\(corner)")
+            }
+            XCTAssertGreaterThanOrEqual(widest.backgroundColor?.alpha ?? 0, 0.7)
+        }
+    }
     func testTheChartDrawsEveryPieceTheRingsCanHold() {
         XCTAssertEqual(PortfolioRings.groupLimit, PearlChartView.groupLimit)
         XCTAssertEqual(PortfolioRings.networkLimit, PearlChartView.networkLimit)

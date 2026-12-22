@@ -53,11 +53,11 @@ struct PortfolioRingPose: Equatable {
     }
 }
 
-/// The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in `PearlChartView`. Two of its discs are
-/// the chart: pieces of dyed shell let into the outer one for what is held, into the inner one for the networks it is
-/// held on, each laid along its network. A sheen goes round them while the home is on screen, and a pulse runs out
-/// through them while balances are read. Where Metal cannot be set up, plain layers draw the same scene. Decorative for
-/// accessibility; the legend chips are the real buttons.
+/// The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in `PearlChartView`, whose rings go on to
+/// every edge of the header. Two of its discs are the chart: pieces of dyed shell let into the outer one for what is
+/// held, into the inner one for the networks it is held on, each laid along its network. A sheen goes round them while
+/// the home is on screen, and a pulse runs out through them while balances are read. Where Metal cannot be set up,
+/// plain layers draw the same scene. Decorative for accessibility; the legend chips are the real buttons.
 final class PortfolioSkyView: UIView {
     /// Stands for the stack as it moves with the parallax: only its transform is read.
     let stackAnchor = PortfolioLayerView()
@@ -70,6 +70,14 @@ final class PortfolioSkyView: UIView {
         didSet { if topInset != oldValue { setNeedsLayout() } }
     }
 
+    /// How far the header goes on past the sky's trailing edge: over the page beside this one, on a screen with two.
+    var overhang: CGFloat = 0 {
+        didSet { if overhang != oldValue { setNeedsLayout() } }
+    }
+
+    /// Where the rings show: whole down to the card's top edge, gone where the sky ends. It stays where it is while
+    /// the scene moves under it.
+    private let edges = CAGradientLayer()
     /// Everything that is drawn; the page's scroll moves it as one.
     private let stage = PortfolioLayerView()
     private let chart = PearlChartView()
@@ -82,6 +90,7 @@ final class PortfolioSkyView: UIView {
     private var tilt: CGPoint = .zero
     private var laidOutSize: CGSize = .zero
     private var laidOutInset: CGFloat = -1
+    private var laidOutOverhang: CGFloat = 0
     private var wantsLoops = false
     private var laidKeys: [String] = []
     private var pendingRise = true
@@ -92,7 +101,8 @@ final class PortfolioSkyView: UIView {
         super.init(frame: frame)
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        clipsToBounds = true
+        edges.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
+        layer.mask = edges
         [stackAnchor, stage].forEach {
             $0.isUserInteractionEnabled = false
             addSubview($0)
@@ -102,7 +112,6 @@ final class PortfolioSkyView: UIView {
         stage.addSubview(chart)
         stage.addSubview(labels)
         chart.lapDuration = PortfolioTheme.Sky.sheenLap
-        chart.bottomFade = PortfolioTheme.Sky.bottomFade
         chart.onUnavailable = { [weak self] in self?.fallBackToPlainRings() }
         chart.isHidden = !usesChart
         plain.layer.isHidden = usesChart
@@ -134,6 +143,14 @@ final class PortfolioSkyView: UIView {
     /// The mark's centre in the sky's coordinates, before the parallax moves it.
     var markCenter: CGPoint {
         CGPoint(x: bounds.midX, y: topInset + PortfolioTheme.Sky.centerY)
+    }
+
+    /// What the rings fill, in the sky's coordinates: all of it, the room above it that a page pulled down shows, and
+    /// the overhang.
+    var ringsFrame: CGRect {
+        let above = PortfolioTheme.Sky.overscan
+        let leading = effectiveUserInterfaceLayoutDirection == .rightToLeft ? overhang : 0
+        return CGRect(x: -leading, y: -above, width: bounds.width + overhang, height: bounds.height + above)
     }
 
     /// The stack as drawn now: it moves and leans with the tilt.
@@ -176,7 +193,8 @@ final class PortfolioSkyView: UIView {
 
     private func placeStack() {
         let pose = self.pose
-        chart.markCenter = pose.center
+        let origin = chart.frame.origin
+        chart.markCenter = CGPoint(x: pose.center.x - origin.x, y: pose.center.y - origin.y)
         chart.tilt = tilt
         if !usesChart { plain.place(pose) }
         labels.place(pose)
@@ -187,6 +205,7 @@ final class PortfolioSkyView: UIView {
     private func fallBackToPlainRings() {
         chart.isHidden = true
         plain.layer.isHidden = false
+        plain.reach(ringsFrame, from: markCenter)
         applyPieces(animated: false)
         placeStack()
         updateLoops()
@@ -197,6 +216,8 @@ final class PortfolioSkyView: UIView {
 
     /// Scrolling moves the finished picture and draws no new frame: the stack lags, or swells about its centre.
     private func updateScroll() {
+        // The rings above the screen are drawn once the page is pulled down to show them.
+        chart.hiddenTop = scrollOffset < 0 ? 0 : PortfolioTheme.Sky.overscan - PortfolioTheme.Sky.overscanReady
         let swell = 1 + min(max(-scrollOffset, 0), 140) / 140 * 0.14
         let x = pose.center.x - bounds.midX
         let y = pose.center.y - bounds.midY
@@ -235,9 +256,10 @@ final class PortfolioSkyView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.size != laidOutSize || topInset != laidOutInset else { return }
+        guard bounds.size != laidOutSize || topInset != laidOutInset || overhang != laidOutOverhang else { return }
         laidOutSize = bounds.size
         laidOutInset = topInset
+        laidOutOverhang = overhang
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Set this way because the views carry transforms.
@@ -245,9 +267,14 @@ final class PortfolioSkyView: UIView {
             view.bounds = CGRect(origin: .zero, size: bounds.size)
             view.center = CGPoint(x: bounds.midX, y: bounds.midY)
         }
-        chart.frame = stage.bounds
+        chart.frame = ringsFrame
         labels.frame = stage.bounds
         plain.layer.frame = stage.bounds
+        if !usesChart { plain.reach(ringsFrame, from: markCenter) }
+        edges.frame = ringsFrame
+        let height = max(ringsFrame.height, 1)
+        let sinking = PortfolioTheme.Sky.skirt + PortfolioTheme.Sky.cardOverlap
+        edges.locations = [0, PortfolioTheme.Sky.overscanFade / height, max(1 - sinking / height, 0), 1] as [NSNumber]
         placeStack()
         CATransaction.commit()
     }
@@ -601,34 +628,20 @@ final class PortfolioPlainRings {
     }
 
     let layer = CALayer()
-    private let discs: [CALayer] = (0..<6).map { _ in CALayer() }
+    /// Counted from the collar outwards; each lies on the one after it.
+    private var discs: [CALayer] = []
+    private var isDark = false
     private let groups = Band(middle: PearlChartGeometry.groupMiddle, half: PearlChartGeometry.groupHalf)
     private let networks = Band(middle: PearlChartGeometry.networkMiddle, half: PearlChartGeometry.networkHalf)
     private let mark = CALayer()
     var groupLayers: [CAShapeLayer] { groups.pieces }
     var networkLayers: [CAShapeLayer] { networks.pieces }
 
-    /// The discs, the widest first; each lies on the one before it.
-    private static let radii: [CGFloat] = [
-        PearlChartGeometry.groupDisc * 1.86, PearlChartGeometry.groupDisc * 1.42, PearlChartGeometry.baseRadius,
-        PearlChartGeometry.groupDisc, PearlChartGeometry.networkDisc, PearlChartGeometry.collarRadius
-    ]
-
     init() {
-        for (index, disc) in discs.enumerated() {
-            let radius = Self.radii[index]
-            disc.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
-            disc.cornerRadius = radius
-            disc.borderWidth = 0.5
-            disc.shadowColor = UIColor(portfolioHex: 0x3A2F2B).cgColor
-            disc.shadowOpacity = 0.16
-            disc.shadowRadius = 3.5
-            disc.shadowOffset = CGSize(width: 1.6, height: 2.6)
-            disc.shadowPath = UIBezierPath(ovalIn: disc.bounds).cgPath
-            layer.addSublayer(disc)
-            if index == 3 { layer.addSublayer(groups.layer) }
-            if index == 4 { layer.addSublayer(networks.layer) }
-        }
+        lay(to: 5)
+        // Each ring's pieces lie on its disc, under the next one in.
+        layer.insertSublayer(groups.layer, above: discs[2])
+        layer.insertSublayer(networks.layer, above: discs[1])
         let side = 2 * PearlChartGeometry.markRadius
         mark.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         mark.contents = SacredPlanet.image(diameter: side, scale: UIScreen.main.scale).cgImage
@@ -641,12 +654,41 @@ final class PortfolioPlainRings {
         applyTheme(dark: false)
     }
 
+    /// Lays discs out to `widest`, each under the one before it.
+    private func lay(to widest: Int) {
+        while discs.count > widest + 1 { discs.removeLast().removeFromSuperlayer() }
+        while discs.count <= widest {
+            let disc = CALayer()
+            let radius = PearlChartGeometry.radius(ofDisc: discs.count)
+            disc.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            disc.cornerRadius = radius
+            disc.borderWidth = 0.5
+            disc.shadowColor = UIColor(portfolioHex: 0x3A2F2B).cgColor
+            disc.shadowOpacity = 0.16
+            disc.shadowRadius = 3.5
+            disc.shadowOffset = CGSize(width: 1.6, height: 2.6)
+            disc.shadowPath = UIBezierPath(ovalIn: disc.bounds).cgPath
+            layer.insertSublayer(disc, at: 0)
+            discs.append(disc)
+        }
+    }
+
+    /// Lays as many discs as it takes to cover `frame` round a mark at `center`.
+    func reach(_ frame: CGRect, from center: CGPoint) {
+        let reach = hypot(max(center.x - frame.minX, frame.maxX - center.x), max(center.y - frame.minY, frame.maxY - center.y))
+        let widest = PearlChartGeometry.widestDisc(reaching: reach)
+        guard widest != discs.count - 1 else { return }
+        lay(to: widest)
+        applyTheme(dark: isDark)
+    }
+
     func applyTheme(dark: Bool) {
+        isDark = dark
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, disc) in discs.enumerated() {
             let shell = dark ? UIColor(portfolioHex: 0x343438) : UIColor(portfolioHex: 0xF3F1EE)
-            disc.backgroundColor = shell.withAlphaComponent(index == 0 ? 0.34 : (index == 1 ? 0.62 : 1)).cgColor
+            disc.backgroundColor = shell.withAlphaComponent(PearlChartGeometry.body(ofDisc: index)).cgColor
             disc.borderColor = UIColor.white.withAlphaComponent(dark ? 0.12 : 0.85).cgColor
         }
         CATransaction.commit()
@@ -666,7 +708,7 @@ final class PortfolioPlainRings {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, disc) in discs.enumerated() {
-            let depth = CGFloat(discs.count - 1 - index) * PearlChartGeometry.networkDepth * PearlChartGeometry.lean
+            let depth = CGFloat(index) * PearlChartGeometry.networkDepth * PearlChartGeometry.lean
             disc.position = CGPoint(x: pose.center.x - pose.tilt.x * depth, y: pose.center.y - pose.tilt.y * depth)
         }
         groups.layer.position = pose.center(of: .groups)

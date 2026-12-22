@@ -15,6 +15,11 @@ final class PortfolioHeroItem: NSObject {
         didSet { if topInset != oldValue { onModelChange?() } }
     }
 
+    /// How far the header goes on over the page beside this one, on a screen with two.
+    var skyOverhang: CGFloat = 0 {
+        didSet { if skyOverhang != oldValue { onModelChange?() } }
+    }
+
     /// The sky is on screen (the parallax gate).
     var isSkyVisible = false {
         didSet { if isSkyVisible != oldValue { onVisibilityChange?(isSkyVisible) } }
@@ -171,7 +176,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         scopeButton.addTarget(self, action: #selector(scopeTapped), for: .touchUpInside)
         sky.onPieceTap = { [weak self] key in self?.item?.onGroup?(key) }
 
-        let skyHeight = sky.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.height)
+        let skyHeight = sky.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.height + PortfolioTheme.Sky.skirt)
         let scopeTop = scopeButton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
         self.skyHeight = skyHeight
         self.scopeTop = scopeTop
@@ -188,7 +193,8 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             scopeLeading,
             // The name may use the row: nothing stands to its right, and half the width cut ordinary names.
             scopeButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -16),
-            card.topAnchor.constraint(equalTo: sky.bottomAnchor, constant: -PortfolioTheme.Sky.cardOverlap),
+            card.topAnchor.constraint(equalTo: sky.bottomAnchor,
+                                      constant: -PortfolioTheme.Sky.cardOverlap - PortfolioTheme.Sky.skirt),
             cardLeading,
             cardTrailing,
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
@@ -269,9 +275,10 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     private func reload(animated: Bool) {
         guard let item, let model = item.model else { return }
         let tokens = PortfolioTheme.tokens
-        skyHeight?.constant = item.topInset + PortfolioTheme.Sky.height
+        skyHeight?.constant = item.topInset + PortfolioTheme.Sky.height + PortfolioTheme.Sky.skirt
         scopeTop?.constant = item.topInset + 6
         sky.topInset = item.topInset
+        sky.overhang = item.skyOverhang
 
         scopeButton.configure(title: model.scopeTitle, icon: model.scopeIcon, enabled: model.canChangeScope)
         chip.configure(text: model.chipText, tone: model.chipTone)

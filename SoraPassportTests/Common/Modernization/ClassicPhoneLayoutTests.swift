@@ -40,11 +40,13 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// only the freshness chip differs from the frames a390c348 and the combined build drew that day.
     /// Home re-recorded 2026-11-30 with the ring chart in place of the ball and its hoop: the sky is 44 points
     /// taller and everything under it that much lower.
+    /// Home re-recorded 2026-12-22 with the rings filling the header: only the sky's own views grew, down behind the
+    /// card and up above the screen's top; every other frame is where it was.
     /// The full-size home includes the two 68-point accessible network rows.
     /// Both home layouts leave a six-point minimum between each token and its balance.
     static let recorded: [String: String] = [
-        "home-375x667": "e5457141f2c5720941fbd3f713974e4e6c09bd1dea7da3226056b260ac0d94b3",
-        "home-402x874": "1b79b197c9318e613cccbdd161ace975dad2c4602e313d23981113f6b3090d90",
+        "home-375x667": "0cf06b2a00c89aee2b28936526aa3c81b6b520f6402a746366a6fc58371b2aad",
+        "home-402x874": "148083c169d5bfb9b52728494f9179640645895c3f7fed2f79f7d46a210261c1",
         "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
         "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",
