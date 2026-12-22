@@ -238,6 +238,14 @@ final class HashiBridgeSoraRPC: HashiBridgeSoraReading {
         return names[error]
     }
 
+    /// What the chain would answer to these signed bytes now; nothing is sent.
+    func dryRun(_ extrinsic: String) async throws -> HashiBridgeDryRun.Outcome {
+        let result: String = try await call(HashiBridgeRPC.stateCall, [HashiBridgeRPC.applyExtrinsic, extrinsic])
+        _ = try? await coderFactory()
+        return try HashiBridgeDryRun.decode(result, moduleName: { self.moduleName($0) },
+                                            moduleError: { self.moduleError($0, $1) })
+    }
+
     func usableBalance(account: String, assetId: String) async throws -> BigUInt {
         let info: BalanceInfo? = try await call(RPCMethod.usableBalance, [account, assetId])
         return info?.balance ?? 0

@@ -37,6 +37,10 @@ struct AccountOptionsRouteEnvironment {
     var passphrase: @MainActor (AccountItem) -> UIViewController?
     var rawSeed: @MainActor (AccountItem) -> UIViewController?
     var json: @MainActor (AccountItem) -> UIViewController?
+    /// The owner uncovered this account's phrase or seed. The JSON export records its own sharing.
+    var secretShown: @MainActor (AccountItem) -> Void = {
+        ApplicationConfig.shared.updateAvailableBackupedAccounts(account: $0)
+    }
 
     static var app: AccountOptionsRouteEnvironment {
         AccountOptionsRouteEnvironment(
@@ -74,6 +78,7 @@ final class AccountOptionsWireframe: AccountOptionsWireframeProtocol, Authorizat
                 guard let self, let warning, isAuthorized,
                       self.canReplaceWarning(warning, from: view),
                       let destination = self.environment.passphrase(account) else { return }
+                self.endReminder(for: account, whenShownBy: destination)
                 self.replaceWarning(warning, with: destination, from: view)
             }
         }
@@ -116,6 +121,7 @@ final class AccountOptionsWireframe: AccountOptionsWireframeProtocol, Authorizat
                 guard let self, let warning, isAuthorized,
                       self.canReplaceWarning(warning, from: view),
                       let destination = self.environment.rawSeed(account) else { return }
+                self.endReminder(for: account, whenShownBy: destination)
                 self.replaceWarning(warning, with: destination, from: view)
             }
         }
@@ -142,6 +148,13 @@ final class AccountOptionsWireframe: AccountOptionsWireframeProtocol, Authorizat
             warning.controller.hidesBottomBarWhenPushed = true
             navigationController.pushViewController(warning.controller, animated: true)
         }
+    }
+
+    /// Both screens open with the secret covered, so opening one is no backup yet.
+    @MainActor
+    private func endReminder(for account: AccountItem, whenShownBy destination: UIViewController) {
+        let secretShown = environment.secretShown
+        (destination as? WalletSecretRevealing)?.onSecretShown = { secretShown(account) }
     }
 
     /// Creating or deleting a Google Drive backup asks for the same fresh

@@ -4690,6 +4690,20 @@ enum NexusPendingState: String, Codable {
     }
 }
 
+/// A Taira transaction names the genesis it was signed for, and a reset starts Taira from another one.
+/// The old transaction can never enter the new network, so its row is history: it is kept as written
+/// but holds back no send and no account removal. A row that does not name its genesis, or names
+/// something that is no genesis, proves nothing and keeps blocking.
+enum NexusClosedTestnetHistory {
+    static func contains(networkId: NetworkId, chainId: UUID?, signingNetworkId: String?,
+                         hasLegacyDeployment: Bool, currentNetworkId: String) -> Bool {
+        guard networkId == .taira, chainId == TairaDeploymentBinding.canonicalChainId, !hasLegacyDeployment,
+              let signed = signingNetworkId.flatMap({ try? IrohaConnectNetworkLiteral($0) }),
+              let current = try? IrohaConnectNetworkLiteral(currentNetworkId) else { return false }
+        return signed.bytes != current.bytes
+    }
+}
+
 enum NexusPendingRecoveryPolicy {
     static func shouldFailAsInterruptedPreSubmission(
         state: NexusPendingState,
@@ -4771,6 +4785,13 @@ struct NexusPendingTransaction: Codable, Equatable, Identifiable {
 
     var requiresCommittedHistoryReconciliation: Bool {
         state == .committed && historyReconciledAt == nil
+    }
+
+    /// Signed for a Taira network that a testnet reset has replaced.
+    var isClosedTestnetHistory: Bool {
+        NexusClosedTestnetHistory.contains(
+            networkId: networkId, chainId: chainId, signingNetworkId: signingNetworkId,
+            hasLegacyDeployment: tairaDeployment != nil, currentNetworkId: TairaClient.networkLiteral)
     }
 
     func hasCurrentDeploymentIdentity(
@@ -5027,10 +5048,10 @@ actor NexusPendingTransactionStore {
     /// Historical rows are immutable recovery evidence. A missing, retired, or
     /// otherwise mismatched chain UUID must be resolved explicitly before any
     /// new Nexus mutation can be admitted; it is never rewritten under the
-    /// currently configured endpoint.
+    /// currently configured endpoint. Closed testnet history is resolved.
     func requireCurrentChainMutationAdmission() throws {
         let transactions = try all()
-        guard transactions.allSatisfy(Self.hasCurrentChainIdentity) else {
+        guard transactions.allSatisfy(Self.admitsNewMutation) else {
             throw NexusToriiError.invalidResponse
         }
     }
@@ -5074,7 +5095,7 @@ actor NexusPendingTransactionStore {
             // A current transaction must never be appended beside historical
             // evidence. Re-check inside the durable insertion boundary so an
             // earlier UI or coordinator admission cannot become stale.
-            guard transactions.allSatisfy(Self.hasCurrentChainIdentity) else {
+            guard transactions.allSatisfy(Self.admitsNewMutation) else {
                 throw NexusToriiError.invalidResponse
             }
             if transactions.count == Self.maximumTransactions {
@@ -5091,12 +5112,13 @@ actor NexusPendingTransactionStore {
                         // A legacy-unbound or retired-chain row is recovery
                         // evidence, even when its old state was terminal. Do
                         // not silently delete it to admit a current mutation.
-                        return isCurrentChain &&
-                            retained.state.isTerminal &&
-                            !(
+                        // Closed testnet history has nothing left to reconcile,
+                        // but an unfinished row is never deleted.
+                        return retained.state.isTerminal &&
+                            (retained.isClosedTestnetHistory || isCurrentChain && !(
                                 retained.state == .committed &&
                                     retained.historyReconciledAt == nil
-                            )
+                            ))
                     }
                     .min(by: {
                         transactions[$0].updatedAt <
@@ -5197,14 +5219,15 @@ actor NexusPendingTransactionStore {
         return "\(scope):\(chainIdentity)"
     }
 
-    private static func hasCurrentChainIdentity(
+    static func admitsNewMutation(
         _ transaction: NexusPendingTransaction
     ) -> Bool {
-        NexusNetworkConfiguration.configuration(
-            for: transaction.networkId
-        ).map {
-            transaction.hasCurrentDeploymentIdentity(for: $0)
-        } ?? false
+        transaction.isClosedTestnetHistory ||
+            NexusNetworkConfiguration.configuration(
+                for: transaction.networkId
+            ).map {
+                transaction.hasCurrentDeploymentIdentity(for: $0)
+            } ?? false
     }
 
     private static func transactionHashScope(

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import CryptoKit
+import CryptoTokenKit
 @testable import SoraPassport
 import SoraKeystore
 import XCTest
@@ -1029,6 +1030,108 @@ final class WalletSecretSealTests: XCTestCase {
         }
     }
 
+    private func enclave(_ code: Int) -> NSError { NSError(domain: TKErrorDomain, code: code) }
+
+    /// One sealed seed whose key answers `error` from now on, beside a newer
+    /// key that works, as after an erase and restore.
+    private func deviceWhoseOldKeyAnswers(_ error: Error) throws
+        -> (base: InMemoryKeychain, keystore: SealingKeystore, seal: SecureEnclaveValueSeal) {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        try SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+            .saveSeed(Data(repeating: 2, count: 32), address: address)
+        let gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw error }
+        })
+        return (base, SealingKeystore(base: base, sealing: seal), seal)
+    }
+
+    /// The Secure Enclave reports key data it did not make in CryptoTokenKit's
+    /// own domain, not as a Keychain status.
+    func testRecoveryKeepsAsideItemsWhoseKeyTheEnclaveItselfRejects() throws {
+        XCTAssertEqual(TKErrorDomain, "CryptoTokenKit")
+        XCTAssertEqual([TKError.Code.corruptedData.rawValue, TKError.Code.badParameter.rawValue], [-3, -8])
+        let tag = KeystoreTag.seedTagForAddress(address)
+        for code in [TKError.Code.corruptedData.rawValue, TKError.Code.badParameter.rawValue, -10] {
+            let device = try deviceWhoseOldKeyAnswers(enclave(code))
+            let original = try device.base.fetchKey(for: tag)
+            XCTAssertEqual(try WalletUnreadableSecrets.setAside(keystore: device.keystore, seal: device.seal), [tag], "\(code)")
+            let archive = try XCTUnwrap(device.base.allKeyIdentifiers()
+                .first { WalletUnreadableSecrets.originalTag(of: $0) == tag })
+            XCTAssertEqual(try device.base.fetchKey(for: archive), original, "Kept as stored: \(code)")
+        }
+    }
+
+    /// Every other CryptoTokenKit answer may pass: communication, a user who
+    /// cancelled, authentication, an absent token.
+    func testRecoveryWaitsOnEveryOtherAnswerOfTheEnclave() throws {
+        for code in [-1, -2, -4, -5, -6, -7, -9, -11, 0, 3] {
+            let device = try deviceWhoseOldKeyAnswers(enclave(code))
+            let stored = try snapshot(device.base)
+            XCTAssertThrowsError(try WalletUnreadableSecrets.setAside(keystore: device.keystore, seal: device.seal), "\(code)")
+            XCTAssertEqual(try snapshot(device.base), stored, "\(code)")
+        }
+        // The same numbers from another domain say nothing.
+        XCTAssertFalse(SecureEnclaveValueSeal.warrantsKeyLossCheck(NSError(domain: "Other", code: -3)))
+        XCTAssertFalse(SecureEnclaveValueSeal.warrantsKeyLossCheck(NSError(domain: NSOSStatusErrorDomain, code: -3)))
+    }
+
+    /// A locked iPhone can give the same code: one answer that opens, or one
+    /// that is not a rejection, stops the check and nothing moves.
+    func testAnEnclaveRejectionThatPassesMovesNothing() throws {
+        for passes in 1...5 { try expectRecoveryToWait { $0 == passes ? nil : self.enclave(-3) } }
+        for refused in 2...4 { try expectRecoveryToWait { self.enclave($0 == refused ? -2 : -3) } }
+    }
+
+    /// Nothing is sealed, so nothing can be unreadable: a phone without a
+    /// working key still leaves the recovery screen.
+    func testRecoveryNeedsNoKeyWhenNothingIsSealed() throws {
+        let base = InMemoryKeychain()
+        try base.addKey(Data(repeating: 2, count: 32), with: KeystoreTag.seedTagForAddress(address))
+        let stored = try snapshot(base)
+        let seal = SecureEnclaveValueSeal.forTests(keys: SoftwareWrappingKeys { _, _ in
+            throw KeychainSealError.wrappingKeyUnavailable(errSecNotAvailable)
+        })
+        let keystore = SealingKeystore(base: base, sealing: seal)
+        XCTAssertFalse(try WalletUnreadableSecrets.freeTagsForRecovery(keystore: keystore, seal: seal))
+        XCTAssertFalse(try WalletUnreadableSecrets.freeTagsForRecovery(keystore: base, seal: nil))
+        XCTAssertEqual(try snapshot(base), stored)
+    }
+
+    /// The Keychain refuses halfway: what moved is kept, the screen does not
+    /// say that nothing changed, and the next try finishes.
+    func testAnInterruptedRecoverySaysThatSomethingMovedAndContinues() throws {
+        let store = InMemoryWrappingKeyStore()
+        let base = InMemoryKeychain()
+        let before = SealingKeystore(base: base, sealing: SecureEnclaveValueSeal.forTests(store: store))
+        try before.saveSeed(Data(repeating: 2, count: 32), address: address)
+        try before.saveEntropy(Data(repeating: 3, count: 16), address: address)
+        let stored = try snapshot(base)
+        let gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        let seal = SecureEnclaveValueSeal.forTests(store: store, keys: SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw self.enclave(-3) }
+        })
+        let nothingChanged = WalletUX.text("Nothing was changed. Try again, or contact SORA support.")
+        for allowed in 0...1 {
+            let copy = InMemoryKeychain()
+            for (tag, bytes) in stored { try copy.addKey(bytes, with: tag) }
+            let keystore = RefusingDeletes(base: SealingKeystore(base: copy, sealing: seal), allowed: allowed)
+            XCTAssertThrowsError(try WalletUnreadableSecrets.freeTagsForRecovery(keystore: keystore, seal: seal)) {
+                XCTAssertEqual($0 is WalletUnreadableSecrets.Interrupted, allowed == 1)
+                XCTAssertEqual(WalletRecoveryViewController.setUpAgainMessage(for: $0, movedKeychainItems: false)
+                    == nothingChanged, allowed == 0)
+            }
+            XCTAssertNotEqual(WalletRecoveryViewController.setUpAgainMessage(for: CancellationError(), movedKeychainItems: true),
+                              nothingChanged)
+            let kept = Set(try snapshot(copy).values)
+            XCTAssertTrue(Set(stored.values).isSubset(of: kept), "Every original is still stored")
+            keystore.allowed = .max
+            XCTAssertTrue(try WalletUnreadableSecrets.freeTagsForRecovery(keystore: keystore, seal: seal))
+            for tag in stored.keys { XCTAssertFalse(try copy.checkKey(for: tag), tag) }
+        }
+    }
+
     /// A wallet left from an earlier install whose binding happens to use the
     /// PIN chosen in a change stays that PIN's, as when the PIN was stored.
     func testAPINChangeKeepsRetainedWalletsTheNewPINOpens() throws {
@@ -1485,5 +1588,32 @@ extension KeystoreProtocol {
     func storesPINInTheClear() -> Bool {
         if case .legacy? = try? WalletPINRecord.load(self) { return true }
         return false
+    }
+}
+
+/// A Keychain that refuses to remove an item once `allowed` removals are done.
+private final class RefusingDeletes: KeystoreProtocol, KeystoreStoredValueAccess {
+    private let base: SealingKeystore
+    var allowed: Int
+
+    init(base: SealingKeystore, allowed: Int) {
+        self.base = base
+        self.allowed = allowed
+    }
+
+    func deleteKey(for identifier: String) throws {
+        guard allowed > 0 else { throw KeystoreSystemError(status: errSecInteractionNotAllowed) }
+        allowed -= 1
+        try base.deleteKey(for: identifier)
+    }
+
+    func addKey(_ key: Data, with identifier: String) throws { try base.addKey(key, with: identifier) }
+    func updateKey(_ key: Data, with identifier: String) throws { try base.updateKey(key, with: identifier) }
+    func fetchKey(for identifier: String) throws -> Data { try base.fetchKey(for: identifier) }
+    func checkKey(for identifier: String) throws -> Bool { try base.checkKey(for: identifier) }
+    func allKeyIdentifiers() throws -> [String] { try base.allKeyIdentifiers() }
+    func fetchStoredValue(for identifier: String) throws -> Data { try base.fetchStoredValue(for: identifier) }
+    func replaceStoredValue(_ value: Data, for identifier: String) throws {
+        try base.replaceStoredValue(value, for: identifier)
     }
 }

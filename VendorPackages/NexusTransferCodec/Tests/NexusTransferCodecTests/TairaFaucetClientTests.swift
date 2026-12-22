@@ -355,6 +355,50 @@ final class TairaFaucetClientTests: XCTestCase {
         let unavailable = TairaFaucetClient(scrypt: scrypt, transport: { _, _ in throw URLError(.notConnectedToInternet) })
         let offline = try await unavailable.resume(transactionHash: hash, timeout: 0); XCTAssertEqual(offline.state, .pending)
     }
+    func testAClaimIsGivenUpOnlyLongAfterItsExpiryAndOnRepeatedAnswers() {
+        let expiry: UInt64 = 1_793_578_985_193, settled = expiry + TairaFaucetClient.settleAfterExpiry
+        XCTAssertTrue(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: settled, absent: 2, known: 0))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: settled, absent: 1, known: 0))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: settled, absent: 0, known: 0))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: settled, absent: 20, known: 1))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: settled - 1, absent: 20, known: 0))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: expiry, now: expiry - 1, absent: 20, known: 0))
+        XCTAssertFalse(TairaFaucetClient.neverIncluded(expiresAt: .max, now: settled, absent: 20, known: 0))
+    }
+    func testExpiredAndMissingAnswersEndAClaimOnlyLongAfterItsExpiry() async throws {
+        let hash = String(repeating: "01", count: 32), expiry: UInt64 = 1_793_578_985_193
+        let settled = expiry + TairaFaucetClient.settleAfterExpiry
+        let expired = try TairaFaucetClient.json(["hash": hash, "scope": "global", "resolved_from": "cache", "status": ["kind": "Expired"]])
+        let queued = try TairaFaucetClient.json(["hash": hash, "scope": "global", "resolved_from": "queue", "status": ["kind": "Queued"]])
+        let applied = try TairaFaucetClient.json(["hash": hash, "scope": "global", "resolved_from": "state", "status": ["kind": "Applied", "block_height": 73]])
+        func state(at now: UInt64, expiresAt: UInt64? = expiry, timeout: TimeInterval = 2.5,
+                   _ answers: [TairaFaucetClient.Response?]) async throws -> TairaFaucetClient.Outcome.State {
+            let counted = FaucetRequests()
+            let client = TairaFaucetClient(scrypt: { _, _, _, _, _ in Data() }, transport: { request, _ in
+                await counted.append(request)
+                let index = await counted.requests.count - 1
+                guard let answer = answers[min(index, answers.count - 1)] else { throw URLError(.timedOut) }
+                return answer
+            }, clock: { now })
+            return try await client.resume(transactionHash: hash, expiresAt: expiresAt, timeout: timeout).state
+        }
+        let missing = TairaFaucetClient.Response(data: Data(), statusCode: 404)
+        let gone = try await state(at: settled, [missing, .init(data: expired)])
+        XCTAssertEqual(gone, .neverIncluded)
+        // The false `Expired` of 2026-11-09: 21 seconds after its expiry, for a claim already in a block.
+        let early = try await state(at: expiry + 21_000, [.init(data: expired)])
+        XCTAssertEqual(early, .pending)
+        let late = try await state(at: settled, [.init(data: expired), .init(data: applied)])
+        XCTAssertEqual(late, .applied(blockHeight: 73))
+        let once = try await state(at: settled, timeout: 0, [.init(data: expired)])
+        XCTAssertEqual(once, .pending)
+        let half = try await state(at: settled, [missing, nil])
+        XCTAssertEqual(half, .pending)
+        let waiting = try await state(at: settled, [missing, .init(data: queued)])
+        XCTAssertEqual(waiting, .pending)
+        let undated = try await state(at: settled, expiresAt: nil, [missing])
+        XCTAssertEqual(undated, .pending)
+    }
     func testAmbiguousSubmitRetainsKnownHashAndCannotResubmit() async throws {
         let data = try fixture(), policy = try TairaFaucetClient.json(policy()), puzzle = try TairaFaucetClient.json(puzzle())
         for mode in 0..<3 {

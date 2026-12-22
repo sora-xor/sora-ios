@@ -77,11 +77,10 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
 
     func start() {
         requestPinLength()
+        mode = .verify
         if let date = interactor.getInputBlockDate(), date.timeIntervalSinceNow > 0 {
             view?.blockUserInputUntil(date: date)
             return
-        } else {
-            mode = .verify
         }
 
         view?.didChangeAccessoryState(enabled: interactor.allowManualBiometryAuth)
@@ -110,7 +109,7 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
     }
     
     func deleteButtonTapped() {
-        guard !inputedPinCode.isEmpty else { return }
+        guard !isCheckingPin, !inputedPinCode.isEmpty else { return }
         inputedPinCode = String(inputedPinCode.dropLast())
     }
 
@@ -133,6 +132,8 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
         }
         
         if !savedPinCode.isEmpty, savedPinCode == inputedPinCode {
+            // One change at a time: the entries stay as they are until it ends.
+            isCheckingPin = true
             interactor.updatePin(pin: savedPinCode) {
                 self.wireframe.showMain(from: self.view)
             }
@@ -140,7 +141,9 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
         }
         
         if !savedPinCode.isEmpty, savedPinCode != inputedPinCode, inputedPinCode.count == 6 {
+            isCheckingPin = true
             view?.animateWrongInputError() { [weak self] _ in
+                self?.isCheckingPin = false
                 self?.savedPinCode = ""
                 self?.inputedPinCode = ""
                 self?.mode = .create
@@ -167,9 +170,10 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
     func didEnterWrongPincode() {
         DispatchQueue.main.async { [weak self] in
             self?.view?.animateWrongInputError() { [weak self] _ in
-                self?.inputedPinCode = ""
-                self?.isCheckingPin = false
-                self?.mode = .verify
+                guard let self, self.mode == .verify else { return }
+                self.inputedPinCode = ""
+                self.isCheckingPin = false
+                self.mode = .verify
             }
         }
     }
@@ -209,7 +213,9 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
     /// so and keep the keypad working, so the same PIN can be typed again.
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            // A late answer about the current PIN has nothing to say about a
+            // new one being entered or saved.
+            guard let self, self.mode == .verify else { return }
             self.inputedPinCode = ""
             self.isCheckingPin = false
             self.isLoadingPinLength = false
@@ -219,7 +225,6 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
                 title: R.string.localizable.operationErrorTitle(preferredLanguages: locale.rLanguages),
                 closeAction: R.string.localizable.commonOk(preferredLanguages: locale.rLanguages),
                 from: self.view)
-            guard self.mode == .verify else { return }
             self.view?.setupTitleLabel(text: self.verificationPinLength == nil
                 ? "PIN unavailable. Unlock your iPhone, then tap a number to retry." : self.verifyTitle)
         }
@@ -256,6 +261,7 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
 
     func setupPinCodeSymbols(with count: Int) {
         isLoadingPinLength = false
+        guard mode == .verify else { return }
         guard count == 4 || count == 6 else {
             verificationPinLength = nil
             view?.setupTitleLabel(text: "PIN unavailable. Unlock your iPhone, then tap a number to retry.")

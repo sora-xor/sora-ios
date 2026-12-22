@@ -271,12 +271,17 @@ private final class OptionsRouteNavigation: UINavigationController {
   }
 }
 
+private final class OptionsSeedPresenter: AccountExportRawSeedPresenterProtocol {
+  func exportRawSeed() {}
+  func exportJSON() {}
+}
+
 @MainActor
 final class AccountOptionsAuthorizationRouteTests: XCTestCase {
   private enum Route: CaseIterable { case phrase, seed, json }
   @MainActor private final class Fixture {
     let host = OptionsRouteHost()
-    let destination = UIViewController()
+    var destination = UIViewController()
     lazy var navigation = OptionsRouteNavigation(rootViewController: host)
     var requests = [(Route, AccountItem)]()
     var authorization = [AuthorizationCompletionBlock]()
@@ -287,6 +292,15 @@ final class AccountOptionsAuthorizationRouteTests: XCTestCase {
         passphrase: { [unowned self] in self.make(.phrase, $0) },
         rawSeed: { [unowned self] in self.make(.seed, $0) },
         json: { [unowned self] in self.make(.json, $0) }))
+    let interactor = OptionsInteractor()
+    lazy var presenter: AccountOptionsPresenter = {
+      let presenter = AccountOptionsPresenter(backupState: .notBackedUp)
+      presenter.view = host; presenter.interactor = interactor; presenter.wireframe = route
+      return presenter
+    }()
+    var showsReminder: Bool {
+      !ApplicationConfig.shared.getAvailableBackupedAccounts().contains(interactor.currentAccount.address)
+    }
     let account = AccountItem(address: "isolated-route-wallet", cryptoType: .sr25519, networkType: 69,
       username: "Private fixture", publicKeyData: Data(repeating: 1, count: 32),
       settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: false)
@@ -333,6 +347,69 @@ final class AccountOptionsAuthorizationRouteTests: XCTestCase {
   func testAuthorizedPhraseReplacesOnlyTheDisclosureWithTheExactAccount() throws { try assertAllowed(.phrase) }
   func testAuthorizedSeedReplacesOnlyTheDisclosureWithTheExactAccount() throws { try assertAllowed(.seed) }
   func testAuthorizedJsonReplacesOnlyTheDisclosureWithTheExactAccount() throws { try assertAllowed(.json) }
+  /// Runs a check with no backup recorded, and puts the simulator's own records back.
+  private func withoutBackups(_ check: () throws -> Void) rethrows {
+    let keys = ["savedAddresses", "backupedAccountAddresses"]
+    let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+    defer { for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) } }
+    keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    try check()
+  }
+  /// The secret screen as the app builds it, opened from Account Options and authorized.
+  private func openSecret(_ kind: Route) throws -> (Fixture, UIButton) {
+    let f = Fixture(), reveal: String
+    if kind == .phrase {
+      let screen = AccountCreateViewController()
+      screen.localizationManager = LocalizationManager.shared
+      screen.mode = .view
+      screen.presenter = ClassicBackupPresenter()
+      screen.loadViewIfNeeded()
+      screen.set(mnemonic: ClassicPhoneLayoutTests.words)
+      f.destination = screen; reveal = "wallet-backup-reveal"
+    } else {
+      let screen = AccountExportRawSeedViewController()
+      screen.presenter = OptionsSeedPresenter()
+      screen.loadViewIfNeeded()
+      screen.set(rawSeed: "0xPUBLIC_SYNTHETIC_SEED", derivationPath: "")
+      f.destination = screen; reveal = "wallet-raw-seed-reveal"
+    }
+    _ = f.navigation
+    if kind == .phrase { f.presenter.showPassphrase() } else { f.presenter.showRawSeed() }
+    try XCTUnwrap(f.navigation.topViewController as? AccountWarningViewController).completion?()
+    f.authorization[0](true)
+    XCTAssertTrue(f.navigation.topViewController === f.destination)
+    func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+    return (f, try XCTUnwrap(all(f.destination.view).first { $0.accessibilityIdentifier == reveal } as? UIButton))
+  }
+  func testOpeningASecretScreenAndGoingBackKeepsTheBackupReminder() throws {
+    for kind in [Route.phrase, .seed] {
+      try withoutBackups {
+        let (f, _) = try openSecret(kind)
+        XCTAssertTrue(f.showsReminder, "\(kind) is open and covered")
+        f.navigation.popViewController(animated: false)
+        XCTAssertTrue(f.navigation.topViewController === f.host)
+        XCTAssertTrue(f.showsReminder, "\(kind) was never uncovered")
+      }
+    }
+  }
+  func testUncoveringTheSecretEndsTheBackupReminderOfThatAccount() throws {
+    for kind in [Route.phrase, .seed] {
+      try withoutBackups {
+        let (f, reveal) = try openSecret(kind)
+        XCTAssertTrue(f.showsReminder)
+        reveal.sendActions(for: .touchUpInside)
+        XCTAssertEqual(ApplicationConfig.shared.getAvailableBackupedAccounts(), [f.interactor.currentAccount.address], "\(kind)")
+      }
+    }
+  }
+  func testSecretScreensReportNothingUntilAccountOptionsAsks() throws {
+    let account = Fixture().account
+    let seed = try XCTUnwrap(AccountExportRawSeedViewFactory.createView(account: account) as? WalletSecretRevealing)
+    let phrase = try XCTUnwrap(
+      AccountCreateViewFactory.createViewForShowPassthrase(account)?.controller as? WalletSecretRevealing)
+    XCTAssertNil(seed.onSecretShown)
+    XCTAssertNil(phrase.onSecretShown)
+  }
   func testDeniedPhraseDoesNotBuildASecretScreen() throws { try assertDenied(.phrase) }
   func testDeniedSeedDoesNotBuildASecretScreen() throws { try assertDenied(.seed) }
   func testDeniedJsonDoesNotBuildASecretScreen() throws { try assertDenied(.json) }

@@ -456,9 +456,10 @@ enum WalletSecretSealMigration {
 /// tags every restore stops on them: an add-only restore finds the item
 /// present, a repair reads the original, the PIN screen cannot read the PIN.
 ///
-/// Nothing here runs by itself. The person chooses it on the recovery screen
-/// ("Set up this iPhone again"), and it runs before the wallet files are set
-/// aside. Each covered item that does not open now is kept byte for byte, as
+/// Nothing here runs by itself. It is the first step of every choice the
+/// person can make on the recovery and Welcome back screens that ends in a
+/// restore or a new PIN (`freeTagsForRecovery`), before the wallet files are
+/// set aside. Each covered item that does not open now is kept byte for byte, as
 /// it is stored (the original envelope, openable by its own key alone, never
 /// wrapped again), under `unreadable.<time>-<random>.<tag>.kept`, a name the
 /// seal does not cover and no wallet check counts; then the original is
@@ -510,23 +511,28 @@ enum WalletUnreadableSecrets {
     /// (`SecureEnclaveValueSeal.isGone`), or it fails its integrity check
     /// twice under a key that works. When any item could not be checked just
     /// now (the Enclave or Keychain refused), nothing moves and this throws,
-    /// as it does while no key works at all. Key items move first; the PIN
+    /// as it does while no key works at all. With no sealed item there is
+    /// nothing to check, and no key is asked for. Key items move first; the PIN
     /// record, bindings and PIN journals only after, once no wallet key item
     /// is left, so an interruption never leaves a wallet without its PIN.
     /// Throws when the Keychain refused a write; what was moved stays moved
-    /// and kept, and a retry continues.
+    /// and kept, and a retry continues (`Interrupted` when anything moved).
     @discardableResult
     static func setAside(keystore: KeystoreProtocol & KeystoreStoredValueAccess,
                          seal: SecureEnclaveValueSeal) throws -> [String] {
         try KeychainValueSeal.withWriteLock {
-            guard case .usable = try seal.sealingState() else {
-                throw KeystoreSystemError(status: errSecInteractionNotAllowed)
-            }
+            var keyWorks = false
             var dead: [(tag: String, stored: Data)] = []
             var anyWalletReadable = false
             var keyGone: [Data: Bool] = [:]
             for tag in try keystore.allKeyIdentifiers() where seal.covers(identifier: tag) {
                 var stored = try keystore.fetchStoredValue(for: tag)
+                if !keyWorks, KeychainValueSeal.isSealed(stored) {
+                    guard case .usable = try seal.sealingState() else {
+                        throw KeystoreSystemError(status: errSecInteractionNotAllowed)
+                    }
+                    keyWorks = true
+                }
                 switch try state(of: stored, tag: tag, seal: seal, keyGone: &keyGone) {
                 case .opens:
                     WalletSecretWipe.wipe(&stored)
@@ -545,14 +551,34 @@ enum WalletUnreadableSecrets {
                 try keystore.deleteKey(for: item.tag)
                 moved.append(item.tag)
             }
-            for item in dead where !guardsOwnership(item.tag) { try move(item) }
-            let keysLeft = try keystore.allKeyIdentifiers().contains { holdsWalletKeys($0) }
-            if !anyWalletReadable, !keysLeft {
-                for item in dead where guardsOwnership(item.tag) { try move(item) }
+            do {
+                for item in dead where !guardsOwnership(item.tag) { try move(item) }
+                let keysLeft = try keystore.allKeyIdentifiers().contains { holdsWalletKeys($0) }
+                if !anyWalletReadable, !keysLeft {
+                    for item in dead where guardsOwnership(item.tag) { try move(item) }
+                }
+            } catch {
+                throw moved.isEmpty ? error : Interrupted(cause: error)
             }
             if !moved.isEmpty { Logger.shared.warning("Wallet seal: \(moved.count) unreadable item(s) kept aside") }
             return moved
         }
+    }
+
+    /// Some items were moved and kept before `cause` stopped the rest.
+    struct Interrupted: Error { let cause: Error }
+
+    /// `setAside` for the recovery screens. A restore and a new PIN both write
+    /// under tags that an unreadable item still holds, so every such choice
+    /// starts here and goes no further when this throws. The caller holds the
+    /// lifecycle lease. Returns whether anything moved.
+    @discardableResult
+    static func freeTagsForRecovery(
+        keystore: KeystoreProtocol,
+        seal: SecureEnclaveValueSeal? = KeychainValueSeal.installed as? SecureEnclaveValueSeal
+    ) throws -> Bool {
+        guard let seal, let stored = keystore as? (KeystoreProtocol & KeystoreStoredValueAccess) else { return false }
+        return try !setAside(keystore: stored, seal: seal).isEmpty
     }
 
     private enum ItemState { case opens, dead }

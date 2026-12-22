@@ -91,7 +91,7 @@ final class TairaFaucetScreenTests: XCTestCase {
   private func waitUntil(
     _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
   ) async {
-    for _ in 0..<200 {
+    for _ in 0..<600 {
       if condition() { return }
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
@@ -171,6 +171,16 @@ final class TairaFaucetScreenTests: XCTestCase {
     XCTAssertTrue(try status(screen).text?.contains("not completed") == true)
     XCTAssertEqual(try button(screen).title, "Get test XOR")
     XCTAssertEqual(reader.balanceReads, 1)
+  }
+  func testAClaimThatNeverEnteredABlockOffersANewOne() async throws {
+    faucet.pending = true
+    faucet.resultKind = "Expired"
+    let screen = try await open()
+    XCTAssertEqual(try button(screen).title, "Check faucet request")
+    try tap(screen)
+    await waitUntil { self.faucet.completedRequests == 1 && screen.balanceItem?.faucet?.busy == false }
+    XCTAssertEqual(try button(screen).title, "Get test XOR")
+    XCTAssertEqual(try status(screen).text, "The faucet request was not completed. Please try again.")
   }
   func testPendingClaimOffersReadOnlyStatusCheck() async throws {
     faucet.resultKind = "Queued"
@@ -538,7 +548,10 @@ private final class FaucetScreenService: TairaFaucetServing {
     ])
     let client = TairaFaucetClient(
       scrypt: { _, _, _, _, _ in Data() }, transport: { _, _ in .init(data: body) })
-    return try await client.resume(transactionHash: hash, timeout: 0)
+    // An expired claim is given up only on repeated answers.
+    let isExpired = resultKind == "Expired"
+    return try await client.resume(
+      transactionHash: hash, expiresAt: isExpired ? 0 : nil, timeout: isExpired ? 2.1 : 0)
   }
 }
 

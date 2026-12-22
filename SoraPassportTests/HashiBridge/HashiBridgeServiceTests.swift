@@ -1120,6 +1120,47 @@ final class HashiBridgeServiceTests: XCTestCase {
         await assertHashiThrows(.nonceInUse) { try await relaunched.authorizedContinueIncoming(started.id) }
     }
 
+    /// Each approval is mined, and the node still gives the allowance before it for a moment: the run waits for it
+    /// and goes on to the deposit, without another confirmation by its owner.
+    func testAnAllowanceThatShowsUpLateDoesNotStopTheDeposit() async throws {
+        let service = try harness.makeService()
+        let amount = World.units(40, 6)
+        harness.ethereum.setAllowance(5, for: World.usdtToken)
+        let quote = try await service.quoteIncoming(option: World.option(World.usdt), ethAmount: amount)
+        XCTAssertEqual(quote.approvals, [0, amount])
+        let started = try await service.authorizedStartIncoming(quote)
+        try await harness.waitUntil("approve(0)") { harness.ethereum.sent.count == 1 }
+        harness.ethereum.setAllowance(0, for: World.usdtToken, after: [5, 5])
+        harness.ethereum.setReceipt(harness.ethereum.sent[0].hash, succeeded: true)
+        harness.ethereum.confirmLatestNonce(8)
+        try await harness.waitUntil("approve(amount)") { harness.ethereum.sent.count == 2 }
+        harness.ethereum.setAllowance(amount, for: World.usdtToken, after: [0, 0])
+        harness.ethereum.setReceipt(harness.ethereum.sent[1].hash, succeeded: true)
+        harness.ethereum.confirmLatestNonce(9)
+        try await harness.waitUntil("the sequence to end") { !service.isRunning(started.id) }
+        let transfer = try harness.stored(started.id)
+        XCTAssertNil(transfer.error)
+        XCTAssertEqual(transfer.state, .depositSubmitted)
+        XCTAssertEqual(transfer.ethereumSends.map(\.intent), [.approveZero, .approve, .deposit])
+    }
+
+    /// An allowance that never comes is waited for only for a few reads, and nothing is deposited on it.
+    func testAnAllowanceThatNeverShowsUpEndsTheRunWithoutADeposit() async throws {
+        let service = try harness.makeService()
+        let amount = World.units(50)
+        let started = try await service.authorizedStartIncoming(
+            try await service.quoteIncoming(option: World.option(World.dai), ethAmount: amount))
+        try await harness.waitUntil("the approval") { harness.ethereum.sent.count == 1 }
+        harness.ethereum.setReceipt(harness.ethereum.sent[0].hash, succeeded: true)
+        harness.ethereum.confirmLatestNonce(8)
+        try await harness.waitUntil("the sequence to end") { !service.isRunning(started.id) }
+        let transfer = try harness.stored(started.id)
+        XCTAssertEqual(transfer.error, "code:allowanceChanged")
+        XCTAssertEqual(transfer.state, .approveSubmitted)
+        XCTAssertEqual(harness.ethereum.sent.count, 1)
+        XCTAssertEqual(HashiBridgeProgressViewController.action(for: transfer, isRunning: false), .continueIncoming)
+    }
+
     func testTooSmallAllowanceIsResetThenApprovedAndAFailedStepIsWrittenDown() async throws {
         let service = try harness.makeService()
         let amount = World.units(40, 6)

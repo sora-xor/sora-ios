@@ -542,6 +542,14 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
         return .resolved(.usable(record))
     }
 
+    /// `TKErrorDomain` and the codes with which the Secure Enclave rejects key
+    /// data it did not make: corrupted data, a bad parameter and, from iOS 27,
+    /// an invalidated device key. CryptoKit passes these on unchanged. The
+    /// first can also mean a locked device, so it only starts the check below,
+    /// which a locked device cannot pass.
+    static let enclaveErrorDomain = "CryptoTokenKit"
+    static let enclaveRejections = [-3, -8, -10]
+
     /// An absent or mismatched key, or a device-only key rejected after an
     /// erase, warrants a separate check. A busy service, locked device, user
     /// cancellation or unrecognized error must leave the item in place.
@@ -554,6 +562,7 @@ public final class SecureEnclaveValueSeal: KeychainValueSealing {
             }
         }
         let status = error as NSError
+        if status.domain == enclaveErrorDomain { return enclaveRejections.contains(status.code) }
         return status.domain == NSOSStatusErrorDomain &&
             (status.code == Int(errSecAuthFailed) || status.code == Int(errSecDecode))
     }

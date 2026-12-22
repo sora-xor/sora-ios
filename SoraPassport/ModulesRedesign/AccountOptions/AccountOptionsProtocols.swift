@@ -86,6 +86,13 @@ extension AccountOptionsWireframeProtocol {
     }
 }
 
+/// A screen that opens with a wallet secret hidden and shows it only when the
+/// owner asks. Account Options sets `onSecretShown` to end the backup reminder;
+/// every other route leaves it nil.
+protocol WalletSecretRevealing: AnyObject {
+    var onSecretShown: (() -> Void)? { get set }
+}
+
 protocol AccountOptionsViewFactoryProtocol: AnyObject {
 	static func createView(account: AccountItem) -> AccountOptionsViewProtocol?
 }

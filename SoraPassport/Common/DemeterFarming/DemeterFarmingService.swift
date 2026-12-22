@@ -32,6 +32,8 @@ protocol DemeterFarmingServiceProtocol: AnyObject {
         accountId: Data
     ) async throws -> [UserFarm]
     
+    /// Every farm on the chain, also the ended ones (`Farm.isRemoved`): an account can still have a stake
+    /// in those. A screen that offers farms leaves them out.
     func getAllFarms() async throws -> [Farm]
     func getFarm(with id: String) -> Farm?
     
@@ -131,7 +133,8 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
                         depositFee: depositFee,
                         tvlIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true,
                         aprIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true &&
-                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil)
+                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil,
+                        isRemoved: pool.isRemoved)
         }
         
         let finalfarms = try await farms
@@ -188,7 +191,8 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
                         depositFee: depositFee,
                         tvlIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true,
                         aprIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true &&
-                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil)
+                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil,
+                        isRemoved: pool.isRemoved)
         }
 
         let result = try await farms
@@ -224,9 +228,11 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
                 do {
                     let allFarmInfos = try poolsOperation.targetOperation.extractResultData(
                         throwing: DemeterFarmingServiceError.unavailable
-                    ).filter { $0.isFarm && !$0.isRemoved }
+                    ).filter { $0.isFarm }
+                    // The chain can open a farm again beside its ended entry; that open one is the farm then.
+                    let openBases = Set(allFarmInfos.filter { !$0.isRemoved }.map { $0.baseAsset.value })
                     
-                    let farms = allFarmInfos.map { farm in
+                    let farms = allFarmInfos.filter { !$0.isRemoved || !openBases.contains($0.baseAsset.value) }.map { farm in
                         return FarmedPool(
                             baseAssetId: farm.baseAsset.value,
                             poolAssetId: poolAssetId,
@@ -400,7 +406,8 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
     }
     
     private func calculateEmmision(farmedPool: FarmedPool, rewardTokenInfo: FarmedRewardTokenInfo?) -> Decimal {
-        guard let rewardTokenInfo else { return .zero }
+        // An ended farm distributes nothing.
+        guard let rewardTokenInfo, !farmedPool.isRemoved else { return .zero }
         
         let tokenMultiplier = farmedPool.isFarm ? rewardTokenInfo.farmsTotalMultiplier : rewardTokenInfo.stakingTotalMultiplier
 

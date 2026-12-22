@@ -680,12 +680,34 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         XCTAssertEqual(call.args.baseAssetId.value, xor); XCTAssertEqual(call.args.targetAssetId.value, val)
     }
     func testDemeterWithdrawalPreservesFullTokenAmountAndNonFarmFlag() async throws {
-        let (factory, service) = try make()
-        _ = try await run(factory.transferOperation(product(.demeterWithdraw, amount: Decimal(string: "0.000000000000000001")!,
+        let (factory, service, _) = try transportFixture()
+        let result = try await run(factory.transferOperation(product(.demeterWithdraw, amount: Decimal(string: "0.000000000000000001")!,
             changes: [TransactionContextKeys.isFarm: "0"])))
+        // This node gives no dry run, which stops nothing.
+        XCTAssertEqual(service.transportedHex, ["0x01020304"]); XCTAssertEqual(service.transportFees, ["7"])
+        XCTAssertEqual(result, try Data([1, 2, 3, 4]).blake2b32())
         let call = try decodeDemeter(service.builders[0].calls[0], as: RuntimeCall<DemeterFarmingWithdrawLiquidityCall>.self)
         XCTAssertEqual(call.callName, "withdraw"); XCTAssertEqual(call.args.amount, 1); XCTAssertFalse(call.args.isFarm)
         XCTAssertEqual(call.args.rewardAssetId.value, WalletAssetId.pswap.rawValue)
+    }
+    func testAFarmWithdrawalIsSentOnlyWhenItsDryRunDoesNotFail() async throws {
+        // Accepted; refused by the node before the chain (costs nothing); no answer; failed on the chain (costs the fee).
+        let answers: [(answer: String?, sent: Bool)] = [("0x0000", true), ("0x010003", true), (nil, true), ("0x000102", false)]
+        for (answer, sent) in answers {
+            let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FactoryDryRunNode.self]
+            let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+            FactoryDryRunNode.answer = answer; FactoryDryRunNode.calls = []
+            let engine = Sora2BoundedHTTPJSONRPCEngine(nodeURL: URL(string: "https://dry-run.invalid")!, session: session)
+            let (factory, service, _) = try transportFixture(engine: engine, runtime: FactoryFailedRuntime())
+            do {
+                _ = try await run(factory.transferOperation(product(.demeterWithdraw))); XCTAssertTrue(sent)
+            } catch {
+                guard !sent, case WalletNetworkOperationFactoryError.refusedByDryRun("BadOrigin") = error else { return XCTFail("Unexpected error: \(error)") }
+                XCTAssertThrowsError(try XCTUnwrap(service.prepared).consumeForTransport())
+            }
+            XCTAssertEqual(FactoryDryRunNode.calls, [["BlockBuilder_apply_extrinsic", "0x01020304"]])
+            XCTAssertEqual(service.transportedHex, sent ? ["0x01020304"] : [])
+        }
     }
     func testDemeterAllOperationsRejectUnvalidatedContextBeforeService() async throws {
         for type in [TransactionType.demeterClaimReward, .demeterDeposit, .demeterWithdraw] {
@@ -734,10 +756,10 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
         }
         XCTAssertEqual(service.estimateCount, 0)
     }
-    private func transportFixture() throws -> (WalletNetworkOperationFactory, FactoryExtrinsics, AccountItem) {
+    private func transportFixture(engine: JSONRPCEngine? = nil, runtime: SoraPassport.RuntimeCodingServiceProtocol? = nil) throws -> (WalletNetworkOperationFactory, FactoryExtrinsics, AccountItem) {
         let key = Data(repeating: 3, count: 32)
         let account = AccountItem(address: try SS58AddressFactory().addressFromAccountId(data: key, type: Chain.sora.addressType()), cryptoType: .sr25519, networkType: Chain.sora.addressType(), username: "Public transport fixture", publicKeyData: key, settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
-        let (factory, service) = try make(accountSigner: FactoryLifecycleSigner(account: account))
+        let (factory, service) = try make(accountSigner: FactoryLifecycleSigner(account: account), engine: engine, runtime: runtime)
         SelectedWalletSettings.shared.commitInternalValue(account)
         return (factory, service, account)
     }
@@ -970,6 +992,30 @@ private final class FactoryNoEngine: JSONRPCEngine {
     func connectIfNeeded() {}
     func disconnectIfNeeded() {}
     func unsubsribe(_ identifier: UInt16) throws {}
+}
+private final class FactoryDryRunNode: URLProtocol {
+    static var answer: String?
+    static var calls: [[String]] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        do {
+            var body = request.httpBody ?? Data()
+            if body.isEmpty, let stream = request.httpBodyStream {
+                stream.open(); defer { stream.close() }
+                var bytes = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable { let count = stream.read(&bytes, maxLength: bytes.count); if count <= 0 { break }; body.append(bytes, count: count) }
+            }
+            let call = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(call["method"] as? String, "state_call"); Self.calls.append(call["params"] as? [String] ?? [])
+            var reply: [String: Any] = ["id": call["id"] ?? 1, "jsonrpc": "2.0"]
+            if let answer = Self.answer { reply["result"] = answer } else { reply["error"] = ["code": -32601, "message": "Method not found"] }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: reply)); client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
 }
 private struct FactoryEmptyStorage: DataProviderRepositoryProtocol {
     typealias Model = ChainStorageItem

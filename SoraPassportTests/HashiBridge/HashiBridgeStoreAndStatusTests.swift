@@ -93,6 +93,61 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
         XCTAssertEqual(try HashiBridgeStore(directory: directory).transfers(account: "acc").count, 2)
     }
 
+    // MARK: Removing an account
+
+    func testAFinishedFileGoesWithItsAccountAndNoOtherFileDoes() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        for state in [HashiBridgeState.done, .failed] { _ = try store.put(transfer(state: state)) }
+        _ = try store.put(transfer(state: .done, account: "other"))
+        let aside = directory.appendingPathComponent("transfers-acc.unreadable-1.json")
+        try Data("not json at all".utf8).write(to: aside)
+        XCTAssertTrue(try store.removeFinished(account: "acc", othersRemain: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL(account: "acc").path))
+        XCTAssertEqual(try store.transfers(account: "other").count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: aside.path))
+        XCTAssertFalse(try store.removeFinished(account: "acc", othersRemain: true), "Nothing is left")
+    }
+
+    func testAnUnfinishedOrUnreadableRowKeepsTheWholeFile() throws {
+        let store = try HashiBridgeStore(directory: directory), url = store.fileURL(account: "acc")
+        func assertKept(_ label: String) throws {
+            let before = try Data(contentsOf: url)
+            for othersRemain in [false, true] {
+                XCTAssertNotEqual(try? store.removeFinished(account: "acc", othersRemain: othersRemain), true, label)
+                XCTAssertEqual(try Data(contentsOf: url), before, label)
+            }
+        }
+        for state in HashiBridgeState.allCases where state != .done && state != .failed {
+            try? FileManager.default.removeItem(at: url)
+            _ = try store.put(transfer(state: .done)); _ = try store.put(transfer(state: state))
+            try assertKept(state.rawValue)
+        }
+        try? FileManager.default.removeItem(at: url)
+        _ = try store.put(transfer(state: .done))
+        let finished = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [Any])
+        for row in [["soraAccount": "acc", "state": "aStateFromTheFuture"], 42] as [Any] {
+            try JSONSerialization.data(withJSONObject: finished + [row]).write(to: url)
+            XCTAssertThrowsError(try store.removeFinished(account: "acc", othersRemain: false))
+            try assertKept("\(row)")
+        }
+        try Data("not json at all".utf8).write(to: url)
+        XCTAssertThrowsError(try store.removeFinished(account: "acc", othersRemain: false))
+        try assertKept("no list")
+    }
+
+    /// Another account of the same phrase chooses its Ethereum nonce from this file while a send can still be unknown.
+    func testARecentFinishedRowKeepsTheFileOnlyWhileOtherAccountsRemain() throws {
+        let store = try HashiBridgeStore(directory: directory)
+        let row = try store.put(transfer(state: .done)), hold = HashiBridgeStore.setAsideHold
+        for age in [-60, 0, hold - 1] {
+            XCTAssertFalse(try store.removeFinished(account: "acc", othersRemain: true, now: row.updatedAt.addingTimeInterval(age)))
+        }
+        XCTAssertEqual(try store.transfers(account: "acc"), [row])
+        XCTAssertTrue(try store.removeFinished(account: "acc", othersRemain: true, now: row.updatedAt.addingTimeInterval(hold)))
+        let last = try store.put(transfer(state: .done))
+        XCTAssertTrue(try store.removeFinished(account: "acc", othersRemain: false, now: last.updatedAt))
+    }
+
     func testFileThatIsNotAListIsSetAsideNeverDeleted() throws {
         let store = try HashiBridgeStore(directory: directory)
         let url = store.fileURL(account: "acc")

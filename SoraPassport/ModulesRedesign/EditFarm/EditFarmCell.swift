@@ -284,6 +284,7 @@ extension EditFarmCell: CellProtocol {
         
         self.item = item
         
+        sliderView.slider.maximumValue = item.maximumSelection.sliderValue
         sliderView.slider.value = item.stakedSelection.sliderValue
         input.send(item.stakedSelection)
         

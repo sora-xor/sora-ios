@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import CryptoKit
+import NexusTransferCodec
 import SSFUtils
 import XCTest
 @testable import SoraPassport
@@ -12,7 +13,9 @@ final class IrohaConnectTests: XCTestCase {
         XCTAssertEqual(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: Data(complete.utf8))).readableMessage, complete)
         XCTAssertTrue(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: Data(repeating: 65, count: 4096))).canSign)
         let unreadable = [Data(), Data([0xFF]), Data("   ".utf8), Data("pay\u{202E}123".utf8),
-                          Data("pay\u{200B}123".utf8), Data("pay\0more".utf8), Data(repeating: 65, count: 4097)]
+                          Data("pay\u{200B}123".utf8), Data("pay\0more".utf8), Data(repeating: 65, count: 4097),
+                          // Decoding drops this byte-order mark: the text shown would not be the bytes signed.
+                          Data([0xEF, 0xBB, 0xBF, 0x41])]
         for bytes in unreadable {
             XCTAssertFalse(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: bytes)).canSign)
         }
@@ -253,16 +256,26 @@ final class IrohaConnectTests: XCTestCase {
             sid: launch.sid
         )
         defer { keys.wipe() }
+        // Fixed vectors, made for an earlier Taira genesis: they do not change when the pinned one does.
+        let vector = try makeFixture(
+            networkId: "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+        )
+        var vectorKeys = try IrohaConnectCrypto.directionKeys(
+            walletPrivateKey: agreementPrivate,
+            appPublicKey: launch.appPublicKey,
+            sid: vector.sid
+        )
+        defer { vectorKeys.wipe() }
         XCTAssertEqual(
-            launch.sid.hexString,
+            vector.sid.hexString,
             "0583df9e34f3ba384fa2c3fe9037cb9f315e4ae96d24819aa5c2f5b043bd15c5"
         )
         XCTAssertEqual(
-            keys.appToWallet.hexString,
+            vectorKeys.appToWallet.hexString,
             "0e8e8c0c57d5ee3ecff8700af37712c62245e90f3f8778f960509f3ceb82cb12"
         )
         XCTAssertEqual(
-            keys.walletToApp.hexString,
+            vectorKeys.walletToApp.hexString,
             "ced6e4317ce0ed612c629fd372e6de2392669310375965a7cd95298ffa8b0217"
         )
         let requestBytes = Data("fortune request".utf8)
@@ -471,15 +484,22 @@ final class IrohaConnectTests: XCTestCase {
         )
     }
 
-    private func makeFixture() throws -> (
+    /// The network a connection is opened for is the one transfers are signed for. A second copy of the
+    /// literal kept a genesis from before the last testnet resets, and every link of today's Taira was refused.
+    func testLaunchAcceptsTheGenesisTransfersAreSignedForAndNoEarlierOne() throws {
+        let current = try makeFixture(networkId: TairaClient.networkLiteral)
+        XCTAssertEqual(try IrohaConnectLaunch.parse(current.url, receivedAt: current.receivedAt).networkId, .taira)
+        let earlier = try makeFixture(networkId: "hash:5C3E66C94E079079FF4FC46F59810B9C4EC7B2646DD45CE937831C0FDCE20C9B#44D9")
+        XCTAssertThrowsError(try IrohaConnectLaunch.parse(earlier.url, receivedAt: earlier.receivedAt))
+    }
+
+    private func makeFixture(networkId: String = IrohaConnectLaunch.tairaNetworkId) throws -> (
         url: URL,
         sid: Data,
         appPrivate: Curve25519.KeyAgreement.PrivateKey,
         receivedAt: Date
     ) {
-        let network = try IrohaConnectNetworkLiteral(
-            IrohaConnectLaunch.tairaNetworkId
-        )
+        let network = try IrohaConnectNetworkLiteral(networkId)
         let appPrivate = try Curve25519.KeyAgreement.PrivateKey(
             rawRepresentation: Data(repeating: 0x11, count: 32)
         )

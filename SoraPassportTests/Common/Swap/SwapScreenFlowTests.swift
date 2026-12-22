@@ -466,6 +466,22 @@ final class SwapScreenFlowTests: XCTestCase {
         XCTAssertEqual(source.bounds.height, initialHeight, accuracy: 0.5)
     }
 
+    /// Max pressed on the token that pays the fee while the fee is not known yet: once it is, the amount leaves it,
+    /// and Review comes on without another tap.
+    func testMaxPressedBeforeTheFeeIsKnownLeavesTheFeeWhenItArrives() async throws {
+        let chain = SwapFixtureChain()
+        let fee = chain.fees.value
+        chain.fees.value = 0
+        let screen = try await open(chain, from: SwapFixtureChain.xor, to: SwapFixtureChain.val)
+        let parts = try Parts(screen)
+        try await until("Max offered beside the balance") { parts.cards.firstAsset.sora.balanceTapHandler != nil }
+        chain.fees.value = fee
+        try XCTUnwrap(parts.cards.firstAsset.sora.balanceTapHandler)()
+        try await until("Max without the fee, ready to review") {
+            screen.model.inputedFirstAmount == Decimal(string: "0.899")! - fee && screen.model.isReviewEnabled
+        }
+    }
+
     /// Max beside a balance of nothing enters nothing, and takes nothing away: the amount received that was typed
     /// stays, and the swap is still quoted on it.
     func testMaxWithNothingToSpendLeavesTheAmountsAlone() async throws {

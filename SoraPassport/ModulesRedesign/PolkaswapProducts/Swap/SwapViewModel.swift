@@ -267,6 +267,8 @@ final class SwapViewModel {
 
         }
     }
+    /// A share of the balance that pays the fee, picked before the fee was known, and the amount it gave.
+    private var shareBeforeFee: (share: Decimal, amount: Decimal)?
     private var dexId: UInt32 = 0
     private var slippageLimit: Decimal = 0
     private var selectedTokenId: String
@@ -429,10 +431,11 @@ extension SwapViewModel: LiquidityViewModelProtocol {
     func didSelect(variant: Decimal) {
         guard canUseWholeBalance(of: focusedField) else { return }
         if focusedField == .one {
-            let isFeeAsset = assetManager?.assetInfo(for: firstAssetId)?.isFeeAsset ?? false
-            let value = firstAssetBalance.balance.decimalValue * variant
-            let afterFee = isFeeAsset ? value - fee : value
-            inputedFirstAmount = Self.wholeUnits(max(0, afterFee), of: assetManager?.assetInfo(for: firstAssetId))
+            let asset = assetManager?.assetInfo(for: firstAssetId)
+            let isFeeAsset = asset?.isFeeAsset ?? false
+            inputedFirstAmount = BalanceShare.amount(balance: firstAssetBalance.balance.decimalValue, share: variant,
+                                                     fee: isFeeAsset ? fee : 0, precision: Int(asset?.precision ?? 18))
+            shareBeforeFee = isFeeAsset && fee == 0 ? (variant, inputedFirstAmount) : nil
             view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
         }
         
@@ -772,6 +775,17 @@ extension SwapViewModel {
             // when the prices were set at this point.
             self.updateAssetsBalance()
             self.fee = fee
+            if fee > 0, let early = self.shareBeforeFee {
+                self.shareBeforeFee = nil
+                // Still the amount in the field: it is entered again without the fee, and quoted anew. A share
+                // too small to pay the fee at all stays, and is refused as it is.
+                if self.focusedField == .one, self.inputedFirstAmount == early.amount,
+                   self.assetManager?.assetInfo(for: self.firstAssetId)?.isFeeAsset == true,
+                   self.firstAssetBalance.balance.decimalValue * early.share > fee {
+                    self.didSelect(variant: early.share)
+                    return
+                }
+            }
             
             guard let (fromAsset, toAsset, amounts) = converted else { return }
             self.quote = quote

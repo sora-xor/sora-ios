@@ -1628,7 +1628,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 case .pending:
                     faucetHasPending = true
                     updateFaucet(message: WalletUX.text("Your faucet request is still processing. Check again to update your balance."))
-                case .rejected:
+                case .rejected, .neverIncluded:
                     faucetHasPending = false
                     updateFaucet(message: WalletUX.text("The faucet request was not completed. Please try again."))
                 }

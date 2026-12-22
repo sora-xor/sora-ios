@@ -110,12 +110,21 @@ final class NexusSigningKeyTests: XCTestCase {
         catch NexusKeyChangeError.unavailable {}
         do { _ = try await blocked.apply(.secp256k1, to: taira, matching: target); XCTFail("Pending send") }
         catch NexusKeyChangeError.pending {}
+        var current = pending; current.signingNetworkId = TairaClient.networkLiteral
+        let blockedByCurrent = NexusKeyChange(store: store, keystore: keys, journal: { [current] }, lifecycle: lifecycle,
+                                              admission: TairaKeyAdmission(load: { .baseline }))
+        do { _ = try await blockedByCurrent.apply(.secp256k1, to: taira, matching: target); XCTFail("Pending send") }
+        catch NexusKeyChangeError.pending {}
         if NexusKeyAlgorithm.mlDSA65.isSupported {
             do { _ = try await change.preview(.mlDSA65, for: taira); XCTFail("Unsupported live algorithm") }
             catch TairaKeyAdmission.Failure.notAdmitted(.mlDSA65) {}
         }
         XCTAssertEqual(try store.load(), original)
-        let switched = try await change.apply(.secp256k1, to: taira, matching: target)
+        // A send from before a testnet reset can never settle, so it does not keep the key for good.
+        var closed = pending; closed.signingNetworkId = WalletUXTests.earlierTairaGenesis
+        let afterReset = NexusKeyChange(store: store, keystore: keys, journal: { [closed] }, lifecycle: lifecycle,
+                                        admission: TairaKeyAdmission(load: { .baseline }))
+        let switched = try await afterReset.apply(.secp256k1, to: taira, matching: target)
         XCTAssertNotEqual(switched.address, taira.address)
         let signer = try IrohaConnectWalletProvider(keystore: keys, store: store, selectedAccount: { account })
         let launch = IrohaConnectLaunch(originalURL: URL(string: "iroha://connect")!,

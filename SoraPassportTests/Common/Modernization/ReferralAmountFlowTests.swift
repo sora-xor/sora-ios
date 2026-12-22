@@ -40,6 +40,24 @@ final class ReferralAmountFlowTests: XCTestCase {
     func testReferralSubmissionBeforeBalanceReadIsRejected() {
         let (model, _, source) = fixture(.unbond); model.buttonTapped(); XCTAssertTrue(source.amounts.isEmpty)
     }
+    /// The balance could not be read: the screen is not left empty, says so instead of "0", and its button reads
+    /// it again. Nothing can be submitted on a balance that is not known.
+    func testAnUnreadBalanceIsShownAsUnavailableAndReadAgainByTheButton() async {
+        for type in [InputRewardAmountType.bond, .unbond] {
+            let (model, view, source) = fixture(type); model.willMove()
+            model.balanceUnavailable()
+            let row = view.rows.first as? InvitationsViewModel
+            XCTAssertEqual(row?.buttonTitle, WalletUX.text("Try again")); XCTAssertEqual(row?.isEnabled, true)
+            XCTAssertEqual(row?.balance.contains(WalletUX.text("Unavailable")), true)
+            XCTAssertFalse(model.isPlusEnabled(0)); model.userChanged(1); XCTAssertEqual(model.viewModel?.isEnabled, true)
+            model.buttonTapped(); model.buttonTapped()
+            XCTAssertEqual(source.reads, 2, "One read at a time"); XCTAssertTrue(source.amounts.isEmpty)
+            model.received(20)
+            XCTAssertEqual(model.viewModel?.buttonTitle, type.buttonTitle); XCTAssertEqual(model.viewModel?.balance, "20 XOR")
+            XCTAssertEqual(model.viewModel?.bondedAmount, 2, "The count entered meanwhile is kept")
+            model.buttonTapped(); XCTAssertEqual(source.amounts, [2]); XCTAssertEqual(source.reads, 2)
+        }
+    }
     func testFractionalInvitationCountIsNotAnActionableSelection() async {
         let (model, _, source) = fixture(); model.received(20); await pause(); model.userChanged(Decimal(string: "1.5")!); model.buttonTapped()
         XCTAssertEqual(model.viewModel?.isEnabled, false); XCTAssertTrue(source.amounts.isEmpty)

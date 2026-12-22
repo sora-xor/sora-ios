@@ -54,6 +54,14 @@ protocol HistoryServiceProtocol {
     func getPageHistory(count: Int, page: Int, assetId: String?) async throws -> HistoryPage
 }
 
+/// Why a token's recent activity came back without a row: neither means that there is none.
+enum RecentActivityGap: Error {
+    /// The history could not be read.
+    case unavailable
+    /// Newer transactions of other tokens fill the pages this read goes through.
+    case older
+}
+
 final class HistoryService {
 
     /// One page of the indexer's history, as far as the screens need it.
@@ -150,11 +158,11 @@ extension HistoryService: HistoryServiceProtocol {
         // activity has no scroll callback to get past a page with no matches.
         for number in 1...min(Self.recentActivityPages, PIIndexerClient.maximumHistoryPages) {
             let page = try await getPageHistory(count: count, page: number, assetId: assetId)
-            if !page.transactions.isEmpty || page.endReached {
-                return page.transactions
-            }
+            if !page.transactions.isEmpty { return page.transactions }
+            guard page.errorMessage == nil else { throw RecentActivityGap.unavailable }
+            if page.endReached { return [] }
         }
-        return []
+        throw RecentActivityGap.older
     }
     
     @available(*, renamed: "getPageHistory(count:page:assetId:)")

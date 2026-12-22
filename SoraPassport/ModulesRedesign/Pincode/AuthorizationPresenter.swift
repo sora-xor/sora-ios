@@ -81,7 +81,7 @@ extension AuthorizationPresenter: PinSetupPresenterProtocol {
     }
     
     func deleteButtonTapped() {
-        guard !inputedPinCode.isEmpty else { return }
+        guard !isCheckingPin, !inputedPinCode.isEmpty else { return }
         inputedPinCode = String(inputedPinCode.dropLast())
     }
 
@@ -113,6 +113,10 @@ extension AuthorizationPresenter: LocalAuthInteractorOutputProtocol {
     }
     func blockUserInputUntil(date: Date) {
         DispatchQueue.main.async { [weak self] in
+            // The typed PIN was not checked, or was wrong; once the wait ends
+            // the keypad takes a new one.
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
             self?.view?.blockUserInputUntil(date: date)
         }
     }
@@ -170,8 +174,13 @@ extension AuthorizationPresenter: LocalAuthInteractorOutputProtocol {
         }
     }
 
+    /// Not every caller closes the screen on a refusal, so the keypad works
+    /// again before it is told.
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
+            self?.isLoadingPinLength = false
             self?.wireframe.showAuthorizationCompletion(with: false)
         }
     }

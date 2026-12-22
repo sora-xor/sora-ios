@@ -546,7 +546,7 @@ enum WalletRetainedPinGate {
     @discardableResult
     static func verify(_ pin: String, keystore: KeystoreProtocol, settings: SettingsManagerProtocol,
                        scope: Scope = .welcomeBack, addresses: Set<String>? = nil,
-                       now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                       now: Date = Date(), uptime: TimeInterval = SecurityLayerInteractor.continuousUptime(),
                        boot: String = WalletOwnerPIN.bootIdentifier()) throws -> Set<String> {
         try WalletOwnerPIN(keystore: keystore, settings: settings, now: { now },
                            uptime: { uptime }, boot: { boot })

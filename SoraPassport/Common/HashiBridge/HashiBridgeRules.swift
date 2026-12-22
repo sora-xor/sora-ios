@@ -707,7 +707,7 @@ enum HashiBridgeDispatchError {
     }
 }
 
-/// `system_dryRun`: ApplyExtrinsicResult = Result<Result<(), DispatchError>, TransactionValidityError>.
+/// A dry run's answer: ApplyExtrinsicResult = Result<Result<(), DispatchError>, TransactionValidityError>.
 enum HashiBridgeDryRun {
     enum Outcome: Equatable {
         case ok

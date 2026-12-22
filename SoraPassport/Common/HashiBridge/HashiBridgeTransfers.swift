@@ -536,6 +536,10 @@ final class HashiBridgeStore {
     func everyTransfer(account: String) throws -> [HashiBridgeTransfer] {
         lock.lock()
         defer { lock.unlock() }
+        return try everyTransferUnlocked(account: account)
+    }
+
+    private func everyTransferUnlocked(account: String) throws -> [HashiBridgeTransfer] {
         let url = fileURL(account: account)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let data = try Data(contentsOf: url)
@@ -549,6 +553,26 @@ final class HashiBridgeStore {
             }
             return transfer
         }
+    }
+
+    /// Deletes a removed account's file, only when every row in it can be read and is finished; any doubt keeps
+    /// it. An account that stays may have the same Ethereum account, and chooses its nonce from this file until
+    /// the nodes know the last send. A file that was set aside is never touched.
+    @discardableResult
+    func removeFinished(account: String, othersRemain: Bool, now: Date = Date()) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let url = fileURL(account: account)
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        guard try everyTransferUnlocked(account: account).allSatisfy({
+            Self.isRemovable(isTerminal: $0.state.isTerminal, updatedAt: $0.updatedAt, othersRemain: othersRemain, now: now)
+        }) else { return false }
+        try FileManager.default.removeItem(at: url)
+        return true
+    }
+
+    static func isRemovable(isTerminal: Bool, updatedAt: Date, othersRemain: Bool, now: Date) -> Bool {
+        isTerminal && (!othersRemain || now.timeIntervalSince(updatedAt) >= setAsideHold)
     }
 
     func transfer(id: UUID, account: String) throws -> HashiBridgeTransfer? {

@@ -340,22 +340,23 @@ final class ReferralRewardLifecycleTests: XCTestCase {
         XCTAssertEqual(requested, [WalletAssetId.xor.rawValue]); XCTAssertEqual(output.balances, [Decimal(string: "1.000000000000000001")!])
     }
     func testMissingOrFailedBalanceDoesNotPublishAnInventedZero() async {
-        for mode in 0..<3 {
-            let (i, network, _, output) = fixture(), executed = expectation(description: "read attempt")
+        for mode in 0..<4 {
+            let (i, network, _, output) = fixture(), told = expectation(description: "unavailable, mode \(mode)")
+            output.onUnavailable = { told.fulfill() }
             network.balanceClosure = { _ in CompoundOperationWrapper(targetOperation: ClosureOperation {
-                defer { executed.fulfill() }
                 if mode == 2 { throw ReferralLifecycleFailure.offline }
+                if mode == 3 { return [.unavailable(identifier: WalletAssetId.xor.rawValue)] }
                 return mode == 0 ? nil : []
             }) }
-            i.getBalance(); await fulfillment(of: [executed], timeout: 3)
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            i.getBalance(); await fulfillment(of: [told], timeout: 3)
             XCTAssertTrue(output.balances.isEmpty)
         }
     }
 }
 private final class ReferralRewardOutput: InputRewardAmountInteractorOutputProtocol {
     var balances: [Decimal] = [], results: [Result<String, Error>] = []
-    var onBalance: (() -> Void)?, onResult: (() -> Void)?
+    var onBalance: (() -> Void)?, onResult: (() -> Void)?, onUnavailable: (() -> Void)?
+    func balanceUnavailable() { onUnavailable?() }
     func received(_ balance: Decimal) { balances.append(balance); onBalance?() }
     func referralBalanceOperationReceived(with result: Result<String, Error>) { results.append(result); onResult?() }
 }

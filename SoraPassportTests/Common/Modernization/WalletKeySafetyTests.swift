@@ -6000,6 +6000,55 @@ extension WalletKeySafetyTests {
         XCTAssertFalse(try keys.checkKey(for: tag))
     }
 
+    /// The countdown runs while the iPhone sleeps, so the saved wait does too.
+    /// A wait saved by 3.9.6 or earlier has its start on a clock that does not;
+    /// it is still measured on that clock and never ends early.
+    func testPINWaitCountsTheTimeTheIPhoneSleepsAndKeepsAnEarlierRecordsClock() throws {
+        let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
+        let account = try HistoricalWriter.phraseImport(phrase12, keystore: keys)
+        try saveOwnerBindingFixture("111111", accounts: [account], keystore: keys)
+        let gate = WalletRecoveryCapabilityGate(settings: settings, unresolvedMigrationJournal: { false },
+            unresolvedWalletCommitJournal: { false }, credentialRepairPending: { false })
+        let start = Date(timeIntervalSince1970: 1_000)
+        var uptime: TimeInterval = 5_000, awake: TimeInterval = 1_000
+        func service() -> WalletOwnerPIN {
+            WalletOwnerPIN(keystore: keys, settings: settings, recoveryGate: gate, now: { start },
+                           uptime: { uptime }, awakeUptime: { awake }, boot: { "boot-a" })
+        }
+        let checks: [(String, String, (String) throws -> Void)] = [
+            ("app", WalletOwnerPIN.appThrottleTag, { _ = try service().authenticateCurrent($0, accounts: [account]) }),
+            ("retained", account.address + WalletOwnerPIN.throttleSuffix,
+             { _ = try service().verifyRetained($0, addresses: [account.address]) })
+        ]
+        try keys.saveKey(Data("111111".utf8), with: KeystoreTag.pincode.rawValue)
+        for (name, tag, check) in checks {
+            for _ in 0..<3 { XCTAssertThrowsError(try check("000000"), name) }
+            uptime += 59; awake += 1
+            XCTAssertThrowsError(try check("111111"), name) {
+                XCTAssertEqual($0 as? WalletRetainedPinGate.Failure, .locked(until: start.addingTimeInterval(1)), name)
+            }
+            uptime += 1
+            XCTAssertNoThrow(try check("111111"), name)
+            XCTAssertFalse(try keys.checkKey(for: tag), name)
+
+            let earlier = try JSONSerialization.data(withJSONObject: [
+                "failures": 3, "wait": 60, "uptime": awake, "boot": "boot-a"])
+            try keys.saveKey(earlier, with: tag)
+            uptime += 3_600; awake += 59
+            XCTAssertThrowsError(try check("111111"), name) {
+                XCTAssertEqual($0 as? WalletRetainedPinGate.Failure, .locked(until: start.addingTimeInterval(1)), name)
+            }
+            XCTAssertEqual(try keys.fetchKey(for: tag), earlier, name)
+            awake += 1
+            XCTAssertThrowsError(try check("000000"), name)
+            let next = try JSONDecoder().decode(WalletOwnerPIN.Throttle.self, from: keys.fetchKey(for: tag))
+            XCTAssertEqual(next, .init(failures: 4, wait: 300, uptime: uptime, boot: "boot-a",
+                                       clock: WalletOwnerPIN.Throttle.continuousClock), name)
+            uptime += 300
+            XCTAssertNoThrow(try check("111111"), name)
+        }
+    }
+
     func testDowngradedAppPINReconcilesOnlyAfterManualProofAndOnlyExistingRows() throws {
         let keys = InMemoryKeychain(), settings = InMemorySettingsManager()
         let gate = WalletRecoveryCapabilityGate(settings: settings,
@@ -8209,6 +8258,79 @@ final class WalletSecretSealUpdateTests: XCTestCase {
         XCTAssertEqual(try device.rootDecision(selected: account), [.localAuthentication])
         XCTAssertNoThrow(try owner.authenticateCurrent("246810", accounts: rows))
         XCTAssertThrowsError(try owner.authenticateCurrent(pin, accounts: rows), "The old PIN is gone with its key")
+    }
+
+    /// The same erased iPhone, but the person taps "Restore keys" or "Restore
+    /// with recovery phrase" for the wallet that is still listed. The keys
+    /// that no longer open are kept aside first, the phrase is accepted at
+    /// once, and the next start asks for a new PIN that owns the wallet.
+    func testAnErasedIPhoneRestoresAListedWalletDirectlyWithItsPhrase() throws {
+        let (device, account) = try appStoreInstallation()
+        let store = InMemoryWrappingKeyStore()
+        var gone: Data?
+        let keys = SoftwareWrappingKeys { record, _ in
+            if record.keyData == gone { throw NSError(domain: "CryptoTokenKit", code: -3) }
+        }
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        XCTAssertEqual(try device.startup(), .ready)
+        let sealed = try device.keychain.bytes().filter { WalletSecretSealPolicy.covers($0.key) }
+        gone = try SecureEnclaveValueSeal.decode(XCTUnwrap(store.record)).keyData
+        device.seal = SecureEnclaveValueSeal.forTests(store: store, keys: keys)
+        var failure: Error?
+        XCTAssertThrowsError(try device.startup()) { failure = $0 }
+
+        // Several wrong or right PINs at the unreadable record add no wait.
+        let rows = try KeySafetyStore.rows(at: device.storeURL)
+        let owner = WalletOwnerPIN(keystore: device.walletKeystore, settings: device.settings,
+                                   recoveryGate: device.isolatedGate())
+        for _ in 0..<6 {
+            XCTAssertThrowsError(try owner.authenticateCurrent(pin, accounts: rows)) {
+                XCTAssertFalse($0 is WalletRetainedPinGate.Failure, "Not a wrong PIN: \($0)")
+            }
+        }
+        XCTAssertFalse(try device.keychain.checkKey(for: WalletOwnerPIN.appThrottleTag))
+
+        // As the splash screen does: record the failure and check once more.
+        // The recovery screen opens with this marker.
+        device.settings.setWalletMigrationRecovery(
+            reason: UserStorageMigrationError.privacySafeRecoveryDescription(for: try XCTUnwrap(failure)))
+        XCTAssertEqual(try device.startup(), .recoveryRequired)
+        XCTAssertTrue(WalletMigrationRecoveryMarker.capture(device.settings).isRetryableStartupFailure)
+        XCTAssertEqual(try KeySafetyStore.rows(at: device.storeURL), rows)
+
+        let gate = device.isolatedGate()
+        let prepared = try WalletRecoveryScreenActions.prepareKeys(
+            for: account, recoveryGate: gate, keystore: device.walletKeystore, settings: device.settings,
+            seal: device.seal, lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate))
+        XCTAssertTrue(prepared.1, "No key item is left, so the phrase is asked for")
+        let kept = try device.keychain.bytes()
+        for (tag, bytes) in sealed {
+            XCTAssertTrue(kept.contains { WalletUnreadableSecrets.originalTag(of: $0.key) == tag && $0.value == bytes }, tag)
+        }
+        try device.migrator().restoreMissingEntropy(address: account.address, mnemonic: phrase12, derivationPath: "",
+            baseURL: device.directory, lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: device.gate()))
+
+        XCTAssertEqual(try device.startup(), .ready)
+        XCTAssertEqual(try device.rootDecision(selected: account), [.pincodeSetup])
+        try owner.setInitialPIN("246810", accounts: rows)
+        XCTAssertEqual(try device.rootDecision(selected: account), [.localAuthentication])
+        XCTAssertNoThrow(try owner.authenticateCurrent("246810", accounts: rows))
+        XCTAssertTrue(try owner.currentPINMayOwn(address: account.address))
+        XCTAssertNotNil(try LegacySoraSecretResolver.resolve(account: account, keystore: device.walletKeystore))
+    }
+
+    /// Keys that open are not touched by the recovery screen's first step.
+    func testPreparingToRestoreKeysMovesNothingThatOpens() throws {
+        let (device, account) = try appStoreInstallation()
+        device.seal = SecureEnclaveValueSeal.forTests()
+        XCTAssertEqual(try device.startup(), .ready)
+        let stored = try device.keychain.bytes()
+        let gate = device.isolatedGate()
+        let prepared = try WalletRecoveryScreenActions.prepareKeys(
+            for: account, recoveryGate: gate, keystore: device.walletKeystore, settings: device.settings,
+            seal: device.seal, lifecycleCoordinator: WalletLifecycleCoordinator(recoveryGate: gate))
+        XCTAssertFalse(prepared.1)
+        XCTAssertEqual(try device.keychain.bytes(), stored)
     }
 
     /// A 1.x installation: only the global entropy and the Iroha key. Both

@@ -188,6 +188,13 @@ import XCTest
     try XCTUnwrap(lists(f).first).tapHandler?(farm().id)
     XCTAssertEqual(f.route.shownFarms.map(\.id), [farm().id])
   }
+  func testAnEndedFarmIsNotOfferedForAFirstStake() async {
+    var ended = farm()
+    ended.isRemoved = true
+    let f = make(catalog: [ended, farm(reward: 2)])
+    await start(f)
+    XCTAssertEqual(lists(f).flatMap(\.farmViewModels).map(\.identifier), [farm(reward: 2).id])
+  }
   func testOfferedFarmTapUsesOwnReward() async throws {
     let f = make()
     await start(f)

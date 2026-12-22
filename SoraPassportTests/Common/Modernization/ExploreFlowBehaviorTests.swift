@@ -179,6 +179,19 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         XCTAssertEqual(service.viewModels.first?.apr, "25% APR")
         XCTAssertEqual(service.getFarm(with: "known")?.name, "Known")
     }
+    func testExploreLeavesOutFarmsThatHaveEnded() async throws {
+        let source = ExploreFlowFarms()
+        let manager = ExploreFlowAssets()
+        source.farms = [true, false].map { ended in
+            Farm(id: ended ? "ended" : "open", name: "XOR-VAL", baseAsset: manager.assets[0], poolAsset: manager.assets[1],
+                 rewardAsset: manager.assets[0], tvl: 100, apr: 0, depositFee: 0, isRemoved: ended)
+        }
+        let service = ExploreFarmsViewModelService(demeterFarmingService: source)
+        service.setup()
+        for _ in 0..<100 where service.viewModels.first?.farmId == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(service.viewModels.map(\.farmId), ["open"])
+        XCTAssertEqual(service.viewModels.map(\.serialNumber), ["1"])
+    }
     func testFarmLoadingFailureEndsPlaceholders() async throws {
         let source = ExploreFlowFarms(); source.fails = true
         let service = ExploreFarmsViewModelService(demeterFarmingService: source)

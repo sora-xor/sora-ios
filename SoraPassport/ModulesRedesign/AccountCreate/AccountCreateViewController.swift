@@ -40,6 +40,7 @@ final class AccountCreateViewController: SoramitsuViewController {
 
     var presenter: AccountCreatePresenterProtocol!
     var mode: Mode = .registration
+    var onSecretShown: (() -> Void)?
     private let scrollView = UIScrollView()
     private var phraseWords: [String] = []
     private var phraseRevealed = false
@@ -247,6 +248,7 @@ final class AccountCreateViewController: SoramitsuViewController {
         guard !phraseWords.isEmpty, UIApplication.shared.applicationState == .active,
               !(view.window?.windowScene?.screen.isCaptured ?? UIScreen.main.isCaptured) else { return }
         phraseRevealed = true
+        onSecretShown?()
         updatePhraseVisibility()
         hideTimer?.invalidate()
         let timer = Timer(timeInterval: 60, repeats: false) { [weak self] _ in self?.hidePhrase() }
@@ -341,6 +343,8 @@ final class AccountCreateViewController: SoramitsuViewController {
         }
     }
 }
+
+extension AccountCreateViewController: WalletSecretRevealing {}
 
 extension AccountCreateViewController: AccountCreateViewProtocol {
     func set(backupDerivationPath: String) {

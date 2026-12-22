@@ -5,6 +5,7 @@ import Foundation
 import IrohaCrypto
 import RobinHood
 import SSFUtils
+import UIKit
 import XCTest
 
 @testable import SoraPassport
@@ -61,11 +62,71 @@ final class DemeterServiceFlowTests: XCTestCase {
     let rows = try await f.service.getPools(poolAssetId: val, rewardAssetId: pswap)
     XCTAssertEqual(rows.first?.multiplier, 2)
   }
-  func testRemovedAndSingleSidedPoolsAreNotOfferedAsFarms() async throws {
+  func testAFarmOpenedAgainIsReadOnceAndSingleSidedPoolsAreNotFarms() async throws {
     let f = try fixture()
-    try f.setPools([f.pool(), f.pool(isFarm: false), f.pool(removed: true)])
+    try f.setPools([f.pool(removed: true), f.pool(), f.pool(isFarm: false)])
     let rows = try await f.service.getPools(poolAssetId: val, rewardAssetId: pswap)
-    XCTAssertEqual(rows.count, 1)
+    XCTAssertEqual(rows.map(\.isRemoved), [false])
+  }
+  func testAnEndedFarmStaysInTheCatalogMarkedAndPaysNothing() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    try f.setPools([f.pool(removed: true)])
+    let farms = try await f.service.getAllFarms()
+    let farm = try XCTUnwrap(farms.first)
+    XCTAssertEqual(farm.id, "\(xor)-\(val)-\(pswap)")
+    XCTAssertTrue(farm.isRemoved)
+    XCTAssertEqual(farm.apr, 0)
+    XCTAssertGreaterThan(farm.tvl, 0)
+  }
+  /// The account's own stake, the chain's farm list and the pool screen, without a double between them.
+  private func poolScreen(
+    _ f: DemeterFlowFixture, catalogFails: Bool = false
+  ) async throws -> (PoolDetailsViewModel, DemeterFlowRoute) {
+    try f.setUsers([f.user()])
+    let stakes = try await f.service.loadUserFarmInfos(
+      baseAssetId: xor, targetAssetId: val, accountId: f.account)
+    if catalogFails { f.engine.failure = DemeterFlowFailure.offline }
+    let route = DemeterFlowRoute(), assets = DemeterFlowAssets()
+    let model = PoolDetailsViewModel(
+      wireframe: route,
+      poolInfo: PoolInfo(
+        baseAssetId: xor, targetAssetId: val, poolId: "pool", accountId: "fixture",
+        accountPoolBalance: 100, farms: stakes),
+      fiatService: DemeterFlowFiat(), poolsService: f.pools, assetManager: assets,
+      detailsFactory: DetailViewModelFactory(assetManager: assets), farmingService: f.service,
+      poolDetailsService: DemeterFlowDetails(), userFarmService: DemeterFlowStakes())
+    model.viewDidLoad()
+    for _ in 0..<40 { try? await Task.sleep(nanoseconds: 10_000_000) }
+    return (model, route)
+  }
+  private func farmLists(_ model: PoolDetailsViewModel) -> [FarmListItem] {
+    model.snapshot.itemIdentifiers.compactMap {
+      if case .staked(let value) = $0 { return value }
+      return nil
+    }
+  }
+  func testAStakeInAnEndedFarmOpensFromThePoolAndIsOfferedNowhereElse() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    try f.setPools([f.pool(removed: true)])
+    let (model, route) = try await poolScreen(f)
+    let lists = farmLists(model)
+    XCTAssertEqual(lists.count, 1)
+    let staked = try XCTUnwrap(lists.first)
+    let id = try XCTUnwrap(staked.farmViewModels.first).identifier
+    staked.tapHandler?(id)
+    XCTAssertEqual(route.shownFarms.map(\.id), ["\(xor)-\(val)-\(pswap)"])
+  }
+  func testAStakeOpensWhenTheFarmListCannotBeRead() async throws {
+    let f = try fixture()
+    let (model, route) = try await poolScreen(f, catalogFails: true)
+    let staked = try XCTUnwrap(farmLists(model).first)
+    staked.tapHandler?(try XCTUnwrap(staked.farmViewModels.first).identifier)
+    let farm = try XCTUnwrap(route.shownFarms.first)
+    XCTAssertEqual(farm.rewardAsset?.assetId, pswap)
+    // Nothing says that it still takes stakes.
+    XCTAssertTrue(farm.isRemoved)
   }
   func testPoolStorageFailureDoesNotLookLikeAnEmptyFarmList() async throws {
     let f = try fixture()
@@ -322,6 +383,36 @@ final class DemeterServiceFlowTests: XCTestCase {
 }
 
 private enum DemeterFlowFailure: Error { case offline }
+private actor DemeterFlowFiat: FiatServiceProtocol {
+  func getFiat() async -> [PIExactFiatData] { [] }
+}
+private final class DemeterFlowDetails: PoolDetailsItemServiceProtocol {
+  @Published var tvl = ""
+  @Published var unavailable = false
+  @Published var details: [DetailViewModel] = []
+  var tvlTextPublisher: Published<String>.Publisher { $tvl }
+  var tvlUnavailablePublisher: Published<Bool>.Publisher { $unavailable }
+  var detailsPublisher: Published<[DetailViewModel]>.Publisher { $details }
+  func setup(with poolInfo: PoolInfo) {}
+}
+private actor DemeterFlowStakes: UserFarmsServiceProtocol {
+  var userFarms: AnyPublisher<[UserFarm], Never> { Empty(completeImmediately: false).eraseToAnyPublisher() }
+  func subscribeUserFarms(to baseAssetId: String, targetAssetId: String) async throws {}
+}
+private final class DemeterFlowRoute: PoolDetailsWireframeProtocol {
+  var shownFarms: [Farm] = []
+  func showLiquidity(
+    on controller: UIViewController?, poolInfo: PoolInfo, farms: [UserFarm],
+    type: Liquidity.TransactionLiquidityType, assetManager: AssetManagerProtocol,
+    poolsService: PoolsServiceInputProtocol?, fiatService: FiatServiceProtocol?,
+    farmingService: DemeterFarmingServiceProtocol, completionHandler: (() -> Void)?
+  ) { XCTFail("Unexpected liquidity screen") }
+  func showFarmDetails(
+    on viewController: UIViewController?, poolsService: PoolsServiceInputProtocol?,
+    fiatService: FiatServiceProtocol?, assetManager: AssetManagerProtocol,
+    farmingService: DemeterFarmingServiceProtocol, poolInfo: PoolInfo?, farm: Farm
+  ) { shownFarms.append(farm) }
+}
 @MainActor
 private final class DemeterFlowFixture {
   let coder: RuntimeCoderFactory

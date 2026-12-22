@@ -65,6 +65,15 @@ final class RecentActivityCell: SoramitsuTableViewCell {
         return view
     }()
 
+    /// In place of the rows when the activity could not be read.
+    private let unavailableLabel: SoramitsuLabel = {
+        let label = SoramitsuLabel()
+        label.sora.font = FontType.paragraphM
+        label.sora.textColor = .fgSecondary
+        label.sora.numberOfLines = 0
+        return label
+    }()
+
     private lazy var openFullActivityButton: SoramitsuButton = {
         let button = SoramitsuButton(size: .small, type: .text(.primary))
         button.sora.horizontalOffset = 0
@@ -125,6 +134,7 @@ final class RecentActivityCell: SoramitsuTableViewCell {
         
         fullStackView.semanticContentAttribute = semanticContentAttribute
         titleLabel.sora.alignment = alignment
+        unavailableLabel.sora.alignment = alignment
         openFullActivityButton.sora.attributedText = SoramitsuTextItem(text: R.string.localizable.showMore(preferredLanguages: .currentLocale),
                                                        fontData: FontType.buttonM,
                                                        textColor: .accentPrimary,
@@ -132,7 +142,7 @@ final class RecentActivityCell: SoramitsuTableViewCell {
     }
     
     private func updateContent(with viewModels: [ActivityContentViewModel]) {
-        fullStackView.arrangedSubviews.filter { $0 is ActivityView || $0 is SoramitsuButton }.forEach { subview in
+        fullStackView.arrangedSubviews.filter { $0 !== titleLabel }.forEach { subview in
             fullStackView.removeArrangedSubview(subview)
             subview.removeFromSuperview()
         }
@@ -189,10 +199,20 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             fullStackView.setCustomSpacing(8, after: assetView)
         }
 
+        // With no row to show, the card goes only when there is no activity. When that is not known it stays,
+        // with the way to the full list.
+        let gap = activityItem?.service?.gap
+        if viewModels.isEmpty, gap == .unavailable {
+            unavailableLabel.sora.text = R.string.localizable.activityErrorTitle(preferredLanguages: .currentLocale)
+            fullStackView.addArrangedSubviews(unavailableLabel)
+            fullStackView.setCustomSpacing(8, after: unavailableLabel)
+        }
+
         fullStackView.addArrangedSubviews(openFullActivityButton)
-        heightConstraint?.isActive = viewModels.isEmpty
-        offsetConstraint?.constant = viewModels.isEmpty ? 1 : 16
-        containerView.isHidden = viewModels.isEmpty
+        let isEmpty = viewModels.isEmpty && gap == nil
+        heightConstraint?.isActive = isEmpty
+        offsetConstraint?.constant = isEmpty ? 1 : 16
+        containerView.isHidden = isEmpty
         setNeedsLayout()
     }
 }

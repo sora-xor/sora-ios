@@ -33,6 +33,7 @@ final class AccountRemovalLifecycleTests: XCTestCase {
         let original: WalletNetworkSnapshot
         let cloud: RemovalCloud
         let storeHook: RemovalStoreHook
+        let cleanup: RemovalCleanupRecord
     }
     private func make(count: Int = 1, selectedIndex: Int = 0, watchOnly: Bool = false,
                       configureJournals: (RemovalJournalState) -> Void = { _ in }) throws -> Fixture {
@@ -62,14 +63,14 @@ final class AccountRemovalLifecycleTests: XCTestCase {
         let accounts = RemovalAccounts(items: items), selected = RemovalSelection(), presenter = RemovalPresenter(), stop = RemovalStop()
         let journals = RemovalJournalState(); configureJournals(journals)
         let readers = WalletPendingDeletionJournals(nexus: { try journals.readNexus() }, polkamarkt: { try journals.readPolkamarkt() }, sora2: { try journals.readSora2() }, sora2PredatesSubmissionWindow: { journals.staleSora2 })
-        let facade = UserDataStorageTestFacade(), cloud = RemovalCloud(), storeHook = RemovalStoreHook()
+        let facade = UserDataStorageTestFacade(), cloud = RemovalCloud(), storeHook = RemovalStoreHook(), cleanup = RemovalCleanupRecord()
         let model = AccountOptionsInteractor(keystore: keys, settings: settings,
             chain: ChainModel(chainId: Chain.sora.genesisHash(), name: "SORA", nodes: [], addressPrefix: 69, icon: nil, customNodes: [], iosMinAppVersion: nil),
             cacheFacade: CoreDataCacheTestFacade(), substrateDataFacade: facade, userDataFacade: facade,
             account: items[0], accountRepository: AnyDataProviderRepository(accounts), operationManager: OperationManager(), eventCenter: EventCenter(), mnemonicCreator: IRMnemonicCreator(language: .english), cloudStorageService: cloud, recoveryGate: gate,
-            lifecycleCoordinator: lifecycle, networkStore: { storeHook.beforeStore?(); return store }, selectedSettings: selected, pendingJournals: readers, stopWalletServices: { stop.count += 1 })
+            lifecycleCoordinator: lifecycle, networkStore: { storeHook.beforeStore?(); return store }, selectedSettings: selected, pendingJournals: readers, removalCleanup: WalletRemovalCleanup(history: { cleanup.history.append($0) }, finishedBridgeTransfers: { cleanup.bridge.append("\($0) \($1)"); if let error = cleanup.error { throw error } }), stopWalletServices: { stop.count += 1 })
         model.presenter = presenter
-        return Fixture(model: model, accounts: accounts, keys: keys, settings: settings, store: store, selected: selected, presenter: presenter, lifecycle: lifecycle, journals: journals, target: items[0], stop: stop, original: original, cloud: cloud, storeHook: storeHook)
+        return Fixture(model: model, accounts: accounts, keys: keys, settings: settings, store: store, selected: selected, presenter: presenter, lifecycle: lifecycle, journals: journals, target: items[0], stop: stop, original: original, cloud: cloud, storeHook: storeHook, cleanup: cleanup)
     }
     private func remove(_ f: Fixture, expected: RemovalPresenter.Result, file: StaticString = #filePath, line: UInt = #line) async {
         let done = expectation(description: "removal completes")
@@ -93,6 +94,41 @@ final class AccountRemovalLifecycleTests: XCTestCase {
         XCTAssertFalse(try f.keys.checkKey(for: KeystoreTag.entropyTagForAddress(f.target.address)))
         XCTAssertFalse(try f.keys.checkKey(for: KeystoreTag.pincode.rawValue))
         XCTAssertEqual(ApplicationConfig.shared.backupedAccountAddresses, ["unrelated"])
+    }
+    /// The backup marks, closed warnings and home cards are kept by address; the history and the finished bridge
+    /// transfers in files. All of the removed account's go, and only its.
+    func testRemovalForgetsWhatWasStoredAboutThatAccountOnly() async throws {
+        let defaults = UserDefaults.standard, keys = ["savedAddresses", "shortPhraseWarnedAddresses", "enabledCardIdentifiers"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        for count in [2, 1] {
+            let f = try make(count: count), removed = f.target.address
+            for key in keys.prefix(2) { defaults.set(["first", removed, "last"], forKey: key) }
+            defaults.set([removed: [1], "first": [2, 3]], forKey: keys[2])
+            ApplicationConfig.shared.backupedAccountAddresses = ["first", removed]
+            await remove(f, expected: count == 2 ? .close : .restart)
+            for key in keys.prefix(2) { XCTAssertEqual(defaults.array(forKey: key) as? [String], ["first", "last"], key) }
+            XCTAssertEqual(defaults.object(forKey: keys[2]) as? [String: [Int]], ["first": [2, 3]])
+            XCTAssertEqual(ApplicationConfig.shared.backupedAccountAddresses, ["first"])
+            XCTAssertEqual(f.cleanup.history, [removed]); XCTAssertEqual(f.cleanup.bridge, ["\(removed) \(count == 2)"])
+        }
+    }
+    func testAFailedCleanupOfFinishedTransfersDoesNotStopTheRemoval() async throws {
+        for count in [2, 1] {
+            let f = try make(count: count); f.cleanup.error = RemovalFailure.unavailable
+            await remove(f, expected: count == 2 ? .close : .restart)
+            XCTAssertEqual(f.accounts.items.count, count - 1); XCTAssertEqual(f.cleanup.bridge.count, 1)
+            XCTAssertFalse(try f.keys.checkKey(for: KeystoreTag.entropyTagForAddress(f.target.address)))
+        }
+    }
+    func testARefusedOrFailedRemovalForgetsNothing() async throws {
+        let refused = try make { $0.nexusError = RemovalFailure.unavailable }
+        ApplicationConfig.shared.backupedAccountAddresses = [refused.target.address]
+        await remove(refused, expected: .blocked)
+        let failed = try make(); failed.accounts.saveError = RemovalFailure.unavailable
+        await remove(failed, expected: .restart)
+        for f in [refused, failed] { XCTAssertTrue(f.cleanup.history.isEmpty); XCTAssertTrue(f.cleanup.bridge.isEmpty) }
+        XCTAssertEqual(ApplicationConfig.shared.backupedAccountAddresses, [refused.target.address])
     }
     func testRemovingSelectedWalletSelectsRemainingAccountAndRetainsItsKeysAndPIN() async throws {
         let f = try make(count: 2); let remaining = f.accounts.items[1]
@@ -313,6 +349,7 @@ final class AccountRemovalLifecycleTests: XCTestCase {
 }
 private enum RemovalFailure: Error { case unavailable }
 private final class RemovalStop { var count = 0 }
+private final class RemovalCleanupRecord { var history: [String] = [], bridge: [String] = [], error: Error? }
 private final class RemovalJournalState {
     var nexus: [NexusPendingTransaction] = [], polkamarkt: [PolkamarktPendingMutation] = [], sora2: [Sora2PendingSubmission] = []
     var nexusError: Error?, polkamarktError: Error?, sora2Error: Error?, staleSora2 = false

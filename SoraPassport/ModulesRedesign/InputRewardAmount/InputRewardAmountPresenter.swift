@@ -109,7 +109,8 @@ final class InputRewardAmountPresenter: InvitationsCellDelegate {
     weak var viewModel: InvitationsViewModel?
 
     private var items: [CellViewModel] = []
-    private var currentBalance: Decimal = Decimal(0)
+    /// Nil until the balance is read. The button then reads it again.
+    private var currentBalance: Decimal?
     private var currentInvitationCount: Decimal = 0
     private var pending: ReferralAmounts.Review?
     private var completed = false
@@ -150,18 +151,30 @@ extension InputRewardAmountPresenter: InputRewardAmountInteractorOutputProtocol 
             return
         }
         self.currentBalance = balance
-        let balanceText = (NumberFormatter.cryptoAssets.stringFromDecimal(balance) ?? "") + " \(feeAsset.symbol)"
+        showInput(balance: (NumberFormatter.cryptoAssets.stringFromDecimal(balance) ?? "") + " \(feeAsset.symbol)",
+                  buttonTitle: type.buttonTitle, isEnabled: review(currentInvitationCount) != nil)
+    }
+
+    func balanceUnavailable() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.balanceUnavailable() }
+            return
+        }
+        currentBalance = nil
+        showInput(balance: " " + WalletUX.text("Unavailable"), buttonTitle: WalletUX.text("Try again"), isEnabled: true)
+    }
+
+    private func showInput(balance: String, buttonTitle: String, isEnabled: Bool) {
         let feeAmount = "\(invitationPrice) \(feeAsset.symbol)"
-        let actionButtonIsEnabled = review(currentInvitationCount) != nil
         let item = InvitationsViewModel(title: type.title,
                                         description: type.descriptionText(with: feeAmount) ,
                                         fee: fee,
                                         invitationPrice: invitationPrice,
                                         feeSymbol: feeAsset.symbol,
-                                        balance: balanceText,
+                                        balance: balance,
                                         bondedAmount: currentBondedAmount,
-                                        buttonTitle: type.buttonTitle,
-                                        isEnabled: actionButtonIsEnabled,
+                                        buttonTitle: buttonTitle,
+                                        isEnabled: isEnabled,
                                         delegate: self)
         
         items = [item]
@@ -193,6 +206,12 @@ extension InputRewardAmountPresenter: InputRewardAmountInteractorOutputProtocol 
 
 extension InputRewardAmountPresenter: ButtonCellDelegate {
     func buttonTapped() {
+        guard currentBalance != nil else {
+            guard viewModel?.isEnabled == true else { return }
+            viewModel?.isEnabled = false
+            interactor.getBalance()
+            return
+        }
         guard viewModel?.isEnabled == true, let terms = review(currentInvitationCount) else { return }
         pending = terms
         viewModel?.isEnabled = false
@@ -213,6 +232,7 @@ extension InputRewardAmountPresenter: ButtonCellDelegate {
         self.currentInvitationCount = currentInvitationCount
         currentBondedAmount = ReferralAmounts.amount(currentInvitationCount, price: invitationPrice) ?? 0
         viewModel.bondedAmount = currentBondedAmount
+        guard currentBalance != nil else { return }
         viewModel.isEnabled = review(currentInvitationCount) != nil
     }
 
@@ -225,7 +245,7 @@ extension InputRewardAmountPresenter: ButtonCellDelegate {
     }
 
     private func review(_ count: Decimal) -> ReferralAmounts.Review? {
-        guard !completed, pending == nil, feeAsset.precision == 18 else { return nil }
+        guard !completed, pending == nil, feeAsset.precision == 18, let currentBalance else { return nil }
         return ReferralAmounts.review(bond: type == .bond, count: count, price: invitationPrice,
                                       fee: fee, free: currentBalance, reserved: previousBondedAmount)
     }

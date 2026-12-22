@@ -181,10 +181,36 @@ final class FarmAndRecentActivityScreenTests: XCTestCase {
         source.$historyViewModels.dropFirst().sink { _ in XCTAssertTrue(Thread.isMainThread); published.fulfill() }.store(in: &subscriptions)
         source.setup(); await fulfillment(of: [published], timeout: 2)
     }
-    func testRecentHistoryFailureClearsOldRowsAndNotifiesOnce() async {
+    func testAFailedReadKeepsTheRowsOfAnEarlierOneAndNotifiesOnce() async {
         let (source, history, _, _) = service(); source.historyViewModels = [row("old")]; history.failure = URLError(.notConnectedToInternet)
         let published = expectation(description: "error publication"); source.updateHandler = { published.fulfill() }; source.setup(); await fulfillment(of: [published], timeout: 2)
-        XCTAssertTrue(source.historyViewModels.isEmpty)
+        XCTAssertEqual(source.historyViewModels.map(\.txHash), ["old"])
+        // Read again and really without activity: the rows go, and the card with them.
+        history.failure = nil
+        let again = expectation(description: "read again"); source.updateHandler = { again.fulfill() }; source.setup(); await fulfillment(of: [again], timeout: 2)
+        XCTAssertTrue(source.historyViewModels.isEmpty); XCTAssertNil(source.gap)
+    }
+    /// Without a row the card says so and still leads to the whole list, unless there is really no activity.
+    func testTheActivityCardStaysWhenItIsNotKnownWhetherThereIsActivity() async throws {
+        let unavailable = R.string.localizable.activityErrorTitle(preferredLanguages: .currentLocale)
+        for (failure, text) in [(URLError(.notConnectedToInternet) as Error?, unavailable as String?), (RecentActivityGap.unavailable, unavailable),
+                                (RecentActivityGap.older, nil), (nil, nil)] {
+            let (source, history, _, _) = service(); history.failure = failure
+            let item = RecentActivityItem(service: source); var full = 0; item.openFullActivityHandler = { full += 1 }
+            let cell = RecentActivityCell(style: .default, reuseIdentifier: nil); cell.set(item: item, context: nil)
+            await pause(); await pause()
+            XCTAssertTrue(views(ActivityView.self, in: cell).isEmpty)
+            let height = cell.contentView.systemLayoutSizeFitting(CGSize(width: 390, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+            let button = views(SoramitsuButton.self, in: cell).first { !$0.isHidden && $0.superview?.superview?.isHidden == false }
+            if failure == nil {
+                XCTAssertNil(button); XCTAssertLessThan(height, 8)
+            } else {
+                try XCTUnwrap(button, "\(String(describing: failure))").sendActions(for: .touchUpInside)
+                XCTAssertEqual(full, 1); XCTAssertGreaterThan(height, 60)
+            }
+            XCTAssertEqual(views(SoramitsuLabel.self, in: cell).contains { $0.text == unavailable }, text != nil)
+            withExtendedLifetime(source) {}
+        }
     }
     func testRecentHistoryOlderCompletionCannotReplaceTheLatestRefresh() async {
         let (source, history, _, _) = service(); history.suspends = true

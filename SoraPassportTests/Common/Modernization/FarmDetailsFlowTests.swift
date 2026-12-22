@@ -20,12 +20,12 @@ import XCTest
     LocalizationManager.shared.selectedLocalization = language
     super.tearDown()
   }
-  private func farm() -> Farm {
+  private func farm(ended: Bool = false) -> Farm {
     let b = assets.assets[0]
     let t = assets.assets[1]
     return Farm(
       id: "\(b.assetId)-\(t.assetId)-\(b.assetId)", name: "XOR-VAL", baseAsset: b, poolAsset: t,
-      rewardAsset: b, tvl: 100, apr: 12, depositFee: 0)
+      rewardAsset: b, tvl: 100, apr: 12, depositFee: 0, isRemoved: ended)
   }
   private func user(rewards: Decimal? = 5, tokens: Decimal? = 20, base: Int = 0, target: Int = 1)
     -> UserFarm
@@ -50,7 +50,7 @@ import XCTest
     let route: FarmFlowRoute
     let view: FarmFlowView
   }
-  private func make(farms: [UserFarm] = [], amount: Decimal? = 20) -> Fixture {
+  private func make(farms: [UserFarm] = [], amount: Decimal? = 20, ended: Bool = false) -> Fixture {
     let users = FarmFlowUsers()
     let pools = FarmFlowPools()
     let route = FarmFlowRoute()
@@ -61,7 +61,7 @@ import XCTest
       networkOperationFactory: WalletNetworkOperationFactoryProtocolMock(),
       identifierFactory: SingleProviderIdentifierFactory())
     let model = FarmDetailsViewModel(
-      farm: farm(), poolInfo: pools.pool, poolsService: pools, fiatService: FarmFlowFiat(),
+      farm: farm(ended: ended), poolInfo: pools.pool, poolsService: pools, fiatService: FarmFlowFiat(),
       providerFactory: provider, operationFactory: nil, assetsProvider: nil,
       marketCapService: FarmFlowMarket(), farmingService: FarmFlowFarms(),
       detailsFactory: DetailViewModelFactory(assetManager: assets), wireframe: route,
@@ -98,6 +98,21 @@ import XCTest
     await start(f)
     XCTAssertEqual(try row(f).stackingState, .startStackingWithRewards)
     XCTAssertTrue(try row(f).areThereRewards)
+  }
+  func testAnEndedFarmOffersWithdrawalAndClaimButNoStake() async throws {
+    let staked = make(farms: [user()], ended: true)
+    await start(staked)
+    XCTAssertEqual(try row(staked).stackingState, .editFarm)
+    XCTAssertTrue(try row(staked).areThereRewards)
+    // Withdrawn, with rewards left: they can be claimed, and nothing can be staked again.
+    let withdrawn = make(farms: [user(tokens: 0)], ended: true)
+    await start(withdrawn)
+    XCTAssertEqual(try row(withdrawn).stackingState, .stackingUnavailable)
+    XCTAssertTrue(try row(withdrawn).areThereRewards)
+    let never = make(ended: true)
+    await start(never)
+    XCTAssertEqual(try row(never).stackingState, .stackingUnavailable)
+    XCTAssertNil(try row(never).supplyItem)
   }
   func testMissingLiquidityCannotEnableStaking() async throws {
     let f = make(amount: nil)

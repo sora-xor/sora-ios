@@ -715,11 +715,31 @@ final class HistoryFilterBoundaryTests: XCTestCase {
                 requested.append(page)
                 return .init(items: [], endReached: page >= PIIndexerClient.maximumHistoryPages + 1)
             }, readJournal: { [] })
-        let rows = try await service.getHistory(count: 100, assetId: val)
-        XCTAssertTrue(rows.isEmpty)
+        do {
+            _ = try await service.getHistory(count: 100, assetId: val)
+            XCTFail("Older pages were not read: that there is no activity is not known")
+        } catch { XCTAssertEqual(error as? RecentActivityGap, .older) }
         // Page N is a walk over pages 1...N, so a refresh may not go far.
         XCTAssertEqual(requested, Array(1...HistoryService.recentActivityPages))
         XCTAssertLessThanOrEqual(HistoryService.recentActivityPages, 3)
+    }
+    func testRecentTokenHistoryTellsAFailedReadFromNoActivity() async throws {
+        func history(_ page: HistoryService.RemotePage, _ store: BoundaryHistoryStorage = .init()) -> HistoryService {
+            HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+                localStorage: store, readRemote: { _, _, _, _ in page }, readJournal: { [] })
+        }
+        let failed = HistoryService.RemotePage(items: [], endReached: true, errorMessage: "offline")
+        do {
+            _ = try await history(failed).getHistory(count: 100, assetId: val)
+            XCTFail("A failed read was shown as no activity")
+        } catch { XCTAssertEqual(error as? RecentActivityGap, .unavailable) }
+        let none = try await history(.init(items: [], endReached: true)).getHistory(count: 100, assetId: val)
+        XCTAssertTrue(none.isEmpty)
+        // What this run sent is still listed when the indexer cannot be read.
+        let store = BoundaryHistoryStorage(), hash = "0x" + String(repeating: "12", count: 32)
+        store.transactions["fixture"] = [pendingTransfer(hash: hash)]
+        let sent = try await history(failed, store).getHistory(count: 100, assetId: val)
+        XCTAssertEqual(sent.map { $0.base.txHash }, [hash])
     }
     func testIndexedTransactionReplacesItsLocalHashVariantInListAndDetails() async throws {
         let tx = transferRow(success: false)

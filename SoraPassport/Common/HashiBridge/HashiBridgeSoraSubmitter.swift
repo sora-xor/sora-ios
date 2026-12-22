@@ -11,7 +11,10 @@ enum HashiBridgeRPC {
     static let getApprovedRequests = "ethBridge_getApprovedRequests"
     static let getRequests = "ethBridge_getRequests"
     static let getAccountRequests = "ethBridge_getAccountRequests"
-    static let dryRun = "system_dryRun"
+    /// The runtime API behind a dry run: it runs signed bytes on the best block and keeps nothing.
+    /// `system_dryRun` does the same, but public nodes refuse it as unsafe.
+    static let stateCall = "state_call"
+    static let applyExtrinsic = "BlockBuilder_apply_extrinsic"
 }
 
 enum HashiBridgeSoraSubmission: Equatable {
@@ -74,7 +77,7 @@ protocol HashiBridgeSoraSubmitting: AnyObject {
 
 /// `transferToSidechain` through the app's own extrinsic service: the
 /// reviewed runtime checks, the identity-checked SORA signer and the
-/// pending-submission journal, plus `system_dryRun` of the exact signed bytes.
+/// pending-submission journal, plus a dry run of the exact signed bytes.
 final class HashiBridgeExtrinsicSubmitter: HashiBridgeSoraSubmitting {
     private let service: ExtrinsicService
     private let signer: SigningWrapper
@@ -138,11 +141,7 @@ final class HashiBridgeExtrinsicSubmitter: HashiBridgeSoraSubmitting {
             let details: InclusionFeeInfo = try await reader.call(RPCMethod.feeDetails, [hex])
             let rawFee = details.fee
             guard let fee = BigUInt(rawFee), fee > 0 else { throw HashiBridgeError.malformedResponse("fee") }
-            let result: String = try await reader.call(HashiBridgeRPC.dryRun, [hex])
-            _ = try? await reader.coderFactory()
-            let outcome = try HashiBridgeDryRun.decode(result, moduleName: { reader.moduleName($0) },
-                                                       moduleError: { reader.moduleError($0, $1) })
-            if let refusal = HashiBridgeDryRun.error(for: outcome) { throw refusal }
+            if let refusal = HashiBridgeDryRun.error(for: try await reader.dryRun(hex)) { throw refusal }
             return HashiBridgePreparedTransfer(fee: fee, hash: hash, era: era, prepared: prepared, rawFee: rawFee)
         } catch {
             prepared.discard()

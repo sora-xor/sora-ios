@@ -65,9 +65,8 @@ final class AccountOptionsPresenter {
             view?.hideLoading()
             
             if isCurrentAccountBackedup {
-                var backupedAccountAddresses = ApplicationConfig.shared.backupedAccountAddresses
-                backupedAccountAddresses.append(account?.address ?? "")
-                ApplicationConfig.shared.backupedAccountAddresses = backupedAccountAddresses
+                ApplicationConfig.shared.backupedAccountAddresses = WalletBackupRecord.adding(
+                    interactor.currentAccount.address, to: ApplicationConfig.shared.backupedAccountAddresses)
                 
                 backupState = .backedUp
                 showAlert(about: account, authorization: authorization)
@@ -135,7 +134,6 @@ final class AccountOptionsPresenter {
         authorizeCloudBackup { [weak self] authorization in
             guard let self else { return }
             self.view?.showLoading()
-            ApplicationConfig.shared.updateAvailableBackupedAccounts(account: self.interactor.currentAccount)
             self.interactor.signInToGoogleIfNeeded(authorization: authorization) { [weak self] preparation in
                 guard let self else { return }
                 switch preparation {
@@ -197,21 +195,15 @@ extension AccountOptionsPresenter: AccountOptionsPresenterProtocol {
     }
 
     func showPassphrase() {
-        let account = interactor.currentAccount
-        ApplicationConfig.shared.updateAvailableBackupedAccounts(account: account)
-        wireframe.showPassphrase(from: view, account: account)
+        wireframe.showPassphrase(from: view, account: interactor.currentAccount)
     }
 
     func showRawSeed() {
-        let account = interactor.currentAccount
-        ApplicationConfig.shared.updateAvailableBackupedAccounts(account: account)
-        wireframe.showRawSeed(from: view, account: account)
+        wireframe.showRawSeed(from: view, account: interactor.currentAccount)
     }
 
     func showJson() {
-        let account = interactor.currentAccount
-        ApplicationConfig.shared.updateAvailableBackupedAccounts(account: account)
-        wireframe.showJson(account: account, from: view)
+        wireframe.showJson(account: interactor.currentAccount, from: view)
     }
     
     func deleteBackup() {

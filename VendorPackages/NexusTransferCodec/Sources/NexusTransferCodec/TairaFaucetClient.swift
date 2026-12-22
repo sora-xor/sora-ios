@@ -34,6 +34,8 @@ public actor TairaFaucetClient {
     public struct Outcome: Sendable {
         public enum State: Sendable, Equatable {
             case applied(blockHeight: UInt64), pending, rejected(reason: String)
+            /// Long past its expiry the network still does not know the claim: it can enter no block any more.
+            case neverIncluded
         }
         public let amount: String
         public let transactionHash: String
@@ -167,21 +169,36 @@ public actor TairaFaucetClient {
         } catch { return pending }
     }
 
-    /// Read-only recovery, including after app restart. 404, local timeout and
+    /// How long after its expiry a claim the network does not know is still waited for. A node that is behind has
+    /// answered `Expired` for a claim already in a block, and showed that block about five minutes later.
+    static let settleAfterExpiry: UInt64 = 30 * 60 * 1000
+
+    /// Whether a claim that expired at `expiresAt` never entered a block, from one whole check begun at `now`.
+    /// `absent` counts the answers that did not know it (404 or `Expired`) and `known` every other status. One
+    /// answer is never enough, and neither is any number of them while a node could still be catching up.
+    public static func neverIncluded(expiresAt: UInt64, now: UInt64, absent: Int, known: Int) -> Bool {
+        known == 0 && absent >= 2 && now >= expiresAt && now - expiresAt >= settleAfterExpiry
+    }
+
+    /// Read-only recovery, including after app restart. 404, `Expired`, local timeout and
     /// transport failures remain pending; only global state-resolved Applied is success.
+    /// With the claim's expiry, one that the network never took ends by `neverIncluded`.
     public func resume(transactionHash: String, amount: String = TairaFaucetClient.amount,
-                       timeout: TimeInterval = 45) async throws -> Outcome {
+                       expiresAt: UInt64? = nil, timeout: TimeInterval = 45) async throws -> Outcome {
         guard Self.validHash(transactionHash), amount == Self.amount,
               timeout.isFinite, (0...120).contains(timeout) else { throw Failure.invalidResponse }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        let pending = Outcome(amount: amount, transactionHash: transactionHash, state: .pending)
+        let started = clock()
+        var absent = 0, known = 0
         repeat {
             try Task.checkCancellation()
             var components = URLComponents(url: TairaClient.origin.appendingPathComponent("v1/pipeline/transactions/status"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "hash", value: transactionHash)]
             do {
                 let response = try await transport(URLRequest(url: components.url!), 65_536)
-                if response.statusCode != 404 {
+                if response.statusCode == 404 {
+                    absent += 1
+                } else {
                     try Self.requireSuccess(response)
                     let root = try Self.object(response.data)
                     guard root["hash"] as? String == transactionHash,
@@ -198,16 +215,18 @@ public actor TairaFaucetClient {
                         return Outcome(amount: amount, transactionHash: transactionHash,
                             state: .rejected(reason: "The Taira network rejected this faucet request."))
                     }
+                    if kind == "Expired" { absent += 1 } else { known += 1 }
                 }
             } catch is CancellationError { throw CancellationError() }
             catch let failure as Failure {
                 if case .rateLimited = failure { throw failure }
                 if failure == .invalidResponse || failure == .wrongNetwork { throw failure }
             } catch { /* Preserve ambiguous requests for later read-only recovery. */ }
-            if ProcessInfo.processInfo.systemUptime >= deadline { return pending }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
             try await Task.sleep(nanoseconds: UInt64(min(2, max(0, deadline - ProcessInfo.processInfo.systemUptime)) * 1_000_000_000))
         } while ProcessInfo.processInfo.systemUptime < deadline
-        return pending
+        let isGone = expiresAt.map { Self.neverIncluded(expiresAt: $0, now: started, absent: absent, known: known) } ?? false
+        return Outcome(amount: amount, transactionHash: transactionHash, state: isGone ? .neverIncluded : .pending)
     }
 
     private func get(_ path: String) async throws -> [String: Any] {

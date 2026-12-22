@@ -30,15 +30,20 @@ actor TairaFaucetService: TairaFaucetServing {
         let account: String
         let transactionHash: String
         let amount: String
+        /// Unix milliseconds after which no block can take the claim. Records saved by earlier versions lack it.
+        var expiresAt: UInt64?
     }
 
     private let client: TairaFaucetClient
     private let admission: TairaKeyAdmission
     private let directory: URL?
+    private let checkTimeout: TimeInterval
     private var active: Set<String> = []
 
-    init(client: TairaFaucetClient? = nil, directory: URL? = nil, admission: TairaKeyAdmission = TairaKeyAdmission()) {
+    init(client: TairaFaucetClient? = nil, directory: URL? = nil, admission: TairaKeyAdmission = TairaKeyAdmission(),
+         checkTimeout: TimeInterval = 45) {
         self.admission = admission
+        self.checkTimeout = checkTimeout
         self.client = client ?? TairaFaucetClient(scrypt: { nonce, salt, cost, blockSize, parallelism in
             try Self.scrypt(nonce, salt, cost, blockSize, parallelism)
         })
@@ -95,9 +100,7 @@ actor TairaFaucetService: TairaFaucetServing {
 
         if let pending = try load(account: account.address) {
             await progress(.checking)
-            let outcome = try await client.resume(
-                transactionHash: pending.transactionHash, amount: pending.amount
-            )
+            let outcome = try await check(pending)
             finish(outcome, account: account.address)
             return outcome
         }
@@ -112,7 +115,7 @@ actor TairaFaucetService: TairaFaucetServing {
         try Task.checkCancellation()
         guard await contextIsCurrent() else { throw Failure.wrongAccount }
         let pending = PendingClaim(network: TairaClient.networkLiteral, account: account.address,
-            transactionHash: prepared.transactionHash, amount: prepared.amount)
+            transactionHash: prepared.transactionHash, amount: prepared.amount, expiresAt: prepared.expiresAt)
         try save(pending)
         let submitted: TairaFaucetClient.Outcome
         do {
@@ -133,17 +136,29 @@ actor TairaFaucetService: TairaFaucetServing {
             throw error
         }
         switch submitted.state {
-        case .applied, .rejected:
+        case .applied, .rejected, .neverIncluded:
             finish(submitted, account: account.address)
             return submitted
         case .pending:
             await progress(.checking)
-            let outcome = try await client.resume(
-                transactionHash: pending.transactionHash, amount: pending.amount
-            )
+            let outcome = try await check(pending)
             finish(outcome, account: account.address)
             return outcome
         }
+    }
+
+    private func check(_ pending: PendingClaim) async throws -> TairaFaucetClient.Outcome {
+        try await client.resume(transactionHash: pending.transactionHash, amount: pending.amount,
+                                expiresAt: pending.expiresAt ?? savedExpiry(account: pending.account), timeout: checkTimeout)
+    }
+
+    /// A claim lives 100 seconds and is saved right after it is prepared, so the file's own date gives the expiry
+    /// of a record saved without one.
+    private func savedExpiry(account: String) -> UInt64? {
+        guard let url = try? path(account: account),
+              let saved = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              saved.timeIntervalSince1970 > 0 else { return nil }
+        return UInt64(saved.timeIntervalSince1970 * 1000) + 100_000
     }
 
     private func path(account: String) throws -> URL {
@@ -176,7 +191,7 @@ actor TairaFaucetService: TairaFaucetServing {
     private func finish(_ outcome: TairaFaucetClient.Outcome, account: String) {
         switch outcome.state {
         case .pending: break
-        case .applied, .rejected:
+        case .applied, .rejected, .neverIncluded:
             if let url = try? path(account: account) { try? FileManager.default.removeItem(at: url) }
         }
     }

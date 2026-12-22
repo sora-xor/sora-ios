@@ -34,6 +34,8 @@ enum WalletNetworkOperationFactoryError: Error {
     case insufficientBalance
     /// The node's answer to a storage read left this key out: nothing is known about it.
     case storageNotAnswered
+    /// A dry run of the signed call failed for this reason, so the call was not sent.
+    case refusedByDryRun(String)
 }
 
 extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
@@ -362,14 +364,26 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         info _: TransferInfo,
         preTransportValidation: @escaping () throws -> Void
     ) async throws -> Data {
+        try await submitPrepared(
+            submission.preparedExtrinsic,
+            rawFee: submission.rawFee,
+            preTransportValidation: preTransportValidation
+        )
+    }
+
+    private func submitPrepared(
+        _ prepared: PreparedExtrinsicSubmission,
+        rawFee: String,
+        preTransportValidation: @escaping () throws -> Void
+    ) async throws -> Data {
         do {
             try Task.checkCancellation()
         } catch {
-            submission.discard()
+            prepared.discard()
             throw PreparedExtrinsicTransportError.failedBeforeTransport(error)
         }
         guard let signer = accountSigner as? LifecycleSigningWrapperProtocol else {
-            submission.discard()
+            prepared.discard()
             throw PreparedExtrinsicTransportError.failedBeforeTransport(
                 ExtrinsicServiceError.lifecycleSignerRequired
             )
@@ -382,9 +396,9 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
                 try await withCheckedThrowingContinuation {
                     continuation in
                     let call = service.submitPrepared(
-                        submission.preparedExtrinsic,
+                        prepared,
                         retainingTransportWitness: false,
-                        expectedRawFee: submission.rawFee,
+                        expectedRawFee: rawFee,
                         preTransportValidation: {
                             try preTransportValidation()
                             guard
@@ -417,18 +431,41 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         guard
             Sora2PendingSubmissionStore.normalizedHash(returnedHash) ==
                 Sora2PendingSubmissionStore.normalizedHash(
-                    submission.transactionHash
+                    prepared.hash
                 )
         else {
             throw PreparedExtrinsicTransportError.submissionUnknown(
                 localHash:
                     Sora2PendingSubmissionStore.normalizedHash(
-                        submission.transactionHash
-                    ) ?? submission.transactionHash,
+                        prepared.hash
+                    ) ?? prepared.hash,
                 error: ExtrinsicServiceError.invalidLocalHash
             )
         }
         return try Data(hexStringSSF: returnedHash)
+    }
+
+    /// Signs the call and sends it unless a dry run of its bytes fails: a call that fails on the chain
+    /// still costs its fee. Bytes the chain would not take at all cost nothing, so only a failed call
+    /// stops here, and a node that gives no dry run stops nothing.
+    private func createDryRunExtrinsicOperation(closure: @escaping ExtrinsicBuilderClosure) -> BaseOperation<Data> {
+        AwaitOperation<Data> { [self] in
+            try Task.checkCancellation()
+            let service = extrinsicService
+            let signer = accountSigner
+            let signed: PreparedExtrinsicFeeQualification = try await withCheckedThrowingContinuation { continuation in
+                service.prepareAndEstimateFee(closure, signer: signer, preSigningValidation: {}, runningIn: .main) {
+                    continuation.resume(with: $0)
+                }
+            }
+            let node = HashiBridgeSoraRPC(engine: engine, runtime: runtimeService)
+            if let hex = try? signed.prepared.hexForPreflight(),
+               case let .dispatchError(reason) = try? await node.dryRun(hex) {
+                signed.prepared.discard()
+                throw WalletNetworkOperationFactoryError.refusedByDryRun(reason)
+            }
+            return try await submitPrepared(signed.prepared, rawFee: signed.rawFee, preTransportValidation: {})
+        }
     }
 
     private func liquidityOperationWrapper(_ info: TransferInfo) -> CompoundOperationWrapper<Data> {
@@ -780,18 +817,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
             return try builder.adding(call: demeterCall)
         }
 
-        let transferOperation = createExtrinsicServiceOperation(closure: closure)
-
-        let mapOperation: ClosureOperation<Data> = ClosureOperation {
-            let hashString = try transferOperation
-                .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
-
-            return try Data(hexStringSSF: hashString)
-        }
-
-        mapOperation.addDependency(transferOperation)
-
-        return CompoundOperationWrapper(targetOperation: mapOperation, dependencies: [transferOperation])
+        return CompoundOperationWrapper(targetOperation: createDryRunExtrinsicOperation(closure: closure))
     }
 
     private func validatedDemeterContext(

@@ -23,11 +23,11 @@ final class FarmingTransactionLifecycleTests: XCTestCase {
     }
     override func tearDown() { subscriptions.removeAll(); SelectedWalletSettings.shared.commitInternalValue(previous); super.tearDown() }
     private struct Fixture { let model: EditFarmViewModel; let wallet: FarmTransactionWallet; let route: FarmTransactionRoute; let view: FarmTransactionView; let balances: FarmTransactionBalances }
-    private func make(matching: Bool = true) -> Fixture {
+    private func make(matching: Bool = true, stake: Decimal? = 20, ended: Bool = false) -> Fixture {
         let assets = FarmTransactionAssets(); let wallet = FarmTransactionWallet(); let route = FarmTransactionRoute(); let balances = FarmTransactionBalances(values: [WalletAssetId.xor.rawValue: 100]); let view = FarmTransactionView()
-        let farm = Farm(id: "farm", name: "XOR-VAL", baseAsset: assets.assets[0], poolAsset: assets.assets[1], rewardAsset: assets.assets[0], tvl: 100, apr: 10, depositFee: 5)
-        let user = UserFarm(id: "user-farm", baseAssetId: WalletAssetId.xor.rawValue, poolAssetId: WalletAssetId.val.rawValue, rewardAssetId: matching ? WalletAssetId.xor.rawValue : WalletAssetId.pswap.rawValue, isFarm: true, pooledTokens: 20, rewards: 777)
-        let pool = PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, poolId: "pool", accountId: owner.address, accountPoolBalance: 100, farms: [user])
+        let farm = Farm(id: "farm", name: "XOR-VAL", baseAsset: assets.assets[0], poolAsset: assets.assets[1], rewardAsset: assets.assets[0], tvl: 100, apr: 10, depositFee: 5, isRemoved: ended)
+        let user = UserFarm(id: "user-farm", baseAssetId: WalletAssetId.xor.rawValue, poolAssetId: WalletAssetId.val.rawValue, rewardAssetId: matching ? WalletAssetId.xor.rawValue : WalletAssetId.pswap.rawValue, isFarm: true, pooledTokens: stake, rewards: 777)
+        let pool = PoolInfo(baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, poolId: "pool", accountId: owner.address, accountPoolBalance: 100, farms: stake == nil ? [] : [user])
         let model = EditFarmViewModel(farm: farm, poolInfo: pool, assetsProvider: balances, feeProvider: FarmTransactionFee(), walletService: wallet, wireframe: route, assetManager: assets)
         model.view = view; model.viewDidLoad()
         return Fixture(model: model, wallet: wallet, route: route, view: view, balances: balances)
@@ -38,7 +38,40 @@ final class FarmingTransactionLifecycleTests: XCTestCase {
         let service = try XCTUnwrap(row(f).service); let input = PassthroughSubject<FarmShareSelection, Never>(); service.transform(input: input.eraseToAnyPublisher()).sink { _ in }.store(in: &subscriptions); input.send(FarmShareSelection(percent: percent)!); await wait { service.confirmButtonEnabled }; return (service, input)
     }
     func testFarmEditorMatchesAllThreeAssetsAndShowsCurrentShare() throws { let f = make(); XCTAssertEqual(f.model.sharePercentage, 20); XCTAssertEqual(try row(f).sharePercentage, 20); XCTAssertEqual(try row(f).stakedSelection.basisPoints, 2000) }
-    func testDifferentRewardAssetCannotCreateAnEditableFarm() { let f = make(matching: false); XCTAssertNil(f.model.userFarmInfo); XCTAssertTrue(f.model.snapshot.itemIdentifiers.isEmpty); f.model.confirmButtonTapped(); XCTAssertTrue(f.wallet.transfers.isEmpty) }
+    func testAStakeForAnotherRewardIsNotTakenForThisFarmsStake() throws { let f = make(matching: false); XCTAssertEqual(f.model.userFarmInfo?.rewardAssetId, WalletAssetId.xor.rawValue); XCTAssertEqual(f.model.userFarmInfo?.pooledTokens, 0); XCTAssertEqual(try row(f).sharePercentage, 0); f.model.confirmButtonTapped(); XCTAssertTrue(f.wallet.transfers.isEmpty) }
+    func testTheFirstStakeOpensTheEditorAndDepositsTheChosenShare() async throws {
+        let f = make(stake: nil); XCTAssertEqual(try row(f).stakedSelection, .zero)
+        let (_, input) = try await select(f); f.model.confirmButtonTapped()
+        let info = try XCTUnwrap(f.wallet.transfers.first); XCTAssertEqual(info.amount.decimalValue, 50)
+        XCTAssertEqual(info.source, WalletAssetId.xor.rawValue); XCTAssertEqual(info.destination, WalletAssetId.val.rawValue)
+        XCTAssertEqual(info.context?[TransactionContextKeys.rewardAsset], WalletAssetId.xor.rawValue)
+        XCTAssertEqual(info.context?[TransactionContextKeys.isFarm], "1")
+        XCTAssertEqual(info.context?[TransactionContextKeys.transactionType], TransactionType.demeterDeposit.rawValue); withExtendedLifetime(input) {}
+    }
+    func testAnEndedFarmHasNoEditorWithoutAStake() { let f = make(stake: nil, ended: true); XCTAssertNil(f.model.userFarmInfo); XCTAssertTrue(f.model.snapshot.itemIdentifiers.isEmpty) }
+    func testAnEndedFarmLetsTheWholeStakeOutAndTakesNoMore() async throws {
+        let f = make(ended: true); XCTAssertEqual(try row(f).maximumSelection, FarmShareSelection(percent: 20))
+        let (service, input) = try await select(f, percent: 0); XCTAssertTrue(service.isMaxButtonHidden)
+        input.send(FarmShareSelection(percent: 50)!); XCTAssertFalse(service.confirmButtonEnabled); f.model.confirmButtonTapped(); XCTAssertTrue(f.wallet.transfers.isEmpty)
+        input.send(.zero); XCTAssertTrue(service.isMaxButtonHidden); f.model.confirmButtonTapped()
+        let info = try XCTUnwrap(f.wallet.transfers.first); XCTAssertEqual(info.amount.decimalValue, 20)
+        XCTAssertEqual(info.context?[TransactionContextKeys.transactionType], TransactionType.demeterWithdraw.rawValue); withExtendedLifetime(input) {}
+    }
+    func testAStakeBelowTheSlidersStepCanBeWithdrawnWhole() async throws {
+        let dust = Decimal(string: "0.000001")!; let f = make(stake: dust)
+        f.model.confirmButtonTapped(); XCTAssertTrue(f.wallet.transfers.isEmpty)
+        let (_, input) = try await select(f, percent: 0); f.model.confirmButtonTapped()
+        let info = try XCTUnwrap(f.wallet.transfers.first); XCTAssertEqual(info.amount.decimalValue, dust)
+        XCTAssertEqual(info.context?[TransactionContextKeys.transactionType], TransactionType.demeterWithdraw.rawValue); withExtendedLifetime(input) {}
+    }
+    func testAWithdrawalTheChainWouldRefuseIsToldAndRecordsNoTransaction() async throws {
+        let f = make(ended: true); let (service, input) = try await select(f, percent: 0); f.model.confirmButtonTapped()
+        f.wallet.completions[0](.failure(WalletNetworkOperationFactoryError.refusedByDryRun("InsufficientLPTokens")))
+        await wait { !f.view.alerts.isEmpty || !f.route.details.isEmpty }
+        XCTAssertTrue(f.route.details.isEmpty); XCTAssertEqual(f.route.hidden, 1)
+        let alert = try XCTUnwrap(f.view.alerts.first as? UIAlertController); XCTAssertTrue(alert.message?.contains("InsufficientLPTokens") == true)
+        XCTAssertTrue(service.confirmButtonEnabled); f.model.confirmButtonTapped(); XCTAssertEqual(f.wallet.transfers.count, 2); withExtendedLifetime(input) {}
+    }
     func testUnchangedShareCannotSubmitAnEmptyTransaction() { let f = make(); f.model.confirmButtonTapped(); XCTAssertTrue(f.wallet.transfers.isEmpty); XCTAssertEqual(f.route.loading, 0) }
     func testBalanceLossBeforeConfirmationPreventsSubmission() async throws {
         let f = make(); let (_, input) = try await select(f); f.balances.values[WalletAssetId.xor.rawValue] = 0

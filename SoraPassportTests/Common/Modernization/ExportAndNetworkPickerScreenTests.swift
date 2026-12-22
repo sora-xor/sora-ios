@@ -94,7 +94,18 @@ final class ExportAndNetworkPickerScreenTests: XCTestCase {
     }
     func testExportPresenterDoesNotShareWhenEncryptionFails() {
         let presenter = AccountExportPresenter(); let source = ExportScreenSource(); let route = ExportScreenRoute(); presenter.interactor = source; presenter.wireframe = route
+        let host = ExportShareHost(); presenter.view = host
         presenter.exportWith(password: "fixture"); XCTAssertEqual(source.passwords, ["fixture"]); XCTAssertTrue(route.urls.isEmpty)
+        // The person is told, and can try again.
+        let alert = host.shown.last as? UIAlertController
+        XCTAssertEqual(alert?.title, R.string.localizable.operationErrorTitle(preferredLanguages: .currentLocale))
+        XCTAssertEqual(alert?.message, WalletAccountCapability.State.unavailable.reason)
+        XCTAssertEqual(alert?.actions.count, 1)
+    }
+    func testASharedExportSaysNothing() {
+        let presenter = AccountExportPresenter(); let source = ExportScreenSource(); let route = ExportScreenRoute(); presenter.interactor = source; presenter.wireframe = route
+        let host = ExportShareHost(); presenter.view = host; source.url = NSURL(fileURLWithPath: "/tmp/public-test-export.json")
+        presenter.exportWith(password: "fixture"); XCTAssertEqual(route.urls.count, 1); XCTAssertTrue(host.shown.isEmpty)
     }
     func testPasswordChoiceRendersAndClearsItsSelectionIndicator() {
         let view = PasswordView(title: "Use fixture password"); XCTAssertTrue(views(UILabel.self, in: view).contains { $0.text == "Use fixture password" })
@@ -469,6 +480,32 @@ final class AccountExportFileBoundaryTests: XCTestCase {
         }
         let unshown = try store.write(Data("public fixture".utf8), name: "fixture.json")
         route.showShareFile(url: unshown as NSURL, in: nil); XCTAssertFalse(FileManager.default.fileExists(atPath: unshown.path))
+    }
+    /// Making the file, or closing the share sheet, leaves no copy with the owner.
+    @MainActor
+    func testOnlyAFileThatWasHandedOnEndsTheBackupReminder() throws {
+        let store = try exportStore(), route = AccountExportWireframe(localizationManager: LocalizationManager.shared, fileStore: store)
+        var shared = 0; route.onShared = { shared += 1 }
+        for (activity, completed, expected) in [(nil, false, 0), (.copyToPasteboard, true, 0), (.airDrop, false, 0), (.airDrop, true, 1)] as [(UIActivity.ActivityType?, Bool, Int)] {
+            shared = 0
+            let url = try store.write(Data("public fixture".utf8), name: "fixture.json"), host = ExportShareHost()
+            route.showShareFile(url: url as NSURL, in: host)
+            XCTAssertEqual(shared, 0)
+            (host.shown.last as? UIActivityViewController)?.completionWithItemsHandler?(activity, completed, nil, nil)
+            XCTAssertEqual(shared, expected, "\(String(describing: activity)) \(completed)")
+        }
+    }
+    @MainActor
+    func testTheAppsExportScreenMarksExactlyTheAccountsInTheFile() throws {
+        let previous = UserDefaults.standard.object(forKey: "savedAddresses")
+        defer { UserDefaults.standard.set(previous, forKey: "savedAddresses") }
+        UserDefaults.standard.set(["other"], forKey: "savedAddresses")
+        let values = try accounts().2
+        let screen = try XCTUnwrap(AccountExportViewFactory.createView(accounts: values) as? AccountExportViewController)
+        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], ["other"])
+        let route = try XCTUnwrap((screen.presenter as? AccountExportPresenter)?.wireframe as? AccountExportWireframe)
+        route.onShared?()
+        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], ["other"] + values.map(\.address))
     }
     private func legacyDocuments() throws -> URL {
         let documents = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

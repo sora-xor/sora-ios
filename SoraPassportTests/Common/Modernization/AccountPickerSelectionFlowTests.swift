@@ -89,11 +89,42 @@ final class AccountPickerSelectionFlowTests: XCTestCase {
     XCTAssertTrue(f.view.models.allSatisfy { !$0.isSelected })
     XCTAssertTrue(f.settings.saves.isEmpty)
   }
-  func testEmptyExportSelectionDoesNotInventAccounts() async {
+  func testEmptyExportSelectionAsksForAnAccountAndExportsNothing() async {
     let f = await make()
     f.subject.set(mode: .edit)
     f.subject.onAction()
-    XCTAssertEqual(f.routes.exports.last?.count, 0)
+    XCTAssertTrue(f.routes.exports.isEmpty)
+    XCTAssertEqual(
+      f.view.alerts.map(\.title),
+      [R.string.localizable.selectAccountImport(preferredLanguages: .currentLocale)])
+  }
+  func testAccountsWithoutKeysAreNamedAndLeftOutOfTheFile() async {
+    for state in [WalletAccountCapability.State.watchOnly, .missingKeys, .invalidKeys] {
+      let f = await make()
+      f.probes[0].1(.signing)
+      f.probes[1].1(state)
+      f.subject.set(mode: .edit)
+      for index in 0..<3 { f.subject.selectItem(at: index) }
+      f.subject.onAction()
+      XCTAssertTrue(f.routes.exports.isEmpty)
+      XCTAssertEqual(f.view.alerts.count, 1)
+      XCTAssertEqual(f.view.alerts.last?.message, "Wallet 1\n" + (state.reason ?? ""))
+      XCTAssertEqual(f.view.models.map(\.isSelected), [true, false, true])
+      f.subject.onAction()
+      XCTAssertEqual(f.routes.exports.last?.map(\.address), ["public-picker-0", "public-picker-2"])
+      XCTAssertEqual(f.view.alerts.count, 1)
+    }
+  }
+  func testAnUnfinishedKeyCheckDoesNotKeepAnAccountOutOfTheFile() async {
+    for state in [nil, .checking, .repairPending, .unavailable] as [WalletAccountCapability.State?] {
+      let f = await make()
+      if let state { f.probes[1].1(state) }
+      f.subject.set(mode: .edit)
+      f.subject.selectItem(at: 1)
+      f.subject.onAction()
+      XCTAssertEqual(f.routes.exports.last?.map(\.address), ["public-picker-1"])
+      XCTAssertTrue(f.view.alerts.isEmpty)
+    }
   }
   func testReturningToNormalModeRestoresTheDurableSelectedWallet() async {
     let f = await make()
@@ -325,6 +356,13 @@ private final class PickerFlowView: UIViewController, ChangeAccountViewProtocol 
   func update(with accountViewModels: [AccountMenuItem]) { models = accountViewModels }
   func setSwitchingAccount(_ switching: Bool) { busy.append(switching) }
   func showAccountSwitchError() { errors += 1 }
+  var alerts = [UIAlertController]()
+  override func present(
+    _ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+  ) {
+    if !usesSystemDismissal, let alert = controller as? UIAlertController { alerts.append(alert) }
+    else { super.present(controller, animated: animated, completion: completion) }
+  }
   override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
     dismissals += 1
     if usesSystemDismissal { super.dismiss(animated: animated, completion: completion) }

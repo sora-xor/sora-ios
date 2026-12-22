@@ -21,6 +21,8 @@ final class EditFarmItem: ItemProtocol {
     
     let sharePercentage: Decimal
     let stakedSelection: FarmShareSelection
+    /// The end of the slider: a stake in an ended farm can only get smaller.
+    let maximumSelection: FarmShareSelection
     
     let stakeFeeAmount: Decimal
     
@@ -34,11 +36,13 @@ final class EditFarmItem: ItemProtocol {
     init(
         sharePercentage: Decimal,
         stakedSelection: FarmShareSelection,
+        maximumSelection: FarmShareSelection = .maximum,
         stakeFeeAmount: Decimal,
         service: EditFarmItemService?
     ) {
         self.sharePercentage = sharePercentage
         self.stakedSelection = stakedSelection
+        self.maximumSelection = maximumSelection
         self.stakeFeeAmount = stakeFeeAmount
         self.service = service
         self.serviceIdentifier = service.map(ObjectIdentifier.init)
@@ -48,6 +52,7 @@ final class EditFarmItem: ItemProtocol {
 extension EditFarmItem: Hashable {
     static func == (lhs: EditFarmItem, rhs: EditFarmItem) -> Bool {
         lhs.stakedSelection == rhs.stakedSelection &&
+        lhs.maximumSelection == rhs.maximumSelection &&
         lhs.sharePercentage == rhs.sharePercentage &&
         lhs.stakeFeeAmount == rhs.stakeFeeAmount &&
         lhs.serviceIdentifier == rhs.serviceIdentifier

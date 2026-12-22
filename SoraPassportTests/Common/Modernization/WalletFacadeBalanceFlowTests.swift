@@ -230,6 +230,54 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     _ = try await read(f, visible: false)
     equal(f.assets.visibilityArguments, [false])
   }
+  /// The wallet's own asset manager, with VAL and PSWAP not chosen for the list (no star).
+  private func managerHidingTokens() -> AssetManager {
+    let storage = SubstrateStorageTestFacade(), queue = OperationQueue()
+    let chains = ChainRepositoryFactory(storageFacade: storage).createRepository()
+    let provider = StreamableProvider(
+      source: AnyStreamableSource(SoraPassport.EmptyStreamableSource<ChainModel>()),
+      repository: AnyDataProviderRepository(chains),
+      observable: AnyDataProviderRepositoryObservable(
+        CoreDataContextObservable(
+          service: storage.databaseService, mapper: chains.dataMapper, predicate: { _ in true })),
+      operationManager: OperationManager(operationQueue: queue))
+    let stored: CoreDataRepository<AssetInfo, CDAssetInfo> = storage.createRepository()
+    let manager = AssetManager(
+      storage: AnyDataProviderRepository(stored), chainProvider: provider, chainId: "public-chain",
+      operationManager: OperationManager(operationQueue: queue), eventCenter: EventCenter())
+    manager.setup(
+      for: SelectedWalletSettings(
+        storageFacade: UserDataStorageTestFacade(), operationQueue: queue))
+    manager.saveAssetList(
+      [(WalletAssetId.xor, "XOR", true), (.val, "VAL", false), (.pswap, "PSWAP", false)].map {
+        AssetInfo(
+          id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
+          visible: $0.2)
+      })
+    return manager
+  }
+  func testTheReadBeforeSigningAnswersForATokenThatIsNotShownInTheList() async throws {
+    let f = try FacadeBalanceFixture(assetManager: managerHidingTokens())
+    // The send's own read: the token and the fee asset, in the wallet's default read.
+    let rows = try await run(f.facade.fetchBalanceOperation([f.val, f.xor])) ?? []
+    equal(rows.map(\.identifier).sorted(), [f.xor, f.val].sorted())
+    let token = try XCTUnwrap(rows.first { $0.identifier == f.val })
+    equal(token.balance.decimalValue, Decimal(string: "0.8")!)
+    XCTAssertFalse(token.isUnavailable)
+  }
+  func testTheSupplyCheckReadsTokensThatAreNotShownInTheList() async throws {
+    let f = try FacadeBalanceFixture(assetManager: managerHidingTokens())
+    let service = WalletService(operationFactory: f.facade)
+    let balances = try await service.liveLiquidityBalances(for: [f.xor, f.val, f.pswap])
+    equal(Set(balances.keys), [f.xor, f.val, f.pswap])
+    equal(balances[f.pswap], Decimal(string: "0.8")!)
+  }
+  func testABalanceReadAsksOnceForEachRequestedAssetOfTheAccount() {
+    let rule = WalletNetworkFacade.balanceReadIdentifiers
+    equal(rule(["b", "a", "b", "c", "total"], ["a", "b", "total"], "total"), ["b", "a"])
+    equal(rule(["a"], [], nil), [])
+    equal(rule([], ["a"], nil), [])
+  }
   func testUnknownAssetRequestDoesNotReadUnrelatedBalances() async throws {
     let f = try FacadeBalanceFixture()
     equal(try await read(f, ["unknown"]).count, 0)
@@ -324,7 +372,10 @@ private final class FacadeBalanceFixture {
       catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131,
       metadata: snapshot.metadata)
   }
-  init(total: WalletAssetId? = nil, precision: Int16 = 2) throws {
+  init(
+    total: WalletAssetId? = nil, precision: Int16 = 2,
+    assetManager: AssetManagerProtocol? = nil
+  ) throws {
     runtime = FacadeBalanceRuntime(coder: try Self.coder.get())
     address = try SS58AddressFactory().addressFromAccountId(
       data: keyData, type: SoraPassport.Chain.sora.addressType())
@@ -352,7 +403,8 @@ private final class FacadeBalanceFixture {
         InMemoryDataProviderRepository<TransactionHistoryItem>()),
       contactsOperationFactory: FacadeBalanceContacts(),
       accountsRepository: AnyDataProviderRepository(InMemoryDataProviderRepository<AccountItem>()),
-      address: address, networkType: SoraPassport.Chain.sora.addressType(), assetManager: assets,
+      address: address, networkType: SoraPassport.Chain.sora.addressType(),
+      assetManager: assetManager ?? assets,
       totalPriceAssetId: total, runtimeService: runtime, requestFactory: request, engine: engine,
       demeterFarmingService: FacadeBalanceFarms())
     for id in [xor, val, pswap] { engine.values[try key(id)] = Self.token(free: 100, reserved: 30, frozen: 20) }

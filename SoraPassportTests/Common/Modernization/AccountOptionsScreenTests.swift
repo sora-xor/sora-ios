@@ -108,7 +108,7 @@ private final class OptionsScreenPresenter: AccountOptionsPresenterProtocol {
     func deleteBackup() { calls.append("delete") }
     func createBackup() { calls.append("create") }
 }
-private final class OptionsInteractor: AccountOptionsInteractorInputProtocol {
+final class OptionsInteractor: AccountOptionsInteractorInputProtocol {
     let currentAccount = AccountItem(address: "public-address", cryptoType: .sr25519, networkType: 69, username: "Fixture", publicKeyData: Data(repeating: 1, count: 32), settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
     var accountHasEntropy = true; var lastWithNodes = false; var names: [String] = []; var logouts = 0; var deletions = 0
     func getMetadata() -> AccountCreationMetadata? { nil }
@@ -180,12 +180,26 @@ final class AccountOptionsPresenterLifecycleTests: XCTestCase {
         p.interactor = i; p.view = v; p.wireframe = r; return (p, i, v, r)
     }
     private func settle() async { for _ in 0..<10 { await Task.yield() }; try? await Task.sleep(nanoseconds: 30_000_000) }
-    func testRecoveryRoutesUseTheExactAccountAndMarkItAvailableOnce() {
+    func testRecoveryRoutesUseTheExactAccountAndOpeningThemIsNoBackup() {
         let (p, i, _, r) = fixture()
         p.showPassphrase(); p.showRawSeed(); p.showJson()
         XCTAssertEqual(r.routes, ["passphrase", "seed", "json"])
         XCTAssertEqual(r.accounts, [i.currentAccount, i.currentAccount, i.currentAccount])
-        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], [i.currentAccount.address])
+        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], [])
+    }
+    func testAnExistingDriveBackupIsRecordedOnceForThisWallet() async {
+        for (known, account) in [([], OpenBackupAccount(address: "public-address")), (["public-address"], OpenBackupAccount(address: "public-address")), ([], nil)] as [([String], OpenBackupAccount?)] {
+            let (p, i, _, _) = fixture(); i.backedUp = true; i.cloudAccount = account
+            ApplicationConfig.shared.backupedAccountAddresses = known
+            p.createBackup(); await settle()
+            XCTAssertEqual(ApplicationConfig.shared.backupedAccountAddresses, [i.currentAccount.address])
+        }
+    }
+    func testAMarkIsAddedOnceAndTheOtherMarksStay() {
+        let account = OptionsInteractor().currentAccount
+        UserDefaults.standard.set(["other"], forKey: "savedAddresses")
+        for _ in 0..<2 { ApplicationConfig.shared.updateAvailableBackupedAccounts(account: account) }
+        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], ["other", account.address])
     }
     func testCloudBackupStartsLoadingBeforeAuthorizationCompletes() async {
         let (p, i, v, r) = fixture(); i.deferCloud = true
@@ -270,7 +284,8 @@ final class AccountOptionsPresenterLifecycleTests: XCTestCase {
         XCTAssertEqual(i.signIns, 1); XCTAssertEqual(i.grants.count, 1); XCTAssertTrue(i.authorizations.first === i.grants.first)
         XCTAssertEqual(i.grants.first?.accountAddress, i.currentAccount.address)
         XCTAssertEqual(v.loading, 1); XCTAssertEqual(v.hidden, 1); XCTAssertEqual(r.routes, ["backup"])
-        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], [i.currentAccount.address])
+        XCTAssertEqual(UserDefaults.standard.array(forKey: "savedAddresses") as? [String], [], "No backup is saved yet")
+        XCTAssertFalse(ApplicationConfig.shared.getAvailableBackupedAccounts().contains(i.currentAccount.address))
     }
     func testBackupDeletionReachesNothingUntilTheWalletAuthorizationSucceeds() {
         let (p, i, v, r) = fixture(.backedUp); r.authorizationResult = nil

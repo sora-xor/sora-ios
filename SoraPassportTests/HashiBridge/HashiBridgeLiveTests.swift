@@ -188,9 +188,8 @@ final class HashiBridgeLiveTests: XCTestCase {
         print("HashiLive transferToSidechain partialFee=\(fee) spec=\(version.specVersion)")
         XCTAssertGreaterThan(fee, BigUInt(10).power(17))
         XCTAssertLessThan(fee, BigUInt(10).power(19))
-        let dryRun: String = try await sora.call(HashiBridgeRPC.dryRun, [hex])
-        let outcome = try HashiBridgeDryRun.decode(dryRun)
-        print("HashiLive dryRun \(dryRun) => \(outcome)")
+        let outcome = try await sora.dryRun(hex)
+        print("HashiLive dryRun => \(outcome)")
         // A zero-balance key cannot pay the fee: the dry run refuses it, so a real
         // wallet would see the reason instead of broadcasting.
         XCTAssertNotEqual(outcome, .ok)

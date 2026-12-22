@@ -67,3 +67,12 @@ extension LiquidityViewModelProtocol {
     func viewWillAppear() {}
     func canUseWholeBalance(of field: FocusedField) -> Bool { true }
 }
+
+/// "Max" and the percentages beside a balance.
+enum BalanceShare {
+    /// The amount a share of a balance enters: what is left of the share after the fee the same asset pays,
+    /// cut down to a whole unit of the asset, and never less than nothing.
+    static func amount(balance: Decimal, share: Decimal, fee: Decimal, precision: Int) -> Decimal {
+        max(.zero, balance * share - fee).rounded(with: precision, mode: .down)
+    }
+}

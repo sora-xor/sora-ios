@@ -74,10 +74,43 @@ final class WalletOwnerPIN {
     }
 
     struct Throttle: Codable, Equatable {
+        /// Seconds since the device started, counting the time it sleeps, as the
+        /// countdown on screen does. Setting the date does not move it.
+        static let continuousClock = "continuous"
+
         var failures: Int
         var wait: TimeInterval
         var uptime: TimeInterval
         var boot: String
+        /// Missing in a record written up to 3.9.6. That clock stopped while the
+        /// iPhone slept, so a wait the screen had counted down was refused again
+        /// with most of it left. Such a record is still read on its own clock.
+        var clock: String? = nil
+
+        /// Seconds of the wait still to go. After a restart (or a start later
+        /// than now) the step begins again: that never shortens a wait.
+        mutating func remaining(at time: Time) -> (left: TimeInterval, restarted: Bool) {
+            guard wait > 0 else { return (0, false) }
+            let current = clock == Self.continuousClock ? time.uptime : time.awake
+            guard boot == time.boot, current >= uptime else {
+                begin(at: time)
+                return (wait, true)
+            }
+            return (wait - (current - uptime), false)
+        }
+
+        mutating func begin(at time: Time) {
+            uptime = time.uptime
+            boot = time.boot
+            clock = Self.continuousClock
+        }
+
+        struct Time {
+            let uptime: TimeInterval
+            /// The earlier clock, which stops while the device sleeps.
+            let awake: TimeInterval
+            let boot: String
+        }
     }
 
     /// Version 1 (up to 3.9.4) carried the new PIN itself; version 2 carries
@@ -133,18 +166,21 @@ final class WalletOwnerPIN {
     private let recoveryGate: WalletRecoveryCapabilityGate
     private let now: () -> Date
     private let uptime: () -> TimeInterval
+    private let awakeUptime: () -> TimeInterval
     private let boot: () -> String
 
     init(keystore: KeystoreProtocol, settings: SettingsManagerProtocol,
          recoveryGate: WalletRecoveryCapabilityGate = .shared,
          now: @escaping () -> Date = Date.init,
-         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         uptime: @escaping () -> TimeInterval = SecurityLayerInteractor.continuousUptime,
+         awakeUptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          boot: @escaping () -> String = WalletOwnerPIN.bootIdentifier) {
         self.keystore = keystore
         self.settings = settings
         self.recoveryGate = recoveryGate
         self.now = now
         self.uptime = uptime
+        self.awakeUptime = awakeUptime
         self.boot = boot
     }
 
@@ -328,8 +364,10 @@ final class WalletOwnerPIN {
             guard try pendingSetupIntents(accounts: accounts).isEmpty, Self.validPIN(pin) else {
                 throw Failure.authenticationRequired
             }
-            try reserveCurrentPINAttempt()
+            // Read before the attempt is counted: a record that cannot be
+            // read now is not a wrong PIN and must not add a wait.
             guard let record = try WalletPINRecord.load(keystore) else { throw KeystoreError.noKeyFound }
+            try reserveCurrentPINAttempt()
             guard try record.matches(pin) else {
                 throw WalletRetainedPinGate.Failure.incorrectPin(attemptsBeforeWait: 0)
             }
@@ -375,23 +413,22 @@ final class WalletOwnerPIN {
     }
 
     private func reserveCurrentPINAttempt() throws {
-        let currentUptime = uptime(), currentBoot = boot()
+        let time = currentTime()
         var value = try read(Throttle.self, tag: Self.appThrottleTag) ?? Throttle(
-            failures: 0, wait: 0, uptime: currentUptime, boot: currentBoot)
+            failures: 0, wait: 0, uptime: time.uptime, boot: time.boot)
         guard value.failures >= 0, value.failures < Int.max, value.wait >= 0, value.wait <= 1800,
               value.uptime.isFinite, value.uptime >= 0 else { throw Failure.invalidRecord }
-        if value.wait > 0 {
-            if value.boot != currentBoot || currentUptime < value.uptime {
-                value.boot = currentBoot; value.uptime = currentUptime
-                try save(value, tag: Self.appThrottleTag)
-            }
-            let remaining = value.wait - (currentUptime - value.uptime)
-            if remaining > 0 { throw WalletRetainedPinGate.Failure.locked(until: now().addingTimeInterval(remaining)) }
-        }
+        let (remaining, restarted) = value.remaining(at: time)
+        if restarted { try save(value, tag: Self.appThrottleTag) }
+        if remaining > 0 { throw WalletRetainedPinGate.Failure.locked(until: now().addingTimeInterval(remaining)) }
         value.failures += 1
         value.wait = WalletRetainedPinGate.cooldown(afterFailures: value.failures)
-        value.uptime = currentUptime; value.boot = currentBoot
+        value.begin(at: time)
         try save(value, tag: Self.appThrottleTag)
+    }
+
+    private func currentTime() -> Throttle.Time {
+        Throttle.Time(uptime: uptime(), awake: awakeUptime(), boot: boot())
     }
 
     /// A setup claim is created only by a journaled insert with supplied-material
@@ -673,28 +710,20 @@ final class WalletOwnerPIN {
             for address in candidates {
                 let tag = address + Self.throttleSuffix
                 guard let binding = try read(Binding.self, tag: address + Self.bindingSuffix) else { continue }
-                let currentUptime = uptime()
-                let currentBoot = boot()
+                let time = currentTime()
                 var throttle = try read(Throttle.self, tag: tag) ?? Throttle(
-                    failures: 0, wait: 0, uptime: currentUptime, boot: currentBoot)
+                    failures: 0, wait: 0, uptime: time.uptime, boot: time.boot)
                 guard throttle.failures >= 0, throttle.failures < Int.max,
                       throttle.wait >= 0, throttle.wait <= 1800,
                       throttle.uptime.isFinite, throttle.uptime >= 0 else { throw Failure.invalidRecord }
-                if throttle.wait > 0 {
-                    // A reboot (or unavailable boot ID across process restarts)
-                    // restarts the full remaining step; wall time grants no guesses.
-                    if throttle.boot != currentBoot || currentUptime < throttle.uptime {
-                        throttle.boot = currentBoot
-                        throttle.uptime = currentUptime
-                        try save(throttle, tag: tag)
-                    }
-                    let remaining = throttle.wait - (currentUptime - throttle.uptime)
-                    if remaining > 0 { waits.append(now().addingTimeInterval(remaining)); continue }
-                }
+                // A reboot (or unavailable boot ID across process restarts)
+                // restarts the full remaining step; wall time grants no guesses.
+                let (remaining, restarted) = throttle.remaining(at: time)
+                if restarted { try save(throttle, tag: tag) }
+                if remaining > 0 { waits.append(now().addingTimeInterval(remaining)); continue }
                 throttle.failures += 1
                 throttle.wait = WalletRetainedPinGate.cooldown(afterFailures: throttle.failures)
-                throttle.uptime = currentUptime
-                throttle.boot = currentBoot
+                throttle.begin(at: time)
                 try save(throttle, tag: tag)
                 if !pin.isEmpty, try binding.matches(pin) {
                     matched.insert(address)

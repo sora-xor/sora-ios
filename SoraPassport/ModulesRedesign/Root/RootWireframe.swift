@@ -160,13 +160,8 @@ struct WalletRecoveryScreenActions {
     var accounts: () throws -> [AccountItem] = { try Self.migrator().accountsForCredentialRecovery() }
     var inventory: () throws -> [AccountItem] = { try Self.migrator().preservedAccountInventory() }
     var prepareKeys: (AccountItem) throws -> (WalletCredentialRepair, Bool) = { account in
-        let gate = try Self.migrator().credentialRecoveryGate()
-        let keys = Keychain()
-        let missing = try [KeystoreTag.entropyTagForAddress(account.address),
-            KeystoreTag.seedTagForAddress(account.address), KeystoreTag.secretKeyTagForAddress(account.address)]
-            .allSatisfy { try !keys.checkKey(for: $0) }
-        return (WalletCredentialRepair(keystore: keys, settings: SettingsManager.shared,
-                                      recoveryGate: gate), missing)
+        try Self.prepareKeys(for: account, recoveryGate: Self.migrator().credentialRecoveryGate(),
+                             keystore: Keychain(), settings: SettingsManager.shared)
     }
     var protectedDataAvailable: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     var readBackup: (UIViewController, String) async throws -> Data = { controller, address in
@@ -190,6 +185,24 @@ struct WalletRecoveryScreenActions {
     }
     var exportPackage: () throws -> URL = { try WalletRecoveryExporter().createRecoveryPackage().packageURL }
     var openSupport: (URL) -> Void = { UIApplication.shared.open($0) }
+
+    /// Keys that cannot open on this iPhone are kept aside first, so they count
+    /// as missing: the repair would stop on them, and so would the add-only
+    /// restore. True when the account has no key item left.
+    static func prepareKeys(
+        for account: AccountItem, recoveryGate: WalletRecoveryCapabilityGate,
+        keystore: KeystoreProtocol, settings: SettingsManagerProtocol,
+        seal: SecureEnclaveValueSeal? = KeychainValueSeal.installed as? SecureEnclaveValueSeal,
+        lifecycleCoordinator: WalletLifecycleCoordinator = .shared
+    ) throws -> (WalletCredentialRepair, Bool) {
+        let lease = lifecycleCoordinator.acquire()
+        defer { lease.release() }
+        try WalletUnreadableSecrets.freeTagsForRecovery(keystore: keystore, seal: seal)
+        let missing = try [KeystoreTag.entropyTagForAddress(account.address),
+            KeystoreTag.seedTagForAddress(account.address), KeystoreTag.secretKeyTagForAddress(account.address)]
+            .allSatisfy { try !keystore.checkKey(for: $0) }
+        return (WalletCredentialRepair(keystore: keystore, settings: settings, recoveryGate: recoveryGate), missing)
+    }
 
     private static func migrator() -> UserStorageMigrator {
         UserStorageMigrator(targetVersion: UserStorageParams.modelVersion,
@@ -629,7 +642,9 @@ final class WalletRecoveryViewController: UIViewController {
                     WalletDatabaseSelfRepair.recordSetUpAgainChoice(SettingsManager.shared)
                     try WalletLocalStateSetAside.setAside(settings: SettingsManager.shared,
                         expectedMarker: WalletMigrationRecoveryMarker.capture(SettingsManager.shared),
-                        paths: .production(), closeDatabase: { try? UserDataStorageFacade.shared.databaseService.close() })
+                        paths: .production(),
+                        preflight: { try WalletUnreadableSecrets.freeTagsForRecovery(keystore: Keychain()) },
+                        closeDatabase: { try? UserDataStorageFacade.shared.databaseService.close() })
                     SelectedWalletSettings.shared.commitInternalValue(nil)
                     let lease = WalletLifecycleCoordinator.shared.acquire()
                     do {
@@ -847,6 +862,7 @@ final class WalletRecoveryViewController: UIViewController {
             guard let self else { return }
             self.setKeyRecoveryBusy(true)
             DispatchQueue.global(qos: .userInitiated).async {
+                var movedKeychainItems = false
                 let result = Result {
                     WalletDatabaseSelfRepair.recordSetUpAgainChoice(SettingsManager.shared)
                     return try WalletLocalStateSetAside.setAside(
@@ -857,9 +873,7 @@ final class WalletRecoveryViewController: UIViewController {
                         // (after an erase and restore, or damaged) would stop
                         // every restore and new wallet. Kept, never deleted.
                         preflight: {
-                            if let seal = KeychainValueSeal.installed as? SecureEnclaveValueSeal {
-                                try WalletUnreadableSecrets.setAside(keystore: Keychain(), seal: seal)
-                            }
+                            movedKeychainItems = try WalletUnreadableSecrets.freeTagsForRecovery(keystore: Keychain())
                         },
                         closeDatabase: { try? UserDataStorageFacade.shared.databaseService.close() }
                     )
@@ -875,15 +889,23 @@ final class WalletRecoveryViewController: UIViewController {
                             WalletUX.text("Some earlier wallet files were moved to a separate folder on this iPhone and the others were left in place. Nothing was deleted. Try again, or contact SORA support."),
                             title: WalletUX.text("Could not set up this iPhone again")
                         )
-                    case .failure:
+                    case let .failure(error):
                         self.showKeyRecoveryError(
-                            WalletUX.text("Nothing was changed. Try again, or contact SORA support."),
+                            Self.setUpAgainMessage(for: error, movedKeychainItems: movedKeychainItems),
                             title: WalletUX.text("Could not set up this iPhone again")
                         )
                     }
                 }
             }
         }
+    }
+
+    /// "Nothing was changed" only when that is so: Keychain items may already
+    /// be kept aside when a later step fails.
+    static func setUpAgainMessage(for error: Error, movedKeychainItems: Bool) -> String {
+        movedKeychainItems || error is WalletUnreadableSecrets.Interrupted
+            ? WalletUX.text("The earlier files were kept. Reopen SORA to continue, or try again.")
+            : WalletUX.text("Nothing was changed. Try again, or contact SORA support.")
     }
 
     private func showKeyRecoveryError(_ message: String, title: String = WalletUX.text("Wallet keys not restored")) {
@@ -1556,6 +1578,11 @@ struct WalletWelcomeScreenActions {
         return (state.options, earlier)
     }
     var leaveForSetup: (KeystoreProtocol, SettingsManagerProtocol) throws -> Void = {
+        // Every way out of Welcome back saves a new PIN and most import a
+        // wallet: items that cannot open on this iPhone are kept aside first.
+        let lease = WalletLifecycleCoordinator.shared.acquire()
+        defer { lease.release() }
+        try WalletUnreadableSecrets.freeTagsForRecovery(keystore: $0)
         try WalletPendingPinSetup.leaveWelcomeBack(keystore: $0, settings: $1)
     }
     var restoreWallets: (UIViewController, @escaping (Bool) -> Void,
@@ -1733,27 +1760,11 @@ final class WalletWelcomeBackViewController: UIViewController {
     @objc private func confirmSetUpAgain() {
         guard !isBusy else { return }
         WalletSetUpAgainConfirmation.present(on: self, movesWalletData: false) { [weak self] in
-            // There is no wallet database here. Keychain items that can no
-            // longer open on this iPhone (after an erase and restore, or
-            // damaged) would stop the new PIN and every import: they are kept
-            // aside, never deleted. Every other Keychain item stays.
+            // There is no wallet database here. `leaveForSetup` keeps aside
+            // the Keychain items that cannot open; every other one stays.
             guard let self else { return }
             WalletDatabaseSelfRepair.recordSetUpAgainChoice(self.settings)
-            let keystore = self.keystore
-            self.setBusy(true)
-            DispatchQueue.global(qos: .userInitiated).async {
-                if let seal = KeychainValueSeal.installed as? SecureEnclaveValueSeal,
-                   let raw = keystore as? (KeystoreProtocol & KeystoreStoredValueAccess) {
-                    let lease = WalletLifecycleCoordinator.shared.acquire()
-                    defer { lease.release() }
-                    // A refusal just now moves nothing; choosing this again retries.
-                    _ = try? WalletUnreadableSecrets.setAside(keystore: raw, seal: seal)
-                }
-                DispatchQueue.main.async {
-                    self.setBusy(false)
-                    self.leaveForOnboarding()
-                }
-            }
+            self.leaveForOnboarding()
         }
     }
 

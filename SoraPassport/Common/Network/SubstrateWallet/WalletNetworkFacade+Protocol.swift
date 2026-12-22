@@ -25,8 +25,17 @@ import SoraKeystore
 
 extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
 
+    /// The read behind every check made before signing. It answers for each asset asked for, also one
+    /// the owner has not chosen to show in the wallet's list: a token left out would be taken for one
+    /// whose balance cannot be read, and could never be sent or supplied.
     func fetchBalanceOperation(_ assets: [String]) -> CompoundOperationWrapper<[BalanceData]?> {
-        return fetchBalanceOperation(assets, onlyVisible: true)
+        return fetchBalanceOperation(assets, onlyVisible: false)
+    }
+
+    /// The assets a balance read asks for: each requested one the account has, once, in the order asked.
+    static func balanceReadIdentifiers(requested: [String], account: [String], excluding: String?) -> [String] {
+        var seen = Set<String>()
+        return requested.filter { seen.insert($0).inserted && $0 != excluding && account.contains($0) }
     }
 
     func fetchBalanceOperation(
@@ -34,14 +43,11 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         onlyVisible: Bool,
         markingUnavailable: Bool = false
     ) -> CompoundOperationWrapper<[BalanceData]?> {
-        var seen = Set<String>()
-        let userAssets: [WalletAsset] = assets.compactMap { identifier in
-            guard seen.insert(identifier).inserted, identifier != totalPriceAssetId?.rawValue else {
-                return nil
-            }
-
-            return accountSettings.assets.first { $0.identifier == identifier }
-        }
+        let userAssets: [WalletAsset] = Self.balanceReadIdentifiers(
+            requested: assets,
+            account: accountSettings.assets.map(\.identifier),
+            excluding: totalPriceAssetId?.rawValue
+        ).compactMap { identifier in accountSettings.assets.first { $0.identifier == identifier } }
         // hack while Capital can't change order
 
         let sortedAssets = assetManager.sortedAssets(userAssets, onlyVisible: onlyVisible)

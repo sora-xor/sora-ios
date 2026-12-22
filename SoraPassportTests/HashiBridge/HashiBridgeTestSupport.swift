@@ -261,6 +261,8 @@ final class FakeHashiEthereum: EthereumRPCTransport, @unchecked Sendable {
     var balances: [EthereumAddress: BigUInt] = [:]
     var tokenBalances: [String: BigUInt] = [:]
     var allowances: [EthereumAddress: BigUInt] = [:]
+    /// What the next reads of a token's allowance answer before `allowances` counts: a node a block behind.
+    var staleAllowances: [EthereumAddress: [BigUInt]] = [:]
     var decimals: [EthereumAddress: Int] = [:]
     var contracts: Set<EthereumAddress> = []
     var accepted: Set<EthereumAddress> = [HashiBridgeTestWorld.daiToken, HashiBridgeTestWorld.usdtToken]
@@ -400,7 +402,12 @@ final class FakeHashiEthereum: EthereumRPCTransport, @unchecked Sendable {
             return uint(usedHashes.contains(word(0)) && !(finalized && usedNotFinal.contains(word(0))) ? 1 : 0)
         case selector(HashiBridgeABI.decimals): return uint(BigUInt(decimals[to] ?? 18))
         case selector(HashiBridgeABI.balanceOf): return uint(tokenBalances[Self.tokenKey(to, addressWord(0))] ?? 0)
-        case selector(HashiBridgeABI.allowance): return uint(locked { allowances[to] } ?? 0)
+        case selector(HashiBridgeABI.allowance):
+            return uint(locked { () -> BigUInt? in
+                guard let stale = staleAllowances[to]?.first else { return allowances[to] }
+                staleAllowances[to]?.removeFirst()
+                return stale
+            } ?? 0)
         case selector(HashiBridgeABI.acceptedEthTokens): return uint(accepted.contains(addressWord(0)) ? 1 : 0)
         case selector(HashiBridgeABI.sidechainTokens): return addressResult(sidechainTokens[EthereumHex.string(word(0))] ?? .zero)
         case selector(HashiBridgeABI.sidechainTokensByAddress):
@@ -410,7 +417,9 @@ final class FakeHashiEthereum: EthereumRPCTransport, @unchecked Sendable {
         }
     }
 
-    func setAllowance(_ value: BigUInt, for token: EthereumAddress) { locked { allowances[token] = value } }
+    func setAllowance(_ value: BigUInt, for token: EthereumAddress, after stale: [BigUInt] = []) {
+        locked { allowances[token] = value; staleAllowances[token] = stale }
+    }
     func confirmLatestNonce(_ value: BigUInt) { locked { latestNonce = value } }
 }
 

@@ -843,12 +843,13 @@ final class Sora2BoundedHTTPJSONRPCEngine: JSONRPCEngine,
         PolkamarktRuntimeContract.RPC.quoteSell,
         PolkamarktRuntimeContract.RPC.marketState,
         PolkamarktRuntimeContract.RPC.claimable,
-        // HASHI bridge: read-only bridge RPCs and the pre-broadcast dry run.
+        // HASHI bridge: read-only bridge RPCs. `state_call` keeps nothing; it
+        // carries the dry run of a signed transaction before it is sent.
         HashiBridgeRPC.getRegisteredAssets,
         HashiBridgeRPC.getApprovedRequests,
         HashiBridgeRPC.getRequests,
         HashiBridgeRPC.getAccountRequests,
-        HashiBridgeRPC.dryRun,
+        HashiBridgeRPC.stateCall,
         RPCMethod.usableBalance
     ]
 
@@ -1688,7 +1689,7 @@ final class PreparedExtrinsicSubmission: @unchecked Sendable {
         self.recoveryContext = recoveryContext
     }
 
-    /// The signed bytes for a read-only pre-flight (`system_dryRun`) of these
+    /// The signed bytes for a read-only pre-flight (a dry run) of these
     /// exact bytes, without consuming the one-shot transport capability.
     func hexForPreflight() throws -> String {
         lock.lock()

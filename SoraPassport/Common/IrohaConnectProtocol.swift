@@ -3,6 +3,7 @@
 
 import CryptoKit
 import Foundation
+import NexusTransferCodec
 import SSFUtils
 
 enum IrohaConnectError: LocalizedError, Equatable {
@@ -97,8 +98,8 @@ struct IrohaConnectNetworkLiteral: Equatable {
 }
 
 struct IrohaConnectLaunch: Equatable {
-    static let tairaNetworkId =
-        "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+    /// The genesis the transfer codec signs for: a copy kept here went stale at a testnet reset.
+    static let tairaNetworkId = TairaClient.networkLiteral
 
     let originalURL: URL
     let sid: Data
@@ -369,7 +370,8 @@ struct IrohaConnectSigningReview {
         guard case let .raw(_, bytes) = request,
               !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
               !isTransactionDigestLength,
-              let text = String(data: bytes, encoding: .utf8),
+              // Decoding drops a leading byte-order mark: what is shown must be exactly what is signed.
+              let text = String(data: bytes, encoding: .utf8), Data(text.utf8) == bytes,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !text.unicodeScalars.contains(where: { scalar in
                   scalar.properties.generalCategory == .format ||

@@ -34,6 +34,9 @@ final class AccountExportViewFactory: AccountExportViewFactoryProtocol {
         )
 
         let wireframe = AccountExportWireframe(localizationManager: LocalizationManager.shared, fileStore: fileStore)
+        wireframe.onShared = {
+            accounts.forEach { ApplicationConfig.shared.updateAvailableBackupedAccounts(account: $0) }
+        }
 
         view.localizationManager = LocalizationManager.shared
         view.presenter = presenter

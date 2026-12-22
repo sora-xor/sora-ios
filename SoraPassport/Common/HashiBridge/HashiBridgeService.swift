@@ -1004,6 +1004,7 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
             limit.gas = limit.gas > sent.gasLimit ? limit.gas - sent.gasLimit : 0
             transfer = try await waitForActiveSend(sent.transfer)
             guard transfer.activeSend == nil, transfer.state == .approveSubmitted else { return transfer }
+            try await waitForAllowance(next, of: token, owner: signer)
         }
         guard transfer.state == .approveSubmitted else { return transfer }
         // Minutes may have passed since the PIN: the bridge must still take new transfers, the token, SORA's
@@ -1026,6 +1027,16 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
             throw HashiBridgeError.tokenNotAccepted
         }
         return token
+    }
+
+    /// An approval that is mined is not yet known to every node that answers: one a block behind still gives the
+    /// allowance before it. It is read a few times, so that the next step is not refused for that. Only a wait:
+    /// the step's own checks read the allowance again and decide.
+    private func waitForAllowance(_ approved: BigUInt, of token: EthereumAddress, owner: EthereumAddress) async throws {
+        for _ in 0..<5 {
+            if let now = try? await allowance(of: token, owner: owner), approved.isZero ? now.isZero : now >= approved { return }
+            try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+        }
     }
 
     private func waitForActiveSend(_ start: HashiBridgeTransfer, timeout: TimeInterval = 900) async throws -> HashiBridgeTransfer {

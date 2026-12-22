@@ -163,6 +163,19 @@ final class PinSetupPresenterLifecycleTests: XCTestCase {
         XCTAssertEqual(i.created, ["123456"]); XCTAssertTrue(i.changed.isEmpty)
         p.padButtonTapped(with: "7"); XCTAssertEqual(i.created, ["123456"])
     }
+    /// Deleting and retyping while the PIN is being saved neither submits it
+    /// again nor reports a mismatch of a PIN that is about to be in effect.
+    func testNothingEditsAPinThatIsBeingSaved() async {
+        for change in [false, true] {
+            let (p,v,i,_) = fixture(); p.isNeedChangePinCode = change; enter("123456123456", into: p)
+            p.deleteButtonTapped(); enter("6", into: p); p.deleteButtonTapped(); enter("0", into: p)
+            XCTAssertEqual(i.created + i.changed, ["123456"]); XCTAssertEqual(v.errors, 0)
+            XCTAssertEqual(p.savedPinCode, "123456"); XCTAssertEqual(p.inputedPinCode, "123456")
+            p.didReceiveConfigError(NSError(domain: "fixture", code: 1)); await settle()
+            enter("654321654321", into: p)
+            XCTAssertEqual(i.created + i.changed, ["123456", "654321"], "A failed save takes new entries")
+        }
+    }
     func testChangeModeUsesAuthenticatedChangeRatherThanCreation() {
         let (p,_,i,_) = fixture(); p.isNeedChangePinCode = true; enter("654321654321", into: p)
         XCTAssertEqual(i.changed, ["654321"]); XCTAssertTrue(i.created.isEmpty)
@@ -238,7 +251,8 @@ private final class PinPresenterView: UIViewController, PinSetupViewProtocol {
     func didChangeAccessoryState(enabled: Bool) { accessory.append(enabled) }
     func didReceiveWrongPincode() { errors += 1 }
     func updatePinCodeSymbolsCount(with count: Int) { symbolCounts.append(count) }
-    func showUpdatePinRequestView() {}; func blockUserInputUntil(date: Date) {}; func showLastChanceAlert() {}
+    var blocks: [Date] = []
+    func showUpdatePinRequestView() {}; func blockUserInputUntil(date: Date) { blocks.append(date) }; func showLastChanceAlert() {}
     func updateInputedCircles(with count: Int) { circles.append(count) }
     func setupDeleteButton(isHidden: Bool) { deleteHidden.append(isHidden) }
     func setupTitleLabel(text: String) { titles.append(text) }
@@ -516,6 +530,42 @@ final class LocalAuthLifecycleBoundaryTests: XCTestCase {
             XCTAssertEqual(view.circles.last, 1)
             XCTAssertEqual(f.subject.state, .waitingPincode)
         }
+    }
+    /// The saved wait can outlast the countdown on screen. The refused PIN was
+    /// not checked, so once the new wait ends both screens take it again. The
+    /// screen that covers a returning app has no other way out.
+    func testBothPinScreensTakeThePinAgainAfterTheSavedWaitRefusedIt() async throws {
+        for kind in ["unlock", "authorization"] {
+            let f = try fixture(enabled: false), view = PinPresenterView(), route = PinAssemblyRoute(), main = PinPresenterRoute()
+            let tag = WalletOwnerPIN.appThrottleTag
+            var wait = WalletOwnerPIN.Throttle(failures: 3, wait: 60, uptime: 0, boot: WalletOwnerPIN.bootIdentifier())
+            wait.uptime = SecurityLayerInteractor.continuousUptime(); wait.clock = WalletOwnerPIN.Throttle.continuousClock
+            try f.store.keychain.saveKey(JSONEncoder().encode(wait), with: tag)
+            let input = InputPincodePresenter(), authorization = AuthorizationPresenter(), presenter: any PinSetupPresenterProtocol
+            if kind == "unlock" {
+                input.view = view; input.wireframe = main; input.interactor = f.subject; f.subject.presenter = input; presenter = input
+            } else {
+                authorization.view = view; authorization.wireframe = route; authorization.interactor = f.subject; f.subject.presenter = authorization; presenter = authorization
+            }
+            f.subject.presenter?.setupPinCodeSymbols(with: 6)
+            "123456".forEach { presenter.padButtonTapped(with: String($0)) }
+            await waitUntil { view.blocks.count == 1 }
+            XCTAssertEqual(view.circles.last, 0, kind)
+            try f.store.keychain.deleteKey(for: tag)
+            "123456".forEach { presenter.padButtonTapped(with: String($0)) }
+            await waitUntil(timeout: 30) { route.results == [true] || main.routes == ["main"] }
+        }
+    }
+    /// A caller may keep the PIN screen open after a refusal.
+    func testAuthorizationScreenTakesThePinAgainAfterAnUnexpectedFailure() async throws {
+        let f = try fixture(pin: nil, enabled: false), view = PinPresenterView(), route = PinAssemblyRoute(), p = AuthorizationPresenter()
+        p.view = view; p.wireframe = route; p.interactor = f.subject; f.subject.presenter = p
+        p.setupPinCodeSymbols(with: 6); "123456".forEach { p.padButtonTapped(with: String($0)) }
+        await waitUntil { route.results == [false] }
+        XCTAssertEqual(view.circles.last, 0)
+        try f.store.keychain.saveKey(Data("123456".utf8), with: KeystoreTag.pincode.rawValue)
+        "123456".forEach { p.padButtonTapped(with: String($0)) }
+        await waitUntil(timeout: 30) { route.results == [false, true] }
     }
     func testAChangedEnrollmentAsksNothingWhileBiometryIsOff() async throws {
         let f = try fixture(enabled: false); f.biometry.hasEnrollmentChanged = true; await authenticate(f, timeout: 30)
@@ -882,6 +932,13 @@ final class InputPincodeUpgradeFailureTests: XCTestCase {
         XCTAssertEqual(v.circles.last, 0); XCTAssertEqual(i.starts, 1); XCTAssertGreaterThanOrEqual(i.lengthRequests, 1)
         p.setupPinCodeSymbols(with: 4); enter("1234", into: p)
         XCTAssertEqual(i.processed, ["1234"]); XCTAssertEqual(i.updates, ["654321"])
+    }
+    /// Deleting and retyping while the change is saved asks for it once.
+    func testAChangeInProgressIsAskedForOnceAndItsEntriesStay() async {
+        let (p, v, i, r) = await upgrading()
+        p.deleteButtonTapped(); enter("1", into: p); p.deleteButtonTapped(); enter("9", into: p)
+        XCTAssertEqual(i.updates, ["654321"]); XCTAssertEqual(v.errors, 0); XCTAssertEqual(p.savedPinCode, "654321")
+        XCTAssertEqual(p.inputedPinCode, "654321"); XCTAssertTrue(r.routes.isEmpty)
     }
     func testUnrecognizedFailureShowsNoDetailOfTheError() async {
         let (p, _, i, r) = await upgrading()

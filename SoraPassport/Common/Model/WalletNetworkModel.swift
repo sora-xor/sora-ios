@@ -4695,7 +4695,8 @@ struct NexusKeyChange {
         if expected != nil && account.networkId == .taira {
             let pending = try await journal()
             guard !pending.contains(where: {
-                $0.walletId == account.walletId && $0.networkId == account.networkId && !$0.state.isTerminal
+                $0.walletId == account.walletId && $0.networkId == account.networkId && !$0.state.isTerminal &&
+                    !$0.isClosedTestnetHistory
             }) else { throw NexusKeyChangeError.pending }
         }
 

@@ -160,6 +160,125 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(retained, reloaded)
     }
 
+    /// The genesis Taira had before its reset of 2026-10-22.
+    static let earlierTairaGenesis = "hash:5C3E66C94E079079FF4FC46F59810B9C4EC7B2646DD45CE937831C0FDCE20C9B#44D9"
+
+    private func tairaRow(genesis: String?, state: NexusPendingState = .submitted, hash: String? = nil,
+                          age: TimeInterval = 0) throws -> NexusPendingTransaction {
+        let time = Date(timeIntervalSince1970: 1_792_000_000 - age)
+        return NexusPendingTransaction(
+            id: UUID(), idempotencyKey: UUID(), walletId: "test-wallet", networkId: .taira,
+            chainId: TairaDeploymentBinding.canonicalChainId, signingNetworkId: genesis,
+            sender: "testuﾛ1PﾍeｸﾊVZeｸYjﾛABRiﾕLｱｦｺjMﾀMAdYqﾊﾊCﾇｿﾓfreﾙ9M8GPH",
+            receiver: "testuﾛ1Pｷﾁﾉﾛｶﾋ2rﾃﾏjﾑtﾒﾛヱﾑ6783ｸwoZPi5ﾑﾇfM5JﾌｼzﾕT5VTX6",
+            assetDefinitionID: TairaClient.xorDefinition, amount: try PIQuantity("0.001"),
+            fee: try PIQuantity("0.01"), createdAt: time, updatedAt: time,
+            hash: state == .signing ? nil : hash ?? String(repeating: "ab", count: 32),
+            state: state, terminalBlockHeight: nil, errorClass: nil, historyReconciledAt: nil)
+    }
+
+    private func store(holding rows: [NexusPendingTransaction]) throws -> (NexusPendingTransactionStore, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = try NexusPendingTransactionStore(baseURL: directory)
+        let journal = directory.appendingPathComponent("SORA/PendingTransactions/nexus-v1.json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try DurableFileWriter.write(encoder.encode(rows), to: journal, fileManager: .default, protection: .completeUntilFirstUserAuthentication)
+        return (store, journal)
+    }
+
+    /// A send signed for a Taira that a reset has replaced can never be confirmed. Its row stays as it was
+    /// written, and does not hold back the sends on today's Taira for good.
+    func testASendFromBeforeATestnetResetDoesNotHoldBackNewSends() async throws {
+        for state in [NexusPendingState.signing, .submitting, .submissionUnknown, .submitted, .approved, .rejected] {
+            let old = try tairaRow(genesis: Self.earlierTairaGenesis, state: state)
+            let (store, _) = try store(holding: [old])
+            try await store.requireCurrentChainMutationAdmission()
+            let new = try await store.put(try tairaRow(genesis: TairaClient.networkLiteral, state: .signing))
+            let rows = try await store.all()
+            XCTAssertEqual(rows, [old, new], "\(state)")
+            let resumed = try await NexusTransactionCoordinator(pendingStore: store).resumePending()
+            XCTAssertEqual(resumed.first, old, "The old row is never sent, settled or rewritten: \(state)")
+            do { _ = try await store.put(old); XCTFail("The old row was accepted for a change") }
+            catch { XCTAssertTrue(error is NexusToriiError) }
+        }
+    }
+
+    /// Everything that does not prove an earlier genesis keeps the refusal.
+    func testRowsThatNameNoEarlierGenesisStillHoldBackNewSends() async throws {
+        let current = TairaClient.networkLiteral
+        for genesis in ["", "different-testnet-genesis", current.lowercased(), current + "\n",
+                        String(Self.earlierTairaGenesis.dropLast()) + "0"] {
+            let (store, journal) = try store(holding: [try tairaRow(genesis: genesis)])
+            let before = try Data(contentsOf: journal)
+            let rows = try await store.all()
+            let resumed = try await NexusTransactionCoordinator(pendingStore: store).resumePending()
+            XCTAssertEqual(resumed, rows)
+            do { try await store.requireCurrentChainMutationAdmission(); XCTFail("Admitted beside \(genesis)") }
+            catch { XCTAssertTrue(error is NexusToriiError) }
+            do { _ = try await store.put(try tairaRow(genesis: current, state: .signing)); XCTFail("Inserted beside \(genesis)") }
+            catch { XCTAssertTrue(error is NexusToriiError) }
+            XCTAssertEqual(try Data(contentsOf: journal), before)
+        }
+        // A build before the genesis was written into rows: the chain UUID alone identified the network, as before.
+        XCTAssertFalse(try tairaRow(genesis: nil).isClosedTestnetHistory)
+    }
+
+    /// A full journal makes room with the oldest settled row. One from before a reset cannot be reconciled any
+    /// more, so it can go too; an unfinished row stays, whichever network it was signed for.
+    func testAFullJournalMakesRoomOnlyFromSettledRows() async throws {
+        let live = try (0 ..< 499).map { try tairaRow(genesis: TairaClient.networkLiteral, hash: String(format: "%064x", $0 + 1), age: 1_000) }
+        let unfinished = try live + [tairaRow(genesis: Self.earlierTairaGenesis)]
+        let (kept500, _) = try store(holding: unfinished)
+        do { _ = try await kept500.put(try tairaRow(genesis: TairaClient.networkLiteral, state: .signing)); XCTFail("An unfinished send was dropped") }
+        catch { XCTAssertTrue(error is NexusToriiError) }
+        let untouched = try await kept500.all()
+        XCTAssertEqual(untouched, unfinished)
+        let old = try tairaRow(genesis: Self.earlierTairaGenesis, state: .rejected)
+        let (full, _) = try store(holding: live + [old])
+        let new = try await full.put(try tairaRow(genesis: TairaClient.networkLiteral, state: .signing))
+        let kept = try await full.all()
+        XCTAssertEqual(kept, live + [new])
+        do { _ = try await full.put(try tairaRow(genesis: TairaClient.networkLiteral, state: .signing)); XCTFail("An unsettled send was dropped") }
+        catch { XCTAssertTrue(error is NexusToriiError) }
+        let after = try await full.all()
+        XCTAssertEqual(after, kept)
+    }
+
+    func testClosedTestnetHistoryNeedsAnotherWellFormedGenesisOnTaira() {
+        let current = TairaClient.networkLiteral, chain = TairaDeploymentBinding.canonicalChainId
+        func closed(_ network: NetworkId = .taira, chain: UUID? = TairaDeploymentBinding.canonicalChainId,
+                    genesis: String? = WalletUXTests.earlierTairaGenesis, legacy: Bool = false) -> Bool {
+            NexusClosedTestnetHistory.contains(networkId: network, chainId: chain, signingNetworkId: genesis,
+                                               hasLegacyDeployment: legacy, currentNetworkId: current)
+        }
+        XCTAssertTrue(closed())
+        XCTAssertFalse(closed(genesis: current)); XCTAssertFalse(closed(genesis: nil)); XCTAssertFalse(closed(genesis: "other"))
+        XCTAssertFalse(closed(chain: nil)); XCTAssertFalse(closed(chain: UUID())); XCTAssertFalse(closed(legacy: true))
+        for network in [NetworkId.minamoto, .sora2] {
+            XCTAssertFalse(closed(network, chain: chain))
+            XCTAssertFalse(closed(network, chain: NexusNetworkConfiguration.minamoto.chainId))
+        }
+        XCTAssertFalse(NexusClosedTestnetHistory.contains(networkId: .taira, chainId: chain, signingNetworkId: Self.earlierTairaGenesis,
+                                                          hasLegacyDeployment: false, currentNetworkId: "unknown"))
+    }
+
+    func testASendFromBeforeATestnetResetDoesNotHoldBackTheRemovalOfItsAccount() throws {
+        func check(_ row: NexusPendingTransaction) throws {
+            try WalletPendingDeletionPolicy.validate(nexusTransactions: [row], polkamarktTransactions: [],
+                                                     walletId: "test-wallet", soraAddress: "address")
+        }
+        for state in [NexusPendingState.signing, .submitted, .committed] {
+            XCTAssertNoThrow(try check(tairaRow(genesis: Self.earlierTairaGenesis, state: state)), "\(state)")
+            for genesis in [TairaClient.networkLiteral, nil, "different-testnet-genesis"] {
+                XCTAssertThrowsError(try check(tairaRow(genesis: genesis, state: state)), "\(state) \(genesis ?? "none")") {
+                    XCTAssertEqual($0 as? WalletPendingDeletionPreflightError, .unresolvedNexusTransaction)
+                }
+            }
+        }
+    }
+
     func testTairaSendQualificationDoesNotEnableProduction() throws {
         let signer = TairaTransactionSigner()
         let reader = TairaToriiConfirmationReader()
@@ -3874,6 +3993,32 @@ extension TairaFaucetAppTests {
         let record = try JSONDecoder().decode(TairaFaucetService.PendingClaim.self, from: Data(contentsOf: journalURL(fixture.directory, account: account.address)))
         XCTAssertEqual(record.transactionHash, fixture.hash)
     }
+    /// A lost claim, by an earlier version (its file's date tells the age) and by this one: "Check faucet request"
+    /// ends it long after its expiry and leaves a fresh one alone, and the next tap makes a new claim.
+    func testAClaimTheNetworkNeverTookIsLetGoLongAfterItsExpiry() async throws {
+        let account = try account(), configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
+        let hour: UInt64 = 3_600_000, now: UInt64 = 1_793_578_885_193
+        for (age, dated, isGone) in [(hour, false, true), (hour, true, true), (110_000, false, false), (110_000, true, false)] {
+            let fixture = try claimFixture(mode: .missing)
+            defer { fixture.remove() }
+            var record: [String: Any] = ["network": TairaClient.networkLiteral, "account": account.address,
+                                         "transactionHash": String(repeating: "b", count: 64), "amount": "25000"]
+            if dated { record["expiresAt"] = now - age + 100_000 }
+            let file = journalURL(fixture.directory, account: account.address)
+            try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: record).write(to: file)
+            let saved = Date(timeIntervalSince1970: TimeInterval(dated ? now : now - age) / 1000)
+            try FileManager.default.setAttributes([.modificationDate: saved], ofItemAtPath: file.path)
+            let service = TairaFaucetService(client: fixture.client(), directory: fixture.directory, checkTimeout: 2.5)
+            let outcome = try await service.request(account: account, configuration: configuration,
+                                                    contextIsCurrent: { true }, progress: { _ in })
+            XCTAssertEqual(outcome.state, isGone ? .neverIncluded : .pending, "age \(age), dated \(dated)")
+            let pending = try await service.hasPending(account: account.address)
+            XCTAssertEqual(pending, !isGone, "age \(age), dated \(dated)")
+            let requests = await fixture.requests()
+            XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" }, "a check only reads")
+        }
+    }
     func testFaucetContextChangedAfterPreparationCannotPersistOrSubmit() async throws {
         let fixture = try claimFixture(), account = try account(), checks = FaucetContextChecks()
         defer { fixture.remove() }
@@ -3943,7 +4088,7 @@ private actor FaucetFixtureRecords {
     func append(_ phase: TairaFaucetService.Phase) { switch phase { case .preparing: phases.append("preparing"); case .submitting: phases.append("submitting"); case .checking: phases.append("checking") } }
 }
 private final class FaucetPersistenceFixture: @unchecked Sendable {
-    enum Mode { case applied, rejected, rateLimited, invalidStatus }
+    enum Mode { case applied, rejected, rateLimited, invalidStatus, missing }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let clock = FaucetFixtureClock()
     let hash: String, prepared: Data, policy: Data, puzzle: Data, status: Data
@@ -3980,7 +4125,8 @@ private final class FaucetPersistenceFixture: @unchecked Sendable {
                 XCTAssertEqual(saved.transactionHash, hash)
                 if mode == .rateLimited { return .init(data: Data(), statusCode: 429, retryAfterSeconds: 75) }
                 return .init(data: Data("{}".utf8), statusCode: 202)
-            case "/v1/pipeline/transactions/status": return .init(data: status)
+            case "/v1/pipeline/transactions/status":
+                return mode == .missing ? .init(data: Data(), statusCode: 404) : .init(data: status)
             default: XCTFail("Unexpected request"); throw URLError(.badURL)
             }
         }, clock: { [clock] in clock.now() }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" })

@@ -25,6 +25,9 @@ final class RecentActivityItemService {
                                                                      ActivityContentViewModel(),
                                                                      ActivityContentViewModel() ]
     
+    /// Set when the last read could not tell what the recent activity is.
+    private(set) var gap: RecentActivityGap?
+
     var updateHandler: (() -> Void)?
     private var loadTask: Task<Void, Never>?
     private let assetId: String
@@ -63,9 +66,22 @@ final class RecentActivityItemService {
         let historyService = self.historyService
         let assetId = self.assetId
         loadTask = Task { @MainActor [weak self] in
-            let transactions = (try? await historyService.getHistory(count: 100, assetId: assetId)) ?? []
+            let read: Result<[Transaction], RecentActivityGap>
+            do {
+                read = .success(try await historyService.getHistory(count: 100, assetId: assetId))
+            } catch {
+                read = .failure(error as? RecentActivityGap ?? .unavailable)
+            }
             guard !Task.isCancelled, let self else { return }
-            historyViewModels = recentRows(from: transactions)
+            switch read {
+            case let .success(transactions):
+                gap = nil
+                historyViewModels = recentRows(from: transactions)
+            case let .failure(reason):
+                // The rows of an earlier read stay; the loading rows go.
+                gap = reason
+                historyViewModels = historyViewModels.filter { !$0.txHash.isEmpty }
+            }
             updateHandler?()
         }
     }

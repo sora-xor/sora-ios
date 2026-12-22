@@ -183,6 +183,11 @@ final class SupplyLiquidityViewModel {
         }
     }
     
+    /// The share of a balance picked last (Max is all of it) and the amount it gave. The network prices a
+    /// supply only once it has an amount, so a share of the asset that pays the fee is entered before the fee
+    /// is known, and again without the fee when it is.
+    private var chosenShare: (field: FocusedField, assetId: String, share: Decimal, amount: Decimal)?
+
     private var isPairEnabled = false
     private var isPairPresented = false
     private var isPairStateValid = false
@@ -288,23 +293,45 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
     }
 
     func didSelect(variant: Decimal) {
-        if focusedField == .one {
-            guard firstAssetBalance.balance.decimalValue > 0 else { return }
-            let isFeeAsset = assetManager?.assetInfo(for: firstAssetId)?.isFeeAsset ?? false
-            let value = firstAssetBalance.balance.decimalValue * variant
-            inputedFirstAmount = wholeUnits(max(.zero, isFeeAsset ? value - fee : value), for: firstAssetId)
-            view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
-        }
-        
-        if focusedField == .two {
-            guard secondAssetBalance.balance.decimalValue > 0 else { return }
-            let isFeeAsset = assetManager?.assetInfo(for: secondAssetId)?.isFeeAsset ?? false
-            let value = secondAssetBalance.balance.decimalValue * variant
-            inputedSecondAmount = wholeUnits(max(.zero, isFeeAsset ? value - fee : value), for: secondAssetId)
-            view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
+        let field = focusedField
+        let assetId = field == .one ? firstAssetId : secondAssetId
+        let balance = (field == .one ? firstAssetBalance : secondAssetBalance).balance.decimalValue
+        guard balance > 0 else { return }
+        enter(share: variant, of: balance, assetId: assetId, in: field)
+    }
+
+    private func enter(share: Decimal, of balance: Decimal, assetId: String, in field: FocusedField) {
+        let amount = shareAmount(share, of: balance, assetId: assetId)
+        chosenShare = (field, assetId, share, amount)
+        if field == .one {
+            inputedFirstAmount = amount
+            view?.set(firstAmountText: amount.transactionInputText)
+        } else {
+            inputedSecondAmount = amount
+            view?.set(secondAmountText: amount.transactionInputText)
         }
 
-        recalculate(field: focusedField)
+        recalculate(field: field)
+    }
+
+    private func shareAmount(_ share: Decimal, of balance: Decimal, assetId: String) -> Decimal {
+        guard let asset = assetManager?.assetInfo(for: assetId) else { return .zero }
+        return BalanceShare.amount(balance: balance, share: share, fee: asset.isFeeAsset ? fee : .zero,
+                                   precision: Int(asset.precision))
+    }
+
+    /// The fee just arrived: a share still in its field that leaves too little for it is entered again without
+    /// it. A share too small to pay the fee at all stays, with the "not enough balance" it already shows.
+    private func settleChosenShare() -> Bool {
+        guard let chosenShare, chosenShare.field == focusedField else { return false }
+        let isFirst = chosenShare.field == .one
+        let balance = (isFirst ? firstAssetBalance : secondAssetBalance).balance.decimalValue
+        guard chosenShare.assetId == (isFirst ? firstAssetId : secondAssetId),
+              chosenShare.amount == (isFirst ? inputedFirstAmount : inputedSecondAmount) else { return false }
+        let settled = shareAmount(chosenShare.share, of: balance, assetId: chosenShare.assetId)
+        guard settled > 0, settled < chosenShare.amount else { return false }
+        enter(share: chosenShare.share, of: balance, assetId: chosenShare.assetId, in: chosenShare.field)
+        return true
     }
     
     func viewDidLoad() {
@@ -733,6 +760,10 @@ extension SupplyLiquidityViewModel {
                     self.apyPair = pair
                 }
                 self.fee = exactFee
+                guard !self.settleChosenShare() else {
+                    completion?()
+                    return
+                }
                 self.warningViewModel?.isHidden = self.isEnoughtFeeAssetLiquidity
 
                 let basedAmount = focusedField == .one ? firstAmount : secondAmount

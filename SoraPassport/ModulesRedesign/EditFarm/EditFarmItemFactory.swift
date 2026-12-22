@@ -28,6 +28,7 @@ final class EditFarmItemFactory {
         stakeFeeAmount: Decimal,
         sharePercentage: Decimal,
         stakedSelection: FarmShareSelection,
+        isRemoved: Bool = false,
         viewModel: EditFarmViewModelProtocol,
         service: EditFarmItemService?
     ) -> EditFarmItem {
@@ -35,6 +36,7 @@ final class EditFarmItemFactory {
         let editFarmItem = EditFarmItem(
             sharePercentage: sharePercentage,
             stakedSelection: stakedSelection,
+            maximumSelection: isRemoved ? stakedSelection : .maximum,
             stakeFeeAmount: stakeFeeAmount,
             service: service
         )

@@ -423,7 +423,10 @@ extension ApplicationConfig: ApplicationConfigProtocol {
             return UserDefaults.standard.array(forKey: Constants.backupedAddresses) as? [String] ?? []
         }
         set {
+            let changed = newValue != backupedAccountAddresses
             UserDefaults.standard.set(newValue, forKey: Constants.backupedAddresses)
+            // The Wallet home shows its backup reminder from this list.
+            if changed { EventCenter.shared.notify(with: AccountBackuped()) }
         }
     }
 
@@ -462,22 +465,35 @@ extension ApplicationConfig: ApplicationConfigProtocol {
     }
     
     func getAvailableBackupedAccounts() -> [String] {
-        let savedAccounts = Set((UserDefaults.standard.array(forKey: Constants.savedAddresses)) as? [String] ?? [])
-        let backupedAccounts = Set((UserDefaults.standard.array(forKey: Constants.backupedAddresses)) as? [String] ?? [])
-        let allAccounts = Array(savedAccounts.union(backupedAccounts))
-        return allAccounts
+        let shown = UserDefaults.standard.array(forKey: Constants.savedAddresses) as? [String] ?? []
+        return Array(WalletBackupRecord.backedUp(shown: shown, drive: backupedAccountAddresses))
     }
     
+    /// Called once the owner has the copy: the phrase or seed was uncovered on screen, or the JSON
+    /// file was shared. Opening one of those screens is not enough.
     func updateAvailableBackupedAccounts(account: AccountItem) {
-        let address = account.address
-        var allAccountConfig = (UserDefaults.standard.array(forKey: Constants.savedAddresses)) as? [String] ?? []
-        if !allAccountConfig.contains(address) {
-            allAccountConfig.append(address)
-            UserDefaults.standard.set(allAccountConfig, forKey: Constants.savedAddresses)
+        let shown = UserDefaults.standard.array(forKey: Constants.savedAddresses) as? [String] ?? []
+        let marked = WalletBackupRecord.adding(account.address, to: shown)
+        if marked != shown {
+            UserDefaults.standard.set(marked, forKey: Constants.savedAddresses)
             EventCenter.shared.notify(with: AccountBackuped())
         }
     }
     
+    /// The settings kept by address for a removed account. The other accounts' stay.
+    func forget(address: String) {
+        let defaults = UserDefaults.standard
+        backupedAccountAddresses = WalletBackupRecord.removing(address, from: backupedAccountAddresses)
+        for key in [Constants.savedAddresses, Constants.shortPhraseWarnedAddresses] {
+            guard let marks = defaults.array(forKey: key) as? [String], marks.contains(address) else { continue }
+            defaults.set(WalletBackupRecord.removing(address, from: marks), forKey: key)
+        }
+        if var cards = defaults.object(forKey: Constants.enabledCards) as? [String: [Int]],
+           cards.removeValue(forKey: address) != nil {
+            defaults.set(cards, forKey: Constants.enabledCards)
+        }
+    }
+
     var commonConfigUrl: String {
         #if F_RELEASE
         return "https://config.polkaswap2.io/prod/common.json"
@@ -523,5 +539,21 @@ private enum GitHubUrl {
 
     static func url(suffix: String, branch: String = defaultBranch) -> URL? {
         baseUrl?.appendingPathComponent(branch).appendingPathComponent(suffix)
+    }
+}
+
+/// The accounts whose backup reminder the Wallet home no longer shows.
+enum WalletBackupRecord {
+    /// `shown`: a phrase or seed uncovered, or a JSON file shared. `drive`: a Google Drive backup.
+    static func backedUp(shown: [String], drive: [String]) -> Set<String> {
+        Set(shown).union(drive)
+    }
+
+    static func adding(_ address: String, to marks: [String]) -> [String] {
+        marks.contains(address) ? marks : marks + [address]
+    }
+
+    static func removing(_ address: String, from marks: [String]) -> [String] {
+        marks.filter { $0 != address }
     }
 }

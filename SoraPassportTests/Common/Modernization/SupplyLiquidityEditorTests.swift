@@ -16,7 +16,7 @@ import XCTest
     return f
   }
   private func wait(_ condition: () -> Bool) async {
-    for _ in 0..<150 {
+    for _ in 0..<600 {
       if condition() { return }
       try? await Task.sleep(nanoseconds: 5_000_000)
     }
@@ -176,6 +176,44 @@ import XCTest
     f.model.didSelect(variant: Decimal(string: "0.5")!)
     XCTAssertEqual(f.model.inputedFirstAmount, 4)
     XCTAssertEqual(f.model.inputedSecondAmount, 8)
+  }
+  func testMaxBeforeTheFirstEstimateLeavesTheFeeAndCanBeReviewed() async {
+    let f = make()
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    // Max on XOR with nothing entered before: no fee has been read yet. (As the screen does it.)
+    f.model.focusedField = .one
+    f.model.didSelect(variant: 1)
+    f.model.recalculate(field: .one)
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.supplyReviews.first?.2, 9)
+    XCTAssertEqual(f.routes.supplyReviews.first?.3, 18)
+    XCTAssertEqual(f.routes.supplyReviews.first?.4, 1)
+  }
+  func testAnAmountTypedAfterMaxIsNotChangedWhenTheFeeArrives() async {
+    let f = make()
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    f.model.didSelect(variant: 1)
+    f.model.inputedFirstAmount = Decimal(string: "9.5")!
+    f.model.recalculate(field: .one)
+    let done = expectation(description: "fee of the typed amount")
+    f.model.updateDetails { done.fulfill() }
+    await fulfillment(of: [done], timeout: 2)
+    XCTAssertEqual(f.model.inputedFirstAmount, Decimal(string: "9.5"))
+    XCTAssertFalse(f.view.enabled)
+  }
+  func testAShareOfABalanceLeavesItsFeeInWholeUnits() {
+    func amount(_ balance: String, _ share: String, _ fee: String, _ precision: Int = 18) -> Decimal {
+      BalanceShare.amount(
+        balance: Decimal(string: balance)!, share: Decimal(string: share)!,
+        fee: Decimal(string: fee)!, precision: precision)
+    }
+    XCTAssertEqual(amount("10", "1", "0.0007"), Decimal(string: "9.9993"))
+    XCTAssertEqual(amount("10", "0.5", "1"), 4)
+    XCTAssertEqual(amount("20.03", "0.5", "0", 2), Decimal(string: "10.01"))
+    XCTAssertEqual(amount("0.0005", "1", "0.0007"), 0)
   }
   func testOutputPercentageRecalculatesInputUsingPoolReserves() async {
     let f = make()

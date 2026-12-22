@@ -41,6 +41,7 @@ final class AccountOptionsInteractor {
     private let networkStore: () throws -> WalletNetworkStore
     private let selectedSettings: SelectedWalletSettingsProtocol
     private let pendingJournals: WalletPendingDeletionJournals
+    private let removalCleanup: WalletRemovalCleanup
     private let stopWalletServices: () -> Void
     private let notificationCenter: NotificationCenter
     private let localSignerProbe: AccountOptionsLocalSignerProbe?
@@ -63,6 +64,7 @@ final class AccountOptionsInteractor {
          networkStore: @escaping () throws -> WalletNetworkStore = { try WalletNetworkStore() },
          selectedSettings: SelectedWalletSettingsProtocol = SelectedWalletSettings.shared,
          pendingJournals: WalletPendingDeletionJournals = WalletPendingDeletionJournals(),
+         removalCleanup: WalletRemovalCleanup = WalletRemovalCleanup(),
          stopWalletServices: @escaping () -> Void = { ServiceCoordinator.shared.throttle() },
          notificationCenter: NotificationCenter = .default,
          localSignerProbe: AccountOptionsLocalSignerProbe? = nil,
@@ -84,6 +86,7 @@ final class AccountOptionsInteractor {
         self.networkStore = networkStore
         self.selectedSettings = selectedSettings
         self.pendingJournals = pendingJournals
+        self.removalCleanup = removalCleanup
         self.stopWalletServices = stopWalletServices
         self.notificationCenter = notificationCenter
         self.localSignerProbe = localSignerProbe
@@ -805,17 +808,7 @@ enum WalletPendingDeletionPolicy {
                 .unfinishedBridgeTransfer
         }
 
-        let hasUnresolvedNexusTransaction = nexusTransactions.contains {
-            transaction in
-            guard transaction.walletId == walletId else {
-                return false
-            }
-            if transaction.state == .committed {
-                return transaction.historyReconciledAt == nil
-            }
-            return !transaction.state.isTerminal
-        }
-        guard !hasUnresolvedNexusTransaction else {
+        guard !nexusTransactions.contains(where: { blocksRemoval($0, walletId: walletId) }) else {
             throw WalletPendingDeletionPreflightError
                 .unresolvedNexusTransaction
         }
@@ -839,6 +832,16 @@ enum WalletPendingDeletionPolicy {
                 .unresolvedSora2Submission
         }
     }
+
+    static func blocksRemoval(_ transaction: NexusPendingTransaction, walletId: String) -> Bool {
+        guard transaction.walletId == walletId, !transaction.isClosedTestnetHistory else {
+            return false
+        }
+        if transaction.state == .committed {
+            return transaction.historyReconciledAt == nil
+        }
+        return !transaction.state.isTerminal
+    }
 }
 
 struct WalletPendingDeletionJournals {
@@ -859,6 +862,17 @@ struct WalletPendingDeletionJournals {
     /// aside or passed over here): an unreadable row may be the claim.
     var hashiBridge: (String) throws -> [HashiBridgeTransfer] = { account in
         try HashiBridgeStore().everyTransfer(account: account)
+    }
+}
+
+/// What else is stored about a removed account, outside its keys, settings and unfinished work.
+/// Runs under the removal's lease, once the account is out of the inventory, and never stops it.
+struct WalletRemovalCleanup {
+    var history: (String) -> Void = { address in
+        Task { await PIValidatedHistoryCache.shared.remove(address: address) }
+    }
+    var finishedBridgeTransfers: (_ account: String, _ othersRemain: Bool) throws -> Void = {
+        try HashiBridgeStore().removeFinished(account: $0, othersRemain: $1)
     }
 }
 
@@ -1403,12 +1417,13 @@ private extension AccountOptionsInteractor {
             )
             return
         }
-        let backupedAddresses =
-            ApplicationConfig.shared.backupedAccountAddresses
-        ApplicationConfig.shared.backupedAccountAddresses =
-            backupedAddresses.filter {
-                $0 != account.address
-            }
+        ApplicationConfig.shared.forget(address: account.address)
+        removalCleanup.history(account.address)
+        do {
+            try removalCleanup.finishedBridgeTransfers(account.address, !accounts.isEmpty)
+        } catch {
+            // A file that cannot be read in full stays. The account is already removed.
+        }
         // The record of which Google accounts hold its backup goes with the
         // wallet. The backups themselves stay in Drive.
         backupAccountStore.remove(for: account.address)

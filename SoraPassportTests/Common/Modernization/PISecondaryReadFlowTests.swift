@@ -481,6 +481,38 @@ final class ValidatedHistoryCacheBoundaryTests: XCTestCase {
         let newest = await cache.load(address: "wallet-64", count: 10, page: 1)
         XCTAssertEqual(newest?.elements.first?.address, "wallet-64")
     }
+    func testRemovingAnAccountDeletesEveryPageOfItAndNoOther() async throws {
+        for address in ["removed", "removed-not", "stays"] {
+            for (count, page) in [(1, 1), (10, 1), (10, 2), (100, 20)] { try await save(address: address, count: count, page: page) }
+        }
+        XCTAssertEqual(try files().count, 12)
+        await cache.remove(address: "removed")
+        XCTAssertEqual(try files().count, 8)
+        for (count, page) in [(1, 1), (10, 1), (10, 2), (100, 20)] {
+            let removed = await cache.load(address: "removed", count: count, page: page)
+            let similar = await cache.load(address: "removed-not", count: count, page: page)
+            let other = await cache.load(address: "stays", count: count, page: page)
+            XCTAssertNil(removed); XCTAssertNotNil(similar); XCTAssertNotNil(other)
+        }
+    }
+    func testAnAnswerThatArrivesAfterItsAccountWasRemovedIsNotSaved() async throws {
+        await cache.remove(address: "removed")
+        try await save(address: "removed"); XCTAssertTrue(try files().isEmpty)
+        try await save(address: "stays"); XCTAssertEqual(try files().count, 1)
+        // The same account, imported again later.
+        await cache.remove(address: "back", now: Date(timeIntervalSinceNow: -121))
+        try await save(address: "back"); XCTAssertEqual(try files().count, 2)
+    }
+    /// A page past its age is never shown again. It goes with the next save, whoever it was saved for.
+    func testAPagePastItsAgeIsDeletedAtTheNextSave() async throws {
+        try await save(address: "old"); let old = try XCTUnwrap(files().first)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -25 * 60 * 60)], ofItemAtPath: old.path)
+        try await save(address: "yesterday")
+        let recent = try XCTUnwrap(files().first)
+        XCTAssertEqual(try files().count, 1); XCTAssertNotEqual(recent.lastPathComponent, old.lastPathComponent)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -23 * 60 * 60)], ofItemAtPath: recent.path)
+        try await save(address: "new"); XCTAssertEqual(try files().count, 2)
+    }
     func testIncompletePageWithoutCursorIsNeverPersisted() async throws {
         try await save(end: false); XCTAssertTrue(try files().isEmpty)
     }

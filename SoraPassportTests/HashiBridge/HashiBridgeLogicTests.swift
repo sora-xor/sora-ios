@@ -344,7 +344,15 @@ final class HashiBridgeLogicTests: XCTestCase {
                     let zero = EthereumHex.string(Data(repeating: 0, count: 32))
                     result = params.first == EthereumHex.string(statusKey) ? "0x04" : (request.url?.host == "absent.invalid" ? zero : hash)
                 }
-                let body = try JSONSerialization.data(withJSONObject: ["id": call["id"] ?? 1, "jsonrpc": "2.0", "result": result])
+                var answer: [String: Any] = ["id": call["id"] ?? 1, "jsonrpc": "2.0", "result": result]
+                if method == "system_dryRun" {
+                    // What the public nodes answer.
+                    answer["result"] = nil
+                    answer["error"] = ["code": -32601, "message": "RPC call is unsafe to be called externally"]
+                } else if method == "state_call" {
+                    answer["result"] = params.last == "0x01" ? "0x0000" : "0x000102"
+                }
+                let body = try JSONSerialization.data(withJSONObject: answer)
                 let url = try XCTUnwrap(request.url)
                 let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                                             headerFields: ["Content-Type": "application/json"]))
@@ -355,6 +363,23 @@ final class HashiBridgeLogicTests: XCTestCase {
                 client?.urlProtocol(self, didFailWithError: error)
             }
         }
+    }
+
+    /// Public nodes refuse `system_dryRun`, and a transfer without a dry run is signed and never sent.
+    func testTheDryRunUsesACallThatPublicNodesAnswer() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SnapshotProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let node = HashiBridgeSoraRPC(engine: Sora2BoundedHTTPJSONRPCEngine(
+            nodeURL: try XCTUnwrap(URL(string: "https://public.invalid")), session: session), runtime: nil)
+        _ = SnapshotProtocol.takeCalls()
+        let accepted = try await node.dryRun("0x01")
+        XCTAssertEqual(accepted, .ok)
+        let refused = try await node.dryRun("0x02")
+        XCTAssertEqual(refused, .dispatchError("BadOrigin"))
+        XCTAssertEqual(SnapshotProtocol.takeCalls(), ["state_call BlockBuilder_apply_extrinsic 0x01",
+                                                      "state_call BlockBuilder_apply_extrinsic 0x02"])
     }
 
     func testIncomingStatusUsesTheSameFinalizedBlockAsItsMapping() async throws {

@@ -23,6 +23,7 @@ import Anchorage
 final class AccountExportRawSeedViewController: SoramitsuViewController, ControllerBackedProtocol {
 
     var presenter: AccountExportRawSeedPresenterProtocol!
+    var onSecretShown: (() -> Void)?
     private var hasSeed = false
     private var rawSeed = ""
     private var revealed = false
@@ -117,6 +118,7 @@ final class AccountExportRawSeedViewController: SoramitsuViewController, Control
         guard hasSeed, UIApplication.shared.applicationState == .active,
               !(view.window?.windowScene?.screen.isCaptured ?? UIScreen.main.isCaptured) else { return }
         revealed = true
+        onSecretShown?()
         updateVisibility()
         hideTimer?.invalidate()
         let timer = Timer(timeInterval: 60, repeats: false) { [weak self] _ in self?.hideSeed() }
@@ -215,3 +217,5 @@ extension AccountExportRawSeedViewController: Localizable {
 }
 
 extension AccountExportRawSeedViewController: AccountExportRawSeedViewProtocol {}
+
+extension AccountExportRawSeedViewController: WalletSecretRevealing {}
