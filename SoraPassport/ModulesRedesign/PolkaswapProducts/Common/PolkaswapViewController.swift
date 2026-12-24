@@ -180,7 +180,7 @@ final class PolkaswapViewController: SoramitsuViewController {
         button.sora.title = R.string.localizable.review(preferredLanguages: .currentLocale)
         button.sora.cornerRadius = .large
         button.sora.backgroundColor = .additionalPolkaswap
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.isEnabled = false
         button.accessibilityIdentifier = "swap.review"
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
@@ -339,7 +339,7 @@ final class PolkaswapViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(containerView)
         view.addSubview(actionBar)
 

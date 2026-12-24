@@ -41,11 +41,8 @@ final class AccountExportRawSeedViewController: SoramitsuViewController, Control
 
     private var containerView: SoramitsuView = {
         SoramitsuView().then {
-            $0.sora.backgroundColor = .bgSurface
-            $0.sora.material = .solid
+            $0.sora.material = .glass
             $0.sora.cornerRadius = .max
-            $0.layer.masksToBounds = true
-            $0.sora.shadow = .default
         }
     }()
 
@@ -89,7 +86,7 @@ final class AccountExportRawSeedViewController: SoramitsuViewController, Control
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        soramitsuView.sora.backgroundColor = .bgPage
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         configure()
         // Also when the scene moves to another screen (a phone folded or unfolded).
         [UIApplication.willResignActiveNotification, UIScreen.capturedDidChangeNotification,

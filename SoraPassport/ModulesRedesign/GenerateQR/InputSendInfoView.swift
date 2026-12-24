@@ -131,7 +131,7 @@ final class InputSendInfoView: SoramitsuView {
         button.accessibilityIdentifier = "request.create"
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
         button.sora.title = R.string.localizable.commonCreateQrRequest(preferredLanguages: .currentLocale)
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.cornerRadius = .large
         button.sora.backgroundColor = .accentPrimary
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
@@ -142,6 +142,7 @@ final class InputSendInfoView: SoramitsuView {
     
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
+        sora.clipsToBounds = false
         setupSubviews()
         setupConstraints()
         updateAmountTitle()
@@ -198,17 +199,18 @@ final class InputSendInfoView: SoramitsuView {
     private func setupConstraints() {
         let content = scrollView.contentLayoutGuide
         NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // Wider than the cards by the page's margins, so that it does not cut their shadows off.
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -LayoutCanvas.pageMargin),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: LayoutCanvas.pageMargin),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: createRequestButton.topAnchor, constant: -8),
             content.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
             assetView.topAnchor.constraint(equalTo: content.topAnchor),
-            assetView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            assetView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            assetView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: LayoutCanvas.pageMargin),
+            assetView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -LayoutCanvas.pageMargin),
             recipientView.topAnchor.constraint(equalTo: assetView.bottomAnchor, constant: 12),
-            recipientView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            recipientView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            recipientView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: LayoutCanvas.pageMargin),
+            recipientView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -LayoutCanvas.pageMargin),
             recipientView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             createRequestButton.leadingAnchor.constraint(equalTo: leadingAnchor),
             createRequestButton.trailingAnchor.constraint(equalTo: trailingAnchor),

@@ -182,6 +182,95 @@ final class LitMaterialsTests: XCTestCase {
         XCTAssertNil(button.layer.sublayers?.first?.contents)
     }
 
+    // MARK: Popups are sheets of glass
+
+    func testGlassAskedForByNameIsGlassAtAnySize() throws {
+        for size in [CGSize(width: 300, height: 200), CGSize(width: 300, height: 44)] {
+            let card = SoramitsuView()
+            card.sora.material = .glass
+            card.sora.cornerRadius = .max
+            card.bounds = CGRect(origin: .zero, size: size)
+            let plate = try XCTUnwrap(plates(in: card).first)
+            XCTAssertEqual(plate.material, .glass)
+            XCTAssertEqual(plate.frame.size, size)
+            XCTAssertFalse(card.clipsToBounds, "its shadow lies outside it")
+        }
+    }
+
+    func testAGlassButtonIsStainedOnlyWhileItCanBePressed() throws {
+        let button = SoramitsuButton()
+        button.sora.material = .glass
+        button.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        button.layoutIfNeeded()
+        let plate = try XCTUnwrap(plates(in: button).first)
+        XCTAssertEqual(plate.material, .glass)
+        XCTAssertNotNil(plate.stain, "the one main action is tinted")
+        button.sora.isEnabled = false
+        button.layoutIfNeeded()
+        XCTAssertNil(plate.stain, "and clear while it is off")
+        XCTAssertEqual(plates(in: button).count, 1)
+        button.sora.isEnabled = true
+        button.layoutIfNeeded()
+        XCTAssertNotNil(plate.stain)
+    }
+
+    /// A popup shows the screen behind it through its glass; a page that hides that screen stays opaque.
+    func testAPopupIsASheetOfGlassAndAFullScreenPageIsNot() throws {
+        let popup = BlurViewController()
+        popup.loadViewIfNeeded()
+        popup.beginAppearanceTransition(true, animated: false)
+        popup.endAppearanceTransition()
+        let glass = try XCTUnwrap(popup.view.subviews.first as? LitSheetGlassView, "under everything on the popup")
+        XCTAssertEqual(glass.isTransparent, !UIAccessibility.isReduceTransparencyEnabled)
+        XCTAssertFalse(glass.isUserInteractionEnabled)
+        popup.beginAppearanceTransition(false, animated: false)
+        popup.endAppearanceTransition()
+        popup.beginAppearanceTransition(true, animated: false)
+        popup.endAppearanceTransition()
+        XCTAssertEqual(popup.view.subviews.filter { $0 is LitSheetGlassView }.count, 1, "laid once")
+
+        let page = BlurViewController()
+        page.modalPresentationStyle = .overFullScreen
+        page.loadViewIfNeeded()
+        page.beginAppearanceTransition(true, animated: false)
+        page.endAppearanceTransition()
+        XCTAssertTrue(page.view.subviews.first is AuroraView)
+        XCTAssertFalse(page.view.subviews.contains { $0 is LitSheetGlassView })
+    }
+
+    /// A screen with a page of its own (the bridge's token list) must not cover the popup's glass with it.
+    func testAPageOnAPopupLetsTheGlassThrough() throws {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for (style, hidden) in [(UIModalPresentationStyle.pageSheet, true), (.overFullScreen, false)] {
+            let popup = BlurViewController()
+            popup.modalPresentationStyle = style
+            let screen = UIViewController()
+            let page = AuroraView(style: .standard)
+            screen.view.addSubview(page)
+            popup.add(screen)
+            window.rootViewController = popup
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            XCTAssertEqual(page.isHidden, hidden)
+        }
+    }
+
+    /// UIKit's own background under a full-height sheet is opaque: with it the glass has nothing to blur.
+    func testSheetsOfGlassHaveNoSystemBackground() throws {
+        guard #available(iOS 26.1, *) else { throw XCTSkip("Detents have a background effect since iOS 26.1") }
+        for detent in LitSheetGlassView.detents([.medium(), .large()]) { XCTAssertNotNil(detent.backgroundEffect) }
+        XCTAssertNil(UISheetPresentationController.Detent.large().backgroundEffect, "other sheets keep UIKit's")
+    }
+
+    /// iOS 27 takes the alpha away from this control's background: a clear one came out as a black disc.
+    func testThePasteButtonHasABackgroundOfItsOwn() throws {
+        let color = try XCTUnwrap(SendRecipientCard().pasteButton.configuration.baseBackgroundColor)
+        XCTAssertEqual(color.cgColor.alpha, 1)
+        XCTAssertGreaterThan(SoramitsuButton.luminance(of: color), 0.9)
+    }
+
     // MARK: Baked images
 
     func testWellsGlassAndMarksHaveTheirImages() {

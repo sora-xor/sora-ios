@@ -22,8 +22,7 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
     
     private let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .custom(uiColor: .white)
-        view.sora.material = .solid
+        view.sora.material = .glass
         view.sora.cornerRadius = .max
         view.sora.axis = .vertical
         view.sora.alignment = .fill
@@ -34,6 +33,8 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
     private let firstAsset = ConfirmAssetView()
     private let secondAsset = ConfirmAssetView()
     private let operationImageView = UIImageView()
+    /// The arrow's own round pad, over the line between the two amounts.
+    private let operationPad = GlassView()
     private var bindingID = UUID()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -57,11 +58,13 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
         stackView.addArrangedSubviews(firstAsset, divider, secondAsset)
         operationImageView.translatesAutoresizingMaskIntoConstraints = false
         operationImageView.contentMode = .center
-        operationImageView.backgroundColor = .white
         operationImageView.tintColor = Lit.inkSecondary
         operationImageView.isAccessibilityElement = false
-        contentView.addSubviews(stackView, operationImageView)
-        operationImageView.centerYAnchor.constraint(equalTo: divider.centerYAnchor).isActive = true
+        operationPad.translatesAutoresizingMaskIntoConstraints = false
+        operationPad.shape = .capsule
+        operationPad.contentView.addSubview(operationImageView)
+        contentView.addSubviews(stackView, operationPad)
+        operationPad.centerYAnchor.constraint(equalTo: divider.centerYAnchor).isActive = true
     }
 
     private func setupConstraints() {
@@ -71,9 +74,11 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
             stackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             stackView.topAnchor.constraint(equalTo: contentView.topAnchor),
             
-            operationImageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            operationImageView.widthAnchor.constraint(equalToConstant: 44),
-            operationImageView.heightAnchor.constraint(equalToConstant: 24)
+            operationPad.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            operationPad.widthAnchor.constraint(equalToConstant: 32),
+            operationPad.heightAnchor.constraint(equalToConstant: 32),
+            operationImageView.centerXAnchor.constraint(equalTo: operationPad.centerXAnchor),
+            operationImageView.centerYAnchor.constraint(equalTo: operationPad.centerYAnchor)
         ])
     }
 }
@@ -100,7 +105,7 @@ extension ConfirmAssetsCell: SoramitsuTableViewCellProtocol {
         }
         let isSwap = item.operationImageName == "Wallet/swapArrow"
         operationImageView.image = isSwap ? UIImage(systemName: "arrow.down") : UIImage(named: item.operationImageName)
-        operationImageView.isHidden = operationImageView.image == nil
+        operationPad.isHidden = operationImageView.image == nil
         firstAsset.accessibilityLabel = [isSwap ? R.string.localizable.swapWantFrom(preferredLanguages: .currentLocale) : nil,
                                          firstAsset.accessibilityLabel].compactMap { $0 }.joined(separator: ", ")
         secondAsset.accessibilityLabel = [isSwap ? R.string.localizable.swapWantTo(preferredLanguages: .currentLocale) : nil,

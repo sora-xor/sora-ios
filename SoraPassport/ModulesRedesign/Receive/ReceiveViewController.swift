@@ -79,7 +79,7 @@ final class ReceiveViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(tableView)
     }
 

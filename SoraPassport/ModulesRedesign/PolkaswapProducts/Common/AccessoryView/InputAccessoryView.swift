@@ -92,8 +92,14 @@ final class InputAccessoryView: SoramitsuView {
 
     private func setup() {
         clipsToBounds = false
-        sora.backgroundColor = .bgSurface
+        // Frosted like the popup it is shown on, which scrolls behind it. The white alone keeps its text readable.
+        sora.backgroundColor = .custom(uiColor: Lit.milk)
         translatesAutoresizingMaskIntoConstraints = false
+        let frost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialLight))
+        frost.isUserInteractionEnabled = false
+        frost.frame = bounds
+        frost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(frost)
         addSubview(stackView)
     }
 

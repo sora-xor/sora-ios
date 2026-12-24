@@ -189,7 +189,7 @@ final class InputAssetAmountViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubviews(scrollView)
         scrollView.addSubview(stackView)
         view.addSubview(actionBar)

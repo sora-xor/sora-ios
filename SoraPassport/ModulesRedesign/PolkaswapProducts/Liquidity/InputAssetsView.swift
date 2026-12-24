@@ -82,14 +82,15 @@ final class InputAssetsView: SoramitsuView {
 /// The swap reverses direction. The same space on liquidity screens holds a static plus.
 final class SwapDirectionButton: UIControl {
     let glyphView = UIImageView()
+    /// A round pad standing over the edges of both cards, a little inside its hit target.
+    private let plate = LitPlateLayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .white
-        layer.cornerRadius = 16
-        layer.cornerCurve = .continuous
-        layer.borderWidth = 4
-        layer.borderColor = Lit.surface.cgColor
+        backgroundColor = .clear
+        plate.material = .pad
+        plate.elevation = 10
+        layer.insertSublayer(plate, at: 0)
         glyphView.tintColor = Lit.lacquerText
         glyphView.contentMode = .scaleAspectFit
         glyphView.translatesAutoresizingMaskIntoConstraints = false
@@ -116,9 +117,20 @@ final class SwapDirectionButton: UIControl {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pad = bounds.insetBy(dx: 2, dy: 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        plate.cornerRadiusValue = pad.height / 2
+        plate.frame = pad
+        CATransaction.commit()
+    }
+
     override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
+            plate.isPressedIn = isHighlighted
             LitMotion.press(self, pressed: isHighlighted, scale: 0.94)
         }
     }

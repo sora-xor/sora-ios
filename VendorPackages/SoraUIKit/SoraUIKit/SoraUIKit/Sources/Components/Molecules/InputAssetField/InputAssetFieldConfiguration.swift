@@ -27,7 +27,7 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     public var assetArrow: UIImage? {
         didSet {
             owner?.choiceButton.sora.rightImage = assetArrow
-            owner?.tokenPad.backgroundColor = assetArrow == nil ? .clear : Lit.surface
+            owner?.tokenPad.isRaised = assetArrow != nil
         }
     }
     
@@ -167,7 +167,8 @@ public final class InputAssetFieldConfiguration<Type: InputAssetField>: Soramits
     func updateView() {
         let outline: UIColor
         switch state {
-        case .focused: outline = Lit.outline
+        // The caret and the keyboard say most of it; a hard line round soft glass says it too loudly.
+        case .focused: outline = UIAccessibility.isDarkerSystemColorsEnabled ? Lit.outline : Lit.ink.withAlphaComponent(0.22)
         case .fail, .success: outline = style.palette.color(state.borderColor)
         case .default, .disabled: outline = .clear
         }

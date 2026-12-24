@@ -59,7 +59,8 @@ final class SendRecipientCard: SoramitsuView {
         let configuration = UIPasteControl.Configuration()
         configuration.displayMode = .iconOnly
         configuration.cornerStyle = .capsule
-        configuration.baseBackgroundColor = .clear
+        // White, not clear: iOS 27 draws a clear one as a solid black disc.
+        configuration.baseBackgroundColor = .white
         configuration.baseForegroundColor = Lit.lacquerText
         let control = UIPasteControl(configuration: configuration)
         // The icon shares a 44-point target with the adjacent scan button.
@@ -136,8 +137,7 @@ final class SendRecipientCard: SoramitsuView {
 
     private func setUp() {
         translatesAutoresizingMaskIntoConstraints = false
-        sora.material = .solid
-        sora.backgroundColor = .custom(uiColor: .white)
+        sora.material = .glass
         sora.cornerRadius = .max
         layer.cornerCurve = .continuous
 

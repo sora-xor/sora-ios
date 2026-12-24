@@ -118,8 +118,7 @@ final class OptionsView: SoramitsuView {
 
     private let cardView: SoramitsuView = {
         let view = SoramitsuView()
-        view.sora.material = .solid
-        view.sora.backgroundColor = .custom(uiColor: .white)
+        view.sora.material = .glass
         view.sora.cornerRadius = .max
         view.layer.cornerCurve = .continuous
         view.translatesAutoresizingMaskIntoConstraints = false

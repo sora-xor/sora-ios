@@ -23,7 +23,7 @@ class MenuItem: SoramitsuView {
     let horizontalStack: SoramitsuStackView = {
         var view = SoramitsuStackView()
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.sora.backgroundColor = .bgSurface
+        view.sora.backgroundColor = .custom(uiColor: .clear)
         view.sora.axis = .horizontal
         view.sora.cornerRadius = .max
         view.sora.distribution = .fill

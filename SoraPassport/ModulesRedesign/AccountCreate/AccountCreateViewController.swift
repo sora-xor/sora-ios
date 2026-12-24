@@ -54,10 +54,8 @@ final class AccountCreateViewController: SoramitsuViewController {
 
     private let containerView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .bgSurface
-        view.sora.material = .solid
+        view.sora.material = .glass
         view.sora.axis = .vertical
-        view.sora.shadow = .default
         view.spacing = 24
         view.sora.cornerRadius = .max
         view.sora.distribution = .fill
@@ -222,7 +220,7 @@ final class AccountCreateViewController: SoramitsuViewController {
             loadingView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
 
-        soramitsuView.sora.backgroundColor = .bgPage
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
 
         googleButton.isHidden = mode == .view || mode == .registration
         nextButton.isHidden = mode == .view

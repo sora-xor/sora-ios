@@ -81,7 +81,8 @@ final class HashiBridgeConfirmViewController: UIViewController {
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
+            sheet.detents = LitSheetGlassView.detents([.medium(), .large()])
+            sheet.preferredCornerRadius = LitSheetGlassView.sheetRadius
             sheet.prefersGrabberVisible = true
         }
     }
@@ -91,7 +92,7 @@ final class HashiBridgeConfirmViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = WalletUX.page
+        LitSheetGlassView.lay(in: view)
         view.accessibilityIdentifier = "hashi.confirm.sheet"
         let title = HashiBridgeUI.label(sheetTitle, FontType.headline1, .title2)
         title.accessibilityTraits = .header

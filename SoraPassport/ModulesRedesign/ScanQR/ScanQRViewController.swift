@@ -151,7 +151,7 @@ final class ScanQRViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgPage
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addLayoutGuide(previewSpace)
         view.addSubviews(qrFrameView, closeButton, titleLabel, photosStatus, galleryButton)
         for label in [cameraStatus, photosStatus] {

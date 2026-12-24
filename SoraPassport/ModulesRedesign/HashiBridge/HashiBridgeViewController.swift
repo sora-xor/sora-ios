@@ -427,8 +427,7 @@ final class HashiBridgeViewController: UIViewController {
         let picker = HashiBridgeTokenPickerViewController(options: options) { [weak self] option in
             Task { await self?.select(option) }
         }
-        let navigation = UINavigationController(rootViewController: picker)
-        present(navigation, animated: true)
+        NexusSora2Presentation.present(picker, from: self)
     }
 
     private func showError(_ error: Error?) {

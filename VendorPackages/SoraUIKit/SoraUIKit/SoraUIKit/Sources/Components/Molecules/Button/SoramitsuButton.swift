@@ -141,6 +141,10 @@ public final class SoramitsuButton: UIControl, Molecule {
             pressingView.layer.cornerRadius = layer.cornerRadius
             return
         }
+        if sora.material == .glass {
+            layGlassPlate(of: palette.color(sora.explicitBackgroundColor ?? type.enabledBackgroundColor))
+            return
+        }
         var isFilled = false
         if case .filled = type { isFilled = true }
         var isPlate = false
@@ -201,6 +205,32 @@ public final class SoramitsuButton: UIControl, Molecule {
         }
     }
 
+    /// A plate of the same glass the cards on a sheet are made of: tinted with the button's colour, or clear
+    /// when that is white. Disabled, it lies flat on the sheet and has no colour.
+    private func layGlassPlate(of color: UIColor) {
+        glass?.layer.removeFromSuperlayer()
+        glass = nil
+        let target = plate ?? LitPlateLayer()
+        if plate == nil {
+            plate = target
+            layer.insertSublayer(target, at: 0)
+        }
+        let isTinted = isEnabled && Self.material(of: color) != .pad
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        target.material = .glass
+        target.stain = isTinted ? color : nil
+        target.elevation = isEnabled ? 9 : 2
+        target.cornerRadiusValue = min(layer.cornerRadius, bounds.height / 2)
+        target.isPressedIn = isHighlighted
+        target.frame = bounds
+        CATransaction.commit()
+        backgroundColor = .clear
+        layer.masksToBounds = false
+        layer.shadowOpacity = 0
+        pressingView.layer.cornerRadius = layer.cornerRadius
+    }
+
     enum Material: Equatable { case bare, pad, ink, glass }
 
     /// What a filled button of this colour is made of.
@@ -255,7 +285,8 @@ public final class SoramitsuButton: UIControl, Molecule {
 
         let soraBackgroundColor = isEnabled ? (sora.explicitBackgroundColor ?? type.enabledBackgroundColor)
             : type.disabledBackgroundColor
-        let solid = sora.material == .solid
+        // On a flat fill or a clear plate a disabled title is still read; the older materials fade it out.
+        let solid = sora.material != .automatic
         let backgroundColor = isEnabled ? palette.color(soraBackgroundColor)
             : palette.color(soraBackgroundColor).withAlphaComponent(solid ? 0.09 : 0.04)
         sora.applyTypeBackground(.custom(uiColor: backgroundColor))

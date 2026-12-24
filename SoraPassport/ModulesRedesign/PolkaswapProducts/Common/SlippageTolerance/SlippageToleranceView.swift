@@ -160,12 +160,11 @@ final class SlippageToleranceView: SoramitsuView {
 
     let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .custom(uiColor: .white)
         view.sora.axis = .vertical
         view.sora.alignment = .fill
         view.sora.distribution = .fill
         view.sora.cornerRadius = .max
-        view.sora.material = .solid
+        view.sora.material = .glass
         view.spacing = 16
         view.translatesAutoresizingMaskIntoConstraints = false
         view.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
@@ -219,7 +218,7 @@ final class SlippageToleranceView: SoramitsuView {
         button.sora.backgroundColor = .additionalPolkaswap
         button.sora.horizontalOffset = 12
         button.sora.cornerRadius = .large
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.title = R.string.localizable.commonDone(preferredLanguages: .currentLocale)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.sora.addHandler(for: .touchUpInside) { [weak self] in

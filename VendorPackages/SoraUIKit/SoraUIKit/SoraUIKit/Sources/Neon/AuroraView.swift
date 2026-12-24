@@ -50,6 +50,12 @@ public final class AuroraView: UIView {
         observer.map(NotificationCenter.default.removeObserver)
     }
 
+    /// A screen that brings its own page and is shown on a popup stands on the popup's glass instead.
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { isHidden = !(superview is LitSheetGlassView) && isOnGlassSheet }
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.size != builtSize {

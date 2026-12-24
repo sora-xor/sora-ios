@@ -26,7 +26,9 @@ final class ProductListViewController: SoramitsuViewController {
 
     private lazy var tableView: SoramitsuTableView = {
         let tableView = SoramitsuTableView(type: .plain)
-        tableView.sora.backgroundColor = viewModel.mode == .selection ? .custom(uiColor: .white) : .bgSurface
+        tableView.sora.backgroundColor = .custom(uiColor: Lit.milk)
+        tableView.layer.borderWidth = 1
+        tableView.layer.borderColor = UIColor.white.withAlphaComponent(0.8).cgColor
         tableView.sectionHeaderHeight = 0
         tableView.sora.cornerMask = .all
         tableView.sora.cornerRadius = .extraLarge
@@ -177,7 +179,7 @@ final class ProductListViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = viewModel.mode == .selection ? .bgSurface : .custom(uiColor: .clear)
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(tableView)
         emptyState.translatesAutoresizingMaskIntoConstraints = false
         emptyState.axis = .vertical

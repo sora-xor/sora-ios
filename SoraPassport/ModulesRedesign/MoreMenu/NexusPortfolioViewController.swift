@@ -1372,7 +1372,11 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 return try await change.apply(choice, to: account, matching: candidate)
             }
         } activated: { next in activated(next) }
-        picker.sheetPresentationController?.prefersGrabberVisible = true
+        if let sheet = picker.sheetPresentationController {
+            sheet.detents = LitSheetGlassView.detents([.large()])
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = LitSheetGlassView.sheetRadius
+        }
         presenter.present(picker, animated: true)
     }
 

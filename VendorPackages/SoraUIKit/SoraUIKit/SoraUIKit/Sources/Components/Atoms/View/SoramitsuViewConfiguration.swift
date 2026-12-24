@@ -3,7 +3,11 @@ import UIKit
 public class SoramitsuViewConfiguration<Type: Element & UIView>: SoramitsuConfiguration<Type> {
 
     public var material: SoramitsuSurfaceMaterial = .automatic {
-        didSet { updatePlate() }
+        didSet {
+            // Glass casts its shadow outside the view.
+            if material == .glass, clipsToBounds { clipsToBounds = false }
+            updatePlate()
+        }
     }
     
     public var backgroundColor: SoramitsuColor = .custom(uiColor: .clear) {
@@ -25,7 +29,9 @@ public class SoramitsuViewConfiguration<Type: Element & UIView>: SoramitsuConfig
         var isSurface = false
         if case .bgSurface = backgroundColor { isSurface = true }
         let radius = owner.layer.cornerRadius
-        guard isSurface, material != .solid, !clipsToBounds, radius >= 10, !(owner is UIControl) else {
+        // Glass asked for by name is glass at any size; its colour is the glass's own. A control lays its own.
+        let isGlass = material == .glass
+        guard !(owner is UIControl), isGlass || (isSurface && material != .solid && !clipsToBounds && radius >= 10) else {
             plate?.removeFromSuperlayer()
             plate = nil
             return
@@ -38,6 +44,7 @@ public class SoramitsuViewConfiguration<Type: Element & UIView>: SoramitsuConfig
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         target.cornerRadiusValue = min(radius, min(owner.bounds.width, owner.bounds.height) / 2)
+        target.material = isGlass ? .glass : nil
         target.elevation = owner.bounds.height < 80 ? 9 : 16
         target.frame = owner.bounds
         CATransaction.commit()
@@ -218,7 +225,8 @@ public class SoramitsuViewConfiguration<Type: Element & UIView>: SoramitsuConfig
     }
 }
 
-/// `.solid` keeps a surface-coloured view flat; otherwise a rounded, unclipped one is glass or a pad.
+/// `.solid` keeps a surface-coloured view flat and `.glass` makes any view a sheet of glass; otherwise a
+/// rounded, unclipped surface is glass or a pad by its size.
 public enum SoramitsuSurfaceMaterial {
     case automatic
     case solid

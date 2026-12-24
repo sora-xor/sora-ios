@@ -23,10 +23,8 @@ class AppSettingsCardCell: SoramitsuTableViewCell {
 
     let containerView: SoramitsuView = {
         let container = SoramitsuView()
-        container.sora.backgroundColor = .bgSurface
+        container.sora.material = .glass
         container.sora.cornerRadius = .max
-        container.sora.clipsToBounds = true
-        container.sora.shadow = .default
         return container
     }()
 

@@ -1032,7 +1032,10 @@ final class WalletUXTests: XCTestCase {
             let buttons = accessory.stackView.arrangedSubviews.compactMap { $0 as? SoramitsuButton }
             XCTAssertEqual(buttons.count, 4)
             XCTAssertEqual(accessory.stackView.arrangedSubviews.count, 7)
-            let background = luminance(try XCTUnwrap(accessory.backgroundColor))
+            // The bar is glass: read it with nothing but black behind it, and without the help of its blur.
+            var white: CGFloat = 0, thickness: CGFloat = 0
+            XCTAssertTrue(try XCTUnwrap(accessory.backgroundColor).getWhite(&white, alpha: &thickness))
+            let background = luminance(UIColor(white: white * thickness, alpha: 1))
             for button in buttons {
                 let label = try XCTUnwrap(descendants(button).compactMap { $0 as? UILabel }.first { !($0.text ?? "").isEmpty })
                 let color = (label.attributedText?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor) ?? label.textColor!

@@ -213,7 +213,7 @@ final class WalletNetworkChoiceControl: UIControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     override var isHighlighted: Bool {
-        didSet { backgroundColor = isHighlighted ? Lit.surface : .clear }
+        didSet { backgroundColor = isHighlighted ? Lit.ink.withAlphaComponent(0.05) : .clear }
     }
 
     /// Reserve the badge and disclosure arrow first. A long balance or a
@@ -258,9 +258,9 @@ final class WalletNetworkChoicesCell: SoramitsuTableViewCell, SoramitsuTableView
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        let card = UIView()
-        card.backgroundColor = .white
-        card.layer.cornerRadius = Lit.sheetRadius
+        let card = SoramitsuView()
+        card.sora.material = .glass
+        card.sora.cornerRadius = .max
         card.layer.cornerCurve = .continuous
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
@@ -369,7 +369,7 @@ final class WalletNetworkPickerViewController: SoramitsuViewController {
         title = WalletUX.text("Receive on")
         navigationItem.title = title
         addCloseButton()
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),

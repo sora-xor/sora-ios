@@ -310,7 +310,8 @@ enum WalletUX {
 class WalletTableViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = WalletUX.page
+        // The page is the aurora behind the rows, or on a popup the popup's own glass.
+        view.backgroundColor = .clear
         view.tintColor = WalletUX.tokens.cyan
         tableView.backgroundView = AuroraView(style: .standard)
         tableView.separatorColor = WalletUX.tokens.divider
@@ -321,7 +322,7 @@ class WalletTableViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         var background = tableView.style == .plain ? UIBackgroundConfiguration.listPlainCell()
                                                    : UIBackgroundConfiguration.listGroupedCell()
-        background.backgroundColor = WalletUX.tokens.glassSolid
+        background.backgroundColor = tableView.isOnGlassSheet ? Lit.milk : WalletUX.tokens.glassSolid
         cell.backgroundConfiguration = background
         cell.tintColor = WalletUX.tokens.cyan
         if var content = cell.contentConfiguration as? UIListContentConfiguration {

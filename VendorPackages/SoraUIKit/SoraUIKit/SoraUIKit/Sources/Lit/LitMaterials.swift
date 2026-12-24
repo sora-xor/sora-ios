@@ -18,6 +18,8 @@ public enum Lit {
     public static let padLit = UIColor(litHex: 0xFDFCFA)
     public static let padShade = UIColor(litHex: 0xEFEDE8)
     public static let wellFloor = UIColor(litHex: 0xE4E1DA)
+    /// The white in a sheet of glass, for a list that has to clip its rows and so cannot carry a plate.
+    public static let milk = UIColor(litHex: 0xFFFFFF, alpha: 0.58)
 
     // Ink
     public static let ink = UIColor(litHex: 0x232220)
@@ -51,6 +53,13 @@ public extension UIColor {
     convenience init(litHex rgb: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
                   blue: CGFloat(rgb & 0xFF) / 255, alpha: alpha)
+    }
+
+    /// This colour with `amount` (0...1) of white light on it.
+    internal func lit(by amount: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
+        return UIColor(red: r + (1 - r) * amount, green: g + (1 - g) * amount, blue: b + (1 - b) * amount, alpha: a)
     }
 }
 
@@ -1093,6 +1102,8 @@ public final class LitPlateLayer: CALayer, LitLightListener {
     public var isPressedIn = false { didSet { if oldValue != isPressedIn { applyPress() } } }
     /// A sheet of another colour: for one that means something, like a warning.
     public var faceColor: UIColor? { didSet { applyFace() } }
+    /// Glass stained this colour: the window lies across it as it does across clear glass.
+    public var stain: UIColor? { didSet { if oldValue != stain { applyFace() } } }
     /// True when something live is blurred under the sheet, so its milk is thinner.
     public var isOverBackdrop = false { didSet { if oldValue != isOverBackdrop { applyFace() } } }
 
@@ -1246,14 +1257,19 @@ public final class LitPlateLayer: CALayer, LitLightListener {
             face.colors = [Lit.padLit.cgColor, Lit.padShade.cgColor]
             face.locations = [0, 1]
         } else if UIAccessibility.isReduceTransparencyEnabled {
-            face.colors = [Lit.surface.cgColor, Lit.surface.cgColor]
+            face.colors = [(stain ?? Lit.surface).cgColor, (stain ?? Lit.surface).cgColor]
             face.locations = [0, 1]
         } else {
             // The milk, thicker towards the window, and the window itself as two soft streaks across the sheet.
             let thin: CGFloat = isOverBackdrop ? 0.24 : 0
             let stops: [(CGFloat, CGFloat)] = [(0, 0.72), (0.20, 0.66), (0.24, 0.72), (0.32, 0.70), (0.36, 0.61), (0.42, 0.575),
                                                (0.44, 0.615), (0.48, 0.61), (0.50, 0.56), (0.60, 0.54), (1, 0.54)]
-            face.colors = stops.map { UIColor.white.withAlphaComponent($0.1 - thin).cgColor }
+            if let stain {
+                // Only as bright as white type on it can stand.
+                face.colors = stops.map { stain.lit(by: ($0.1 - 0.54) * 0.45).cgColor }
+            } else {
+                face.colors = stops.map { UIColor.white.withAlphaComponent($0.1 - thin).cgColor }
+            }
             face.locations = stops.map { NSNumber(value: Double($0.0)) }
         }
         CATransaction.commit()

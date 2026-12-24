@@ -166,9 +166,7 @@ public final class SoramitsuTableView: UITableView, Molecule {
 		if window != nil, isOnACard { refreshControl = nil }
 	}
 
-	private var isOnACard: Bool {
-		sequence(first: self as UIResponder, next: { $0.next }).contains { ($0 as? BlurViewController)?.isCard == true }
-	}
+	private var isOnACard: Bool { isOnGlassSheet }
 
 	func updateRefreshControl() {
 		if let handler = sora.paginationHandler, handler.possibleToMakePullToRefresh(), !isOnACard {

@@ -106,6 +106,8 @@ final class NexusKeyPicker: UIViewController {
     private var rows: [NexusKeyAlgorithm: NexusKeyOption] = [:]
     private let guidance = UILabel()
     private let action = UIButton(type: .system)
+    /// The action's glass, tinted while it can be pressed.
+    private let face = GlassView()
     private let close = UIButton(type: .system)
     private var busy = false
     private(set) var choice: NexusKeyAlgorithm
@@ -132,7 +134,7 @@ final class NexusKeyPicker: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Lit.page
+        LitSheetGlassView.lay(in: view)
         view.accessibilityIdentifier = "nexus.key.picker"
         let network = UILabel()
         network.text = NexusNetworkDetailViewController.networkLabel(for: networkId)
@@ -160,7 +162,7 @@ final class NexusKeyPicker: UIViewController {
 
         let list = UIStackView()
         list.axis = .vertical
-        list.backgroundColor = Lit.padLit
+        list.backgroundColor = Lit.milk
         list.layer.cornerRadius = Lit.sheetRadius
         list.layer.cornerCurve = .continuous
         list.clipsToBounds = true
@@ -185,6 +187,8 @@ final class NexusKeyPicker: UIViewController {
         content.axis = .vertical
         content.spacing = 14
         scroll.addSubview(content)
+        face.shape = .rounded(Lit.controlRadius)
+        face.plate.material = .glass
         action.accessibilityIdentifier = "nexus.key.apply"
         action.addAction(UIAction { [weak self] _ in self?.apply() }, for: .touchUpInside)
         view.addSubview(scroll)
@@ -271,9 +275,11 @@ final class NexusKeyPicker: UIViewController {
         }
         guidance.text = notes.joined(separator: "\n")
         var button = UIButton.Configuration.filled()
-        button.baseBackgroundColor = Lit.lacquerRed
-        button.baseForegroundColor = .white
-        button.cornerStyle = .medium
+        let isReady = !busy && !checking
+        face.plate.stain = isReady ? Lit.lacquerRed : nil
+        button.background.customView = face
+        button.background.backgroundColor = .clear
+        button.baseForegroundColor = isReady ? .white : Lit.inkSecondary
         status.isHidden = policyMessage == nil
         status.text = policyMessage
         status.textColor = Lit.lacquerText
@@ -287,7 +293,7 @@ final class NexusKeyPicker: UIViewController {
         button.showsActivityIndicator = busy || checking
         button.titleAlignment = .center
         action.configuration = button
-        action.isEnabled = !busy && !checking
+        action.isEnabled = isReady
 
         // The network message changes the height of the footer. Keep the
         // selected key and its sizes visible on smaller screens as well.

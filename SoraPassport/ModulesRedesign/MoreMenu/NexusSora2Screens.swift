@@ -836,7 +836,6 @@ final class NexusReceiveViewModel: ReceiveViewModelProtocol {
         guard isCurrent(), let controller = view?.controller else { return }
         let page = UIViewController()
         page.title = name
-        page.view.backgroundColor = Lit.surface
         let text = UITextView()
         text.isEditable = false
         text.isSelectable = true
@@ -855,7 +854,7 @@ final class NexusReceiveViewModel: ReceiveViewModelProtocol {
             text.leadingAnchor.constraint(equalTo: guide.leadingAnchor), text.trailingAnchor.constraint(equalTo: guide.trailingAnchor)
         ])
         page.addCloseButton()
-        controller.present(UINavigationController(rootViewController: page), animated: true)
+        NexusSora2Presentation.present(page, from: controller)
     }
 
     @MainActor

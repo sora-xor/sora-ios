@@ -42,7 +42,7 @@ final class ConfirmViewController: SoramitsuViewController {
         let button = SoramitsuButton()
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
         button.sora.cornerRadius = .large
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.backgroundColor = .additionalPolkaswap
         button.sora.isHidden = true
         button.sora.addHandler(for: .touchUpInside) { [weak self] in
@@ -117,7 +117,7 @@ final class ConfirmViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(tableView)
         view.addSubview(confirmButton)
     }

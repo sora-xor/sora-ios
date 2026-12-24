@@ -17,8 +17,7 @@ public final class InputAssetField: UIControl, Molecule {
     let containerView: SoramitsuView = {
         let view = SoramitsuView()
         view.sora.cornerRadius = .max
-        view.sora.material = .solid
-        view.sora.backgroundColor = .custom(uiColor: .white)
+        view.sora.material = .glass
         view.layer.cornerCurve = .continuous
         view.sora.borderWidth = 1
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -183,6 +182,8 @@ private extension InputAssetField {
         translatesAutoresizingMaskIntoConstraints = false
         // The card is a group: its title, balance, token and amount are each read on their own.
         isAccessibilityElement = false
+        // The glass card casts its shadow outside the field.
+        sora.clipsToBounds = false
         
         sora.addHandler(for: .touchUpInside) { [weak self] in
             self?.textField.becomeFirstResponder()
@@ -295,13 +296,19 @@ private extension InputAssetField {
     }
 }
 
-/// The token selector shares its background with the field when the token is fixed.
+/// The token selector: a soft pad raised from the glass, or bare on it when the token is fixed.
 public final class InputAssetTokenPad: UIControl {
+    private let plate = LitPlateLayer()
+
+    /// Whether it stands out as something to press.
+    public var isRaised = true { didSet { plate.isHidden = !isRaised } }
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = Lit.surface
-        layer.cornerCurve = .continuous
-        layer.cornerRadius = Lit.controlRadius
+        backgroundColor = .clear
+        plate.material = .pad
+        plate.elevation = 6
+        layer.insertSublayer(plate, at: 0)
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -309,9 +316,20 @@ public final class InputAssetTokenPad: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // A pill, until large text makes it taller than a line.
+        plate.cornerRadiusValue = min(bounds.height, 48) / 2
+        plate.frame = bounds
+        CATransaction.commit()
+    }
+
     public override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
+            plate.isPressedIn = isHighlighted
             LitMotion.press(self, pressed: isHighlighted)
         }
     }

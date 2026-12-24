@@ -30,8 +30,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
         let view = SoramitsuStackView()
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .custom(uiColor: .white)
-        view.sora.material = .solid
+        view.sora.material = .glass
         view.layoutMargins = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         view.isLayoutMarginsRelativeArrangement = true
         return view
@@ -64,7 +63,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(stackView)
     }
 

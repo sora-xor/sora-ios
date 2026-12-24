@@ -29,6 +29,7 @@ class PortfolioSheetViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        LitSheetGlassView.lay(in: view)
         header.addArrangedSubview(titleLabel)
         header.addArrangedSubview(closeButton)
         header.axis = .horizontal
@@ -69,7 +70,6 @@ class PortfolioSheetViewController: UIViewController {
 
     func applyTheme() {
         let tokens = PortfolioTheme.tokens
-        view.backgroundColor = tokens.sheet
         titleLabel.textColor = tokens.textPrimary
         var configuration = UIButton.Configuration.plain()
         configuration.image = PortfolioGlyphs.symbol("xmark", pointSize: 15, color: tokens.textPrimary)
@@ -95,14 +95,14 @@ class PortfolioSheetViewController: UIViewController {
     func present(from presenter: UIViewController) {
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
-            sheet.detents = [.custom(identifier: .init("portfolio.fit")) { [weak self] context in
+            sheet.detents = LitSheetGlassView.detents([.custom(identifier: .init("portfolio.fit")) { [weak self] context in
                 guard let self else { return context.maximumDetentValue * 0.6 }
                 self.loadViewIfNeeded()
                 let width = self.view.bounds.width > 0 ? self.view.bounds.width : presenter.view.bounds.width
                 return min(context.maximumDetentValue * 0.9, self.fittedHeight(width: width))
-            }, .large()]
+            }, .large()])
             sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = 28
+            sheet.preferredCornerRadius = LitSheetGlassView.sheetRadius
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
         }
         presenter.present(self, animated: true)

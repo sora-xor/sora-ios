@@ -45,6 +45,7 @@ open class BlurViewController: UIViewController {
 
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        layBackdrop()
         configureCard()
     }
 
@@ -118,18 +119,27 @@ open class BlurViewController: UIViewController {
     
     func setupView() {
         view.backgroundColor = SoramitsuUI.shared.theme.palette.color(backgroundColor)
-        // A screen presented here stands on its own page. Half a blur of the screen under it showed
-        // that screen's red as smears behind the controls.
-        let page = AuroraView(style: .standard)
-        page.frame = view.bounds
-        page.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(page)
-        view.sendSubviewToBack(page)
 
         panGestureRecognizer = UIPanGestureRecognizer(target: self, action: #selector(panGestureAction(_:)))
         panGestureRecognizer?.delegate = self
         panGestureRecognizer?.isEnabled = isClosable
         view.addGestureRecognizer(panGestureRecognizer!)
+    }
+
+    // MARK: Backdrop
+
+    /// What the screens here stand on: a card is a sheet of frosted glass, a full-screen page is opaque.
+    private(set) var backdrop: UIView?
+
+    /// Laid when the page is about to show, since how it is presented may be set any time before that.
+    private func layBackdrop() {
+        guard backdrop == nil || (backdrop is LitSheetGlassView) != isCard else { return }
+        backdrop?.removeFromSuperview()
+        let laid: UIView = isCard ? LitSheetGlassView() : AuroraView(style: .standard)
+        laid.frame = view.bounds
+        laid.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(laid, at: 0)
+        backdrop = laid
     }
 
     // MARK: Card
@@ -147,15 +157,15 @@ open class BlurViewController: UIViewController {
         presentationController?.delegate = self
         guard let card = sheetPresentationController else { return }
         card.prefersGrabberVisible = isClosable
-        card.preferredCornerRadius = 28
+        card.preferredCornerRadius = LitSheetGlassView.sheetRadius
         // A navigation bar leaves room for the grabber by itself; a screen without one starts under it.
         additionalSafeAreaInsets.top = children.contains { $0 is UINavigationController } ? 0 : Self.grabberRoom
-        if fittedHeight != nil {
-            card.detents = [.custom { [weak self] context in
-                guard let self, let fittedHeight = self.fittedHeight else { return context.maximumDetentValue }
-                return min(context.maximumDetentValue, fittedHeight(self.view.bounds.width))
-            }]
+        let detent: UISheetPresentationController.Detent = fittedHeight == nil ? .large() : .custom { [weak self] context in
+            guard let self, let fittedHeight = self.fittedHeight else { return context.maximumDetentValue }
+            return min(context.maximumDetentValue, fittedHeight(self.view.bounds.width))
         }
+        LitSheetGlassView.clearSystemBackground(of: detent)
+        card.detents = [detent]
     }
 
     /// The clock stands above a card on the window's own page (or on the dimmed screen behind), which is as

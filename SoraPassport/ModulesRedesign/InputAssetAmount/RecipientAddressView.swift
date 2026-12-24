@@ -27,9 +27,8 @@ final class RecipientAddressView: SoramitsuView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        sora.material = .solid
+        sora.material = .glass
         sora.cornerRadius = .max
-        sora.backgroundColor = .custom(uiColor: .white)
         layer.cornerCurve = .continuous
         isAccessibilityElement = true
         accessibilityTraits = .staticText

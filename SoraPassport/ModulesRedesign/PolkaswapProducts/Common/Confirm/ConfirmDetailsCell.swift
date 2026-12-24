@@ -22,11 +22,10 @@ final class ConfirmDetailsCell: SoramitsuTableViewCell {
     
     private let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .custom(uiColor: .white)
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
         view.sora.distribution = .fill
-        view.sora.material = .solid
+        view.sora.material = .glass
         view.spacing = 9
         view.layoutMargins = UIEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         view.isLayoutMarginsRelativeArrangement = true

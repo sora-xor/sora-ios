@@ -113,7 +113,8 @@ extension OnboardingMainWireframeProtocol {
         guard let host = view?.controller, host.presentedViewController == nil else { return }
         let sheet = OnboardingImportSheet(select: select)
         sheet.modalPresentationStyle = .pageSheet
-        sheet.sheetPresentationController?.detents = [.medium(), .large()]
+        sheet.sheetPresentationController?.detents = LitSheetGlassView.detents([.medium(), .large()])
+        sheet.sheetPresentationController?.preferredCornerRadius = LitSheetGlassView.sheetRadius
         sheet.sheetPresentationController?.prefersGrabberVisible = true
         host.present(sheet, animated: true)
     }
@@ -134,9 +135,7 @@ final class OnboardingImportSheet: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let page = AuroraView(frame: view.bounds)
-        page.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(page)
+        LitSheetGlassView.lay(in: view)
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)

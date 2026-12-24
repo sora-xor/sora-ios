@@ -139,6 +139,7 @@ final class ReceiveQRView: SoramitsuView {
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         sora.backgroundColor = .custom(uiColor: .clear)
+        sora.clipsToBounds = false
         stack.isHidden = true
         stack.axis = .vertical
         stack.spacing = 12
@@ -368,7 +369,7 @@ final class ReceiveQRView: SoramitsuView {
         button.sora.tintColor = color
         if let symbol { button.sora.leftImage = UIImage(systemName: symbol) }
         button.sora.title = title
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.imageSize = 24
         button.sora.horizontalOffset = 8
         button.sora.cornerRadius = .large

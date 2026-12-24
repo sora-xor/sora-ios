@@ -54,7 +54,7 @@ final class SendStepButton: UIView {
     let button: SoramitsuButton = {
         let button = SoramitsuButton()
         button.sora.horizontalOffset = LayoutCanvas.pageMargin
-        button.sora.material = .solid
+        button.sora.material = .glass
         button.sora.cornerRadius = .large
         return button
     }()

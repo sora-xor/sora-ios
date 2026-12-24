@@ -140,7 +140,7 @@ final class GenerateQRViewController: SoramitsuViewController {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgSurface
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
 
         view.addSubviews(switcherView, scrollView, inputSendInfoView)
         scrollView.addSubview(receiveView)

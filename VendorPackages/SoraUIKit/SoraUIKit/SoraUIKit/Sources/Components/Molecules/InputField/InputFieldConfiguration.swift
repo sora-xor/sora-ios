@@ -14,7 +14,8 @@ public enum InputFieldState {
     var borderColor: SoramitsuColor {
         switch self {
         case .`default`: return .bgSurfaceVariant
-        case .focused: return .fgPrimary
+        // The caret and the keyboard say most of it; a hard dark line would say it too loudly.
+        case .focused: return .custom(uiColor: UIAccessibility.isDarkerSystemColorsEnabled ? Lit.outline : Lit.ink.withAlphaComponent(0.22))
         case .success: return .statusSuccess
         case .fail: return .statusError
         case .disabled: return .fgPrimary
