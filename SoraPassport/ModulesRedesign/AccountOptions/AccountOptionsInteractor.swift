@@ -871,6 +871,7 @@ struct WalletRemovalCleanup {
     var history: (String) -> Void = { address in
         Task { await PIValidatedHistoryCache.shared.remove(address: address) }
     }
+    var savedPools: (_ accountId: String) -> Void = { AccountPoolsService.forgetSavedPools(accountId: $0) }
     var finishedBridgeTransfers: (_ account: String, _ othersRemain: Bool) throws -> Void = {
         try HashiBridgeStore().removeFinished(account: $0, othersRemain: $1)
     }
@@ -1419,6 +1420,7 @@ private extension AccountOptionsInteractor {
         }
         ApplicationConfig.shared.forget(address: account.address)
         removalCleanup.history(account.address)
+        if let accountId = account.address.accountId { removalCleanup.savedPools(accountId.toHex()) }
         do {
             try removalCleanup.finishedBridgeTransfers(account.address, !accounts.isEmpty)
         } catch {

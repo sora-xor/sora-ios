@@ -367,11 +367,24 @@ final class WalletFacadeFlowTests: XCTestCase {
         let f = try FacadeFixture(); f.assets.items = []; try f.list([f.val], base: f.kusd)
         await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd])) }
     }
-    func testUnlistedTokenOnALaterDEXDoesNotTakeTheOtherPoolsOffTheList() async throws {
-        let f = try FacadeFixture(); f.assets.add(f.kusd, "KUSD"); let unlisted = "0x" + String(repeating: "77", count: 32)
-        try f.pool(); try f.list([f.val], base: f.xor); try f.list([unlisted], base: f.kusd); try f.list([f.val], base: f.vxor)
-        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd, f.vxor])).map(\.baseAsset), [f.xor])
-        try f.list([f.val, unlisted], base: f.xor)
+    func testUnlistedTokenDoesNotTakeTheOtherPoolsOffTheListOnAnyDEX() async throws {
+        let f = try FacadeFixture(), unlisted = "0x" + String(repeating: "77", count: 32), all = [f.xor, f.xstusd, f.kusd, f.vxor]
+        f.assets.add(f.xstusd, "XSTUSD"); f.assets.add(f.kusd, "KUSD"); f.assets.add(f.vxor, "VXOR")
+        for (index, base) in all.enumerated() { try f.pool(base: base, account: 0x61 + UInt8(index), provider: 5, issuance: 20) }
+        for base in all {
+            for other in all { try f.list(other == base ? [unlisted, f.val] : [f.val], base: other) }
+            equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: all)).map { [$0.baseAsset, $0.targetAsset] }, all.map { [$0, f.val] })
+        }
+        // Nothing but a pool that cannot be shown.
+        for base in all { try f.list(base == f.xor ? [unlisted] : [], base: base) }
+        truth(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: all)).isEmpty)
+    }
+    func testPoolsOfADEXWithAnUnlistedBaseAreLeftOut() async throws {
+        let f = try FacadeFixture(); try f.pool(); try f.list([f.val], base: f.xor); try f.list([f.val], base: f.vxor)
+        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.vxor])).map(\.baseAsset), [f.xor])
+    }
+    func testReadOfAListedPoolStillFailsBesideAnUnlistedOne() async throws {
+        let f = try FacadeFixture(); try f.list([f.val, "0x" + String(repeating: "77", count: 32)], base: f.xor)
         await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)) }
     }
     private func historyData(_ id: String, asset: String = WalletAssetId.xor.rawValue) -> AssetTransactionData {

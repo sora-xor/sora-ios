@@ -60,6 +60,26 @@ final class ExploreNavigationFlowTests: XCTestCase {
     let v = try content(PoolDetailsViewController.self, f)
     XCTAssertNotNil(v.viewModel)
   }
+  func testAPoolOfTheAccountOpensWithItsPositionAndAnyOtherWithout() throws {
+    let f = try make(), route = PoolRouteSpy(), pools = AccountPoolsSpy()
+    let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+    // The ids of the account's pools and of Explore's are made in different ways.
+    pools.own = [PoolInfo(baseAssetId: xor, targetAssetId: val, poolId: "own", accountId: "account", yourPoolShare: 25)]
+    func open(_ base: String, _ target: String) {
+      route.showPool(ExplorePoolViewModel(poolId: "explore", serialNumber: "1", baseAssetId: base, targetAssetId: target),
+                     accountPools: pools, on: f.host)
+    }
+    open(xor, val)
+    XCTAssertEqual(route.shown.last?.poolId, "own")
+    XCTAssertEqual(route.shown.last?.yourPoolShare, 25)
+    // The same tokens the other way round, and the base with another token, are other pools.
+    for pair in [[val, xor], [xor, WalletAssetId.pswap.rawValue]] {
+      open(pair[0], pair[1])
+      XCTAssertEqual(route.shown.last?.poolId, "explore")
+      XCTAssertEqual(route.shown.last.map { [$0.baseAssetId, $0.targetAssetId] }, pair)
+      XCTAssertNil(route.shown.last?.yourPoolShare)
+    }
+  }
   func testPoolRouteRequiresItsNetworkFactory() throws {
     let f = try make()
     f.explore(missing: .network).showAccountPoolDetails(on: f.host, poolInfo: f.pool)
@@ -131,6 +151,29 @@ final class ExploreNavigationFlowTests: XCTestCase {
       }
     }
   }
+}
+private final class PoolRouteSpy: ExploreWireframeProtocol {
+  var shown = [PoolInfo]()
+  func showAssetDetails(on _: UIViewController?, assetId _: String) {}
+  func showAccountPoolDetails(on _: UIViewController?, poolInfo: PoolInfo) { shown.append(poolInfo) }
+  func showLiquidity(on _: UIViewController?) {}
+  func showFarmDetails(on _: UIViewController?, farm _: Farm) {}
+}
+/// The account's pools as `AccountPoolsService` answers for them.
+private final class AccountPoolsSpy: PoolsServiceInputProtocol {
+  var own = [PoolInfo]()
+  func loadAccountPools() {}
+  func getAccountPools() -> [PoolInfo] { own }
+  func updatePools(_: [PoolInfo]) {}
+  func getPool(by id: String) -> PoolInfo? { own.first { $0.poolId == id } }
+  func getPool(by _: String, targetAssetId _: String) async -> PoolInfo? { nil }
+  func loadPool(by _: String, targetAssetId _: String) async -> PoolInfo? { nil }
+  func loadPairState(baseAssetId _: String, targetAssetId _: String) async throws -> PoolNetworkState {
+    .init(isPresented: true, isEnabled: true)
+  }
+  func loadPools(currentAsset _: AssetInfo) -> [PoolInfo] { own }
+  func loadTargetPools(for base: String) -> [PoolInfo] { own.filter { $0.baseAssetId == base } }
+  func appendDelegate(delegate _: PoolsServiceOutput) {}
 }
 private final class RouteCatalog: ExplorePoolsServiceInputProtocol {
   func getPools(with fiat: [PIExactFiatData]) async throws -> [ExplorePool] { [] }

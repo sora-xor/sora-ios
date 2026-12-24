@@ -106,14 +106,16 @@ final class AccountPoolsService {
     private var readBaseAssetIds = Set<String>()
     private let dexIdProvider: (String) async -> UInt32?
     
+    /// The pools of every wallet, each wallet's in the order chosen for them. A pool's id belongs to one wallet.
     var currentOrder: [String] {
         get {
-            return preferences.array(forKey: "poolsOrder") as? [String] ?? []
+            return preferences.array(forKey: Self.orderKey) as? [String] ?? []
         }
         set {
-            preferences.set(newValue, forKey: "poolsOrder")
+            preferences.set(newValue, forKey: Self.orderKey)
         }
     }
+    private static let orderKey = "poolsOrder"
     
     init(
         operationManager: OperationManagerProtocol,
@@ -393,6 +395,7 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
             }
             readBaseAssetIds = Set(baseAssetIds)
             guard let fetchRemotePoolsOperation = try? detailsProvider?.getAccountPoolsDetails(baseAssetIds: baseAssetIds) else { return }
+            let savedPools = localPools.filter { $0.accountId == detailsProvider?.accountSettings.accountId }
             
             let processingOperation: BaseOperation<PoolsChanges> = ClosureOperation { [weak self] in
                 guard let self = self else { return PoolsChanges(newOrUpdatedItems: [], removedItems: []) }
@@ -403,8 +406,7 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 let remotePoolInfo = try remotePoolDetails.map { poolDetail -> PoolInfo in
                     let identity = [accountId, poolDetail.baseAsset, poolDetail.targetAsset].joined(separator: "\0")
                     let poolId = try Data(identity.utf8).blake2b32().toHex()
-                    let previous = localPools.first {
-                        $0.accountId == accountId &&
+                    let previous = savedPools.first {
                         $0.baseAssetId == poolDetail.baseAsset &&
                         $0.targetAssetId == poolDetail.targetAsset
                     }
@@ -428,7 +430,8 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 }.sorted { $0.isFavorite && !$1.isFavorite }
                 
                 let newOrUpdatedItems = remotePoolInfo
-                let removedItems = localPools.filter { !remotePoolInfo.contains($0) }
+                // The saved pools of the other wallets are not part of this read, and stay.
+                let removedItems = savedPools.filter { !remotePoolInfo.contains($0) }
                 
                 return PoolsChanges(newOrUpdatedItems: newOrUpdatedItems, removedItems: removedItems, replacedIds: replacedIds)
             }
@@ -451,8 +454,10 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.loadGeneration == generation else { return }
                     let remotePools = changes.newOrUpdatedItems
-                    self.currentOrder = self.currentOrder.map { changes.replacedIds[$0] ?? $0 }
-                    if self.currentOrder.isEmpty { self.currentOrder = remotePools.map(\.poolId) }
+                    let poolIds = remotePools.map(\.poolId)
+                    var order = self.currentOrder.map { changes.replacedIds[$0] ?? $0 }
+                    if Set(order).isDisjoint(with: poolIds) { order += poolIds }
+                    self.currentOrder = order
                     let sortedPools = remotePools.sorted(by: self.orderSort)
                     self.currentPools = sortedPools
                     self.outputs.forEach { ($0.target as? PoolsServiceOutput)?.loaded(pools: sortedPools) }
@@ -470,12 +475,13 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
     func updatePools(_ pools: [PoolInfo]) {
         loadGeneration = UUID()
         loadOperations.forEach { $0.cancel() }
-        currentOrder = pools.sorted { $0.isFavorite && !$1.isFavorite }.map { $0.poolId }
+        // The other wallets' pools are saved, and ordered, beside this wallet's.
+        let poolIds = pools.sorted { $0.isFavorite && !$1.isFavorite }.map { $0.poolId }
+        let removedIds = Set(currentPools.map(\.poolId)).subtracting(poolIds)
+        currentOrder = poolIds + currentOrder.filter { !poolIds.contains($0) && !removedIds.contains($0) }
         
         let pools = pools.map { $0.replacingVisible($0) }
-        let localSaveOperation = poolRepository.replaceOperation({
-            pools
-        })
+        let localSaveOperation = poolRepository.saveOperation({ pools }, { Array(removedIds) })
 
         currentPools = pools
         operationManager.enqueue(operations: [localSaveOperation], in: .transient)
@@ -483,6 +489,26 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
 }
 
 extension AccountPoolsService {
+    /// Deletes the pools saved for a wallet that was removed, and their order.
+    static func forgetSavedPools(
+        accountId: String,
+        repository: AnyDataProviderRepository<PoolInfo> = AnyDataProviderRepository(PoolRepositoryFactory().createRepository()),
+        operationManager: OperationManagerProtocol = OperationManagerFacade.sharedManager,
+        preferences: UserDefaults = .standard
+    ) {
+        let saved = repository.fetchAllOperation(with: RepositoryFetchOptions())
+        let removal = repository.saveOperation({ [] }, {
+            let poolIds = try saved.extractNoCancellableResultData().filter { $0.accountId == accountId }.map(\.poolId)
+            let order = preferences.array(forKey: orderKey) as? [String] ?? []
+            if !Set(order).isDisjoint(with: poolIds) {
+                preferences.set(order.filter { !poolIds.contains($0) }, forKey: orderKey)
+            }
+            return poolIds
+        })
+        removal.addDependency(saved)
+        operationManager.enqueue(operations: [saved, removal], in: .transient)
+    }
+
     private func result<T>(of operation: BaseOperation<T>) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             operation.completionBlock = {

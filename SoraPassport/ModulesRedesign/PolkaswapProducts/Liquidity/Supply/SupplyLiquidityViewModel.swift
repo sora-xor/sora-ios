@@ -206,6 +206,8 @@ final class SupplyLiquidityViewModel {
     private weak var assetsProvider: AssetProviderProtocol?
     private var marketCapService: MarketCapServiceProtocol
     
+    /// The base assets of the chain's DEXes, by DEX id.
+    private let dexBaseAssetIds: () -> [String]
     private var warningViewModelFactory: WarningViewModelFactory
     private var warningViewModel: WarningViewModel? {
         didSet {
@@ -258,7 +260,8 @@ final class SupplyLiquidityViewModel {
         operationFactory: WalletNetworkOperationFactoryProtocol,
         assetsProvider: AssetProviderProtocol?,
         warningViewModelFactory: WarningViewModelFactory = WarningViewModelFactory(),
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        dexBaseAssetIds: @escaping () -> [String] = { DexInfoService.shared.knownDexes.map(\.baseAssetId) }
     ) {
         self.poolInfo = poolInfo
         self.fiatService = fiatService
@@ -271,6 +274,7 @@ final class SupplyLiquidityViewModel {
         self.assetsProvider = assetsProvider
         self.warningViewModelFactory = warningViewModelFactory
         self.marketCapService = marketCapService
+        self.dexBaseAssetIds = dexBaseAssetIds
     }
 
     deinit {
@@ -377,22 +381,15 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
     }
     
     func choiсeBaseAssetButtonTapped() {
-        // Pools are created on the XOR and XSTUSD DEXes. KXOR is not the base asset of
-        // any DEX on chain, so a supply with it fails after the fee is charged (as in
-        // App Store 3.8.6, it is not offered).
         guard let assetManager = assetManager,
-              let fiatService = fiatService,
-              let xorAsset = assetManager.assetInfo(for: WalletAssetId.xor.rawValue)
-        else { return }
+              let fiatService = fiatService else { return }
 
-        var acceptableAssets = [xorAsset]
-
-        if secondAssetId != WalletAssetId.xst.rawValue,
-           let xstUsdAsset = assetManager.assetInfo(for: WalletAssetId.xstusd.rawValue) {
-            acceptableAssets.append(xstUsdAsset)
-        }
-        
-        let assets = acceptableAssets.filter { $0.identifier != secondAssetId }
+        // A pool is created on the DEX of its base asset. A supply with any other base (KXOR has
+        // no DEX) fails after the fee is charged, so only these are offered.
+        let assets = dexBaseAssetIds().compactMap { assetManager.assetInfo(for: $0) }
+            .filter { $0.identifier != secondAssetId }
+            .filter { $0.identifier != WalletAssetId.xstusd.rawValue || secondAssetId != WalletAssetId.xst.rawValue }
+        guard !assets.isEmpty else { return }
         
         let factory = AssetViewModelFactory(walletAssets: assetManager.getAssetList() ?? [],
                                             assetManager: assetManager,

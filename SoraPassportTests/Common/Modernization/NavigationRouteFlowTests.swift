@@ -284,7 +284,7 @@ private final class RoutePools: PoolsServiceInputProtocol {
     func loadPool(by _: String, targetAssetId _: String) async -> PoolInfo? { pool }
     func loadPairState(baseAssetId _: String, targetAssetId _: String) async throws -> PoolNetworkState { state }
     func loadPools(currentAsset _: AssetInfo) -> [PoolInfo] { [] }
-    func loadTargetPools(for _: String) -> [PoolInfo] { [] }
+    func loadTargetPools(for baseAssetId: String) -> [PoolInfo] { [pool].compactMap { $0 }.filter { $0.baseAssetId == baseAssetId } }
     var delegates = 0
     func appendDelegate(delegate _: PoolsServiceOutput) { delegates += 1 }
 }

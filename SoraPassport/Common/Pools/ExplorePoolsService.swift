@@ -171,7 +171,7 @@ extension ExplorePoolsService: ExplorePoolsServiceInputProtocol {
         }
     }
 
-    /// The id the wallet's own pools carry, so that a pool found here is recognised as one of them.
+    /// Tells the pools of one scan apart. The account's own pools carry other ids: they are matched by their tokens.
     private static func poolId(baseAssetId: String, targetAssetId: String, accountId: String) -> String {
         let idData = NSMutableData()
         idData.append(Data(baseAssetId.utf8))

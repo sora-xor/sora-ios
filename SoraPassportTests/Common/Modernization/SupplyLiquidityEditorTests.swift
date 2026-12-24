@@ -291,6 +291,38 @@ import XCTest
     f.model.choiсeBaseAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.first, [f.xor, WalletAssetId.xstusd.rawValue])
   }
+  func testBasePickerOffersTheBaseOfEveryDEX() {
+    let f = make()
+    let xstusd = WalletAssetId.xstusd.rawValue
+    let kusd = WalletAssetId.kusd.rawValue
+    f.dexBases = [f.xor, xstusd, kusd, f.vxor, "0xunlisted"]
+    func offered(target: String) -> [String]? {
+      f.model.secondAssetId = target
+      f.model.choiсeBaseAssetButtonTapped()
+      return f.routes.assetLists.last
+    }
+    XCTAssertEqual(offered(target: f.val), [f.xor, xstusd, kusd, f.vxor])
+    XCTAssertEqual(offered(target: kusd), [f.xor, xstusd, f.vxor])
+    XCTAssertEqual(offered(target: f.vxor), [f.xor, xstusd, kusd])
+    // The app has never offered to supply XST against XSTUSD; that stays so.
+    XCTAssertEqual(offered(target: WalletAssetId.xst.rawValue), [f.xor, kusd, f.vxor])
+  }
+  func testReselectedBaseReadsAndReviewsThePoolOfThatDEX() async {
+    let f = make()
+    await ready(f)
+    for base in [WalletAssetId.kusd.rawValue, f.vxor, WalletAssetId.xstusd.rawValue, f.xor] {
+      f.dexBases = [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor]
+      f.balances.values[base] = 20
+      f.pools.pool = SupplyEditorFixture.pool(base: base)
+      f.model.choiсeBaseAssetButtonTapped()
+      f.routes.assetCompletion?(base)
+      XCTAssertNil(f.model.poolInfo, "the pool of the base left behind is not kept")
+      for _ in 0..<200 where f.model.poolInfo == nil { try? await Task.sleep(nanoseconds: 5_000_000) }
+      XCTAssertEqual(f.model.firstAssetId, base)
+      XCTAssertEqual(f.model.poolInfo?.baseAssetId, base)
+      XCTAssertEqual(f.pools.pairQueries.last, [base, f.val])
+    }
+  }
   func testTargetPickerExcludesBothPoolBaseAssets() {
     let f = make()
     f.model.firstAssetId = f.xor
@@ -364,6 +396,8 @@ import XCTest
   var initialPool = SupplyEditorFixture.pool()
   let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue,
     pswap = WalletAssetId.pswap.rawValue
+  let vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+  var dexBases = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
   let assets = SupplyEditorAssets(), balances = SupplyEditorBalances(),
     routes = SupplyEditorRoutes(), view = SupplyEditorView(), fiat = SupplyEditorFiat(),
     market = SupplyEditorMarket(), pools = SupplyEditorPools(),
@@ -373,7 +407,8 @@ import XCTest
       wireframe: routes, poolInfo: initialPool, fiatService: fiat, apyService: nil,
       poolsService: pools, assetManager: assets,
       detailsFactory: DetailViewModelFactory(assetManager: assets), operationFactory: network,
-      assetsProvider: balances, marketCapService: market)
+      assetsProvider: balances, marketCapService: market,
+      dexBaseAssetIds: { [unowned self] in dexBases })
     m.view = view
     return m
   }()
@@ -577,7 +612,9 @@ private final class SupplyEditorAssets: AssetManagerProtocol {
   let assets = [
     (WalletAssetId.xor.rawValue, "XOR"), (WalletAssetId.val.rawValue, "VAL"),
     (WalletAssetId.kxor, "KXOR"),
-    (WalletAssetId.xstusd.rawValue, "XSTUSD"),
+    (WalletAssetId.xstusd.rawValue, "XSTUSD"), (WalletAssetId.kusd.rawValue, "KUSD"),
+    ("0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361", "VXOR"),
+    (WalletAssetId.xst.rawValue, "XST"),
   ].map {
     AssetInfo(
       id: $0.0, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,

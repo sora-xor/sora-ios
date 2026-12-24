@@ -49,13 +49,11 @@ extension WalletNetworkFacade {
         }
     }
 
-    /// A pool with a token the wallet does not list cannot be shown, and fails the read of an
-    /// XOR or XSTUSD pool. On the DEXes added later it is left out instead, so that it never
-    /// takes the account's XOR and XSTUSD pools off the list. While the asset list has not
-    /// arrived no pool is left out: the read fails and the saved pools stay.
+    /// A pool with a token the wallet does not list cannot be shown. It is left out, so that it
+    /// never takes the account's other pools off the list. While the asset list has not arrived
+    /// no pool is left out: the read fails and the saved pools stay.
     private func canShowPool(baseAsset: String, targetAsset: String) -> Bool {
-        DexInfoService.genesisDexes.contains { $0.baseAssetId == baseAsset }
-            || assetManager.getAssetList()?.isEmpty != false
+        assetManager.getAssetList()?.isEmpty != false
             || (assetManager.assetInfo(for: baseAsset) != nil && assetManager.assetInfo(for: targetAsset) != nil)
     }
 

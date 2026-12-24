@@ -68,7 +68,7 @@ final class AccountRemovalLifecycleTests: XCTestCase {
             chain: ChainModel(chainId: Chain.sora.genesisHash(), name: "SORA", nodes: [], addressPrefix: 69, icon: nil, customNodes: [], iosMinAppVersion: nil),
             cacheFacade: CoreDataCacheTestFacade(), substrateDataFacade: facade, userDataFacade: facade,
             account: items[0], accountRepository: AnyDataProviderRepository(accounts), operationManager: OperationManager(), eventCenter: EventCenter(), mnemonicCreator: IRMnemonicCreator(language: .english), cloudStorageService: cloud, recoveryGate: gate,
-            lifecycleCoordinator: lifecycle, networkStore: { storeHook.beforeStore?(); return store }, selectedSettings: selected, pendingJournals: readers, removalCleanup: WalletRemovalCleanup(history: { cleanup.history.append($0) }, finishedBridgeTransfers: { cleanup.bridge.append("\($0) \($1)"); if let error = cleanup.error { throw error } }), stopWalletServices: { stop.count += 1 })
+            lifecycleCoordinator: lifecycle, networkStore: { storeHook.beforeStore?(); return store }, selectedSettings: selected, pendingJournals: readers, removalCleanup: WalletRemovalCleanup(history: { cleanup.history.append($0) }, savedPools: { cleanup.pools.append($0) }, finishedBridgeTransfers: { cleanup.bridge.append("\($0) \($1)"); if let error = cleanup.error { throw error } }), stopWalletServices: { stop.count += 1 })
         model.presenter = presenter
         return Fixture(model: model, accounts: accounts, keys: keys, settings: settings, store: store, selected: selected, presenter: presenter, lifecycle: lifecycle, journals: journals, target: items[0], stop: stop, original: original, cloud: cloud, storeHook: storeHook, cleanup: cleanup)
     }
@@ -110,7 +110,7 @@ final class AccountRemovalLifecycleTests: XCTestCase {
             for key in keys.prefix(2) { XCTAssertEqual(defaults.array(forKey: key) as? [String], ["first", "last"], key) }
             XCTAssertEqual(defaults.object(forKey: keys[2]) as? [String: [Int]], ["first": [2, 3]])
             XCTAssertEqual(ApplicationConfig.shared.backupedAccountAddresses, ["first"])
-            XCTAssertEqual(f.cleanup.history, [removed]); XCTAssertEqual(f.cleanup.bridge, ["\(removed) \(count == 2)"])
+            XCTAssertEqual(f.cleanup.history, [removed]); XCTAssertEqual(f.cleanup.pools, [f.target.publicKeyData.toHex()]); XCTAssertEqual(f.cleanup.bridge, ["\(removed) \(count == 2)"])
         }
     }
     func testAFailedCleanupOfFinishedTransfersDoesNotStopTheRemoval() async throws {
@@ -349,7 +349,7 @@ final class AccountRemovalLifecycleTests: XCTestCase {
 }
 private enum RemovalFailure: Error { case unavailable }
 private final class RemovalStop { var count = 0 }
-private final class RemovalCleanupRecord { var history: [String] = [], bridge: [String] = [], error: Error? }
+private final class RemovalCleanupRecord { var history: [String] = [], pools: [String] = [], bridge: [String] = [], error: Error? }
 private final class RemovalJournalState {
     var nexus: [NexusPendingTransaction] = [], polkamarkt: [PolkamarktPendingMutation] = [], sora2: [Sora2PendingSubmission] = []
     var nexusError: Error?, polkamarktError: Error?, sora2Error: Error?, staleSora2 = false

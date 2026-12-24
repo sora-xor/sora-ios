@@ -30,8 +30,8 @@ protocol ExploreWireframeProtocol {
 extension ExploreWireframeProtocol {
     /// Opens a pool: with the account's own position when it has one.
     func showPool(_ pool: ExplorePoolViewModel, accountPools: PoolsServiceInputProtocol?, on controller: UIViewController?) {
-        let poolId = pool.poolId ?? ""
-        if let own = accountPools?.getPool(by: poolId) {
+        let baseAssetId = pool.baseAssetId ?? "", targetAssetId = pool.targetAssetId ?? ""
+        if let own = accountPools?.loadTargetPools(for: baseAssetId).first(where: { $0.targetAssetId == targetAssetId }) {
             showAccountPoolDetails(on: controller, poolInfo: own)
             return
         }
@@ -40,9 +40,9 @@ extension ExploreWireframeProtocol {
             fromAddress: account?.address ?? "",
             type: account?.networkType ?? 0
         ).toHex(includePrefix: true)) ?? ""
-        showAccountPoolDetails(on: controller, poolInfo: PoolInfo(baseAssetId: pool.baseAssetId ?? "",
-                                                                  targetAssetId: pool.targetAssetId ?? "",
-                                                                  poolId: poolId,
+        showAccountPoolDetails(on: controller, poolInfo: PoolInfo(baseAssetId: baseAssetId,
+                                                                  targetAssetId: targetAssetId,
+                                                                  poolId: pool.poolId ?? "",
                                                                   accountId: accountId))
     }
 }
