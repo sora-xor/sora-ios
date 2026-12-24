@@ -458,7 +458,7 @@
 "Wallet verification needs attention. Check your saved wallet again." = "保存されたウォレットを確認する必要があります。ウォレットを再確認してください。";
 "Wallet services are not ready. Try again or choose another node." = "ウォレットの準備が完了していません。再試行するか、別のノードを選択してください。";
 "Node settings are still loading. Try again." = "ノード設定を読み込んでいます。再試行してください。";
-"Network unavailable. Retrying connection…" = "ネットワークに接続できません。再接続しています…";
+"SORA2 is not responding. Retrying…" = "SORA2が応答していません。再接続しています…";
 
 /* Taira testnet faucet */
 "Get test XOR" = "テスト用XORを受け取る";

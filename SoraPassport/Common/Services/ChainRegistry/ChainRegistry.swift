@@ -87,6 +87,11 @@ final class ChainRegistry {
 
     private let maxAttemptCount = 2
     private var nodeFailover: [ChainModel.Id: NodeConnectionFailover] = [:]
+    /// The status is shown only for an outage that lasts. Two refused attempts
+    /// take about a second, which is an ordinary start on mobile data.
+    private let outageStatusDelay: TimeInterval
+    private var outages: [ChainModel.Id: UUID] = [:]
+    private var shownOutages: Set<ChainModel.Id> = []
     private var chainChangeGeneration: UInt64 = 0
     private var localChainReadPending = false
     private var localChainReadRequestedAgain = false
@@ -105,6 +110,7 @@ final class ChainRegistry {
         chainRepository: AnyDataProviderRepository<ChainModel>,
         operationManager: OperationManagerProtocol,
         networkStatusPresenter: NetworkAvailabilityLayerInteractorOutputProtocol,
+        outageStatusDelay: TimeInterval = 8,
         nodeDidConnect: @escaping () -> Void = { StartupNetworkCoordinator.shared.nodeDidConnect() }
     ) {
         self.snapshotHotBootBuilder = snapshotHotBootBuilder
@@ -120,6 +126,7 @@ final class ChainRegistry {
         self.chainRepository = chainRepository
         self.operationManager = operationManager
         self.networkStatusPresenter = networkStatusPresenter
+        self.outageStatusDelay = outageStatusDelay
         self.nodeDidConnect = nodeDidConnect
 
         connectionPool.setDelegate(self)
@@ -448,6 +455,8 @@ extension ChainRegistry: ConnectionPoolDelegate {
             let candidates = SoraNodeConnectionPolicy.candidates(for: chain)
             let decision = failover.failed(url: url, candidates: candidates)
             self.nodeFailover[chain.chainId] = failover
+            let outage = decision.shouldPresentUnavailable ? UUID() : nil
+            if let outage { self.outages[chain.chainId] = outage }
             self.mutex.unlock()
 
             if let failedNode = candidates.first(where: { $0.url == url }) {
@@ -459,11 +468,23 @@ extension ChainRegistry: ConnectionPoolDelegate {
                 connection.connectIfNeeded()
                 self.eventCenter.notify(with: ChainsUpdatedEvent(updatedChains: [chain]))
             }
-            if decision.shouldPresentUnavailable {
-                DispatchQueue.main.async { [weak self] in
-                    self?.networkStatusPresenter?.didDecideUnreachableNodesAllertPresentation()
+            if let outage {
+                self.processingQueue.asyncAfter(deadline: .now() + self.outageStatusDelay) { [weak self] in
+                    self?.presentOutage(outage, chainId: chain.chainId)
                 }
             }
+        }
+    }
+
+    /// Shows the status unless a node has connected since the outage began.
+    private func presentOutage(_ outage: UUID, chainId: ChainModel.Id) {
+        mutex.lock()
+        let lasts = outages[chainId] == outage
+        if lasts { shownOutages.insert(chainId) }
+        mutex.unlock()
+        guard lasts else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.networkStatusPresenter?.didDecideUnreachableNodesAllertPresentation()
         }
     }
 
@@ -477,7 +498,9 @@ extension ChainRegistry: ConnectionPoolDelegate {
                 self.mutex.unlock()
                 return
             }
-            let wasUnavailablePresented = self.nodeFailover[chain.chainId]?.connected() ?? false
+            self.nodeFailover[chain.chainId]?.connected()
+            self.outages[chain.chainId] = nil
+            let wasUnavailablePresented = self.shownOutages.remove(chain.chainId) != nil
             self.mutex.unlock()
 
             SettingsManager.shared.lastSuccessfulUrl = url

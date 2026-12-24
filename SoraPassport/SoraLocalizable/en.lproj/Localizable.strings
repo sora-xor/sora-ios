@@ -600,7 +600,7 @@
 "Wallet verification needs attention. Check your saved wallet again." = "Wallet verification needs attention. Check your saved wallet again.";
 "Wallet services are not ready. Try again or choose another node." = "Wallet services are not ready. Try again or choose another node.";
 "Node settings are still loading. Try again." = "Node settings are still loading. Try again.";
-"Network unavailable. Retrying connection…" = "Network unavailable. Retrying connection…";
+"SORA2 is not responding. Retrying…" = "SORA2 is not responding. Retrying…";
 
 /* Taira testnet faucet */
 "Get test XOR" = "Get test XOR";

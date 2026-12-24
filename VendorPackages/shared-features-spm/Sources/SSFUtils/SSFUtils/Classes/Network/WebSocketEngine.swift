@@ -74,6 +74,25 @@ public final class WebSocketEngine {
         return scheduler
     }()
 
+    /// Ends a connection attempt that gets neither an answer nor an error.
+    private(set) lazy var attemptScheduler: SchedulerProtocol = {
+        let scheduler = Scheduler(with: self, callbackQueue: connection.callbackQueue)
+        return scheduler
+    }()
+
+    private let connectionTimeout: TimeInterval
+    /// TCP, TLS and the WebSocket upgrade together. `connectionTimeout` covers
+    /// TCP only, so a node that accepted the connection and then said nothing
+    /// kept the engine in `connecting` for good.
+    private var attemptTimeout: TimeInterval { connectionTimeout * 1.5 }
+    private var attemptDeadline: TimeInterval = 0
+    /// Whether `connect()` was already called on the current socket.
+    private var isSocketUsed = false
+
+    /// Pings sent since the node was last heard.
+    var unansweredPings = 0
+    static let maxUnansweredPings = 2
+
     private(set) var pendingRequests: [JSONRPCRequest] = []
     private(set) var inProgressRequests: [UInt16: JSONRPCRequest] = [:]
     private(set) var subscriptions: [UInt16: JSONRPCSubscribing] = [:]
@@ -103,6 +122,7 @@ public final class WebSocketEngine {
         self.reachabilityManager = reachabilityManager
         completionQueue = processingQueue ?? Self.sharedProcessingQueue
         self.pingInterval = pingInterval
+        self.connectionTimeout = connectionTimeout
 
         let request = URLRequest(url: url, timeoutInterval: connectionTimeout)
 
@@ -171,7 +191,10 @@ public final class WebSocketEngine {
         case .connecting:
             state = .notConnected
 
-            connection.disconnect()
+            attemptScheduler.cancel()
+            // A polite `disconnect` does nothing before the upgrade: the
+            // socket stayed open and could still report that it connected.
+            connection.forceDisconnect()
 
             logger?.debug("Cancel socket connection")
 
@@ -573,13 +596,58 @@ extension WebSocketEngine {
     func startConnecting(_ attempt: Int) {
         logger?.debug("Start connecting with attempt: \(attempt)")
 
+        // Every attempt gets a socket of its own. What the socket of a failed
+        // attempt still reports was taken for the new one, and one that still
+        // counted as upgraded ignored `connect()`.
+        if isSocketUsed { replaceSocket() }
+        isSocketUsed = true
+
         if reachabilityManager?.isReachable == true {
             state = .connecting(attempt: attempt)
+            attemptDeadline = ProcessInfo.processInfo.systemUptime + attemptTimeout
+            attemptScheduler.notifyAfter(attemptTimeout)
         } else {
             state = .notReachable
         }
 
         connection.connect()
+    }
+
+    func handleAttemptTimeout() {
+        // The timer may belong to an attempt that has already ended.
+        guard case let .connecting(attempt) = state,
+              ProcessInfo.processInfo.systemUptime >= attemptDeadline - 0.1 else { return }
+
+        logger?.warning("No connection within \(attemptTimeout) s")
+
+        connection.forceDisconnect()
+        scheduleReconnectionOrDisconnect(attempt + 1)
+    }
+
+    /// Lets go of the current socket for good, also when it is still
+    /// connecting, and makes a new one for `url`.
+    func replaceSocket() {
+        guard let url = url else { return }
+
+        let previous = connection
+        previous.delegate = nil
+        previous.forceDisconnect()
+
+        // The Starscream engine keeps one TCP connection, the handshake key
+        // and the "upgraded" flag. When it was reused, events of the old
+        // connection (a refusal that arrives late, a second answer to the
+        // upgrade request) were taken for the new one, and the switch to a
+        // working node failed several times over with "accept header doesn't
+        // match" or "notAnUpgrade" before it succeeded.
+        let engine = WSEngine(transport: TCPTransport(), certPinner: FoundationSecurity())
+        let socket = WebSocket(
+            request: URLRequest(url: url, timeoutInterval: connectionTimeout),
+            engine: engine
+        )
+        socket.callbackQueue = previous.callbackQueue
+        socket.delegate = self
+        connection = socket
+        isSocketUsed = false
     }
 
     private func handleNodeNotHealthy() {

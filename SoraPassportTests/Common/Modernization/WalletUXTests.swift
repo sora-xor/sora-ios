@@ -1733,7 +1733,7 @@ final class WalletUXTests: XCTestCase {
         presenter.view = view
         presenter.didDecideUnreachableNodesAllertPresentation()
         XCTAssertEqual(view.alerts, 0)
-        XCTAssertEqual(view.statuses, [WalletUX.text("Network unavailable. Retrying connection…")])
+        XCTAssertEqual(view.statuses, [WalletUX.text("SORA2 is not responding. Retrying…")])
     }
 
     /// The app uses the UIScene life cycle, so UIKit shows only windows that

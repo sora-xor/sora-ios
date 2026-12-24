@@ -48,7 +48,8 @@ extension NetworkAvailabilityLayerPresenter: NetworkAvailabilityLayerInteractorO
 
         // A disconnected node does not mean an account was just created.
         // Keep navigation and retry controls usable while failover continues.
-        statusView?.presentStatus(title: WalletUX.text("Network unavailable. Retrying connection…"),
+        // The device is online here, so the status names what does not answer.
+        statusView?.presentStatus(title: WalletUX.text("SORA2 is not responding. Retrying…"),
                                   style: unavailbleStyle,
                                   animated: true)
     }

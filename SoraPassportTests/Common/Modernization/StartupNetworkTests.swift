@@ -1417,6 +1417,45 @@ final class StartupNetworkTests: XCTestCase {
     /// fails, the status is shown; a node connects, the status is taken down
     /// once and the waiting work is told.
     func testTheRegistryTakesTheOutageStatusDownWhenANodeConnectsAndTellsTheWaitingWork() throws {
+        try withOutageRegistry(statusDelay: 0) { registry, candidates, status, connects in
+            checkOutageStatus(registry, candidates, status, connects)
+        }
+    }
+
+    /// Two refused attempts take about a second, an ordinary start on mobile
+    /// data. The status came up at once, over a wallet that then connected.
+    func testAShortOutageShowsNoStatusAndALastingOneDoes() throws {
+        try withOutageRegistry(statusDelay: 1) { registry, candidates, status, connects in
+            node.state = .connecting(attempt: 2)
+            registry.connectionNeedsReconnect(url: candidates[0], attempt: 2)
+            XCTAssertTrue(waitOnMain { self.node.url == candidates[1] })
+            registry.connectionNeedsReconnect(url: candidates[1], attempt: 2)
+            XCTAssertTrue(waitOnMain { self.node.url == candidates[0] })
+            node.state = .connected
+            registry.connectionUpdated(url: candidates[0])
+            XCTAssertTrue(waitOnMain { connects.value == 1 })
+
+            // The next outage begins before the first one's delay has ended:
+            // its status waits for a delay of its own.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            node.state = .connecting(attempt: 2)
+            registry.connectionNeedsReconnect(url: candidates[0], attempt: 2)
+            XCTAssertTrue(waitOnMain { self.node.url == candidates[1] })
+            registry.connectionNeedsReconnect(url: candidates[1], attempt: 2)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+            XCTAssertEqual(status.events, [], "the short outage showed nothing and took nothing down")
+
+            XCTAssertTrue(waitOnMain { status.events == ["nodes_unreachable_shown"] }, "this one lasts")
+            node.state = .connected
+            registry.connectionUpdated(url: candidates[0])
+            XCTAssertTrue(waitOnMain { status.events == ["nodes_unreachable_shown", "taken_down"] })
+        }
+    }
+
+    private func withOutageRegistry(
+        statusDelay: TimeInterval,
+        _ body: (ChainRegistry, [URL], StatusRecorder, Counter) throws -> Void
+    ) throws {
         let facade = SubstrateStorageTestFacade()
         let repository = ChainRepositoryFactory(storageFacade: facade).createRepository()
         let observable = CoreDataContextObservable(
@@ -1450,6 +1489,7 @@ final class StartupNetworkTests: XCTestCase {
             chainRepository: AnyDataProviderRepository(repository),
             operationManager: OperationManager(operationQueue: operations),
             networkStatusPresenter: status,
+            outageStatusDelay: statusDelay,
             nodeDidConnect: { connects.increment() }
         )
         // `connectionUpdated` saves the node that worked, in the app's settings.
@@ -1479,7 +1519,12 @@ final class StartupNetworkTests: XCTestCase {
         registry.performColdBoot()
         XCTAssertTrue(waitOnMain { registry.getChain(for: chainId) != nil }, "the registry knows the chain")
         XCTAssertEqual(node.url, candidates[0], "and has connected to its first node")
+        try body(registry, candidates, status, connects)
+        withExtendedLifetime((registry, chainProvider, observable)) {}
+    }
 
+    private func checkOutageStatus(_ registry: ChainRegistry, _ candidates: [URL],
+                                   _ status: StatusRecorder, _ connects: Counter) {
         /// The registry works on a queue of its own and shows the status on
         /// the main queue. It queues the status before it calls the hook, so
         /// once the hook was called one more turn of the main queue is enough.
@@ -1533,7 +1578,6 @@ final class StartupNetworkTests: XCTestCase {
         registry.connectionUpdated(url: candidates[0])
         afterConnect(5)
         XCTAssertEqual(status.events.count, 4)
-        withExtendedLifetime((registry, chainProvider, observable)) {}
     }
 
     // MARK: - Chain sync picks up a list that arrives during a sync
@@ -1823,7 +1867,7 @@ final class StartupNetworkTests: XCTestCase {
     private final class LocalServer {
         enum Behaviour { case silent, webSocket }
 
-        private let behaviour: Behaviour
+        private var behaviour: Behaviour
         private let listener: NWListener
         private let queue = DispatchQueue(label: "StartupNetworkTests.LocalServer")
         private let lock = NSLock()
@@ -1857,6 +1901,9 @@ final class StartupNetworkTests: XCTestCase {
         var url: URL { URL(string: "ws://127.0.0.1:\(listener.port?.rawValue ?? 0)")! }
         var accepted: Int { lock.lock(); defer { lock.unlock() }; return connections.count }
         var closedByClientCount: Int { lock.lock(); defer { lock.unlock() }; return closedByClient }
+
+        /// A silent server answers from now on, on new connections.
+        func answerUpgrades() { queue.sync { behaviour = .webSocket } }
 
         /// The server goes away: it closes every connection it holds.
         func dropConnections() {
@@ -1964,6 +2011,109 @@ final class StartupNetworkTests: XCTestCase {
         XCTAssertTrue(isConnected(engine))
         XCTAssertEqual(healthy.accepted, 1, "one connection to the new node, and it was kept")
         XCTAssertEqual(healthy.closedByClientCount, 0)
+    }
+
+    // MARK: - A connection attempt that goes nowhere
+
+    private func attemptEngine(_ url: URL, pingInterval: TimeInterval = 0) -> WebSocketEngine {
+        WebSocketEngine(
+            connectionName: nil,
+            url: url,
+            reachabilityManager: AlwaysReachable(),
+            autoconnect: false,
+            connectionTimeout: 1,
+            pingInterval: pingInterval
+        )
+    }
+
+    /// The node accepts the connection and never answers the upgrade. The
+    /// engine waited for that answer for good: the wallet said that the
+    /// network was unavailable until the app was started again.
+    func testANodeThatNeverAnswersTheUpgradeIsGivenUpAndTriedAgain() throws {
+        let server = try LocalServer(.silent)
+        defer { server.stop() }
+        let engine = attemptEngine(server.url)
+        engine.connectIfNeeded()
+        XCTAssertTrue(poll { server.accepted == 1 })
+        XCTAssertTrue(poll(for: 8) { server.accepted >= 2 }, "a second attempt")
+        XCTAssertTrue(poll { server.closedByClientCount >= 1 }, "the first socket is closed")
+
+        server.answerUpgrades()
+        XCTAssertTrue(poll(for: 10) { self.isConnected(engine) }, "the node answers again")
+        // The deadline of an attempt that succeeded does not end the connection.
+        let accepted = server.accepted
+        usleep(2_000_000)
+        XCTAssertTrue(isConnected(engine))
+        XCTAssertEqual(server.accepted, accepted)
+    }
+
+    /// Lost packets: the transport reports a time-out. Nothing handled it.
+    func testATimeOutOfTheTransportIsFollowedByAnotherAttempt() throws {
+        let server = try LocalServer(.silent)
+        defer { server.stop() }
+        let engine = attemptEngine(server.url)
+        engine.connectIfNeeded()
+        XCTAssertTrue(poll { server.accepted == 1 })
+        let started = Date()
+        engine.didReceive(event: .timeout, client: engine.connection)
+        guard case .waitingReconnection(attempt: 1) = engine.state else {
+            return XCTFail("the engine still waits for the attempt that timed out: \(engine.state)")
+        }
+        XCTAssertTrue(poll { server.accepted == 2 })
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.4, "not only when the attempt's own deadline ends")
+    }
+
+    /// A refusal or an answer of an earlier attempt that arrives late is no
+    /// event of the attempt that replaced it.
+    func testEventsOfAReplacedSocketAreIgnored() throws {
+        let server = try LocalServer(.webSocket)
+        defer { server.stop() }
+        let engine = attemptEngine(server.url)
+        let old = engine.connection
+        engine.reconnect(url: server.url)
+        engine.connectIfNeeded()
+        XCTAssertTrue(poll { self.isConnected(engine) })
+        engine.didReceive(event: .cancelled, client: old)
+        engine.didReceive(event: .error(nil), client: old)
+        engine.didReceive(event: .disconnected("late", 1), client: old)
+        XCTAssertTrue(isConnected(engine))
+        XCTAssertEqual(server.accepted, 1)
+    }
+
+    /// The connection is open and the node has gone silent.
+    func testANodeThatStopsAnsweringPingsIsConnectedAgain() throws {
+        let server = try LocalServer(.webSocket)
+        defer { server.stop() }
+        let engine = attemptEngine(server.url, pingInterval: 0.3)
+        engine.connectIfNeeded()
+        XCTAssertTrue(poll { self.isConnected(engine) })
+        XCTAssertTrue(poll { server.accepted >= 2 }, "a new connection after two unanswered pings")
+    }
+
+    func testAnyMessageOfTheNodeCountsAsAnAnswerToThePings() throws {
+        let server = try LocalServer(.webSocket)
+        defer { server.stop() }
+        let engine = attemptEngine(server.url, pingInterval: 0.3)
+        engine.connectIfNeeded()
+        XCTAssertTrue(poll { self.isConnected(engine) })
+        let end = Date().addingTimeInterval(2)
+        while Date() < end {
+            engine.didReceive(event: .text("{}"), client: engine.connection)
+            usleep(50_000)
+        }
+        XCTAssertTrue(isConnected(engine))
+        XCTAssertEqual(server.accepted, 1, "the connection was kept")
+    }
+
+    /// The waits grew without a limit: 44 s, 2 min, 5 min, 15 min.
+    func testTheWaitBetweenAttemptsHasACeiling() {
+        let strategy = SSFUtils.ExponentialReconnection()
+        let waits = (0 ... 40).compactMap { strategy.reconnectAfter(attempt: $0) }
+        XCTAssertEqual(waits.count, 41)
+        XCTAssertEqual(waits[0], 0.3, accuracy: 0.001)
+        XCTAssertEqual(waits, waits.sorted())
+        XCTAssertEqual(waits.max(), 15)
+        XCTAssertEqual(strategy.reconnectAfter(attempt: 100_000), 15)
     }
 
     // MARK: - A wallet that was opened without any asset list is built again
