@@ -519,6 +519,63 @@ final class AssetBlacklistExploreTests: XCTestCase {
         XCTAssertEqual(search.snapshot.numberOfItems, 0)
     }
 
+    private func search(_ assets: [AssetInfo]) -> ExploreSearchPageViewModel {
+        let factory = ExploreItemFactory(assetManager: ExploreAssets(assets))
+        factory.assetBlacklist = FixedAssetBlacklist(AssetBlacklist(assetIds: [], source: .remote))
+        let search = ExploreSearchPageViewModel(
+            wireframe: ExploreRoute(),
+            assetViewModelsService: ExploreAssetViewModelService(
+                marketCapService: ExploreMarket(), fiatService: nil, itemFactory: factory, assetInfos: []),
+            poolViewModelsService: ExplorePoolsViewModelService(
+                itemFactory: factory, poolsService: ExplorePools([]), apyService: ExploreAPY(), fiatService: ExploreFiat()),
+            farmsViewModelsService: ExploreFarmsViewModelService(demeterFarmingService: ExploreFarms()),
+            accountPoolsService: nil)
+        search.assetViewModelsService.viewModels = []
+        search.poolViewModelsService.viewModels = []
+        search.farmsViewModelsService.viewModels = []
+        return search
+    }
+
+    /// The page stops at 8 tokens and 12 pools, and has no farms: search has all of them.
+    func testSearchListsEverythingThePageLeavesOut() {
+        let search = search([asset(xorId, symbol: "XOR")])
+        let priced: [Decimal?] = [2000, 3, nil]
+        search.assetViewModelsService.viewModels = (0 ..< 40).map {
+            ExploreAssetViewModel(assetId: "t\($0)", symbol: "T\($0)", title: "Token \($0)", price: "",
+                                  marketCap: .error, deltaPrice: .error, liquidityUSD: priced[$0 % 3])
+        }
+        search.poolViewModelsService.viewModels = (0 ..< 432).map {
+            ExplorePoolViewModel(poolId: "p\($0)", title: "XOR-T\($0)", serialNumber: "", baseAssetId: xorId,
+                                 targetAssetId: "t\($0)", tvlUSD: priced[$0 % 3])
+        }
+        search.farmsViewModelsService.viewModels = [ExploreFarmViewModel(farmId: "f", title: "XOR-T1", serialNumber: "1")]
+        search.setup()
+        XCTAssertEqual(search.snapshot.numberOfItems, 40 + 432 + 1)
+        search.searchTextChanged(with: " t431 ")
+        XCTAssertEqual(search.snapshot.numberOfItems, 1)
+        search.searchTextChanged(with: "")
+        XCTAssertEqual(search.snapshot.numberOfItems, 40 + 432 + 1)
+    }
+
+    /// A pool is found by either token and a farm also by the one it pays, each by symbol or by name.
+    func testSearchFindsPoolsAndFarmsByEveryTokenInThem() {
+        let pswap = "0x00bb" + String(repeating: "2", count: 60)
+        let search = search([asset(xorId, symbol: "XOR"),
+                             AssetInfo(id: valId, symbol: "VAL", chainId: "", precision: 18, icon: nil,
+                                       displayName: "SORA Validator Token", visible: true),
+                             AssetInfo(id: pswap, symbol: "PSWAP", chainId: "", precision: 18, icon: nil,
+                                       displayName: "Polkaswap", visible: true)])
+        search.poolViewModelsService.viewModels = [
+            ExplorePoolViewModel(poolId: "1", title: "XOR-VAL", serialNumber: "", baseAssetId: xorId, targetAssetId: valId)]
+        search.farmsViewModelsService.viewModels = [
+            ExploreFarmViewModel(farmId: "2", title: "XOR-VAL", serialNumber: "", baseAssetId: xorId, poolAssetId: valId, rewardAssetId: pswap)]
+        search.setup()
+        for (text, count) in ["val": 2, "Validator": 2, "PSWAP": 1, "polkaswap": 1, "kusd": 0] {
+            search.searchTextChanged(with: text)
+            XCTAssertEqual(search.snapshot.numberOfItems, count, text)
+        }
+    }
+
     /// Explore's page and its token list follow a blacklist that arrives after they loaded.
     func testExploreAssetsFollowANewList() async {
         let blacklist = FixedAssetBlacklist(AssetBlacklist(assetIds: [tokenId], source: .remote))

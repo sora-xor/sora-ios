@@ -151,19 +151,34 @@ extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
         return ExploreHighlights.byDepth(pools.map(\.reserves), xor: WalletAssetId.xor.rawValue).map { pools[$0] }
     }
 
+    /// A pool or a farm is found by the symbol and the name of each of its tokens, also the one a farm pays.
+    private func tokenIds(matching query: String) -> Set<String> {
+        let listed = poolViewModelsService.itemFactory.assetManager.getAssetList() ?? []
+        return Set(listed.filter {
+            $0.symbol.lowercased().contains(query) || $0.name.lowercased().contains(query)
+        }.map(\.assetId))
+    }
+
     private func filteredSnapshot(assets: [ExploreAssetViewModel], pools: [ExplorePoolViewModel],
                                   farms: [ExploreFarmViewModel]) -> ExplorePageSnapshot {
         let query = searchQuery
         let pools = assets.arePriced ? pools : Self.byDepth(pools)
+        let tokens = query.isEmpty ? [] : tokenIds(matching: query)
         let filteredAssets = query.isEmpty ? assets : assets.filter {
             ($0.symbol ?? "").lowercased().contains(query) || ($0.title ?? "").lowercased().contains(query)
         }
         let filteredPools = query.isEmpty ? pools : pools.filter {
             ($0.poolId ?? "").lowercased().contains(query) || ($0.title ?? "").lowercased().contains(query)
+                || tokens.containsAny([$0.baseAssetId, $0.targetAssetId])
         }
         let filteredFarms = query.isEmpty ? farms : farms.filter {
             ($0.title ?? "").lowercased().contains(query) || ($0.farmId ?? "").lowercased().contains(query)
+                || tokens.containsAny([$0.baseAssetId, $0.poolAssetId, $0.rewardAssetId])
         }
         return createSnapshot(assets: filteredAssets, pools: filteredPools, farms: filteredFarms, ranked: assets.arePriced)
     }
+}
+
+private extension Set where Element == String {
+    func containsAny(_ ids: [String?]) -> Bool { ids.contains { id in id.map { contains($0) } == true } }
 }
