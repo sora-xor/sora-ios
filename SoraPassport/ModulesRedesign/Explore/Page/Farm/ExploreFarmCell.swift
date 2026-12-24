@@ -70,7 +70,7 @@ extension ExploreFarmCell: CellProtocol {
             return
         }
         
-        farmView.serialNumber.sora.text = item.serialNumber
+        farmView.setRank(item.serialNumber)
         updateContent(with: item.farmViewModel)
     }
 }

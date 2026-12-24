@@ -503,7 +503,8 @@ final class AssetBlacklistExploreTests: XCTestCase {
             assetViewModelsService: ExploreAssetViewModelService(
                 marketCapService: ExploreMarket(), fiatService: nil, itemFactory: factory(blacklist), assetInfos: []),
             poolViewModelsService: pools,
-            farmsViewModelsService: ExploreFarmsViewModelService(demeterFarmingService: ExploreFarms()))
+            farmsViewModelsService: ExploreFarmsViewModelService(demeterFarmingService: ExploreFarms()),
+            accountPoolsService: nil)
         search.assetViewModelsService.viewModels = []
         search.setup()
         search.searchTextChanged(with: "TKN")
@@ -518,7 +519,7 @@ final class AssetBlacklistExploreTests: XCTestCase {
         XCTAssertEqual(search.snapshot.numberOfItems, 0)
     }
 
-    /// The Explore token list follows a blacklist that arrives after it loaded.
+    /// Explore's page and its token list follow a blacklist that arrives after they loaded.
     func testExploreAssetsFollowANewList() async {
         let blacklist = FixedAssetBlacklist(AssetBlacklist(assetIds: [tokenId], source: .remote))
         let itemFactory = factory(blacklist)
@@ -526,20 +527,32 @@ final class AssetBlacklistExploreTests: XCTestCase {
             marketCapService: ExploreMarket(), fiatService: nil, itemFactory: itemFactory,
             assetInfos: [asset(xorId, symbol: "XOR"), asset(valId, symbol: "VAL"), asset(tokenId, symbol: "TKN")],
             priceInfoService: ExplorePrices())
-        let page = ExploreAssetsPageViewModel(wireframe: ExploreRoute(), assetViewModelsService: service)
+        let page = ExploreHomeViewModel(
+            wireframe: ExploreRoute(),
+            assetsService: service,
+            poolsService: ExplorePoolsViewModelService(
+                itemFactory: itemFactory,
+                poolsService: ExplorePools([
+                    ExplorePool(id: "xor-tkn", baseAssetId: xorId, targetAssetId: tokenId, tvl: 0, tvlIsKnown: false,
+                                baseReserves: 3, targetReserves: 1),
+                    ExplorePool(id: "xor-val", baseAssetId: xorId, targetAssetId: valId, tvl: 0, tvlIsKnown: false,
+                                baseReserves: 2, targetReserves: 1)
+                ]),
+                apyService: ExploreAPY(), fiatService: ExploreFiat()),
+            farmsService: ExploreFarmsViewModelService(demeterFarmingService: ExploreFarms()),
+            accountPoolsService: nil)
         func shown() -> [String] {
-            page.snapshot.itemIdentifiers.compactMap { item in
-                guard case let .asset(row) = item else { return nil }
-                return row.assetViewModel.assetId
-            }
+            guard case let .loaded(tokens) = page.content.tokens, case let .loaded(pools) = page.content.pools else { return [] }
+            return tokens.compactMap(\.assetId) + pools.compactMap(\.poolId)
         }
         page.setup()
-        await until { shown() == [valId, xorId] }
-        XCTAssertEqual(shown(), [valId, xorId])
+        await until { shown() == [xorId, valId, "xor-val"] }
+        XCTAssertEqual(shown(), [xorId, valId, "xor-val"])
 
+        // Each holds half of the only pool left, so the order is that of their ids.
         changeList(blacklist, to: [valId])
-        await until { shown() == [tokenId, xorId] }
-        XCTAssertEqual(shown(), [tokenId, xorId])
+        await until { shown() == [tokenId, xorId, "xor-tkn"] }
+        XCTAssertEqual(shown(), [tokenId, xorId, "xor-tkn"])
         XCTAssertEqual(service.viewModels.compactMap(\.assetId), [tokenId, xorId], "and what search uses")
     }
 }

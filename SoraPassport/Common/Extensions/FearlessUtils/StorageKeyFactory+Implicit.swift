@@ -76,6 +76,11 @@ extension StorageKeyFactoryProtocol {
         )
     }
 
+    /// What the keys of all pools start with.
+    func poolReservesPrefix() throws -> Data {
+        try createStorageKey(moduleName: "PoolXYK", storageName: "Reserves")
+    }
+
     func poolReservesKey(baseAssetId: Data, targetAssetId: Data) throws -> Data {
         try createStorageKey(
             moduleName: "PoolXYK",

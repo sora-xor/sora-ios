@@ -98,22 +98,6 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertEqual(row.titleLabel.sora.loadingPlaceholder.type, .none)
     XCTAssertEqual(row.amountUpLabel.sora.loadingPlaceholder.type, .none)
   }
-  func testSegmentReuseChangesTheDisplayedTab() {
-    let cell = SegmentCell(frame: .zero)
-    for tab in ExploreTabs.allCases {
-      cell.set(item: SegmentItem(tab: tab))
-      XCTAssertEqual(cell.titleLabel.sora.text, tab.title)
-    }
-  }
-  func testSegmentSelectionColorsFollowTheCurrentItem() {
-    let cell = SegmentCell(frame: .zero)
-    cell.set(item: SegmentItem(tab: .assets, isSelected: true))
-    let selected = cell.titleLabel.textColor
-    cell.set(item: SegmentItem(tab: .pools, isSelected: false))
-    XCTAssertNotEqual(cell.titleLabel.textColor, selected)
-    cell.set(item: SegmentItem(tab: .farms, isSelected: true))
-    XCTAssertEqual(cell.titleLabel.textColor, selected)
-  }
   func testNodeButtonReuseChangesTitleAndEnabledState() throws {
     let cell = ButtonCell(style: .default, reuseIdentifier: nil)
     let recorder = CellButtonRecorder()

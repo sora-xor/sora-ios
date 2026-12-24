@@ -55,11 +55,6 @@ final class ExplorePageView: SoramitsuView {
     private lazy var dataSource: ExplorePageDataSource = {
         ExplorePageDataSource(tableView: tableView) { tableView, indexPath, item in
             switch item {
-            case .header(let item):
-                let cell: HeaderCell? = tableView.dequeueReusableCell(withIdentifier: "HeaderCell",
-                                                                            for: indexPath) as? HeaderCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
             case .asset(let item):
                 let cell: ExploreAssetCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreAssetCell",
                                                                             for: indexPath) as? ExploreAssetCell
@@ -87,7 +82,6 @@ final class ExplorePageView: SoramitsuView {
         tableView.keyboardDismissMode = .onDrag
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
-        tableView.register(HeaderCell.self, forCellReuseIdentifier: "HeaderCell")
         tableView.register(ExploreAssetCell.self, forCellReuseIdentifier: "ExploreAssetCell")
         tableView.register(ExplorePoolCell.self, forCellReuseIdentifier: "ExplorePoolCell")
         tableView.register(ExploreFarmCell.self, forCellReuseIdentifier: "ExploreFarmCell")
@@ -165,7 +159,6 @@ final class ExplorePageView: SoramitsuView {
                     case .asset(let row): return row.assetViewModel.assetId == nil
                     case .pool(let row): return row.poolViewModel.poolId == nil
                     case .farm(let row): return row.farmViewModel.farmId == nil
-                    case .header: return false
                     }
                 }
                 var visible = snapshot
@@ -207,7 +200,6 @@ extension ExplorePageView: UITableViewDelegate {
         case .asset: type = .assets
         case .pool: type = .pools
         case .farm: type = .farms
-        case .header: return nil
         }
         let title = type.title
         let cell = tableView.dequeueReusableHeaderFooterView(withIdentifier: ExploreSectionHeader.reuseIdentifier) as? ExploreSectionHeader

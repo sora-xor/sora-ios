@@ -401,7 +401,7 @@
 "common.disabled" = "Disabled";
 "polkaswap.liquidity.total.fee" = "スワップ手数料";
 "polkaswap.liquidity.total.fee.desc" = "Your swap involves both a Synthetic fee and an LP fee.\nThe Synthetic fee is accounted when the swap goes through the XST liquidity source for synthetic assets, and the LP fee when the swap goes through liquidity pools.";
-"explore.create.pool" = "Create pool";
+"explore.create.pool" = "プールを作成";
 "backup.account.already.exist" = "Backup already exists. Proceed to rewrite it.";
 "protect.loss.access.funds" = "Protect yourself from losing access to your funds";
 "backup.now" = "Backup now";
@@ -410,7 +410,7 @@
 "ask.biometry.access.setting" = "Unfortunately, you denied access to biometric authentication previously. Would you like to access now?";
 "explore.demeter.title" = "Demeter Farming";
 "explore.demeter.subtitle" = "Stake your pool share and earn additional rewards";
-"common.pools" = "Pools";
+"common.pools" = "プール";
 "common.farming" = "Farming";
 "polkaswap.farm.title.template" = " %@ Farm";
 "polkaswap.pool.farms.title" = "Stake your pool share for extra rewards";

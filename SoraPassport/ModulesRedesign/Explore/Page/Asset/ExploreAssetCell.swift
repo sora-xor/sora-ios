@@ -45,20 +45,6 @@ final class ExploreAssetCell: SoramitsuTableViewCell {
             assetView.topAnchor.constraint(equalTo: contentView.topAnchor),
         ])
     }
-    
-    private func updateContent(with viewModel: ExploreAssetViewModel) {
-        let placeholder: SoramitsuLoadingPlaceholderType = viewModel.assetId == nil && LitMotion.allowed ? .shimmer : .none
-        assetView.assetImageView.sora.picture = viewModel.icon.map { .logo(image: $0) }
-        assetView.assetImageView.sora.loadingPlaceholder.type = placeholder
-        assetView.titleLabel.sora.text = viewModel.title
-        assetView.titleLabel.sora.loadingPlaceholder.type = placeholder
-        assetView.amountUpLabel.sora.text = viewModel.price
-        assetView.amountUpLabel.sora.loadingPlaceholder.type = placeholder
-        assetView.subtitleLabel.sora.text = viewModel.marketCap.value
-        assetView.subtitleLabel.sora.loadingPlaceholder.type = placeholder
-        assetView.amountDownLabel.sora.attributedText = viewModel.deltaPrice.value ?? nil
-        assetView.amountDownLabel.sora.loadingPlaceholder.type = placeholder
-    }
 }
 
 extension ExploreAssetCell: CellProtocol {
@@ -67,7 +53,6 @@ extension ExploreAssetCell: CellProtocol {
             assertionFailure("Incorect type of item")
             return
         }
-        assetView.serialNumber.sora.text = item.serialNumber
-        updateContent(with: item.assetViewModel)
+        assetView.configure(with: item.assetViewModel, rank: item.serialNumber)
     }
 }

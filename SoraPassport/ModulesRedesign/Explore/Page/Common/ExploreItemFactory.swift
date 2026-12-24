@@ -39,7 +39,8 @@ extension ExploreItemFactory {
         with assetId: String,
         price: Decimal?,
         deltaPrice: LoadingState<SoramitsuAttributedText?>,
-        marketCap: LoadingState<String>
+        marketCap: LoadingState<String>,
+        liquidityUSD: Decimal? = nil
     ) -> ExploreAssetViewModel? {
         guard let assetInfo = assetManager.assetInfo(for: assetId),
               !assetBlacklist.current().hides(assetId: assetId) else { return nil }
@@ -53,7 +54,8 @@ extension ExploreItemFactory {
             price: fiatText,
             marketCap: marketCap,
             icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
-            deltaPrice: deltaPrice
+            deltaPrice: deltaPrice,
+            liquidityUSD: liquidityUSD
         )
     }
 
@@ -89,6 +91,9 @@ extension ExploreItemFactory {
                                     baseAssetId: baseAssetInfo?.assetId ?? "",
                                     targetAssetId: targetAssetInfo?.assetId ?? "",
                                     baseAssetIcon: RemoteSerializer.shared.image(with: baseAssetInfo?.icon ?? ""),
-                                    targetAssetIcon:  RemoteSerializer.shared.image(with: targetAssetInfo?.icon ?? ""))
+                                    targetAssetIcon: RemoteSerializer.shared.image(with: targetAssetInfo?.icon ?? ""),
+                                    tvlUSD: pool.tvlIsKnown ? pool.tvl : nil,
+                                    baseReserves: pool.baseReserves,
+                                    targetReserves: pool.targetReserves)
     }
 }

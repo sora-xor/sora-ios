@@ -25,6 +25,8 @@ class CategoryItem: SoramitsuView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // The pad is inside the stacks: it has no size yet when only this view has been laid out.
+        horizontalStack.layoutIfNeeded()
         padBacking.layout(radius: 14)
     }
 

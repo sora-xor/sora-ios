@@ -31,6 +31,10 @@ struct ExplorePoolViewModel: Hashable {
     var targetAssetId: String?
     var baseAssetIcon: UIImage?
     var targetAssetIcon: UIImage?
+    /// What the page ranks the pool by: its value while the base token has a price, and its reserves.
+    var tvlUSD: Decimal?
+    var baseReserves: Decimal = 0
+    var targetReserves: Decimal = 0
 }
 
 final class ExplorePoolItem: ItemProtocol {
@@ -52,5 +56,25 @@ extension ExplorePoolItem: Hashable {
     
     public func hash(into hasher: inout Hasher) {
         return hasher.combine(poolViewModel)
+    }
+}
+
+extension ExplorePoolViewModel {
+    func ranked(_ place: Int?) -> Self {
+        var row = self
+        row.serialNumber = place.map(String.init) ?? ""
+        return row
+    }
+
+    /// The row while no price is known: how much of its base token the pool holds, in place of a value.
+    func unpriced(baseSymbol: String?) -> Self {
+        var row = ranked(nil)
+        row.tvl = baseReserves > 0 ? [baseReserves.formatNumber(), baseSymbol ?? ""].joined(separator: " ") : ""
+        return row
+    }
+
+    var reserves: ExploreHighlights.Pool {
+        ExploreHighlights.Pool(baseAssetId: baseAssetId ?? "", targetAssetId: targetAssetId ?? "",
+                               baseReserves: baseReserves, targetReserves: targetReserves)
     }
 }

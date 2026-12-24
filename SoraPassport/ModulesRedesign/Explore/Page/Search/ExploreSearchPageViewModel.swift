@@ -37,77 +37,68 @@ final class ExploreSearchPageViewModel {
     var assetViewModelsService: ExploreAssetViewModelService
     var poolViewModelsService: ExplorePoolsViewModelService
     var farmsViewModelsService: ExploreFarmsViewModelService
-    weak var accountPoolsService: PoolsServiceInputProtocol?
+    private weak var accountPoolsService: PoolsServiceInputProtocol?
 
     init(wireframe: ExploreWireframeProtocol,
          assetViewModelsService: ExploreAssetViewModelService,
          poolViewModelsService: ExplorePoolsViewModelService,
-         farmsViewModelsService: ExploreFarmsViewModelService) {
+         farmsViewModelsService: ExploreFarmsViewModelService,
+         accountPoolsService: PoolsServiceInputProtocol?) {
         self.wireframe = wireframe
         self.assetViewModelsService = assetViewModelsService
         self.poolViewModelsService = poolViewModelsService
         self.farmsViewModelsService = farmsViewModelsService
+        self.accountPoolsService = accountPoolsService
     }
     
-    private func createAssetsSection(assetViewModels: [ExploreAssetViewModel] = []) -> [ExplorePageSection] {
-        let assetItems = assetViewModels.enumerated().map { (index, element) in
-            return ExploreAssetItem(serialNumber: String(index + 1), assetViewModel: element)
-        }
-        return [ ExplorePageSection(items: assetItems.map { .asset($0) }) ]
+    /// A place in the results is a rank by value: without prices there is none.
+    private func createAssetsSection(assetViewModels: [ExploreAssetViewModel], ranked: Bool) -> ExplorePageSection {
+        ExplorePageSection(items: assetViewModels.enumerated().map { index, element in
+            .asset(ExploreAssetItem(serialNumber: ranked ? String(index + 1) : "", assetViewModel: element))
+        })
     }
-    
-    private func createPoolsSection(poolViewModels: [ExplorePoolViewModel] = []) -> [ExplorePageSection] {
-        let poolItems = poolViewModels.enumerated().map { (index, element) in
-            return ExplorePoolItem(serialNumber: String(index + 1), poolViewModel: element)
-        }
-        return [ ExplorePageSection(items: poolItems.map { .pool($0) }) ]
+
+    private func createPoolsSection(poolViewModels: [ExplorePoolViewModel], ranked: Bool) -> ExplorePageSection {
+        let assetManager = poolViewModelsService.itemFactory.assetManager
+        return ExplorePageSection(items: poolViewModels.enumerated().map { index, element in
+            guard !ranked, element.poolId != nil else {
+                return .pool(ExplorePoolItem(serialNumber: ranked ? String(index + 1) : "", poolViewModel: element))
+            }
+            let symbol = assetManager.assetInfo(for: element.baseAssetId ?? "")?.symbol
+            return .pool(ExplorePoolItem(serialNumber: "", poolViewModel: element.unpriced(baseSymbol: symbol)))
+        })
     }
-    
-    private func createFarmsSection(viewModels: [ExploreFarmViewModel] = []) -> [ExplorePageSection] {
-        let farmItems = viewModels.enumerated().map { (index, element) in
-            return ExploreFarmItem(
-                serialNumber: String(index + 1),
-                farmViewModel: element
-            )
-        }
-        return [ ExplorePageSection(items: farmItems.map { .farm($0) }) ]
+
+    private func createFarmsSection(viewModels: [ExploreFarmViewModel], ranked: Bool) -> ExplorePageSection {
+        ExplorePageSection(items: viewModels.enumerated().map { index, element in
+            .farm(ExploreFarmItem(serialNumber: ranked ? String(index + 1) : "", farmViewModel: element))
+        })
     }
     
     private func createSnapshot(
-        assets: [ExploreAssetViewModel] = [],
-        pools: [ExplorePoolViewModel] = [],
-        farms: [ExploreFarmViewModel] = []
+        assets: [ExploreAssetViewModel],
+        pools: [ExplorePoolViewModel],
+        farms: [ExploreFarmViewModel],
+        ranked: Bool
     ) -> ExplorePageSnapshot {
-        var snapshot = ExplorePageSnapshot()
         var sections: [ExplorePageSection] = []
-        
-        if !assets.isEmpty {
-            let assetsSection = createAssetsSection(assetViewModels: assets)
-            snapshot.appendSections(assetsSection)
-            sections.append(contentsOf: assetsSection)
-        }
+        if !assets.isEmpty { sections.append(createAssetsSection(assetViewModels: assets, ranked: ranked)) }
+        if !pools.isEmpty { sections.append(createPoolsSection(poolViewModels: pools, ranked: ranked)) }
+        if !farms.isEmpty { sections.append(createFarmsSection(viewModels: farms, ranked: ranked)) }
 
-        if !pools.isEmpty {
-            let poolsSection = createPoolsSection(poolViewModels: pools)
-            snapshot.appendSections(poolsSection)
-            sections.append(contentsOf: poolsSection)
-        }
-
-        if !farms.isEmpty {
-            let farmsSection = createFarmsSection(viewModels: farms)
-            snapshot.appendSections(farmsSection)
-            sections.append(contentsOf: farmsSection)
-        }
-
+        var snapshot = ExplorePageSnapshot()
+        snapshot.appendSections(sections)
         sections.forEach { snapshot.appendItems($0.items, toSection: $0) }
         return snapshot
     }
     
     private func setupSubscription() {
+        // The services finish on threads of their own. Combined there, an older set of lists could be delivered
+        // after the newest one and stay: each list goes to the main queue first.
         Publishers.CombineLatest3(
-            assetViewModelsService.$viewModels,
-            poolViewModelsService.$viewModels,
-            farmsViewModelsService.$viewModels
+            assetViewModelsService.$viewModels.receive(on: DispatchQueue.main),
+            poolViewModelsService.$viewModels.receive(on: DispatchQueue.main),
+            farmsViewModelsService.$viewModels.receive(on: DispatchQueue.main)
         )
         .sink(
             receiveValue: { [weak self] assets, pools, farms in
@@ -125,6 +116,7 @@ extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
     
     func setup() {
         cancellables.removeAll()
+        showCurrentLists()
         setupSubscription()
     }
     
@@ -134,41 +126,35 @@ extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
             guard let id = item.assetViewModel.assetId else { return }
             wireframe.showAssetDetails(on: view?.controller, assetId: id)
         case .pool(let item):
-            let viewModel = item.poolViewModel
-            
-            let poolId = viewModel.poolId ?? ""
-            let baseAssetId = viewModel.baseAssetId ?? ""
-            let targetAssetId = viewModel.targetAssetId ?? ""
-            let account = SelectedWalletSettings.shared.currentAccount
-            
-            let accountId = (try? SS58AddressFactory().accountId(
-                fromAddress: account?.address ?? "",
-                type: account?.networkType ?? 0
-            ).toHex(includePrefix: true)) ?? ""
-            
-            guard let poolInfo = accountPoolsService?.getPool(by: poolId) else {
-                let poolInfo = PoolInfo(baseAssetId: baseAssetId, targetAssetId: targetAssetId, poolId: poolId, accountId: accountId)
-                wireframe.showAccountPoolDetails(on: view?.controller, poolInfo: poolInfo)
-                return
-            }
-            wireframe.showAccountPoolDetails(on: view?.controller, poolInfo: poolInfo)
+            wireframe.showPool(item.poolViewModel, accountPools: accountPoolsService, on: view?.controller)
         case .farm(let item):
             guard let id = item.farmViewModel.farmId, let farm = farmsViewModelsService.getFarm(with: id) else { return }
             wireframe.showFarmDetails(on: view?.controller, farm: farm)
-        default: break
+        case nil: break
         }
     }
     
     func searchTextChanged(with text: String) {
         searchQuery = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        showCurrentLists()
+    }
+
+    private func showCurrentLists() {
         snapshot = filteredSnapshot(assets: assetViewModelsService.viewModels,
                                     pools: poolViewModelsService.viewModels,
                                     farms: farmsViewModelsService.viewModels)
     }
 
+    /// Without prices the pools have no value to be sorted by, and the first ones would often be close to empty.
+    private static func byDepth(_ pools: [ExplorePoolViewModel]) -> [ExplorePoolViewModel] {
+        guard pools.allSatisfy({ $0.poolId != nil }) else { return pools }
+        return ExploreHighlights.byDepth(pools.map(\.reserves), xor: WalletAssetId.xor.rawValue).map { pools[$0] }
+    }
+
     private func filteredSnapshot(assets: [ExploreAssetViewModel], pools: [ExplorePoolViewModel],
                                   farms: [ExploreFarmViewModel]) -> ExplorePageSnapshot {
         let query = searchQuery
+        let pools = assets.arePriced ? pools : Self.byDepth(pools)
         let filteredAssets = query.isEmpty ? assets : assets.filter {
             ($0.symbol ?? "").lowercased().contains(query) || ($0.title ?? "").lowercased().contains(query)
         }
@@ -178,6 +164,6 @@ extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
         let filteredFarms = query.isEmpty ? farms : farms.filter {
             ($0.title ?? "").lowercased().contains(query) || ($0.farmId ?? "").lowercased().contains(query)
         }
-        return createSnapshot(assets: filteredAssets, pools: filteredPools, farms: filteredFarms)
+        return createSnapshot(assets: filteredAssets, pools: filteredPools, farms: filteredFarms, ranked: assets.arePriced)
     }
 }

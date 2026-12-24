@@ -606,8 +606,7 @@ extension MainTabBarViewFactory {
                                             fiatService: fiatService)
         
         let explorePoolsService = ExplorePoolsService(assetInfos: walletAssets,
-                                                      fiatService: fiatService,
-                                                      polkaswapOperationFactory: polkaswapNetworkFacade,
+                                                      reserves: PoolReservesReader(engine: connection),
                                                       networkFacade: networkFacade)
         
         let poolViewModelsService = ExplorePoolsViewModelService(itemFactory: itemFactory,
@@ -665,28 +664,24 @@ extension MainTabBarViewFactory {
                                                                   itemFactory: itemFactory,
                                                                   assetInfos: walletAssets)
         
-        let assetsPageViewModel = ExploreAssetsPageViewModel(wireframe: wireframe,
-                                                             assetViewModelsService: assetViewModelsService)
-        
-        let poolsPageViewModel = ExplorePoolsPageViewModel(wireframe: wireframe,
-                                                           poolViewModelsService: poolViewModelsService,
-                                                           accountPoolsService: poolsService)
-        
         let farmsViewModelsService = ExploreFarmsViewModelService(demeterFarmingService: farmingService)
         
-        let farmsPageViewModel = ExploreFarmsPageViewModel(wireframe: wireframe,
-                                                           farmsViewModelsService: farmsViewModelsService,
-                                                           accountPoolsService: poolsService)
+        let homeViewModel = ExploreHomeViewModel(wireframe: wireframe,
+                                                 assetsService: assetViewModelsService,
+                                                 poolsService: poolViewModelsService,
+                                                 farmsService: farmsViewModelsService,
+                                                 accountPoolsService: poolsService)
         
         let searchViewModel = ExploreSearchPageViewModel(wireframe: wireframe,
                                                          assetViewModelsService: assetViewModelsService,
                                                          poolViewModelsService: poolViewModelsService,
-                                                         farmsViewModelsService: farmsViewModelsService)
+                                                         farmsViewModelsService: farmsViewModelsService,
+                                                         accountPoolsService: poolsService)
         
         let title = R.string.localizable.commonExplore(preferredLanguages: .currentLocale)
         
         let view = ExploreViewController(
-            viewModels: [assetsPageViewModel, poolsPageViewModel, farmsPageViewModel],
+            home: homeViewModel,
             searchViewModel: searchViewModel
         )
         view.showPredictionMarkets = { [weak view] in
@@ -699,9 +694,7 @@ extension MainTabBarViewFactory {
         view.wireframe = wireframe
         view.localizationManager = LocalizationManager.shared
         
-        assetsPageViewModel.view = view
-        poolsPageViewModel.view = view
-        farmsPageViewModel.view = view
+        homeViewModel.view = view
         searchViewModel.view = view
         
         let navigationController = SoraNavigationController().then {

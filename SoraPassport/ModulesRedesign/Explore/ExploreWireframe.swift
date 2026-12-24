@@ -16,6 +16,7 @@
 // limitations under the License.
 
 import Foundation
+import IrohaCrypto
 import SoraUIKit
 
 
@@ -24,6 +25,26 @@ protocol ExploreWireframeProtocol {
     func showAccountPoolDetails(on viewController: UIViewController?, poolInfo: PoolInfo)
     func showLiquidity(on controller: UIViewController?)
     func showFarmDetails(on viewController: UIViewController?, farm: Farm)
+}
+
+extension ExploreWireframeProtocol {
+    /// Opens a pool: with the account's own position when it has one.
+    func showPool(_ pool: ExplorePoolViewModel, accountPools: PoolsServiceInputProtocol?, on controller: UIViewController?) {
+        let poolId = pool.poolId ?? ""
+        if let own = accountPools?.getPool(by: poolId) {
+            showAccountPoolDetails(on: controller, poolInfo: own)
+            return
+        }
+        let account = SelectedWalletSettings.shared.currentAccount
+        let accountId = (try? SS58AddressFactory().accountId(
+            fromAddress: account?.address ?? "",
+            type: account?.networkType ?? 0
+        ).toHex(includePrefix: true)) ?? ""
+        showAccountPoolDetails(on: controller, poolInfo: PoolInfo(baseAssetId: pool.baseAssetId ?? "",
+                                                                  targetAssetId: pool.targetAssetId ?? "",
+                                                                  poolId: poolId,
+                                                                  accountId: accountId))
+    }
 }
 
 final class ExploreWireframe: ExploreWireframeProtocol {

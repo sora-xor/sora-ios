@@ -123,12 +123,10 @@ final class MainTabAccountAssemblyTests: XCTestCase {
     defer { graph.middleButtonHadler = nil }
     let navigation = try XCTUnwrap(graph.viewControllers?[1] as? UINavigationController)
     let explore = try XCTUnwrap(navigation.viewControllers.first as? ExploreViewController)
-    let assets = try XCTUnwrap(explore.viewModels[0] as? ExploreAssetsPageViewModel)
-    let pools = try XCTUnwrap(explore.viewModels[1] as? ExplorePoolsPageViewModel)
-    let farms = try XCTUnwrap(explore.viewModels[2] as? ExploreFarmsPageViewModel)
+    let home = try XCTUnwrap(explore.home as? ExploreHomeViewModel)
     let search = try XCTUnwrap(explore.searchViewModel as? ExploreSearchPageViewModel)
     let bindings: [(ControllerBackedProtocol?) -> Void] = [
-      { assets.view = $0 }, { pools.view = $0 }, { farms.view = $0 }, { search.view = $0 }
+      { home.view = $0 }, { search.view = $0 }
     ]
     bindings.forEach { $0(nil) }
     defer { bindings.forEach { $0(nil) } }
@@ -140,10 +138,8 @@ final class MainTabAccountAssemblyTests: XCTestCase {
     }
     XCTAssertNil(observed, "A page model must not own the controller that owns its model")
   }
-  func testAssetPageDoesNotRetainItsOwner() throws { try checkExploreBackReference(0) }
-  func testPoolPageDoesNotRetainItsOwner() throws { try checkExploreBackReference(1) }
-  func testFarmPageDoesNotRetainItsOwner() throws { try checkExploreBackReference(2) }
-  func testSearchPageDoesNotRetainItsOwner() throws { try checkExploreBackReference(3) }
+  func testExplorePageDoesNotRetainItsOwner() throws { try checkExploreBackReference(0) }
+  func testSearchPageDoesNotRetainItsOwner() throws { try checkExploreBackReference(1) }
   func testInitialSwapCallbackDoesNotKeepItsTabControllerAlive() async throws {
     let f = try make()
     weak var observed: MainTabBarViewController?

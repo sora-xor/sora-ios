@@ -4575,7 +4575,7 @@ final class ScreenFitTests: XCTestCase {
         ("GLMR", "Moonbeam", "$0.123", "$5.4K"), ("TLM", "Alien Worlds", "$0.00123", "$3.4K")
     ]
 
-    private static func explore() -> UIViewController {
+    private static func explore(priced: Bool = true) -> UIViewController {
         let icon = R.image.wallet.emptyToken()
         let change = SoramitsuTextItem(text: "+2.13%", fontData: FontType.textBoldXS, textColor: .statusSuccess, alignment: .right)
         let assets: [ExplorePageSectionItem] = moreTokens.enumerated().map { index, token in
@@ -4583,18 +4583,23 @@ final class ScreenFitTests: XCTestCase {
                 assetId: "asset-\(index)", symbol: token.0, title: token.1, price: token.2, serialNumber: "\(index + 1)",
                 marketCap: .loaded(token.3), icon: icon, deltaPrice: .loaded(change))))
         }
-        let pools: [ExplorePageSectionItem] = moreTokens.dropFirst().prefix(12).enumerated().map { index, token in
-            .pool(ExplorePoolItem(serialNumber: "\(index + 1)", poolViewModel: ExplorePoolViewModel(
-                poolId: "pool-\(index)", title: "XOR-" + token.0, tvl: token.3 + " TVL", serialNumber: "\(index + 1)",
-                apy: "123.45% APY", baseAssetId: "xor", targetAssetId: token.0, baseAssetIcon: icon, targetAssetIcon: icon)))
+        let tokens = moreTokens.prefix(8).enumerated().map { index, token in
+            ExploreAssetViewModel(assetId: "asset-\(index)", symbol: token.0, title: token.1, price: priced ? token.2 : "",
+                                  serialNumber: priced ? "\(index + 1)" : "", marketCap: .loaded(priced ? token.3 : token.0),
+                                  icon: icon, deltaPrice: priced ? .loaded(change) : .error)
         }
+        let pools = moreTokens.dropFirst().prefix(12).enumerated().map { index, token in
+            ExplorePoolViewModel(poolId: "pool-\(index)", title: "XOR-" + token.0, tvl: priced ? token.3 : "1.25M XOR",
+                                 serialNumber: priced ? "\(index + 1)" : "", apy: priced && index < 2 ? "123.45% APY" : "",
+                                 baseAssetId: "xor", targetAssetId: token.0, baseAssetIcon: icon, targetAssetIcon: icon)
+        }
+        let home = FitExploreHome(ExploreHomeContent(tokens: .loaded(tokens), pools: .loaded(pools), pricesAreMissing: !priced))
         let farms: [ExplorePageSectionItem] = moreTokens.dropFirst().prefix(12).enumerated().map { index, token in
             .farm(ExploreFarmItem(serialNumber: "\(index + 1)", farmViewModel: ExploreFarmViewModel(
                 farmId: "farm-\(index)", title: "XOR-" + token.0, tvl: token.3 + " TVL", serialNumber: "\(index + 1)",
                 apr: "45.67% APR", baseAssetIcon: icon, targetAssetIcon: icon, rewardAssetIcon: icon)))
         }
-        let screen = ExploreViewController(viewModels: [FitExplorePage(assets), FitExplorePage(pools), FitExplorePage(farms)],
-                                           searchViewModel: FitExplorePage(assets))
+        let screen = ExploreViewController(home: home, searchViewModel: FitExplorePage(assets + farms))
         screen.localizationManager = LocalizationManager.shared
         return UINavigationController(rootViewController: screen)
     }
@@ -4769,6 +4774,7 @@ final class ScreenFitTests: XCTestCase {
             Screen(name: "recovery") { recovery() },
             Screen(name: "settings") { UINavigationController(rootViewController: AppSettingsFactory.createAppSettings().controller) },
             Screen(name: "explore") { explore() },
+            Screen(name: "explore-no-prices") { explore(priced: false) },
             Screen(name: "explore-search", make: { explore() }, onScreen: { root in
                 if let screen = controller(ExploreViewController.self, in: root) { await searchToTheEnd(of: screen) }
             }),
@@ -5284,31 +5290,25 @@ final class ScreenFitTests: XCTestCase {
         XCTAssertTrue(tied(results.tableView, to: results, .bottom), "the results' list ends where the results do")
     }
 
-    /// Explore's lists and its segments keep to the content column: 16 points from the sides on a phone, the
-    /// readable width centred on an iPad, after the first layout and after the window changes width.
+    /// Explore's cards keep to the content column: 16 points from the sides on a phone, the readable width centred
+    /// on an iPad, after the first layout and after the window changes width.
     func testExploreStandsInTheColumn() throws {
         // One window, made wide and narrow again: the column follows the screen's width both ways.
         let phone = Self.devices[0], wide = Self.devices[4]
         WalletDisplay.canvasOverride = LayoutCanvas(size: phone.size)
         let window = show(Self.explore(), size: phone.size, insets: phone.insets)
-        let explore = try XCTUnwrap((window.rootViewController as? UINavigationController)?.viewControllers.first)
-        let pages = Self.descendants(ExplorePageView.self, of: explore.view).filter { !$0.isHidden }
-        XCTAssertEqual(pages.count, 3, "the three pages")
-        let segments = try XCTUnwrap(Self.descendants(UICollectionView.self, of: explore.view).first)
+        let explore = try XCTUnwrap((window.rootViewController as? UINavigationController)?.viewControllers.first as? ExploreViewController)
         for size in [phone.size, wide.size, phone.size] {
             WalletDisplay.canvasOverride = LayoutCanvas(size: size)
             window.frame = CGRect(origin: .zero, size: size)
             settle(window)
             let column = LayoutCanvas.columnWidth(forWidth: size.width)
-            for page in pages {
-                let list = page.tableView.convert(page.tableView.bounds, to: page)
-                XCTAssertEqual(page.bounds.width, size.width, accuracy: 0.5, "a page at \(Int(size.width))")
-                XCTAssertEqual(list.width, column, accuracy: 0.5, "a list at \(Int(size.width))")
-                XCTAssertEqual(list.midX, page.bounds.midX, accuracy: 0.5, "a list's middle at \(Int(size.width))")
+            XCTAssertEqual(explore.homeView.bounds.width, size.width, accuracy: 0.5, "the page at \(Int(size.width))")
+            for card in [explore.homeView.tokensCard, explore.homeView.poolsCard] as [UIView] {
+                let frame = card.convert(card.bounds, to: explore.homeView)
+                XCTAssertEqual(frame.width, column, accuracy: 0.5, "a card at \(Int(size.width))")
+                XCTAssertEqual(frame.midX, explore.homeView.bounds.midX, accuracy: 0.5, "a card's middle at \(Int(size.width))")
             }
-            let strip = segments.convert(segments.bounds, to: window)
-            XCTAssertEqual(strip.width, column, accuracy: 0.5, "the segments at \(Int(size.width))")
-            XCTAssertEqual(strip.midX, window.bounds.midX, accuracy: 0.5, "the segments' middle at \(Int(size.width))")
         }
         close(window)
     }
@@ -5514,7 +5514,17 @@ private final class FitConfirmModel: ConfirmViewModelProtocol {
     }
 }
 
-/// One page of Explore with a fixed list.
+/// Explore's page with fixed cards.
+private final class FitExploreHome: ExploreHomeViewModelProtocol {
+    let content: ExploreHomeContent
+    var contentPublisher: AnyPublisher<ExploreHomeContent, Never> { Just(content).eraseToAnyPublisher() }
+    init(_ content: ExploreHomeContent) { self.content = content }
+    func setup() {}
+    func select(token: ExploreAssetViewModel) {}
+    func select(pool: ExplorePoolViewModel) {}
+}
+
+/// Explore's search with a fixed list.
 private final class FitExplorePage: ExplorePageViewModelProtocol {
     @Published var snapshot = ExplorePageSnapshot()
     var snapshotPublisher: Published<ExplorePageSnapshot>.Publisher { $snapshot }

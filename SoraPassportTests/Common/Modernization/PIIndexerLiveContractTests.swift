@@ -3263,8 +3263,8 @@ extension PIIndexerAdvancingReadTests {
 
 // MARK: - Review round 3: the Explore pool list is scanned once
 
-/// A node that answers `state_getStorage` for pool reserves and counts the
-/// requests.
+/// A node with a pool of VAL and one of PSWAP for every base token. It counts
+/// how many times a base token's pools were asked for.
 private final class ReserveNode: JSONRPCEngine {
     var url: URL? = URL(string: "wss://node.invalid")
     var pendingEngineRequests: [JSONRPCRequest] { [] }
@@ -3306,26 +3306,48 @@ private final class ReserveNode: JSONRPCEngine {
             .joined()
     }()
 
+    /// The later pool in the wallet's list comes first, as hashed keys have
+    /// an order of their own.
+    private static func answer(_ method: String, asked: [Any]) -> Any {
+        if method == "state_getKeysPaged" {
+            guard let prefix = asked.first as? String else { return [String]() }
+            let hash = String(repeating: "0", count: 32)
+            let rest = String(repeating: "0", count: 58)
+            return ["08", "00"].flatMap { base in
+                ["05", "04"].map { token in
+                    prefix + hash + "0200" + base + rest + hash + "0200" + token + rest
+                }
+            }
+        }
+        let keys = asked.first as? [String] ?? []
+        return [[
+            "block": "0x" + String(repeating: "0", count: 64),
+            "changes": keys.map { [$0, tenTokens] },
+        ]]
+    }
+
     func callMethod<P: Codable, T: Decodable>(
         _ method: String,
-        params _: P?,
+        params: P?,
         options _: JSONRPCOptions,
         completion closure: ((Result<T, Swift.Error>) -> Void)?
     ) throws -> UInt16 {
         lock.lock()
-        if method == "state_getStorage" {
+        if method == "state_getKeysPaged" {
             count += 1
         }
         requestId += 1
         let id = requestId
         let answers = ready
         lock.unlock()
+        let asked = params.flatMap { try? JSONEncoder().encode($0) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
 
         DispatchQueue.global().async {
             guard
                 answers,
                 let data = try? JSONSerialization.data(
-                    withJSONObject: Self.tenTokens,
+                    withJSONObject: Self.answer(method, asked: asked),
                     options: [.fragmentsAllowed]
                 ),
                 let value = try? JSONDecoder().decode(T.self, from: data)
@@ -3367,7 +3389,7 @@ final class ExplorePoolScanTests: XCTestCase {
     }
 
     /// XOR and XSTUSD are the base assets; VAL and PSWAP make two pools
-    /// with each: four pairs, four storage reads per scan.
+    /// with each: four pairs, read with one list.
     private func assets() -> [AssetInfo] {
         [
             asset(priceTestXor, "XOR"),
@@ -3378,19 +3400,16 @@ final class ExplorePoolScanTests: XCTestCase {
     }
 
     private let pairs = 4
+    private let lists = 1
 
     private func service(
         _ node: ReserveNode
-    ) -> (ExplorePoolsService, PolkaswapNetworkOperationFactory) {
-        // The service holds the factory weakly, as in the app.
-        let factory = PolkaswapNetworkOperationFactory(engine: node)
-        let service = ExplorePoolsService(
+    ) -> ExplorePoolsService {
+        ExplorePoolsService(
             assetInfos: assets(),
-            fiatService: nil,
-            polkaswapOperationFactory: factory,
+            reserves: PoolReservesReader(engine: node),
             networkFacade: nil
         )
-        return (service, factory)
     }
 
     private func wait(
@@ -3407,17 +3426,17 @@ final class ExplorePoolScanTests: XCTestCase {
     /// with or without prices, reads nothing.
     func testReservesAreScannedOnceWhateverThePrices() async throws {
         let node = ReserveNode()
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let withoutPrices = try await service.getPools(with: [])
         XCTAssertEqual(withoutPrices.count, pairs)
         XCTAssertTrue(withoutPrices.allSatisfy { !$0.tvlIsKnown })
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
 
         // Still no prices: the list is kept all the same.
         let again = try await service.getPools(with: [])
         XCTAssertEqual(again.map(\.id), withoutPrices.map(\.id))
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
 
         // Prices arrive: the same reserves are valued, nothing is read.
         let prices = [
@@ -3425,7 +3444,7 @@ final class ExplorePoolScanTests: XCTestCase {
             PIExactFiatData(id: xstusd, priceUsd: try PIQuantity("1")),
         ]
         let valued = try await service.getPools(with: prices)
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         XCTAssertEqual(valued.count, pairs)
         XCTAssertTrue(valued.allSatisfy(\.tvlIsKnown))
         // 10 tokens of the base asset on each side: 2 x 10 x price.
@@ -3447,14 +3466,13 @@ final class ExplorePoolScanTests: XCTestCase {
         let lost = try await service.getPools(with: [])
         XCTAssertEqual(lost.count, pairs)
         XCTAssertTrue(lost.allSatisfy { !$0.tvlIsKnown })
-        XCTAssertEqual(node.storageReads, pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, lists)
     }
 
     /// Callers that arrive while the scan runs join it.
     func testConcurrentCallersShareOneScan() async throws {
         let node = ReserveNode()
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let results = await withTaskGroup(
             of: Int.self
@@ -3472,8 +3490,7 @@ final class ExplorePoolScanTests: XCTestCase {
         }
 
         XCTAssertEqual(results, Array(repeating: pairs, count: 8))
-        XCTAssertEqual(node.storageReads, pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, lists)
     }
 
     /// A scan the node did not answer is not kept: the next call scans
@@ -3481,20 +3498,19 @@ final class ExplorePoolScanTests: XCTestCase {
     func testAScanThatFoundNothingIsNotKept() async throws {
         let node = ReserveNode()
         node.isReady = false
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let nothing = try await service.getPools(with: [])
         XCTAssertTrue(nothing.isEmpty)
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, 1)
 
         node.isReady = true
         let found = try await service.getPools(with: [])
         XCTAssertEqual(found.count, pairs)
-        XCTAssertEqual(node.storageReads, 2 * pairs)
+        XCTAssertEqual(node.storageReads, 1 + lists)
 
         _ = try await service.getPools(with: [])
-        XCTAssertEqual(node.storageReads, 2 * pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, 1 + lists)
     }
 
     /// The reviewer's case through the screen's own service: PI gives no
@@ -3505,7 +3521,7 @@ final class ExplorePoolScanTests: XCTestCase {
         async throws
     {
         let node = ReserveNode()
-        let (pools, factory) = service(node)
+        let pools = service(node)
         let manager = PriceTestAssetManager(assets: assets())
         let service = ExplorePoolsViewModelService(
             itemFactory: ExploreItemFactory(assetManager: manager),
@@ -3526,7 +3542,7 @@ final class ExplorePoolScanTests: XCTestCase {
             shown.last.count == self.pairs &&
                 shown.last.allSatisfy { $0.apy != nil }
         }
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         XCTAssertTrue(shown.last.allSatisfy { $0.tvl == "" })
         let listsBefore = shown.count
 
@@ -3540,7 +3556,7 @@ final class ExplorePoolScanTests: XCTestCase {
             try await Task.sleep(nanoseconds: 300_000_000)
         }
 
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         // Whatever was put on screen after the first full list was a full
         // list again: no row went back to its loading placeholder.
         for list in shown.all.dropFirst(listsBefore) {
@@ -3548,14 +3564,13 @@ final class ExplorePoolScanTests: XCTestCase {
             XCTAssertTrue(list.allSatisfy { $0.apy != nil })
         }
         subscription.cancel()
-        withExtendedLifetime(factory) {}
     }
 
     /// Prices that arrive later value the list that is on screen, without
     /// another scan.
     func testPricesThatArriveLaterValueTheListOnScreen() async throws {
         let node = ReserveNode()
-        let (pools, factory) = service(node)
+        let pools = service(node)
         let manager = PriceTestAssetManager(assets: assets())
         let prices = SwitchablePrices()
         let service = ExplorePoolsViewModelService(
@@ -3593,7 +3608,7 @@ final class ExplorePoolScanTests: XCTestCase {
             shown.last.contains { $0.tvl == "$" + Decimal(40).formatNumber() }
         }
 
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         // The XOR pools have a value and come first; the XSTUSD pools,
         // whose base asset has no price, show none.
         XCTAssertEqual(
@@ -3606,7 +3621,6 @@ final class ExplorePoolScanTests: XCTestCase {
             ]
         )
         subscription.cancel()
-        withExtendedLifetime(factory) {}
     }
 }
 

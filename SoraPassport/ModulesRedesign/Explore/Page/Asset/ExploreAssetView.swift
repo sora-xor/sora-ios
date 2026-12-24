@@ -39,7 +39,10 @@ public final class ExploreAssetView: SoramitsuView {
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
         label.sora.alignment = localizationManager.isRightToLeft ? .right : .left
-        label.widthAnchor.constraint(equalToConstant: 35).isActive = true
+        let width = label.widthAnchor.constraint(equalToConstant: 30)
+        // The stack gives a hidden view no width at all.
+        width.priority = .required - 1
+        width.isActive = true
         return label
     }()
     
@@ -140,6 +143,36 @@ public final class ExploreAssetView: SoramitsuView {
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The place in the list. Without one its column goes too.
+    func setRank(_ rank: String) {
+        serialNumber.sora.text = rank
+        serialNumber.isHidden = rank.isEmpty
+    }
+}
+
+extension ExploreAssetView {
+    func configure(with viewModel: ExploreAssetViewModel, rank: String) {
+        setRank(rank)
+        let placeholder: SoramitsuLoadingPlaceholderType = viewModel.assetId == nil && LitMotion.allowed ? .shimmer : .none
+        assetImageView.sora.picture = viewModel.icon.map { .logo(image: $0) }
+        assetImageView.sora.loadingPlaceholder.type = placeholder
+        titleLabel.sora.text = viewModel.title
+        titleLabel.sora.loadingPlaceholder.type = placeholder
+        amountUpLabel.sora.text = viewModel.price
+        amountUpLabel.sora.loadingPlaceholder.type = placeholder
+        subtitleLabel.sora.text = viewModel.marketCap.value
+        subtitleLabel.sora.loadingPlaceholder.type = placeholder
+        amountDownLabel.sora.attributedText = viewModel.deltaPrice.value ?? nil
+        amountDownLabel.sora.loadingPlaceholder.type = placeholder
+    }
+}
+
+extension ExploreAssetView: ExploreRowDescribing {
+    var spokenTexts: [String?] {
+        [serialNumber.sora.text, titleLabel.sora.text, subtitleLabel.sora.text, amountUpLabel.sora.text,
+         amountDownLabel.sora.attributedText?.attributedString.string]
     }
 }
 

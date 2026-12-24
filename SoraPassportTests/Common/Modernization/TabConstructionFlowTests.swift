@@ -62,13 +62,10 @@ final class TabConstructionFlowTests: XCTestCase {
     func testMoreTabRejectsMissingSelectedAccount() throws {
         let f = try TabFactoryFixture(); XCTAssertNil(f.more(missingAccount: true))
     }
-    func testExploreTabBuildsAllThreePagesAndSearch() throws {
+    func testExploreTabBuildsItsPageAndSearch() throws {
         let f = try TabFactoryFixture(); let nav = try XCTUnwrap(f.explore())
         let root = try XCTUnwrap(nav.viewControllers.first as? ExploreViewController)
-        XCTAssertEqual(root.viewModels.count, 3)
-        XCTAssertTrue(root.viewModels[0] is ExploreAssetsPageViewModel)
-        XCTAssertTrue(root.viewModels[1] is ExplorePoolsPageViewModel)
-        XCTAssertTrue(root.viewModels[2] is ExploreFarmsPageViewModel)
+        XCTAssertTrue(root.home is ExploreHomeViewModel)
         XCTAssertTrue(root.searchViewModel is ExploreSearchPageViewModel)
         XCTAssertNotNil(root.wireframe); XCTAssertNotNil(root.showPredictionMarkets)
         XCTAssertNotNil(nav.tabBarItem.image)

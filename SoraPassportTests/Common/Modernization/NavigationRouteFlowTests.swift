@@ -341,116 +341,81 @@ final class ExplorePageCoverageTests: XCTestCase {
     private func assets(_ snapshot: ExplorePageSnapshot) -> [ExploreAssetViewModel] {
         snapshot.itemIdentifiers.compactMap { if case .asset(let item) = $0 { return item.assetViewModel }; return nil }
     }
-    private func pools(_ snapshot: ExplorePageSnapshot) -> [ExplorePoolViewModel] {
-        snapshot.itemIdentifiers.compactMap { if case .pool(let item) = $0 { return item.poolViewModel }; return nil }
-    }
     private func farms(_ snapshot: ExplorePageSnapshot) -> [ExploreFarmViewModel] {
         snapshot.itemIdentifiers.compactMap { if case .farm(let item) = $0 { return item.farmViewModel }; return nil }
     }
-    func testAssetPageStartsWithTwentyNumberedPlaceholdersWithoutAHeader() throws {
-        let f = try make(); let model = f.assetPage(); model.setup()
-        XCTAssertFalse(model.isNeedHeaders); XCTAssertEqual(model.snapshot.numberOfSections, 1)
-        XCTAssertEqual(assets(model.snapshot).map(\.serialNumber), (1...20).map(String.init))
-        XCTAssertTrue(assets(model.snapshot).allSatisfy { $0.assetId == nil })
-        XCTAssertEqual(model.snapshot.numberOfItems, 20)
+    private func tokens(_ home: ExploreHomeViewModel) -> [ExploreAssetViewModel]? {
+        if case let .loaded(rows) = home.content.tokens { return rows }; return nil
     }
-    func testAssetPageReplacesPlaceholdersWithTheActualCatalog() async throws {
-        let f = try make(); let model = f.assetPage(); var sizes: [Int] = []
-        let token = model.snapshotPublisher.sink { sizes.append($0.numberOfItems) }; model.setup()
-        await waitUntil { self.assets(model.snapshot).first?.assetId != nil }
-        XCTAssertEqual(Set(assets(model.snapshot).compactMap(\.assetId)), Set(f.route.assets.assets.map(\.assetId)))
-        XCTAssertEqual(assets(model.snapshot).map(\.serialNumber), ["1", "2", "3", "4"])
-        XCTAssertTrue(sizes.contains(20)); XCTAssertEqual(sizes.last, 4); withExtendedLifetime(token) {}
+    private func pools(_ home: ExploreHomeViewModel) -> [ExplorePoolViewModel]? {
+        if case let .loaded(rows) = home.content.pools { return rows }; return nil
     }
-    func testAssetPageWithoutCatalogEndsLoadingWithoutInventingTokens() async throws {
-        let f = try make(); let service = ExploreAssetViewModelService(marketCapService: f.route.market, fiatService: f.route.fiat, itemFactory: f.factory, assetInfos: [], priceInfoService: f.prices)
-        let model = ExploreAssetsPageViewModel(wireframe: f.wireframe, assetViewModelsService: service); model.setup()
-        await waitUntil { model.snapshot.numberOfItems == 0 }
-        XCTAssertTrue(model.snapshot.itemIdentifiers.isEmpty)
+    func testPageStartsLoadingAndThenShowsTheCatalog() async throws {
+        let f = try make(); let home = f.home(); home.setup()
+        XCTAssertEqual(home.content, ExploreHomeContent())
+        await waitUntil { self.pools(home)?.first?.apy != nil }
+        let row = try XCTUnwrap(pools(home)?.first)
+        XCTAssertEqual(row.poolId, "catalog-pool"); XCTAssertEqual(row.baseAssetId, WalletAssetId.xor.rawValue); XCTAssertEqual(row.targetAssetId, WalletAssetId.val.rawValue)
+        XCTAssertEqual(tokens(home)?.map(\.assetId), [WalletAssetId.xor.rawValue, WalletAssetId.val.rawValue])
+        XCTAssertTrue(home.content.pricesAreMissing)
     }
-    func testAssetPagePriceNotificationReloadsOnceAfterRepeatedSetup() async throws {
-        let f = try make(); let model = f.assetPage(); model.setup(); await waitUntil { f.prices.calls == 1 }; model.setup(); await waitUntil { f.prices.calls == 2 }
+    func testPageLoadsTheWholeCatalogForSearch() async throws {
+        let f = try make(); let home = f.home(), search = f.searchPage(); search.setup(); home.setup()
+        await waitUntil { self.assets(search.snapshot).first?.assetId != nil && self.farms(search.snapshot).first?.farmId != nil }
+        XCTAssertEqual(Set(assets(search.snapshot).compactMap(\.assetId)), Set(f.route.assets.assets.map(\.assetId)))
+        XCTAssertEqual(farms(search.snapshot).map(\.farmId), ["public-farm"])
+    }
+    func testPriceNotificationReloadsOnceAfterRepeatedSetup() async throws {
+        let f = try make(); let home = f.home(); home.setup(); await waitUntil { f.prices.calls == 1 }; home.setup(); await waitUntil { f.prices.calls == 2 }
         NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil)
         await waitUntil { f.prices.calls == 3 }; try? await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(f.prices.calls, 3)
     }
-    func testReleasedAssetPageUnsubscribesFromPriceRefreshes() async throws {
-        let f = try make(); var model: ExploreAssetsPageViewModel? = f.assetPage(); weak var reference = model
-        model?.setup(); await waitUntil { model?.snapshot.numberOfItems == 4 }; model = nil
-        XCTAssertNil(reference); let before = f.prices.calls
+    func testReleasedPageUnsubscribesFromPriceRefreshes() async throws {
+        let f = try make(); var home: ExploreHomeViewModel? = f.home(); weak var reference = home
+        home?.setup(); await waitUntil { f.prices.calls == 1 && home?.content.tokens != .loading }; home = nil
+        await waitUntil { reference == nil }; let before = f.prices.calls
         NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil); try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(f.prices.calls, before)
     }
-    func testAssetSelectionUsesTheItemIdentifierAndPresentingController() throws {
-        let f = try make(); let model = f.assetPage(); let host = ExplorePageHost(); model.view = host
-        model.didSelect(with: .asset(ExploreAssetItem(serialNumber: "7", assetViewModel: ExploreAssetViewModel(assetId: "selected-token"))))
+    func testTokenSelectionUsesTheItemIdentifierAndPresentingController() throws {
+        let f = try make(); let home = f.home(); let host = ExplorePageHost(); home.view = host
+        home.select(token: ExploreAssetViewModel(assetId: "selected-token"))
         XCTAssertEqual(f.wireframe.assets, ["selected-token"]); XCTAssertTrue(f.wireframe.controllers.last! === host.controller)
     }
-    func testAssetSelectionIgnoresHeadersNilAndUnresolvedRows() throws {
-        let f = try make(); let model = f.assetPage()
-        model.didSelect(with: nil); model.didSelect(with: .header(HeaderItem(titleText: "Assets", subTitleText: "")))
-        model.didSelect(with: .asset(ExploreAssetItem(serialNumber: "1", assetViewModel: ExploreAssetViewModel())))
-        model.searchTextChanged(with: "ignored"); XCTAssertTrue(f.wireframe.assets.isEmpty)
-    }
-    func testPoolPagePublishesLoadedPoolIdentityAndApy() async throws {
-        let f = try make(); let model = f.poolPage(); model.setup()
-        XCTAssertEqual(pools(model.snapshot).count, 20); XCTAssertFalse(model.isNeedHeaders)
-        await waitUntil { self.pools(model.snapshot).first?.apy != nil }
-        let row = try XCTUnwrap(pools(model.snapshot).first); XCTAssertEqual(row.poolId, "catalog-pool"); XCTAssertEqual(row.baseAssetId, WalletAssetId.xor.rawValue); XCTAssertEqual(row.targetAssetId, WalletAssetId.val.rawValue)
-        XCTAssertEqual(model.snapshot.numberOfSections, 1); XCTAssertEqual(pools(model.snapshot).count, 1)
-    }
-    func testPoolPageRefreshReplacesRowsWithoutAHeader() async throws {
-        let f = try make(); let model = f.poolPage(); model.setup(); await waitUntil { self.pools(model.snapshot).first?.apy != nil }
-        f.poolModels.viewModels = [ExplorePoolViewModel(poolId: "replacement", serialNumber: "1")]
-        await waitUntil { self.pools(model.snapshot).first?.poolId == "replacement" }
-        XCTAssertEqual(model.snapshot.numberOfItems, 1)
-        f.poolModels.viewModels = []; await waitUntil { model.snapshot.numberOfItems == 0 }
+    func testSelectionIgnoresRowsThatAreStillLoading() throws {
+        let f = try make(); let home = f.home()
+        home.select(token: ExploreAssetViewModel()); home.select(pool: ExplorePoolViewModel(serialNumber: "1"))
+        XCTAssertTrue(f.wireframe.assets.isEmpty); XCTAssertTrue(f.wireframe.pools.isEmpty)
     }
     func testPoolSelectionUsesAccountPositionWhenAvailable() throws {
-        let f = try make(); f.route.pools.pool = f.route.pool; let model = f.poolPage()
-        model.didSelect(with: f.poolItem)
+        let f = try make(); f.route.pools.pool = f.route.pool
+        f.home().select(pool: f.pool)
         XCTAssertEqual(f.wireframe.pools.first?.identifier, f.route.pool.identifier)
         XCTAssertEqual(f.wireframe.pools.first?.accountPoolBalance, f.route.pool.accountPoolBalance)
     }
     func testPoolSelectionBuildsAnUnfundedPositionForTheSelectedAccount() throws {
-        let f = try make(); let model = f.poolPage(); model.didSelect(with: f.poolItem)
+        let f = try make(); f.home().select(pool: f.pool)
         let pool = try XCTUnwrap(f.wireframe.pools.first)
         XCTAssertEqual(pool.poolId, "catalog-pool"); XCTAssertEqual(pool.baseAssetId, WalletAssetId.xor.rawValue)
         XCTAssertEqual(pool.accountId, f.route.account.publicKeyData.toHex(includePrefix: true))
     }
     func testPoolSelectionWithoutAccountDoesNotBorrowAnotherIdentity() throws {
-        let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil); f.poolPage().didSelect(with: f.poolItem)
+        let f = try make(); SelectedWalletSettings.shared.commitInternalValue(nil); f.home().select(pool: f.pool)
         XCTAssertEqual(f.wireframe.pools.first?.accountId, "")
     }
-    func testPoolPageIgnoresUnrelatedSelectionAndSearch() throws {
-        let f = try make(); let model = f.poolPage(); model.didSelect(with: nil); model.didSelect(with: .header(HeaderItem(titleText: "Pools", subTitleText: ""))); model.searchTextChanged(with: "ignored")
-        XCTAssertTrue(f.wireframe.pools.isEmpty)
-    }
-    func testFarmPageReplacesPlaceholdersWithCatalogSortedByTvl() async throws {
-        let f = try make(); let model = f.farmPage(); model.setup()
-        XCTAssertFalse(model.isNeedHeaders); XCTAssertEqual(farms(model.snapshot).count, 20)
-        await waitUntil { self.farms(model.snapshot).first?.farmId != nil }
-        XCTAssertEqual(farms(model.snapshot).map(\.farmId), ["public-farm"]); XCTAssertEqual(farms(model.snapshot).first?.serialNumber, "1")
-        XCTAssertEqual(model.snapshot.numberOfSections, 1)
-    }
-    func testFarmCatalogRefreshReplacesRowsAndEndsLoadingIfEmpty() async throws {
-        let f = try make(); let model = f.farmPage(); model.setup(); await waitUntil { self.farms(model.snapshot).first?.farmId != nil }
-        f.farmModels.viewModels = [ExploreFarmViewModel(farmId: "new", serialNumber: "1")]
-        await waitUntil { self.farms(model.snapshot).first?.farmId == "new" }
-        f.farmModels.viewModels = []; await waitUntil { model.snapshot.numberOfItems == 0 }
-    }
-    func testFarmSelectionResolvesTheCurrentFarmAndController() throws {
-        let f = try make(); let model = f.farmPage(); let host = ExplorePageHost(); model.view = host; model.didSelect(with: f.farmItem)
+    func testSearchFarmSelectionResolvesTheCurrentFarmAndController() throws {
+        let f = try make(); let model = f.searchPage(); let host = ExplorePageHost(); model.view = host; model.didSelect(with: f.farmItem)
         XCTAssertEqual(f.wireframe.farms.first?.id, f.route.farm.id); XCTAssertTrue(f.wireframe.controllers.last! === host.controller)
     }
-    func testFarmSelectionIgnoresMissingDeletedAndOtherItems() throws {
-        let f = try make(); let model = f.farmPage(); model.didSelect(with: nil); model.didSelect(with: f.poolItem)
+    func testSearchIgnoresMissingAndDeletedFarms() throws {
+        let f = try make(); let model = f.searchPage(); model.didSelect(with: nil)
         model.didSelect(with: .farm(ExploreFarmItem(serialNumber: "1", farmViewModel: ExploreFarmViewModel(serialNumber: "1"))))
         model.didSelect(with: .farm(ExploreFarmItem(serialNumber: "1", farmViewModel: ExploreFarmViewModel(farmId: "deleted", serialNumber: "1"))))
-        model.searchTextChanged(with: "ignored"); XCTAssertTrue(f.wireframe.farms.isEmpty)
+        XCTAssertTrue(f.wireframe.farms.isEmpty)
     }
     func testSearchSelectionResolvesExistingAccountPoolAndFarm() throws {
-        let f = try make(); f.route.pools.pool = f.route.pool; let model = f.searchPage(); model.accountPoolsService = f.route.pools
+        let f = try make(); f.route.pools.pool = f.route.pool; let model = f.searchPage()
         model.didSelect(with: f.poolItem); model.didSelect(with: f.farmItem)
         XCTAssertEqual(f.wireframe.pools.first?.identifier, f.route.pool.identifier); XCTAssertEqual(f.wireframe.farms.first?.id, f.route.farm.id)
     }
@@ -476,12 +441,11 @@ private final class ExplorePageFixture {
         poolModels = ExplorePoolsViewModelService(itemFactory: factory, poolsService: ExplorePagePools(), apyService: ExplorePageApy(), fiatService: route.fiat)
         farmModels = ExploreFarmsViewModelService(demeterFarmingService: ExplorePageFarms(farm: route.farm))
     }
-    var poolItem: ExplorePageSectionItem { .pool(ExplorePoolItem(serialNumber: "1", poolViewModel: ExplorePoolViewModel(poolId: "catalog-pool", serialNumber: "1", baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue))) }
+    let pool = ExplorePoolViewModel(poolId: "catalog-pool", serialNumber: "1", baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue)
+    var poolItem: ExplorePageSectionItem { .pool(ExplorePoolItem(serialNumber: "1", poolViewModel: pool)) }
     var farmItem: ExplorePageSectionItem { .farm(ExploreFarmItem(serialNumber: "1", farmViewModel: ExploreFarmViewModel(farmId: route.farm.id, serialNumber: "1"))) }
-    func assetPage() -> ExploreAssetsPageViewModel { ExploreAssetsPageViewModel(wireframe: wireframe, assetViewModelsService: assetModels) }
-    func poolPage() -> ExplorePoolsPageViewModel { ExplorePoolsPageViewModel(wireframe: wireframe, poolViewModelsService: poolModels, accountPoolsService: route.pools) }
-    func farmPage() -> ExploreFarmsPageViewModel { ExploreFarmsPageViewModel(wireframe: wireframe, farmsViewModelsService: farmModels, accountPoolsService: route.pools) }
-    func searchPage() -> ExploreSearchPageViewModel { ExploreSearchPageViewModel(wireframe: wireframe, assetViewModelsService: assetModels, poolViewModelsService: poolModels, farmsViewModelsService: farmModels) }
+    func home() -> ExploreHomeViewModel { ExploreHomeViewModel(wireframe: wireframe, assetsService: assetModels, poolsService: poolModels, farmsService: farmModels, accountPoolsService: route.pools) }
+    func searchPage() -> ExploreSearchPageViewModel { ExploreSearchPageViewModel(wireframe: wireframe, assetViewModelsService: assetModels, poolViewModelsService: poolModels, farmsViewModelsService: farmModels, accountPoolsService: route.pools) }
 }
 private final class ExplorePageHost: UIViewController, ControllerBackedProtocol {}
 private final class ExplorePageRoute: ExploreWireframeProtocol {
@@ -498,7 +462,7 @@ private final class ExplorePagePrices: PriceInfoServiceProtocol {
     func getPriceInfo(for assetIds: [String]) async -> PriceInfo { record(); return PriceInfo(fiatData: [], marketCapInfo: []) }
 }
 private final class ExplorePagePools: ExplorePoolsServiceInputProtocol {
-    func getPools(with fiatData: [PIExactFiatData]) async throws -> [ExplorePool] { [ExplorePool(id: "catalog-pool", baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, tvl: 100, apy: nil)] }
+    func getPools(with fiatData: [PIExactFiatData]) async throws -> [ExplorePool] { [ExplorePool(id: "catalog-pool", baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue, tvl: 0, apy: nil, tvlIsKnown: false, baseReserves: 5, targetReserves: 10)] }
 }
 private actor ExplorePageApy: APYServiceProtocol {
     func getApy(for baseAssetId: String, targetAssetId: String) async -> Decimal? { Decimal(string: "0.05") }

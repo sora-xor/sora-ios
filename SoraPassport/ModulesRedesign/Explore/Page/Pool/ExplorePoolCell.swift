@@ -45,21 +45,6 @@ final class ExplorePoolCell: SoramitsuTableViewCell {
             poolView.topAnchor.constraint(equalTo: contentView.topAnchor),
         ])
     }
-    
-    private func updateContent(with viewModel: ExplorePoolViewModel) {
-        let placeholder: SoramitsuLoadingPlaceholderType = viewModel.poolId == nil && LitMotion.allowed ? .shimmer : .none
-        poolView.firstCurrencyImageView.sora.picture = viewModel.baseAssetIcon.map { .logo(image: $0) }
-        poolView.firstCurrencyImageView.sora.loadingPlaceholder.type = placeholder
-        poolView.secondCurrencyImageView.sora.picture = viewModel.targetAssetIcon.map { .logo(image: $0) }
-        poolView.secondCurrencyImageView.sora.loadingPlaceholder.type = placeholder
-        poolView.titleLabel.sora.text = viewModel.title
-        poolView.titleLabel.sora.loadingPlaceholder.type = placeholder
-        poolView.subtitleLabel.sora.text = viewModel.tvl
-        poolView.subtitleLabel.sora.loadingPlaceholder.type = placeholder
-        poolView.amountUpLabel.sora.text = viewModel.apy
-        poolView.amountUpLabel.sora.loadingPlaceholder.type = placeholder
-        poolView.amountUpLabel.alpha = viewModel.poolId != nil && (viewModel.apy ?? "").isEmpty ? 0 : 1
-    }
 }
 
 extension ExplorePoolCell: CellProtocol {
@@ -68,8 +53,6 @@ extension ExplorePoolCell: CellProtocol {
             assertionFailure("Incorect type of item")
             return
         }
-        
-        poolView.serialNumber.sora.text = item.serialNumber
-        updateContent(with: item.poolViewModel)
+        poolView.configure(with: item.poolViewModel, rank: item.serialNumber)
     }
 }
