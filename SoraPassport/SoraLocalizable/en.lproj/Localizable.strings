@@ -1057,7 +1057,6 @@
 "Sending is paused for this network. Check that Taira Testnet is enabled in Settings." = "Sending is paused for this network. Check that Taira Testnet is enabled in Settings.";
 "Your production address is ready to copy or share. Balances, activity, and transfers will be available when the SORA Nexus production network launches." = "Address ready. Balances arrive when SORA Nexus launches.";
 "Referral joined" = "Friend joined";
-"Move needs a second wallet." = "Move needs a second wallet.";
 
 "Clear search" = "Clear search";
 "Clear recipient" = "Clear recipient";

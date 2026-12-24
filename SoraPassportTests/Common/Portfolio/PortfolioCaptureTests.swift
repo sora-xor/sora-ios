@@ -436,6 +436,11 @@ final class PortfolioCaptureRouter: PortfolioHandoffRouting {
         controller.present(containerView, animated: false)
     }
 
+    func showBridge(from controller: UIViewController) -> Bool {
+        handoffs.append("bridge")
+        return true
+    }
+
     func showNetwork(_ network: PortfolioNetwork, send: Bool, from controller: UIViewController) -> Bool {
         handoffs.append("network")
         return true

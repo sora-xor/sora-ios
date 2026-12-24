@@ -381,7 +381,7 @@ import XCTest
     }
     func testTokenAccessibilityActionsKeepTheirDistinctIntent() throws {
         let view = PortfolioRowView(); view.configure(row(), showsSeparator: false)
-        var calls = [PortfolioQuickAction?](); view.onCustomAction = { calls.append($0) }
+        var calls = [PortfolioRowAction?](); view.onCustomAction = { calls.append($0) }
         let actions = try XCTUnwrap(view.accessibilityCustomActions)
         XCTAssertEqual(actions.count, 3)
         for action in actions { XCTAssertEqual(action.actionHandler?(action), true) }

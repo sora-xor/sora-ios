@@ -100,8 +100,6 @@ final class PortfolioHome {
                 if let holding = holdings.first(where: { $0.network == .sora2 }) ?? holdings.first {
                     self.coordinator?.showSwap(holdingId: holding.id)
                 }
-            case .send?, .receive?:
-                break
             }
         }
     }
@@ -441,6 +439,19 @@ final class PortfolioWalletRouter: PortfolioHandoffRouting {
             controller?.present(swapController, animated: true)
         }) else { return }
         controller.present(disclaimer, animated: true)
+    }
+
+    /// The bridge starts with XOR chosen; every other token it takes is one tap away.
+    func showBridge(from controller: UIViewController) -> Bool {
+        guard let wallet,
+              let bridge = HashiBridgeFactory.makeViewController(initialAssetId: WalletAssetId.xor.rawValue,
+                                                                 assetManager: wallet.assetManager) else { return false }
+        if let navigation = controller as? UINavigationController ?? controller.navigationController {
+            navigation.pushViewController(bridge, animated: true)
+        } else {
+            controller.present(UINavigationController(rootViewController: bridge), animated: true)
+        }
+        return true
     }
 
     /// The selected wallet's page on another network (balance, address, activity and, where the

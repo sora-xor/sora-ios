@@ -33,8 +33,8 @@ final class HashiBridgeLiveTests: XCTestCase {
     }
 
     /// Today: recovery complete on 142 (the legacy latch is still set but no longer
-    /// read), no guardian halt, Initialized, no stalled request, and no operator
-    /// report in the config ⇒ paused for "signers unverified" only.
+    /// read), no guardian halt, Initialized, no stalled request, no operator report in
+    /// the config, and the three signers seen signing in the last days ⇒ open.
     func testAvailabilityToday() async throws {
         let inputs = try await sora.availabilityInputs(reports: HashiBridgeRemoteConfigReportFetcher())
         XCTAssertGreaterThanOrEqual(inputs.specVersion, 142)
@@ -49,8 +49,10 @@ final class HashiBridgeLiveTests: XCTestCase {
         XCTAssertNil(inputs.report, "The config has no hashi_bridge_status today")
         let availability = HashiBridgeAvailabilityRule.evaluate(inputs)
         print("HashiLive availability spec=\(inputs.specVersion) queue=\(inputs.queuedSubmissionHeights) reasons=\(availability.reasons)")
-        XCTAssertFalse(availability.allowsNewTransfers)
-        XCTAssertTrue(availability.reasons.contains(.signersUnverified))
+        print("HashiLive signers=\(inputs.signerActivity)")
+        XCTAssertEqual(inputs.signerActivity.count, 3)
+        XCTAssertTrue(inputs.signerActivity.allSatisfy(\.hasSigned))
+        XCTAssertTrue(availability.allowsNewTransfers)
     }
 
     func testContractPinsAndDenominator() async throws {

@@ -718,11 +718,9 @@ final class PortfolioViewModelTests: XCTestCase {
         XCTAssertEqual(detail?.panel?.holdingId, "B|sora2|\(PortfolioFixtures.xor.id)")
     }
 
-    func testMovableAndSwappableHoldings() {
+    func testSwappableHoldings() {
         let (viewModel, _) = makeViewModel()
         XCTAssertEqual(Set(viewModel.swappableHoldings.map(\.token.symbol)), ["XOR", "ETH"])
-        // Only B is on SORA2 besides A, so A's and B's SORA2 holdings can move; Taira has no second wallet.
-        XCTAssertFalse(viewModel.movableHoldings.contains { $0.network == .taira })
     }
 
     func testHandoffInboxOnlyRunsForTheWalletItWasMadeFor() {

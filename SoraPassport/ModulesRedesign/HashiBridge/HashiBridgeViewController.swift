@@ -19,7 +19,11 @@ final class HashiBridgeViewController: UIViewController {
     private let bannerReason = HashiBridgeUI.label("", FontType.textS, .footnote)
     private let bannerDetail = HashiBridgeUI.label("", FontType.textS, .footnote, color: PortfolioTheme.textSecondary)
     private lazy var bannerCard = HashiBridgeUI.card(HashiBridgeUI.stack([bannerLabel, bannerReason, bannerDetail], spacing: 4), inset: 16)
-    private let direction = PortfolioSegmentedControl()
+    private let fromTitle = HashiBridgeUI.label("", FontType.textBoldS, .subheadline, color: PortfolioTheme.textSecondary)
+    private let toTitle = HashiBridgeUI.label("", FontType.textBoldS, .subheadline, color: PortfolioTheme.textSecondary)
+    private let receiveLabel = HashiBridgeUI.label("—", FontType.displayS, .title2)
+    /// Between the two cards, as on Polkaswap's bridge page: swaps where the tokens leave and where they arrive.
+    private let directionButton = UIButton(type: .system)
     private let tokenButton = UIButton(type: .system)
     private let amountField = UITextField()
     private let maxButton = UIButton(type: .system)
@@ -110,16 +114,6 @@ final class HashiBridgeViewController: UIViewController {
         bannerReason.accessibilityIdentifier = "hashi.banner.reason"
         content.addArrangedSubview(bannerCard)
 
-        direction.configure(titles: [HashiBridgeL10n.toEthereum, HashiBridgeL10n.toSora], selected: 0, animated: false)
-        direction.onSelect = { [weak self] index in
-            // The control shows what its owner sets: without this its pill stayed on "SORA → Ethereum" over the
-            // Ethereum → SORA form, and a tap on "SORA → Ethereum" never brought that form back.
-            self?.direction.configure(titles: [HashiBridgeL10n.toEthereum, HashiBridgeL10n.toSora], selected: index, animated: true)
-            self?.setDirection(outgoing: index == 0)
-        }
-        direction.accessibilityIdentifier = "hashi.direction"
-        content.addArrangedSubview(direction)
-
         tokenButton.contentHorizontalAlignment = .leading
         tokenButton.titleLabel?.font = PortfolioTheme.font(FontType.headline2, .headline)
         tokenButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -149,13 +143,15 @@ final class HashiBridgeViewController: UIViewController {
         maxButton.setContentHuggingPriority(.required, for: .horizontal)
         maxButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         let amountLine = HashiBridgeUI.stack([amountField, maxButton], axis: .horizontal, spacing: 8, alignment: .center)
-        content.addArrangedSubview(HashiBridgeUI.card(HashiBridgeUI.stack([tokenButton, amountLine, balanceLabel], spacing: 8)))
+        content.addArrangedSubview(HashiBridgeUI.card(HashiBridgeUI.stack([fromTitle, tokenButton, amountLine, balanceLabel], spacing: 8)))
+        content.addArrangedSubview(makeDirectionRow())
 
         recipientField.placeholder = "0x…"
         recipientField.accessibilityLabel = HashiBridgeL10n.recipient
         recipientField.accessibilityIdentifier = "hashi.recipient"
         recipientField.onChange = { [weak self] in self?.inputChanged() }
-        content.addArrangedSubview(HashiBridgeUI.card(HashiBridgeUI.stack([recipientTitle, recipientField, recipientNote], spacing: 6)))
+        content.addArrangedSubview(HashiBridgeUI.card(HashiBridgeUI.stack([toTitle, receiveLabel, recipientTitle, recipientField,
+                                                                                recipientNote], spacing: 6)))
 
         content.addArrangedSubview(HashiBridgeUI.card(feesStack))
 
@@ -186,6 +182,40 @@ final class HashiBridgeViewController: UIViewController {
         content.addArrangedSubview(historyTitle)
         content.addArrangedSubview(historyStack)
         setDirection(outgoing: true)
+    }
+
+    private func makeDirectionRow() -> UIView {
+        let disc = GlassView()
+        disc.shape = .rounded(24)
+        disc.isUserInteractionEnabled = false
+        let arrows = UIImageView(image: UIImage(systemName: "arrow.up.arrow.down",
+                                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)))
+        arrows.tintColor = Lit.lacquerText
+        arrows.contentMode = .center
+        let row = UIView()
+        for (view, parent) in [(directionButton, row), (disc, directionButton), (arrows, directionButton)] as [(UIView, UIView)] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            parent.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            directionButton.widthAnchor.constraint(equalToConstant: 48),
+            directionButton.heightAnchor.constraint(equalToConstant: 48),
+            directionButton.centerXAnchor.constraint(equalTo: row.centerXAnchor),
+            directionButton.topAnchor.constraint(equalTo: row.topAnchor),
+            directionButton.bottomAnchor.constraint(equalTo: row.bottomAnchor)
+        ] + [disc, arrows].flatMap { view in [
+            view.leadingAnchor.constraint(equalTo: directionButton.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: directionButton.trailingAnchor),
+            view.topAnchor.constraint(equalTo: directionButton.topAnchor),
+            view.bottomAnchor.constraint(equalTo: directionButton.bottomAnchor)
+        ] })
+        directionButton.accessibilityIdentifier = "hashi.direction"
+        directionButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.setDirection(outgoing: !self.isOutgoing)
+            UIAccessibility.post(notification: .announcement, argument: self.directionButton.accessibilityLabel)
+        }, for: .touchUpInside)
+        return row
     }
 
     // MARK: Loading
@@ -332,6 +362,9 @@ final class HashiBridgeViewController: UIViewController {
     private func setDirection(outgoing: Bool) {
         maxTask?.cancel()
         isOutgoing = outgoing
+        fromTitle.text = HashiBridgeL10n.from(outgoing ? "SORA" : "Ethereum")
+        toTitle.text = HashiBridgeL10n.to(outgoing ? "Ethereum" : "SORA")
+        directionButton.accessibilityLabel = outgoing ? HashiBridgeL10n.toEthereum : HashiBridgeL10n.toSora
         recipientField.isHidden = !outgoing
         recipientNote.text = outgoing ? nil : HashiBridgeL10n.toYourSoraAccount
         recipientNote.isHidden = outgoing
@@ -459,23 +492,36 @@ final class HashiBridgeViewController: UIViewController {
 
     private func renderFees() {
         feesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        renderReceived()
         if let quote = outgoingQuote {
             feesStack.addArrangedSubview(HashiBridgeUI.row(HashiBridgeL10n.soraFee, HashiBridgeUI.cost(quote.soraFee, symbol: "XOR")))
             if let cost = quote.claimCost {
                 feesStack.addArrangedSubview(HashiBridgeUI.row(HashiBridgeL10n.ethereumGas, "≈ " + HashiBridgeUI.cost(cost)))
             }
-            feesStack.addArrangedSubview(HashiBridgeUI.row(HashiBridgeL10n.youReceive, "≈ " + HashiBridgeUI.amount(
-                quote.ethAmount, decimals: quote.token.ethDecimals, symbol: quote.option.symbol)))
             if quote.lowEthForClaim {
                 feesStack.addArrangedSubview(HashiBridgeUI.label(HashiBridgeL10n.lowEth, FontType.textS, .footnote, color: PortfolioTheme.warning))
             }
         } else if let quote = incomingQuote {
             feesStack.addArrangedSubview(HashiBridgeUI.row(HashiBridgeL10n.ethereumGas, "≤ " + HashiBridgeUI.cost(quote.maximumGasCost)))
-            feesStack.addArrangedSubview(HashiBridgeUI.row(HashiBridgeL10n.youReceive, "≈ " + HashiBridgeUI.amount(
-                quote.soraAmount, decimals: quote.option.precision, symbol: quote.option.symbol)))
         } else {
             feesStack.addArrangedSubview(HashiBridgeUI.row(isOutgoing ? HashiBridgeL10n.soraFee : HashiBridgeL10n.ethereumGas, "—"))
         }
+    }
+
+    /// What arrives on the other side, in the To card; a dash until its cost has been read.
+    private func renderReceived() {
+        let received: String?
+        if let quote = outgoingQuote {
+            received = "≈ " + HashiBridgeUI.amount(quote.ethAmount, decimals: quote.token.ethDecimals, symbol: quote.option.symbol)
+        } else if let quote = incomingQuote {
+            received = "≈ " + HashiBridgeUI.amount(quote.soraAmount, decimals: quote.option.precision, symbol: quote.option.symbol)
+        } else {
+            received = nil
+        }
+        receiveLabel.text = received ?? "—"
+        receiveLabel.accessibilityIdentifier = "hashi.receive"
+        receiveLabel.accessibilityLabel = HashiBridgeL10n.youReceive
+        receiveLabel.accessibilityValue = received.map(AmountThreshold.spoken)
     }
 
     private func updateContinue() {

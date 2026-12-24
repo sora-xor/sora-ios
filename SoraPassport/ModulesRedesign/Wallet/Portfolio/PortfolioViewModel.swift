@@ -95,10 +95,18 @@ protocol PortfolioDataSource: AnyObject {
     func asset(_ id: String) -> (symbol: String, icon: String?)?
 }
 
+/// What VoiceOver offers on a token's row besides showing where it is held.
+enum PortfolioRowAction: Equatable {
+    /// To another of the owner's own wallets.
+    case move
+    case swap
+}
+
 enum PortfolioQuickAction: Equatable {
     case send
     case receive
-    case move
+    /// Between SORA and Ethereum. (Between the owner's wallets is Move, on a token's own page.)
+    case bridge
     case swap
 }
 
@@ -319,15 +327,6 @@ final class PortfolioViewModel {
                 if lhs.isSelected != rhs.isSelected { return lhs.isSelected }
                 return lhs.order < rhs.order
             }
-    }
-
-    /// Holdings that Move can start from: transferable, on a live network, with another wallet there.
-    var movableHoldings: [PortfolioHolding] {
-        let snapshot = dataSource.snapshot
-        return PortfolioAggregator.visibleHoldings(snapshot, scope: state.scope).filter { holding in
-            holding.transferable > 0 && snapshot.liveNetworks.contains(holding.network) &&
-                snapshot.wallets.contains { $0.id != holding.walletId && $0.networks.contains(holding.network) }
-        }
     }
 
     /// Holdings that can be swapped now.

@@ -322,7 +322,7 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
 
     func fetchReport() async throws -> HashiBridgeSignerReport? {
         let bridge = control.bridge
-        if bridge == "noReport" || bridge == "paused" { return nil }
+        if bridge == "noReport" || bridge == "paused" || bridge == "seenOnChain" { return nil }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         let reportedAt = Date().addingTimeInterval(bridge == "staleReport" ? -3 * 3600 : -60)
@@ -343,7 +343,10 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
             guardianHalt: bridge == "guardian" ? Data([1]) : nil,
             bridgeStatus: bridge == "inactive" ? Data([1]) : Data([0]), finalizedBlock: finalized,
             queuedSubmissionHeights: bridge == "stalled" ? [finalized - 2 * HashiBridgeContract.stalledRequestBlocks] : [],
-            peers: 3, pendingPeer: false, report: try await reports.fetchReport(), now: now)
+            peers: 3, pendingPeer: false, report: try await reports.fetchReport(), now: now,
+            // Mainnet as it is: no report published, the three signers at work.
+            signerActivity: bridge == "seenOnChain"
+                ? Array(repeating: HashiBridgeSignerActivity(nonceBefore: 1, nonceNow: 2), count: 3) : [])
     }
 
     func verifyContracts() async throws { try requireReachable() }

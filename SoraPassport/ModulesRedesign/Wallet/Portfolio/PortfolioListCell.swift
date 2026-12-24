@@ -203,7 +203,7 @@ final class PortfolioListItem: NSObject {
     var onChild: ((PortfolioChildRow) -> Void)?
     var onLink: ((PortfolioRow) -> Void)?
     /// Custom accessibility actions on a token row.
-    var onRowAction: ((PortfolioRow, PortfolioQuickAction?) -> Void)?
+    var onRowAction: ((PortfolioRow, PortfolioRowAction?) -> Void)?
     /// Called after the cell changed its height so the table can settle.
     var onHeightChange: (() -> Void)?
 
@@ -383,7 +383,7 @@ extension PortfolioListCell: SoramitsuObserver {
 /// one (token amount over dollar value on a token row), chevron.
 final class PortfolioRowView: UIControl {
     var onTap: (() -> Void)?
-    var onCustomAction: ((PortfolioQuickAction?) -> Void)?
+    var onCustomAction: ((PortfolioRowAction?) -> Void)?
 
     private let separator = LitEngravedLine()
     private let icon = PortfolioTokenIconView(size: 40)

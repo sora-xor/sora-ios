@@ -264,9 +264,14 @@ final class HashiBridgeSoraRPC: HashiBridgeSoraReading {
 
     func availabilityInputs(reports: HashiBridgeSignerReportFetching, now: Date) async throws -> HashiBridgeAvailabilityInputs {
         let version = try await blocks.runtimeVersion(at: try await blocks.finalizedHead())
-        var recovery: [String: Data] = [:]
-        for name in HashiBridgeRecoveryRule.allKeys {
-            if let value = try await storageData(HashiBridgeContract.recoveryKey(name)) { recovery[name] = value }
+        // Read side by side: one after another they kept the screen waiting for ten answers.
+        let recovery = try await withThrowingTaskGroup(of: (String, Data?).self) { group in
+            for name in HashiBridgeRecoveryRule.allKeys {
+                group.addTask { (name, try await self.storageData(HashiBridgeContract.recoveryKey(name))) }
+            }
+            var values: [String: Data] = [:]
+            for try await (name, value) in group { values[name] = value }
+            return values
         }
         let legacy = try await storageData(HashiBridgeContract.legacyRecoveryHaltKey)
         let guardian = try await storageData(HashiBridgeContract.guardianHaltKey)
@@ -280,13 +285,46 @@ final class HashiBridgeSoraRPC: HashiBridgeSoraReading {
             let height = try await storageData(HashiBridgeContract.requestSubmissionHeightKey(requestHash: hash))
             heights.append(try height.map { Int(try HashiBridgeScale.u32($0)) })
         }
-        let peers = try await storageData(HashiBridgeContract.peersKey).map { try HashiBridgeScale.vectorCount($0, itemSize: 32) } ?? 0
+        let peers = try await storageData(HashiBridgeContract.peersKey).map { try HashiBridgeScale.vectorItems($0, itemSize: 32) } ?? []
         let pendingPeer = try await storageData(HashiBridgeContract.pendingPeerKey) != nil
         let report = try await reports.fetchReport()
+        let activity = await signerActivity(peers, finalizedBlock: finalized)
         return HashiBridgeAvailabilityInputs(specVersion: version.specVersion, recovery: recovery, legacyHalt: legacy,
                                              guardianHalt: guardian, bridgeStatus: status, finalizedBlock: finalized,
-                                             queuedSubmissionHeights: heights, peers: peers, pendingPeer: pendingPeer,
-                                             report: report, now: now)
+                                             queuedSubmissionHeights: heights, peers: peers.count, pendingPeer: pendingPeer,
+                                             report: report, now: now, signerActivity: activity)
+    }
+
+    /// What each signer's account had signed `signerActivityBlocks` ago and has signed now. Empty when the node
+    /// does not say (one that keeps no old state, say): that proves nothing, and the report alone decides.
+    private func signerActivity(_ peers: [Data], finalizedBlock: Int) async -> [HashiBridgeSignerActivity] {
+        let start = finalizedBlock - HashiBridgeContract.signerActivityBlocks
+        guard start > 0, !peers.isEmpty else { return [] }
+        do {
+            let block: String? = try await call(RPCMethod.getBlockHash, [String(format: "0x%08x", start)])
+            guard let block, try EthereumHex.data(block, length: 32).contains(where: { $0 != 0 }) else { return [] }
+            return try await withThrowingTaskGroup(of: HashiBridgeSignerActivity.self) { group in
+                for peer in peers {
+                    group.addTask {
+                        async let before = self.nonce(of: peer, at: block)
+                        async let now = self.nonce(of: peer, at: nil)
+                        return try await HashiBridgeSignerActivity(nonceBefore: before, nonceNow: now)
+                    }
+                }
+                var activity: [HashiBridgeSignerActivity] = []
+                for try await signer in group { activity.append(signer) }
+                return activity
+            }
+        } catch {
+            return []
+        }
+    }
+
+    private func nonce(of account: Data, at block: String?) async throws -> UInt32 {
+        let key = try HashiBridgeContract.systemAccountKey(accountId: account).toHex(includePrefix: true)
+        let value: String? = try await call(RPCMethod.getStorage, [key] + (block.map { [$0] } ?? []))
+        guard let value else { return 0 }
+        return try HashiBridgeScale.u32(Data(try EthereumHex.data(value).prefix(4)))
     }
 
     func verifyChain() async throws {

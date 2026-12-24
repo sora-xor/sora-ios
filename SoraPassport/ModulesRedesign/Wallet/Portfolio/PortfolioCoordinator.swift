@@ -16,6 +16,8 @@ protocol PortfolioHandoffRouting: AnyObject {
     func showReceive(from controller: UIViewController)
     func showSora2Receive(from controller: UIViewController)
     func showSwap(from controller: UIViewController, fromAssetId: String, toAssetId: String)
+    /// The bridge between SORA and Ethereum, for the selected wallet; false when it cannot open now.
+    func showBridge(from controller: UIViewController) -> Bool
     /// The selected wallet's page on a network other than SORA2; false when it cannot open
     /// (no account there, or the network is off in this build or the settings).
     func showNetwork(_ network: PortfolioNetwork, send: Bool, from controller: UIViewController) -> Bool
@@ -241,11 +243,9 @@ final class PortfolioCoordinator {
                 return
             }
             showWalletPicker(for: action, wallets: wallets)
-        case .move:
-            pickHolding(viewModel.movableHoldings, title: PortfolioStrings.move,
-                        emptyNote: PortfolioStrings.text("Move needs a second wallet.")) { [weak self] id in
-                self?.showMove(holdingId: id)
-            }
+        case .bridge:
+            guard let presenter else { return }
+            if !router.showBridge(from: presenter) { showMessage(HashiBridgeL10n.unreachable) }
         case .swap:
             // Nothing here to swap from (a new wallet, or only test tokens): open Polkaswap itself, as its tab
             // does, rather than a sheet saying nothing can be done.
@@ -276,9 +276,7 @@ final class PortfolioCoordinator {
         sheet.present(from: presenter)
     }
 
-    private func pickHolding(_ holdings: [PortfolioHolding], title: String,
-                             emptyNote: String = PortfolioStrings.text("Nothing here can do that right now."),
-                             open: @escaping (String) -> Void) {
+    private func pickHolding(_ holdings: [PortfolioHolding], title: String, open: @escaping (String) -> Void) {
         guard let presenter else { return }
         if holdings.count == 1, let holding = holdings.first {
             open(holding.id)
@@ -287,7 +285,7 @@ final class PortfolioCoordinator {
         let snapshot = viewModel.snapshot
         let sheet = PortfolioPickerSheet(title: title)
         if holdings.isEmpty {
-            sheet.note = emptyNote
+            sheet.note = PortfolioStrings.text("Nothing here can do that right now.")
         }
         // Each row shows what can be moved or swapped now, and the dollar value of that same amount.
         sheet.options = holdings.map { holding in

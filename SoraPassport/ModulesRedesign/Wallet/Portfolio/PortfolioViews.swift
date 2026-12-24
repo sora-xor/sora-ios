@@ -528,9 +528,10 @@ final class PortfolioQuickActionView: UIControl {
         case .receive:
             title = PortfolioStrings.receive
             glyph.image = PortfolioGlyphs.symbol("arrow.down.left", pointSize: 19, color: red)
-        case .move:
-            title = PortfolioStrings.move
-            glyph.image = PortfolioGlyphs.moveImage(size: 24, color: red)
+        case .bridge:
+            title = HashiBridgeL10n.bridgeAction
+            glyph.image = HashiBridgeGlyph.image(size: 24)
+            glyph.tintColor = red
         case .swap:
             title = PortfolioStrings.swap
             glyph.image = PortfolioGlyphs.flowerImage(size: 24, color: red)

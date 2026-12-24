@@ -324,6 +324,18 @@ enum HashiBridgeSignerReportRule {
         return report.activeSigners >= report.requiredSignatures ? nil : .signersDown
     }
 
+    /// Whether the signers can approve: a valid report decides, either way. Without one, the chain itself does:
+    /// as many signers as an approval needs must have signed on SORA lately. Unread activity proves nothing.
+    static func verdict(report: HashiBridgeSignerReport?, activity: [HashiBridgeSignerActivity], peers: Int,
+                        pendingPeer: Bool, now: Date) -> HashiBridgeAvailability.Reason? {
+        let reported = verdict(report: report, peers: peers, pendingPeer: pendingPeer, now: now)
+        guard reported == .signersUnverified, peers > 0, activity.count == peers,
+              activity.filter(\.hasSigned).count >= requiredSignatures(peers: peers, pendingPeer: pendingPeer) else {
+            return reported
+        }
+        return nil
+    }
+
     /// The report inside the remote config, or nil when the key is absent.
     static func parse(configJSON data: Data) throws -> HashiBridgeSignerReport? {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -351,11 +363,14 @@ struct HashiBridgeAvailabilityInputs {
     let pendingPeer: Bool
     let report: HashiBridgeSignerReport?
     let now: Date
+    /// One entry per registered signer, or empty when the node could not say.
+    var signerActivity: [HashiBridgeSignerActivity] = []
 }
 
 enum HashiBridgeAvailabilityRule {
     /// New transfers need all five: consensus admission, no guardian halt,
-    /// bridge Initialized, no stalled request, a valid operator report. A failed
+    /// bridge Initialized, no stalled request, working signers (the operators'
+    /// report, else their own activity on SORA). A failed
     /// read never reaches here: the caller treats it as "cannot continue".
     static func evaluate(_ inputs: HashiBridgeAvailabilityInputs) -> HashiBridgeAvailability {
         var reasons: [HashiBridgeAvailability.Reason] = []
@@ -372,8 +387,8 @@ enum HashiBridgeAvailabilityRule {
         }) {
             reasons.append(.stalledRequest)
         }
-        if let verdict = HashiBridgeSignerReportRule.verdict(report: inputs.report, peers: inputs.peers,
-                                                            pendingPeer: inputs.pendingPeer, now: inputs.now) {
+        if let verdict = HashiBridgeSignerReportRule.verdict(report: inputs.report, activity: inputs.signerActivity,
+                                                            peers: inputs.peers, pendingPeer: inputs.pendingPeer, now: inputs.now) {
             reasons.append(verdict)
         }
         return HashiBridgeAvailability(reasons: reasons)

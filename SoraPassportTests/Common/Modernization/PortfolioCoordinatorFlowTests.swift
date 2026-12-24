@@ -210,16 +210,24 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
     XCTAssertEqual(f.router.routes, [.receive])
     XCTAssertTrue(f.host.shown.isEmpty)
   }
-  func testQuickMoveWithNoSpendableHoldingsExplainsEmptyState() throws {
+  /// One wallet that holds nothing it could send still gets the bridge (tokens can come from Ethereum),
+  /// never a sheet saying a second wallet is needed.
+  func testQuickBridgeOpensTheBridgeWithOneEmptyWallet() {
     let base = PortfolioFixtures.snapshot()
     let snapshot = PortfolioSnapshot(
-      wallets: base.wallets, holdings: [], networks: base.networks, swapsAvailable: true,
+      wallets: [base.wallets[0]], holdings: [], networks: base.networks, swapsAvailable: true,
       swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
     let f = make(snapshot: snapshot)
-    f.coordinator.quickAction(.move)
-    let sheet = try shown(PortfolioPickerSheet.self, f)
-    XCTAssertTrue(sheet.options.isEmpty)
-    XCTAssertFalse(sheet.note?.isEmpty ?? true)
+    f.coordinator.quickAction(.bridge)
+    XCTAssertEqual(f.router.bridgeOpened, 1)
+    XCTAssertTrue(f.host.shown.isEmpty)
+  }
+  func testQuickBridgeSaysSoWhenTheBridgeCannotOpen() throws {
+    let f = make()
+    f.router.bridgeAvailable = false
+    f.coordinator.quickAction(.bridge)
+    let alert = try shown(UIAlertController.self, f)
+    XCTAssertEqual(alert.message, HashiBridgeL10n.unreachable)
   }
   /// Each picker row prices the amount it shows: 20 of 100 XOR transferable at $2 is $40, not $200.
   func testHoldingPickerPricesTheTransferableAmountItShows() throws {
@@ -233,9 +241,9 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
       holdings: [locked, free], networks: [.sora2], swapsAvailable: true,
       swapDisclaimerAccepted: true, liveNetworks: [.sora2])
     let f = make(snapshot: snapshot)
-    f.coordinator.quickAction(.move)
+    f.coordinator.quickAction(.swap)
     let sheet = try shown(PortfolioPickerSheet.self, f)
-    XCTAssertEqual(Set(sheet.options.map(\.id)), [locked.id, free.id], "Both holdings can be moved: the picker opens")
+    XCTAssertEqual(Set(sheet.options.map(\.id)), [locked.id, free.id], "Both holdings can be swapped: the picker opens")
     let partly = try XCTUnwrap(sheet.options.first { $0.id == locked.id })
     XCTAssertEqual(partly.value, "20 XOR")
     XCTAssertEqual(partly.detail, "$40.00")
@@ -399,6 +407,7 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
 }
 @MainActor private final class PortfolioRouteSpy: PortfolioHandoffRouting {
   var routes = [PortfolioHandoff](), networkAvailable = true
+  var bridgeOpened = 0, bridgeAvailable = true
   func showSend(from: UIViewController) {
     routes.append(.send(assetId: nil, recipient: nil, amount: nil))
   }
@@ -409,6 +418,10 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
   func showSora2Receive(from: UIViewController) { routes.append(.receiveOnSora2) }
   func showSwap(from: UIViewController, fromAssetId: String, toAssetId: String) {
     routes.append(.swap(from: fromAssetId, to: toAssetId))
+  }
+  func showBridge(from: UIViewController) -> Bool {
+    if bridgeAvailable { bridgeOpened += 1 }
+    return bridgeAvailable
   }
   func showNetwork(_ network: PortfolioNetwork, send: Bool, from: UIViewController) -> Bool {
     routes.append(.network(network, send: send))
@@ -462,11 +475,6 @@ extension PortfolioCoordinatorFlowTests {
         await waitForNavigationUpdate()
         XCTAssertTrue(navigation.topViewController is PortfolioDetailViewController)
         XCTAssertEqual(navigation.viewControllers.count, 2)
-    }
-    func testHomeInlineSendAndReceiveDoNotBypassTheirDedicatedRoutes() throws {
-        let f = make(), home = boundHome(f), row = try homeRow(home, lens: .tokens, key: PortfolioFixtures.xor.id)
-        home.listItem.onRowAction?(row, .send); home.listItem.onRowAction?(row, .receive)
-        XCTAssertTrue(f.router.routes.isEmpty); XCTAssertTrue(f.host.shown.isEmpty)
     }
     func testHomeQuickActionUsesTheBoundCoordinator() {
         let f = make(), home = boundHome(f)

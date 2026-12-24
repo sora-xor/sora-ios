@@ -17,6 +17,9 @@ enum HashiBridgeL10n {
     static var claimsStillOpen: String { WalletUX.text("Transfers already approved can still be received.") }
     static var wrongNetwork: String { WalletUX.text("The Ethereum connection is on the wrong network. Nothing was sent.") }
     static var ethereumUnreachable: String { WalletUX.text("Ethereum can't be reached right now. Try again later.") }
+    /// The two cards of the form, each naming its side: "From · SORA", "To · Ethereum".
+    static func from(_ network: String) -> String { WalletUX.text("From") + " · " + network }
+    static func to(_ network: String) -> String { WalletUX.text("To") + " · " + network }
     static var chooseToken: String { WalletUX.text("Choose a token") }
     static var amount: String { WalletUX.text("Amount") }
     static var max: String { WalletUX.text("Max") }

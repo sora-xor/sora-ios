@@ -69,7 +69,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     private let legendStack = UIStackView()
     private let actionsStack = UIStackView()
     private let actionRows = [UIStackView(), UIStackView()]
-    private lazy var actionViews: [PortfolioQuickActionView] = ([.send, .receive, .move, .swap] as [PortfolioQuickAction]).map {
+    private lazy var actionViews: [PortfolioQuickActionView] = ([.send, .receive, .bridge, .swap] as [PortfolioQuickAction]).map {
         let view = PortfolioQuickActionView(action: $0)
         view.addTarget(self, action: #selector(quickAction(_:)), for: .touchUpInside)
         return view

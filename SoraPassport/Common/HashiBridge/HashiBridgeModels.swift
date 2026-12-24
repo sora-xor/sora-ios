@@ -47,6 +47,9 @@ enum HashiBridgeContract {
     static let operatorReportURL = URL(string: "https://config.polkaswap2.io/prod/mobile.json")
     static let operatorReportKey = "hashi_bridge_status"
     static let operatorReportMaximumAge: TimeInterval = 3600
+    /// Without a valid report, a signer counts as working when its own SORA account signed something in the last
+    /// 72,000 blocks (≈ 5 days). Measured on mainnet over 30 days to 2026-12-24: no signer was quiet over 62 hours.
+    static let signerActivityBlocks = 72_000
     /// A queued request older than this (≈ 30 min) means the signers are not working.
     static let stalledRequestBlocks = 300
     /// The peers read Ethereum up to head − 30 blocks, so a deposit needs this many confirmations.
@@ -106,6 +109,11 @@ enum HashiBridgeContract {
     static var valMasterContractAddressKey: Data { storagePrefix("ValMasterContractAddress") }
     static var requestsQueueKey: Data { storagePrefix("RequestsQueue") + networkKey() }
     static var peersKey: Data { storagePrefix("Peers") + networkKey() }
+
+    /// `System.Account(accountId)`; its value starts with the account's nonce (u32).
+    static func systemAccountKey(accountId: Data) throws -> Data {
+        Data("System".utf8).twox128() + Data("Account".utf8).twox128() + (try accountId.blake2b16()) + accountId
+    }
     static var pendingPeerKey: Data { storagePrefix("PendingPeer") + networkKey() }
     static var denominatorKey: Data {
         Data("Denomination".utf8).twox128() + Data("Denominator".utf8).twox128()
@@ -341,6 +349,15 @@ struct HashiBridgeSignerReport: Codable, Equatable {
     let requiredSignatures: Int
 }
 
+/// How many transactions a bridge signer's own SORA account had made some days ago, and has made now. Only the
+/// signer's node holds that key, and it signs with it for every deposit and withdrawal it handles.
+struct HashiBridgeSignerActivity: Equatable {
+    let nonceBefore: UInt32
+    let nonceNow: UInt32
+
+    var hasSigned: Bool { nonceNow > nonceBefore }
+}
+
 struct HashiBridgeAvailability: Equatable {
     enum Reason: String, Equatable, CaseIterable {
         /// spec ≥ 142: recovery storage is not a consistent completed recovery.
@@ -350,7 +367,8 @@ struct HashiBridgeAvailability: Equatable {
         case guardianHalt
         case bridgeNotInitialized
         case stalledRequest
-        /// The operators' report is missing, stale, from the future or does not match the chain.
+        /// The operators' report is missing, stale, from the future or does not match the chain, and too few
+        /// signers were seen signing on SORA lately.
         case signersUnverified
         case signersDown
     }

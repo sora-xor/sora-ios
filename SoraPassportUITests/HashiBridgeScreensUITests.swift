@@ -82,6 +82,28 @@ final class HashiBridgeScreensUITests: XCTestCase {
         }
     }
 
+    // MARK: From Home
+
+    /// The Bridge button on Home opens the bridge itself, with a token chosen and open for transfers while the
+    /// signers are only seen on SORA (no operator report, as on mainnet), then turns round and takes an amount.
+    func testHomeBridgeButtonOpensAWorkingBridge() throws {
+        control("bridge=seenOnChain")
+        try launch(reset: true, funded: true)
+        control("bridge=seenOnChain")
+        let button = app.buttons[language == "ja" ? "ブリッジ" : "Bridge"]
+        XCTAssertTrue(button.waitForExistence(timeout: 60), app.debugDescription)
+        shot("home")
+        button.tap()
+        XCTAssertTrue(element("hashi.amount").waitForExistence(timeout: 30), "The bridge opens, not a sheet")
+        XCTAssertFalse(element("hashi.banner").waitForExistence(timeout: 5), "The bridge is open")
+        type("12.5", into: "hashi.amount")
+        waitEnabled("hashi.continue")
+        shot("home-bridge-outgoing")
+        audit("home-bridge")
+        chooseEthereumToSora()
+        shot("home-bridge-incoming")
+    }
+
     // MARK: SORA → Ethereum
 
     /// Form, confirm sheet (the fee in XOR, the recipient in full), PIN, submitted, waiting for signers, ready
@@ -409,11 +431,14 @@ final class HashiBridgeScreensUITests: XCTestCase {
 
     // MARK: Launch and navigation
 
-    private func launch(reset: Bool, samples: Bool = false) throws {
+    /// `funded`: Home shows the debug sample balances. A wallet with nothing at all has one Receive button there
+    /// instead of the four actions, as soon as its balances are read.
+    private func launch(reset: Bool, samples: Bool = false, funded: Bool = false) throws {
         let region = language == "ja" ? "ja_JP" : "en_US"
         app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", region, "-selectedLocalization", language,
                                "-HashiBridgeFixture", "1", "-HashiBridgeFixtureFile", controlFile.path,
                                "-HashiBridgeFixtureReset", reset ? "1" : "0", "-HashiBridgeFixtureSamples", samples ? "1" : "0"]
+        if funded { app.launchArguments += ["-PortfolioSample", "full"] }
         if largeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
@@ -456,18 +481,17 @@ final class HashiBridgeScreensUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 20), .completed, "The token picker closes on a choice")
     }
 
-    /// The direction control's right half ("Ethereum → SORA" in every language); the form then has no
-    /// Ethereum recipient field.
+    /// The round button between the two cards turns the form to "Ethereum → SORA" (the same in every
+    /// language); it then has no Ethereum recipient field.
     private func chooseEthereumToSora() {
         let control = element("hashi.direction")
         XCTAssertTrue(control.waitForExistence(timeout: 20))
         // Back from a status screen the form may be scrolled down (at the largest text sizes far down).
         XCTAssertTrue(reveal(control), "The direction control can be reached")
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        control.tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("hashi.recipient"))
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, "The Ethereum → SORA form is shown")
-        let selected = control.descendants(matching: .button).matching(NSPredicate(format: "selected == true")).firstMatch
-        XCTAssertTrue(selected.exists && selected.frame.midX > control.frame.midX, "The control shows Ethereum → SORA")
+        XCTAssertTrue(control.label.hasPrefix("Ethereum"), "The button says Ethereum → SORA")
     }
 
     private func select(token: String) {

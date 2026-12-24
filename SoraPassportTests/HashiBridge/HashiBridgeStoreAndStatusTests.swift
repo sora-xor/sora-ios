@@ -400,8 +400,8 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
         XCTAssertEqual(harness.submitter.prepared, 0)
     }
 
-    /// The direction switches both ways and shows the side it is on: the control's selection moved with the
-    /// form only one way before (its pill stayed on SORA → Ethereum and a tap there was ignored).
+    /// The round button between the two cards switches both ways, each time saying the direction the form has now,
+    /// and the cards' titles follow it.
     @MainActor
     func testTheDirectionSwitchesBothWaysAndShowsWhereItIs() throws {
         let harness = HashiBridgeTestHarness()
@@ -416,21 +416,24 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
             walk(screen.view)
             return found
         }
-        func segment(_ title: String) throws -> UIButton {
-            try XCTUnwrap(find { ($0 as? UIButton)?.accessibilityLabel == title }.first as? UIButton, title)
+        func titles() -> [String] {
+            let sides = ["SORA", "Ethereum"].flatMap { [HashiBridgeL10n.from($0), HashiBridgeL10n.to($0)] }
+            return find { ($0 as? UILabel)?.text.map(sides.contains) ?? false }.compactMap { ($0 as? UILabel)?.text }
         }
+        let button = try XCTUnwrap(find { $0.accessibilityIdentifier == "hashi.direction" }.first as? UIButton)
         let recipient = try XCTUnwrap(find { $0.accessibilityIdentifier == "hashi.recipient" }.first)
-        func isSelected(_ title: String) throws -> Bool { try segment(title).accessibilityTraits.contains(.selected) }
-        XCTAssertTrue(try isSelected(HashiBridgeL10n.toEthereum))
+        XCTAssertEqual(button.accessibilityLabel, HashiBridgeL10n.toEthereum)
+        XCTAssertEqual(titles(), [HashiBridgeL10n.from("SORA"), HashiBridgeL10n.to("Ethereum")])
         XCTAssertFalse(recipient.isHidden)
 
-        try segment(HashiBridgeL10n.toSora).sendActions(for: .touchUpInside)
-        XCTAssertTrue(try isSelected(HashiBridgeL10n.toSora), "The control shows Ethereum → SORA")
-        XCTAssertFalse(try isSelected(HashiBridgeL10n.toEthereum))
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(button.accessibilityLabel, HashiBridgeL10n.toSora, "The control says Ethereum → SORA")
+        XCTAssertEqual(titles(), [HashiBridgeL10n.from("Ethereum"), HashiBridgeL10n.to("SORA")])
         XCTAssertTrue(recipient.isHidden, "The Ethereum → SORA form (no Ethereum recipient)")
 
-        try segment(HashiBridgeL10n.toEthereum).sendActions(for: .touchUpInside)
-        XCTAssertTrue(try isSelected(HashiBridgeL10n.toEthereum), "Back to SORA → Ethereum")
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(button.accessibilityLabel, HashiBridgeL10n.toEthereum, "Back to SORA → Ethereum")
+        XCTAssertEqual(titles(), [HashiBridgeL10n.from("SORA"), HashiBridgeL10n.to("Ethereum")])
         XCTAssertFalse(recipient.isHidden, "The SORA → Ethereum form is back")
     }
 

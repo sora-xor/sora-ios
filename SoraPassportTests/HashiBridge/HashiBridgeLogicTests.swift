@@ -242,7 +242,7 @@ final class HashiBridgeLogicTests: XCTestCase {
 
     private func inputs(spec: UInt32 = 142, recovery: [String: Data]? = nil, legacy: Data? = Data([1]), guardian: Data? = nil,
                         status: Data? = Data([0]), heights: [Int?] = [], report: HashiBridgeSignerReport? = nil,
-                        now: Date = Date()) throws -> HashiBridgeAvailabilityInputs {
+                        now: Date = Date(), signed: [Bool] = [], pendingPeer: Bool = false) throws -> HashiBridgeAvailabilityInputs {
         let live: [String: Data] = try [
             "policy": EthereumHex.data("0x1f4e11427a9c0a61a4868af40c9e0bdf263bb44a9ee59886a537c52164f3cdbb"),
             "status": EthereumHex.data("0x010000001f4e11427a9c0a61a4868af40c9e0bdf263bb44a9ee59886a537c52164f3cdbb04d7030000000000000000000000"),
@@ -253,7 +253,8 @@ final class HashiBridgeLogicTests: XCTestCase {
         ]
         return HashiBridgeAvailabilityInputs(specVersion: spec, recovery: recovery ?? live, legacyHalt: legacy, guardianHalt: guardian,
                                              bridgeStatus: status, finalizedBlock: 28_499_137, queuedSubmissionHeights: heights,
-                                             peers: 3, pendingPeer: false, report: report, now: now)
+                                             peers: 3, pendingPeer: pendingPeer, report: report, now: now,
+                                             signerActivity: signed.map { HashiBridgeSignerActivity(nonceBefore: 7, nonceNow: $0 ? 8 : 7) })
     }
 
     private func report(active: Int = 3, peers: Int = 3, required: Int = 3, age: TimeInterval = 60, now: Date) -> HashiBridgeSignerReport {
@@ -262,7 +263,34 @@ final class HashiBridgeLogicTests: XCTestCase {
                                        registeredPeers: peers, requiredSignatures: required)
     }
 
-    func testTodaysStateIsPausedOnlyForTheMissingSignerReport() throws {
+    /// Mainnet on 2026-12-24: no report was ever published, and the three signers handle every transfer.
+    func testSignersSeenOnChainOpenTheBridgeWithoutAReport() throws {
+        let now = Date()
+        XCTAssertTrue(HashiBridgeAvailabilityRule.evaluate(try inputs(signed: [true, true, true])).allowsNewTransfers)
+        XCTAssertTrue(HashiBridgeAvailabilityRule.evaluate(try inputs(report: report(age: 7200, now: now), now: now,
+                                                                      signed: [true, true, true])).allowsNewTransfers)
+        // Three of three must approve: one quiet signer, one unread, or a peer change under way keeps it closed.
+        for closed in [try inputs(signed: [true, true, false]), try inputs(signed: [true, true]), try inputs(signed: []),
+                       try inputs(signed: [true, true, true], pendingPeer: true)] {
+            XCTAssertEqual(HashiBridgeAvailabilityRule.evaluate(closed).reasons, [.signersUnverified])
+        }
+        // What the operators report now outweighs what the signers did days ago, and no other check is waived.
+        XCTAssertEqual(HashiBridgeAvailabilityRule.evaluate(try inputs(report: report(active: 2, now: now), now: now,
+                                                                       signed: [true, true, true])).reasons, [.signersDown])
+        XCTAssertEqual(HashiBridgeAvailabilityRule.evaluate(try inputs(guardian: Data([1]), signed: [true, true, true])).reasons, [.guardianHalt])
+        XCTAssertEqual(HashiBridgeAvailabilityRule.evaluate(try inputs(heights: [28_499_137 - 301], signed: [true, true, true])).reasons,
+                       [.stalledRequest])
+    }
+
+    /// Key read on mainnet for the first registered signer.
+    func testSystemAccountKey() throws {
+        let signer = try EthereumHex.data("0x297c03e65c2930daa7c6067a2bb853819b61ed49b70de2f3219a2eb6ec0364aa")
+        XCTAssertEqual(try EthereumHex.string(HashiBridgeContract.systemAccountKey(accountId: signer)),
+                       "0x26aa394eea5630e07c48ae0c9558cef7b99d880ec681799c0cf30e8886371da9a2ae8a650a2976e94da6dd93b02587f6"
+                           + "297c03e65c2930daa7c6067a2bb853819b61ed49b70de2f3219a2eb6ec0364aa")
+    }
+
+    func testWithoutAReportOrSignerActivityTheBridgeIsPaused() throws {
         // Recovery complete (the legacy latch is ignored on 142), no guardian halt, Initialized, empty queue, no report.
         XCTAssertEqual(HashiBridgeAvailabilityRule.evaluate(try inputs()).reasons, [.signersUnverified])
         let now = Date()
