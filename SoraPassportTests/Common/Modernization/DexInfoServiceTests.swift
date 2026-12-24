@@ -278,6 +278,23 @@ final class DexInfoServiceTests: XCTestCase {
         XCTAssertEqual(loader.loads, 2)
     }
 
+    func testChainBasesTellAFailedReadFromTheChainsList() async {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let loader = StubLoader(.failure(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        let service = DexInfoService(loader: loader, now: { clock })
+
+        let failed = await service.chainBaseAssetIds()
+        XCTAssertNil(failed, "the genesis fallback is not the chain's list")
+        XCTAssertEqual(service.knownDexes, DexInfoService.genesisDexes)
+
+        clock += DexInfoService.retryInterval + 1
+        loader.result = .success(Self.mainnet.reversed().map { DexInfo(id: $0.0, baseAssetId: $0.1) })
+        let read = await service.chainBaseAssetIds()
+        XCTAssertEqual(read, Self.mainnet.map(\.1))
+        XCTAssertEqual(service.knownDexes.map(\.baseAssetId), Self.mainnet.map(\.1))
+        XCTAssertEqual(loader.loads, 2)
+    }
+
     func testConcurrentLookupsShareOneRead() {
         let loader = StubLoader(.success(Self.mainnet.map { DexInfo(id: $0.0, baseAssetId: $0.1) }))
         loader.holds = true

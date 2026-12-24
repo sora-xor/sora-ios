@@ -284,6 +284,27 @@ import XCTest
     f.model.choiсeBaseAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.first, [f.xor, WalletAssetId.xstusd.rawValue])
   }
+  func testBasePickerOffersTheBaseOfEveryDEX() {
+    let f = make()
+    f.dexBases = [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor, "0xunlisted"]
+    f.model.choiсeBaseAssetButtonTapped()
+    XCTAssertEqual(f.routes.assetLists.last, [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor])
+    f.model.secondAssetId = WalletAssetId.kusd.rawValue
+    f.model.choiсeBaseAssetButtonTapped()
+    XCTAssertEqual(f.routes.assetLists.last, [f.xor, WalletAssetId.xstusd.rawValue, f.vxor])
+  }
+  func testKusdPoolOpensWithItsOwnPairAndShare() async {
+    let f = make()
+    f.initialPool = RemovalEditorFixture.pool(base: WalletAssetId.kusd.rawValue)
+    f.pools.pool = f.initialPool
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    XCTAssertEqual(f.model.firstAssetId, WalletAssetId.kusd.rawValue)
+    XCTAssertEqual(f.model.secondAssetId, f.val)
+    f.model.didSelect(variant: 1)
+    XCTAssertEqual(f.model.inputedFirstAmount, 50)
+    XCTAssertEqual(f.model.inputedSecondAmount, 100)
+  }
   func testBasePickerAppliesTheChosenIdentifier() {
     let f = make()
     f.model.choiсeBaseAssetButtonTapped()
@@ -321,6 +342,8 @@ import XCTest
 @MainActor private final class RemovalEditorFixture {
   var initialPool = RemovalEditorFixture.pool()
   let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+  let vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+  var dexBases = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
   let assets = RemovalEditorAssets(), balances = RemovalEditorBalances(),
     routes = RemovalEditorRoutes(), view = RemovalEditorView(), fiat = RemovalEditorFiat(),
     market = RemovalEditorMarket(), pools = RemovalEditorPools(),
@@ -334,7 +357,7 @@ import XCTest
         accountId: "fixture", cacheFacade: CoreDataCacheFacade.shared,
         networkOperationFactory: network, identifierFactory: SingleProviderIdentifierFactory()),
       operationFactory: network, assetsProvider: balances, farmingService: farms,
-      marketCapService: market)
+      marketCapService: market, dexBaseAssetIds: { [unowned self] in dexBases })
     m.view = view
     return m
   }()
@@ -549,7 +572,8 @@ private final class RemovalEditorAssets: AssetManagerProtocol {
   let assets = [
     (WalletAssetId.xor.rawValue, "XOR"), (WalletAssetId.val.rawValue, "VAL"),
     (WalletAssetId.kxor, "KXOR"),
-    (WalletAssetId.xstusd.rawValue, "XSTUSD"),
+    (WalletAssetId.xstusd.rawValue, "XSTUSD"), (WalletAssetId.kusd.rawValue, "KUSD"),
+    ("0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361", "VXOR"),
   ].map {
     AssetInfo(
       id: $0.0, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,

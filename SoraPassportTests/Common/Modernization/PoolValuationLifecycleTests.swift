@@ -49,6 +49,16 @@ final class PoolValuationLifecycleTests: XCTestCase {
     XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "$13")
     XCTAssertFalse(f.subject.priceIsUnavailable)
   }
+  func testKusdPoolIsAddedToTheTotalOfThePoolsCard() async throws {
+    let f = make()
+    f.subject.setup(with: [f.pool("A"), f.pool("K", asset: .kusd)])
+    try await wait { f.fiat.count == 1 }
+    f.fiat.answer(0, f.prices + [PIExactFiatData(id: WalletAssetId.kusd.rawValue, priceUsd: try PIQuantity("1"))])
+    try await wait { f.subject.poolViewModels.first?.priceLoadFinished == true }
+    XCTAssertEqual(f.subject.moneyText, "$18")
+    XCTAssertEqual(f.subject.poolViewModels.map(\.title), ["XOR-VAL", "KUSD-VAL"])
+    XCTAssertEqual(f.subject.poolViewModels.map(\.fiatText), ["$13", "$5"])
+  }
   func testNonFavoritePoolsDoNotInflateTheVisibleTotal() async throws {
     let f = make()
     try await ready(f, pools: [f.pool("A"), f.pool("hidden", favorite: false, base: 1000)])
@@ -248,9 +258,9 @@ private final class PoolValuationFixture {
         walletAssets: assets.assets, assetManager: assets, fiatService: fiat))
     subject.updateHandler = { [collector] in collector.record() }
   }
-  func pool(_ id: String, favorite: Bool = true, base: Decimal = 2) -> PoolInfo {
+  func pool(_ id: String, favorite: Bool = true, base: Decimal = 2, asset: WalletAssetId = .xor) -> PoolInfo {
     PoolInfo(
-      baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue,
+      baseAssetId: asset.rawValue, targetAssetId: WalletAssetId.val.rawValue,
       poolId: id, isFavorite: favorite, accountId: "public fixture", baseAssetPooledByAccount: base,
       targetAssetPooledByAccount: 3)
   }
@@ -317,7 +327,7 @@ private final class PoolValuationMarket: MarketCapServiceProtocol {
 }
 private final class PoolValuationAssets: AssetManagerProtocol {
   static var networkAssets = [AssetInfo]()
-  let assets = [(WalletAssetId.xor, "XOR"), (.val, "VAL"), (.pswap, "PSWAP")].map {
+  let assets = [(WalletAssetId.xor, "XOR"), (.val, "VAL"), (.pswap, "PSWAP"), (.kusd, "KUSD")].map {
     AssetInfo(
       id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
       visible: true)

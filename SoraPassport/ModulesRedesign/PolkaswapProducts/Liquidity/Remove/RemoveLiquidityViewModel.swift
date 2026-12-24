@@ -221,6 +221,7 @@ final class RemoveLiquidityViewModel {
     private let farmingService: DemeterFarmingServiceProtocol
     private var warningViewModelFactory: WarningViewModelFactory
     private var marketCapService: MarketCapServiceProtocol
+    private let dexBaseAssetIds: () -> [String]
     private func availableAmount(_ pooled: Decimal?) -> Decimal {
         guard let pooled, pooled > 0,
               let balance = poolInfo?.accountPoolBalance, balance > 0,
@@ -264,7 +265,8 @@ final class RemoveLiquidityViewModel {
         assetsProvider: AssetProviderProtocol?,
         farmingService: DemeterFarmingServiceProtocol,
         warningViewModelFactory: WarningViewModelFactory = WarningViewModelFactory(),
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        dexBaseAssetIds: @escaping () -> [String] = { DexInfoService.shared.knownDexes.map(\.baseAssetId) }
     ) {
         var initialPool = poolInfo
         if !farms.isEmpty { initialPool.farms = farms }
@@ -281,6 +283,7 @@ final class RemoveLiquidityViewModel {
         self.farmingService = farmingService
         self.warningViewModelFactory = warningViewModelFactory
         self.marketCapService = marketCapService
+        self.dexBaseAssetIds = dexBaseAssetIds
     }
 
     deinit {
@@ -345,11 +348,12 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
     
     func choiсeBaseAssetButtonTapped() {
         guard let assetManager = assetManager,
-              let fiatService = fiatService,
-              let xorAsset = assetManager.assetInfo(for: WalletAssetId.xor.rawValue),
-              let xstUsdAsset = assetManager.assetInfo(for: WalletAssetId.xstusd.rawValue) else { return }
+              let fiatService = fiatService else { return }
 
-        let assets = [xorAsset, xstUsdAsset].filter({ $0.identifier != secondAssetId })
+        // Every DEX has pools to withdraw from, so its base asset can be chosen.
+        let assets = dexBaseAssetIds().compactMap { assetManager.assetInfo(for: $0) }
+            .filter { $0.identifier != secondAssetId }
+        guard !assets.isEmpty else { return }
         
         let factory = AssetViewModelFactory(walletAssets: assetManager.getAssetList() ?? [],
                                             assetManager: assetManager,

@@ -335,18 +335,44 @@ final class WalletFacadeFlowTests: XCTestCase {
     }
     func testAccountPoolListReadFailurePropagatesInsteadOfEmptyPortfolio() async throws {
         let f = try FacadeFixture(); f.engine.failAll = true
-        await expectFailure { try await run(f.facade.getAccountPoolsDetails()) }
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)) }
     }
     func testEmptyAccountPoolListReturnsEmptyPortfolio() async throws {
         let f = try FacadeFixture()
-        truth(try await run(f.facade.getAccountPoolsDetails()).isEmpty)
+        truth(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)).isEmpty)
     }
     func testAccountPoolListLoadsEveryPairAndSortsByBase() async throws {
         let f = try FacadeFixture(); try f.pool()
         let key = try StorageKeyFactory().accountPoolsKeyForId(f.publicKey, baseAssetId: Data(hexStringSSF: f.xor)).toHex(includePrefix: true)
         f.engine.values[key] = "0x04" + String(f.val.dropFirst(2))
-        let result = try await run(f.facade.getAccountPoolsDetails())
+        let result = try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases))
         equal(result.map(\.targetAsset), [f.val]); equal(result.map(\.baseAsset), [f.xor])
+    }
+    func testAccountPoolListReadsEachRequestedBaseWithItsOwnShareAndAmounts() async throws {
+        let f = try FacadeFixture(); f.assets.add(f.kusd, "KUSD"); f.assets.add(f.vxor, "VXOR"); f.assets.items[1].precision = 6
+        try f.pool(); try f.pool(base: f.kusd, account: 0x61, provider: 30, issuance: 40, baseRaw: 80, targetRaw: 4_000_000); try f.pool(base: f.vxor, target: f.kusd, account: 0x62, provider: 1, issuance: 10)
+        try f.list([f.val], base: f.xor); try f.list([f.val], base: f.kusd); try f.list([f.kusd], base: f.vxor)
+        let result = try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.xstusd, f.kusd, f.vxor]))
+        equal(result.map(\.baseAsset), [f.xor, f.kusd, f.vxor]); equal(result.map(\.targetAsset), [f.val, f.val, f.kusd]); equal(result.map(\.yourPoolShare), [25, 75, 10])
+        guard result.count == 3 else { return }
+        equal(result[1].accountPoolBalance, 30); equal(result[1].baseAssetPooledByAccount, 60); equal(result[1].targetAssetPooledByAccount, 3); equal(result[1].baseAssetReserves, 80); equal(result[1].targetAssetReserves, 4)
+        equal(result[2].baseAssetPooledByAccount, 20); equal(result[2].targetAssetPooledByAccount, 40)
+        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)).map(\.baseAsset), [f.xor])
+    }
+    func testFailedReadOfOneBaseFailsTheListInsteadOfShorteningIt() async throws {
+        let f = try FacadeFixture(); try f.pool(); try f.list([f.val], base: f.xor); f.engine.failures.insert(try f.listKey(f.kusd))
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd])) }
+    }
+    func testReadFailsInsteadOfDroppingPoolsWhileTheAssetListIsEmpty() async throws {
+        let f = try FacadeFixture(); f.assets.items = []; try f.list([f.val], base: f.kusd)
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd])) }
+    }
+    func testUnlistedTokenOnALaterDEXDoesNotTakeTheOtherPoolsOffTheList() async throws {
+        let f = try FacadeFixture(); f.assets.add(f.kusd, "KUSD"); let unlisted = "0x" + String(repeating: "77", count: 32)
+        try f.pool(); try f.list([f.val], base: f.xor); try f.list([unlisted], base: f.kusd); try f.list([f.val], base: f.vxor)
+        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd, f.vxor])).map(\.baseAsset), [f.xor])
+        try f.list([f.val, unlisted], base: f.xor)
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)) }
     }
     private func historyData(_ id: String, asset: String = WalletAssetId.xor.rawValue) -> AssetTransactionData {
         AssetTransactionData(transactionId: id, status: .commited, assetId: asset, peerId: "peer", peerFirstName: nil, peerLastName: nil, peerName: nil, details: "", amount: AmountDecimal(value: 1), fees: [], timestamp: 100, type: TransactionType.incoming.rawValue, reason: nil, context: nil)
@@ -450,6 +476,8 @@ final class WalletFacadeFlowTests: XCTestCase {
 private enum FacadeFailure: Swift.Error { case offline }
 private final class FacadeFixture {
     let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+    let xstusd = WalletAssetId.xstusd.rawValue, kusd = WalletAssetId.kusd.rawValue, vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+    var bases: [String] { [xor, xstusd] }
     let publicKey = Data(repeating: 0x42, count: 32)
     let reserveAccount = Data(repeating: 0x51, count: 32)
     let node = WalletNetworkOperationFactoryProtocolMock(), prices = FacadePrices(), contacts = FacadeContacts()
@@ -520,6 +548,19 @@ private final class FacadeFixture {
         engine.values[try issuanceKey()] = Self.u128(issuance * unit).toHex(includePrefix: true)
         engine.values[try reservesKey()] = (Self.u128(200 * unit) + Self.u128(targetRaw ?? 400 * unit)).toHex(includePrefix: true)
     }
+    /// A pool of any pair, with its own reserves account; whole units, `targetRaw` in the smallest ones.
+    func pool(base: String, target: String? = nil, account: UInt8, provider: BigUInt, issuance: BigUInt, baseRaw: BigUInt = 200, targetRaw: BigUInt? = nil) throws {
+        let unit = BigUInt(10).power(18), keys = StorageKeyFactory(), reserves = Data(repeating: account, count: 32)
+        let first = try Data(hexStringSSF: base), second = try Data(hexStringSSF: target ?? val)
+        engine.values[try keys.poolPropertiesKey(baseAssetId: first, targetAssetId: second).toHex(includePrefix: true)] = (reserves + reserves).toHex(includePrefix: true)
+        engine.values[try keys.poolProvidersKey(reservesAccountId: reserves, accountId: publicKey).toHex(includePrefix: true)] = Self.u128(provider * unit).toHex(includePrefix: true)
+        engine.values[try keys.accountPoolTotalIssuancesKeyForId(reserves).toHex(includePrefix: true)] = Self.u128(issuance * unit).toHex(includePrefix: true)
+        engine.values[try keys.poolReservesKey(baseAssetId: first, targetAssetId: second).toHex(includePrefix: true)] = (Self.u128(baseRaw * unit) + Self.u128(targetRaw ?? 400 * unit)).toHex(includePrefix: true)
+    }
+    func listKey(_ base: String) throws -> String { try StorageKeyFactory().accountPoolsKeyForId(publicKey, baseAssetId: Data(hexStringSSF: base)).toHex(includePrefix: true) }
+    func list(_ targets: [String], base: String) throws {
+        engine.values[try listKey(base)] = "0x" + String(format: "%02x", targets.count << 2) + targets.map { String($0.dropFirst(2)) }.joined()
+    }
     private static func u128(_ value: BigUInt) -> Data {
         let bytes = Array(value.serialize().reversed())
         return Data(bytes + Array(repeating: 0, count: 16 - bytes.count))
@@ -542,6 +583,7 @@ private final class FacadeContacts: WalletContactOperationFactoryProtocol {
 private final class FacadeAssets: AssetManagerProtocol {
     static var networkAssets = [AssetInfo]()
     var items = [(WalletAssetId.xor, "XOR"), (.val, "VAL")].map { AssetInfo(id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1, visible: true) }
+    func add(_ id: String, _ symbol: String) { items.append(AssetInfo(id: id, symbol: symbol, chainId: "", precision: 18, icon: nil, displayName: symbol, visible: true)) }
     func assetInfo(for identifier: String) -> AssetInfo? { items.first { $0.identifier == identifier } }
     func getAssetList() -> [AssetInfo]? { items }
     func updateAssetList(_ list: [AssetInfo]) { items = list }
