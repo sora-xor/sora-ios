@@ -17,9 +17,12 @@ final class TokenStatsView: UIView {
     private let high = TokenStatsView.figure()
     private let volume = StatsFigureView()
     private let liquidity = StatsFigureView()
+    private lazy var ends = UIStackView(arrangedSubviews: [low, high])
     private lazy var spanRow: UIStackView = {
-        let ends = UIStackView(arrangedSubviews: [low, UIView(), high])
         ends.semanticContentAttribute = .forceLeftToRight
+        ends.distribution = .fillEqually
+        low.textAlignment = .left
+        high.textAlignment = .right
         let row = UIStackView(arrangedSubviews: [spanTitle, span, ends])
         row.axis = .vertical
         row.spacing = 6
@@ -32,7 +35,12 @@ final class TokenStatsView: UIView {
         .portfolio(FontType.textXS, .caption1, color: PortfolioTheme.textSecondary, lines: 0, maximum: 22)
     }
 
-    private static func figure() -> UILabel { .portfolio(FontType.amountS, .subheadline, maximum: 26) }
+    private static func figure() -> UILabel {
+        let label = UILabel.portfolio(FontType.amountS, .subheadline, maximum: 26)
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.6
+        return label
+    }
 
     static func priceText(_ value: Double) -> String {
         let price = Decimal(value)
@@ -93,7 +101,10 @@ final class TokenStatsView: UIView {
     }
 
     private func layoutForContentSize() {
-        figures.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        figures.axis = large ? .vertical : .horizontal
+        ends.axis = large ? .vertical : .horizontal
+        ends.spacing = large ? 4 : 10
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

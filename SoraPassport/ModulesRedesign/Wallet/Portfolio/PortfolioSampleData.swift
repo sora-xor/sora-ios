@@ -74,12 +74,18 @@ enum PortfolioSampleData {
         let last = NSDecimalNumber(decimal: price).doubleValue
         let isStable = [xstusd.id, dai.id, kusd.id].contains(asset.id)
         let phase = Double(asset.symbol.unicodeScalars.reduce(0) { $0 + Int($1.value) })
-        func close(_ time: Int) -> Double {
-            let days = Double(now - time) / 86_400
+        func walk(_ days: Double) -> Double {
             let swell = isStable ? 0.004 : 0.16
             let wave = sin(days / 9 + phase) + 0.5 * sin(days / 2.3 + phase * 2) + 0.22 * sin(days * 2.6 + phase * 3)
             let still = sin(phase) + 0.5 * sin(phase * 2) + 0.22 * sin(phase * 3)
             return last * (1 + swell * (wave - still) * min(days / 6 + 0.25, 1) - (isStable ? 0 : 0.0011 * days))
+        }
+        // Keep the synthetic history consistent with the quoted 24-hour move on the sample rows.
+        let previous = last / (1 + NSDecimalNumber(decimal: asset.change ?? 0).doubleValue / 100)
+        let offset = previous - walk(1)
+        func close(_ time: Int) -> Double {
+            let days = Double(now - time) / 86_400
+            return walk(days) + offset * max(0, 1 - abs(days - 1))
         }
         let step = window.bucket.seconds
         return stride(from: window.from / step * step, to: min(window.to, now), by: step).compactMap { start in

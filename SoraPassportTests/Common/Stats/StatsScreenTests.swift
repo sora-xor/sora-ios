@@ -191,6 +191,28 @@ final class StatsScreenTests: XCTestCase {
         XCTAssertNotNil(chart?.accessibilityChartDescriptor)
     }
 
+    @available(iOS 17.0, *)
+    func testTheRangeKeepsBothPricesLegibleAtAccessibilitySizes() throws {
+        let view = TokenStatsView(symbol: "XOR", bleed: 18)
+        show(view, width: 236)
+        let points = (0 ..< 24).map { StatsFixtures.point(Double($0), 0.0042) }
+        let day = try XCTUnwrap(PriceDay(points, current: 0.0042, now: StatsFixtures.now))
+        view.show(.init(chart: nil, day: day, liquidityUSD: nil), animated: false)
+        let labels = descendants(UILabel.self, in: view)
+        let low = try XCTUnwrap(labels.first { $0.text == TokenStatsView.priceText(day.low) })
+        let high = try XCTUnwrap(labels.first { $0.text == TokenStatsView.priceText(day.high) })
+        view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraLarge
+        view.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(high.frame.minY, low.frame.maxY)
+        XCTAssertEqual(low.bounds.width, 236, accuracy: 0.5)
+        XCTAssertEqual(high.bounds.width, low.bounds.width, accuracy: 0.5)
+        view.traitOverrides.preferredContentSizeCategory = .large
+        view.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(high.frame.minX, low.frame.maxX)
+    }
+
     // MARK: Explore
 
     private func network(volume: Double? = 1_500) -> NetworkStatistics {
