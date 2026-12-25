@@ -3744,9 +3744,24 @@ final class WalletPresentationBoundaryTests: XCTestCase {
         reply?(true); try? await Task.sleep(nanoseconds: 30_000_000); XCTAssertEqual(attempts, 0)
     }
     func testCameraPermissionCallbackDoesNotRetainTheDismissedScanner() async {
-        var reply: ((Bool) -> Void)?, scanner: WalletAddressScanner? = WalletAddressScanner(requestCameraAccess: { reply = $0 }, makeCameraInput: { XCTFail(); return nil }, completion: { _ in XCTFail() })
-        weak var released = scanner; scanner?.loadViewIfNeeded(); scanner = nil; XCTAssertNil(released)
-        reply?(false); try? await Task.sleep(nanoseconds: 30_000_000)
+        var reply: ((Bool) -> Void)?
+        weak var released: WalletAddressScanner?
+        autoreleasepool {
+            let scanner = WalletAddressScanner(
+                requestCameraAccess: { reply = $0 },
+                makeCameraInput: { XCTFail(); return nil },
+                completion: { _ in XCTFail() }
+            )
+            scanner.loadViewIfNeeded()
+            released = scanner
+        }
+        // UIKit can hold temporary references until the next main-loop turn. Keep the permission
+        // reply alive and unanswered while checking that it does not own the controller.
+        XCTAssertNotNil(reply)
+        await wait { released == nil }
+        XCTAssertNil(released)
+        reply?(false)
+        try? await Task.sleep(nanoseconds: 30_000_000)
     }
     func testMissingDecodedQRValueDoesNotCloseTheScreenOrFillTheDraft() async {
         let scanner = WalletAddressScanner(requestCameraAccess: { _ in }, makeCameraInput: { nil }, completion: { _ in XCTFail() })
