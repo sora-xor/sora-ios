@@ -670,7 +670,8 @@ extension MainTabBarViewFactory {
                                                  assetsService: assetViewModelsService,
                                                  poolsService: poolViewModelsService,
                                                  farmsService: farmsViewModelsService,
-                                                 accountPoolsService: poolsService)
+                                                 accountPoolsService: poolsService,
+                                                 stats: .shared)
         
         let searchViewModel = ExploreSearchPageViewModel(wireframe: wireframe,
                                                          assetViewModelsService: assetViewModelsService,

@@ -24,14 +24,23 @@ final class PortfolioDetailViewController: UIViewController {
     private let summaryLabel = UILabel.portfolio(FontType.amountS, .subheadline, lines: 0, maximum: 28)
     private let sectionTitle = UILabel.portfolio(FontType.headline1, .title2, lines: 0, maximum: 40)
     private let countsLabel = UILabel.portfolio(FontType.eyebrow, .caption2, color: PortfolioTheme.textSecondary, maximum: 18)
+    private let stats: TokenStatsFeed?
+    private let statsCard = GlassView()
+    private lazy var statsRow = inset(statsCard)
+    private var statsView: TokenStatsView?
+    private let priceLabel = UILabel.portfolio(FontType.headline2, .title3, maximum: 32)
+    private let priceChangeLabel = UILabel.portfolio(FontType.amountS, .subheadline, maximum: 26)
     private let holdingsCard = GlassView()
     private let holdingsStack = UIStackView()
     private let polkaswapCard = GlassView()
     private let polkaswapStack = UIStackView()
     private var parallax: PortfolioParallaxController?
 
-    init(tokenId: String, holdingId: String?, modelProvider: @escaping (String, String?) -> PortfolioDetailModel?) {
+    /// - Parameter stats: The token's price over time; without it the screen has no price card.
+    init(tokenId: String, holdingId: String?, stats: TokenStatsFeed? = nil,
+         modelProvider: @escaping (String, String?) -> PortfolioDetailModel?) {
         self.tokenId = tokenId
+        self.stats = stats
         selectedHoldingId = holdingId
         self.modelProvider = modelProvider
         super.init(nibName: nil, bundle: nil)
@@ -92,6 +101,10 @@ final class PortfolioDetailViewController: UIViewController {
         header.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 24, bottom: 20, trailing: 24)
         header.accessibilityElements = [symbolLabel, nameLabel, amountLabel, summaryLabel]
         content.addArrangedSubview(header)
+        content.addArrangedSubview(statsRow)
+        content.setCustomSpacing(24, after: statsRow)
+        statsRow.isHidden = true
+        statsCard.shape = .rounded(24)
 
         // The counts sit under the title: side by side they truncate at most widths.
         countsLabel.numberOfLines = 0
@@ -137,7 +150,70 @@ final class PortfolioDetailViewController: UIViewController {
             .init(view: orbit.nodeView, depth: PortfolioTheme.Depth.polkaswapNode, yFactor: 0.6)
         ])
         SoramitsuUI.updates.addObserver(self)
+        stats?.onChange = { [weak self] model in self?.showStats(model, animated: true) }
         reload()
+    }
+
+    // MARK: Price
+
+    private func showStats(_ model: TokenStatsFeed.Model, animated: Bool) {
+        guard model.isShown, let symbol = self.model?.symbol else {
+            statsRow.isHidden = true
+            return
+        }
+        let view = statsView ?? makeStatsView(symbol: symbol)
+        if statsRow.isHidden {
+            statsRow.isHidden = false
+            LitMotion.rise(statsCard)
+        }
+        view.show(model, animated: animated)
+        showPrice()
+    }
+
+    private func makeStatsView(symbol: String) -> TokenStatsView {
+        let view = TokenStatsView(symbol: symbol, bleed: 18)
+        view.onRange = { [weak self] range in self?.stats?.select(range) }
+        view.onScrub = { [weak self] point, range in self?.showPrice(at: point, range: range) }
+        priceLabel.adjustsFontSizeToFitWidth = true
+        priceLabel.minimumScaleFactor = 0.6
+        priceChangeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let top = UIStackView(arrangedSubviews: [priceLabel, UIView(), priceChangeLabel])
+        top.alignment = .firstBaseline
+        top.spacing = 8
+        let stack = UIStackView(arrangedSubviews: [top, view])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        statsCard.contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: statsCard.contentView.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: statsCard.contentView.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: statsCard.contentView.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: statsCard.contentView.bottomAnchor, constant: -18)
+        ])
+        statsView = view
+        return view
+    }
+
+    /// The price now and what it did over the line's range, or the price at the moment under the finger.
+    private func showPrice(at point: ValueSeries.Point? = nil, range: StatsRange? = nil) {
+        guard let line = stats?.model.chart, let last = line.series.points.last else {
+            // The line is being read: the figure comes with it.
+            priceLabel.text = " "
+            priceChangeLabel.text = nil
+            return
+        }
+        let tokens = PortfolioTheme.tokens
+        priceLabel.textColor = tokens.textPrimary
+        priceLabel.text = TokenStatsView.priceText(point?.value ?? last.value)
+        if let point, let range {
+            priceChangeLabel.text = StatsFormat.moment(point.time, range: range)
+            priceChangeLabel.textColor = tokens.textSecondary
+        } else if let relative = line.series.relativeChange {
+            let isFlat = PortfolioFormat.isFlat(Decimal(relative * 100))
+            priceChangeLabel.text = (isFlat ? "" : relative < 0 ? "▼ " : "▲ ") + StatsFormat.percent(relative) + " · " + line.range.title()
+            priceChangeLabel.textColor = isFlat ? tokens.textSecondary : relative < 0 ? tokens.error : tokens.success
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -194,6 +270,9 @@ final class PortfolioDetailViewController: UIViewController {
         selectedHoldingId = model.panel?.holdingId
         guard forceAppearance || self.model != model else { return }
         self.model = model
+        stats?.update(price: model.priceUSD, liquidityUSD: nil)
+        if let stats { showStats(stats.model, animated: false) }
+        statsCard.apply()
         scrollView.isHidden = false
         let tokens = PortfolioTheme.tokens
         view.backgroundColor = tokens.canvas

@@ -8,6 +8,7 @@ final class PortfolioPreferences: PortfolioSlotStoring {
     static let scopeKey = "portfolio.scope.v1"
     static let lensKey = "portfolio.lens.v1"
     static let slotsKey = "portfolio.slots.v1"
+    static let chartRangeKey = "portfolio.chartRange.v1"
 
     private let defaults: UserDefaults
 
@@ -23,6 +24,12 @@ final class PortfolioPreferences: PortfolioSlotStoring {
     var lens: PortfolioLens {
         get { defaults.string(forKey: Self.lensKey).flatMap(PortfolioLens.init(rawValue:)) ?? .tokens }
         set { defaults.set(newValue.rawValue, forKey: Self.lensKey) }
+    }
+
+    /// How far back the hero card's line looks.
+    var chartRange: StatsRange {
+        get { defaults.string(forKey: Self.chartRangeKey).flatMap(StatsRange.init(rawValue:)) ?? .day }
+        set { defaults.set(newValue.rawValue, forKey: Self.chartRangeKey) }
     }
 
     private var allSlots: [String: [String: Int]] {

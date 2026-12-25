@@ -42,6 +42,7 @@ final class PortfolioCoordinator {
     private let router: PortfolioHandoffRouting
     private let switcher: PortfolioAccountSwitching
     private let inbox: PortfolioHandoffInbox
+    private let stats: StatsStore?
     private let asset: (String) -> (symbol: String, icon: String?)?
     private weak var detail: PortfolioDetailViewController?
 
@@ -53,12 +54,13 @@ final class PortfolioCoordinator {
     ]
 
     init(viewModel: PortfolioViewModel, router: PortfolioHandoffRouting, switcher: PortfolioAccountSwitching,
-         inbox: PortfolioHandoffInbox = .shared,
+         inbox: PortfolioHandoffInbox = .shared, stats: StatsStore? = nil,
          asset: @escaping (String) -> (symbol: String, icon: String?)?) {
         self.viewModel = viewModel
         self.router = router
         self.switcher = switcher
         self.inbox = inbox
+        self.stats = stats
         self.asset = asset
         viewModel.onRoute = { [weak self] route in self?.handle(route) }
         viewModel.onDetailChange = { [weak self] in self?.detail?.reload() }
@@ -150,7 +152,7 @@ final class PortfolioCoordinator {
 
     func showDetail(tokenId: String, holdingId: String?) {
         guard let navigation = host?.navigationController else { return }
-        let detail = PortfolioDetailViewController(tokenId: tokenId, holdingId: holdingId) { [weak self] token, holding in
+        let detail = PortfolioDetailViewController(tokenId: tokenId, holdingId: holdingId, stats: stats.map { TokenStatsFeed(assetId: tokenId, store: $0) }) { [weak self] token, holding in
             self?.viewModel.detailModel(tokenId: token, holdingId: holding)
         }
         detail.onAction = { [weak self] action, holdingId in self?.detailAction(action, holdingId: holdingId) }

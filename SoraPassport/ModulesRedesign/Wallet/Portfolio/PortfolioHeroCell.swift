@@ -10,6 +10,15 @@ final class PortfolioHeroItem: NSObject {
         didSet { if model != oldValue { onModelChange?() } }
     }
 
+    /// The line of the total over time. Nil while there is nothing to draw.
+    var chart: StatsChartModel? {
+        didSet {
+            guard chart != oldValue else { return }
+            onChartChange?()
+            if (chart == nil) != (oldValue == nil) { onHeightChange?() }
+        }
+    }
+
     /// Height of the safe area above the sky's content.
     var topInset: CGFloat = 0 {
         didSet { if topInset != oldValue { onModelChange?() } }
@@ -35,7 +44,11 @@ final class PortfolioHeroItem: NSObject {
     var onCaption: (() -> Void)?
     var onGroup: ((String) -> Void)?
     var onQuickAction: ((PortfolioQuickAction) -> Void)?
+    var onRange: ((StatsRange) -> Void)?
+    /// The row is taller or shorter than it was.
+    var onHeightChange: (() -> Void)?
 
+    fileprivate var onChartChange: (() -> Void)?
     fileprivate var onModelChange: (() -> Void)?
     fileprivate var onVisibilityChange: ((Bool) -> Void)?
     fileprivate var onScroll: ((CGFloat) -> Void)?
@@ -65,6 +78,14 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     private lazy var changeRow = UIStackView(arrangedSubviews: [changePill, UIView()])
     private var changeLabel: UILabel { changePill.label }
     private let captionButton = UIButton(type: .system)
+    private let chart = StatsChartView(height: 92, bleed: 18, rangeAboveLine: true, title: PortfolioStrings.text("Total balance"),
+                                       note: PortfolioStrings.text("Your tokens now, at past prices")) {
+        PortfolioFormat.fiat(Decimal($0))
+    }
+    /// The moment of the line under the finger: the total and the pill are that moment's while it is held.
+    private var scrubbed: ValueSeries.Point?
+    private var shownTotal: String?
+    private var rippledAt: CFTimeInterval = 0
     private let legendScroll = UIScrollView()
     private let legendStack = UIStackView()
     private let actionsStack = UIStackView()
@@ -161,13 +182,15 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         changeRow.axis = .horizontal
         changeRow.alignment = .center
 
-        [header, totalLabel, changeRow, captionButton, legendScroll, actionsStack,
+        // The line comes after its prices are read: under the buttons, so that none of them moves away from a finger.
+        [header, totalLabel, changeRow, captionButton, legendScroll, actionsStack, chart,
          emptyTitle, emptyDetail, emptyReceive].forEach { stack.addArrangedSubview($0) }
         stack.setCustomSpacing(10, after: header)
         stack.setCustomSpacing(6, after: totalLabel)
         stack.setCustomSpacing(12, after: changeRow)
         stack.setCustomSpacing(14, after: captionButton)
         stack.setCustomSpacing(18, after: legendScroll)
+        stack.setCustomSpacing(18, after: actionsStack)
         stack.setCustomSpacing(6, after: emptyTitle)
         stack.setCustomSpacing(18, after: emptyDetail)
         emptyTitle.text = PortfolioStrings.walletReady
@@ -175,6 +198,9 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 
         scopeButton.addTarget(self, action: #selector(scopeTapped), for: .touchUpInside)
         sky.onPieceTap = { [weak self] key in self?.item?.onGroup?(key) }
+        chart.isHidden = true
+        chart.onRange = { [weak self] range in self?.item?.onRange?(range) }
+        chart.onScrub = { [weak self] point in self?.scrub(to: point) }
 
         let skyHeight = sky.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.height + PortfolioTheme.Sky.skirt)
         let scopeTop = scopeButton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
@@ -241,12 +267,14 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
         guard let item = item as? PortfolioHeroItem else { return }
         self.item?.onModelChange = nil
+        self.item?.onChartChange = nil
         self.item?.onVisibilityChange = nil
         self.item?.onScroll = nil
         self.item = item
         item.onScroll = { [weak self] offset in self?.sky.setScroll(offset: offset) }
         sky.setScroll(offset: item.scrollOffset)
         item.onModelChange = { [weak self] in self?.reload(animated: true) }
+        item.onChartChange = { [weak self] in self?.chartDidChange() }
         item.onVisibilityChange = { [weak self] visible in
             self?.parallax.setHeroVisible(visible)
             self?.sky.setLooping(visible)
@@ -285,41 +313,9 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         chip.isHidden = model.isLoading || model.chipText.isEmpty
         eyebrow.setEyebrow(PortfolioStrings.totalBalance, color: tokens.textSecondary)
 
-        let wholeFont = PortfolioTheme.font(FontType.displayHero, .largeTitle, maximum: 64)
-        let fractionFont = PortfolioTheme.font(FontType.displayHero, size: 26, .title2)
-        let primary = model.isDimmed ? tokens.textSecondary : tokens.textPrimary
-        // Digits of one width, so only the ones that change move.
-        let total = NSMutableAttributedString(string: model.totalWhole, attributes: [
-            .font: wholeFont.litTabularDigits, .foregroundColor: primary, .kern: -0.5
-        ])
-        total.append(NSAttributedString(string: model.totalFraction, attributes: [
-            .font: fractionFont.litTabularDigits, .foregroundColor: tokens.textSecondary
-        ]))
-        LitRoller.setText(total, on: totalLabel, animated: animated, rollsUp: model.direction != .down)
+        showTotal(animated: animated)
         totalLabel.accessibilityLabel = model.accessibilityTotal
-
-        changeRow.isHidden = model.isEmpty || model.changeAmount == nil
-        if let amount = model.changeAmount, let percent = model.changePercent {
-            let color: UIColor
-            let arrow: String
-            switch model.direction {
-            case .up: color = tokens.success; arrow = "▲ "
-            case .down: color = tokens.error; arrow = "▼ "
-            case .flat: color = tokens.textSecondary; arrow = ""
-            }
-            let tone = model.isDimmed ? tokens.textSecondary : color
-            changePill.tint(tone)
-            let text = NSMutableAttributedString(string: arrow + amount, attributes: [
-                .font: PortfolioTheme.font(FontType.amountM, .subheadline, maximum: 26),
-                .foregroundColor: tone
-            ])
-            text.append(NSAttributedString(string: " · \(percent) · \(PortfolioStrings.hours24)", attributes: [
-                .font: PortfolioTheme.font(FontType.amountS, .subheadline, maximum: 24),
-                .foregroundColor: tokens.textSecondary
-            ]))
-            changeLabel.attributedText = text
-            changeLabel.isAccessibilityElement = false
-        }
+        showChange()
 
         captionButton.isHidden = model.caption == nil
         if let caption = model.caption {
@@ -343,6 +339,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             card.plate.sweepSheen()
             chip.ping()
         }
+        rippleIfNew(total: model.isLoading ? nil : model.totalWhole + model.totalFraction, animated: animated)
         wasLoading = model.isLoading
         sky.setReading(model.isLoading)
         // While the total is read its dash breathes, so it reads as on the way rather than as nothing.
@@ -361,6 +358,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             totalLabel.layer.removeAnimation(forKey: "reading")
         }
         actionViews.forEach { $0.applyTheme() }
+        chart.applyTheme()
         layoutForContentSize()
 
         let empty = model.isEmpty
@@ -368,13 +366,115 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         changeRow.isHidden = changeRow.isHidden || empty
         captionButton.isHidden = captionButton.isHidden || empty
         legendScroll.isHidden = empty || model.legend.isEmpty
+        showChart(animated: animated)
         [emptyTitle, emptyDetail, emptyReceive].forEach { $0.isHidden = !empty }
         emptyTitle.textColor = tokens.textPrimary
         emptyDetail.textColor = tokens.textSecondary
 
         accessibilityElements = [scopeButton, totalLabel, captionButton, chip] + legendStack.arrangedSubviews +
-            actionViews + [emptyTitle, emptyDetail, emptyReceive]
+            actionViews + [chart, emptyTitle, emptyDetail, emptyReceive]
         runEntranceIfNeeded(empty: empty)
+    }
+
+    // MARK: The total and its line
+
+    /// The card's total, or the one of the moment under the finger.
+    private func showTotal(animated: Bool) {
+        guard let model = item?.model else { return }
+        let tokens = PortfolioTheme.tokens
+        let wholeFont = PortfolioTheme.font(FontType.displayHero, .largeTitle, maximum: 64)
+        let fractionFont = PortfolioTheme.font(FontType.displayHero, size: 26, .title2)
+        let primary = model.isDimmed ? tokens.textSecondary : tokens.textPrimary
+        let parts = scrubbed.map { PortfolioFormat.fiatParts(Decimal($0.value)) }
+            ?? (whole: model.totalWhole, fraction: model.totalFraction)
+        // Digits of one width, so only the ones that change move.
+        let total = NSMutableAttributedString(string: parts.whole, attributes: [
+            .font: wholeFont.litTabularDigits, .foregroundColor: primary, .kern: -0.5
+        ])
+        total.append(NSAttributedString(string: parts.fraction, attributes: [
+            .font: fractionFont.litTabularDigits, .foregroundColor: tokens.textSecondary
+        ]))
+        LitRoller.setText(total, on: totalLabel, animated: animated, rollsUp: model.direction != .down)
+    }
+
+    /// The pill: what the total did over the chosen range, or the moment under the finger.
+    private func showChange() {
+        guard let model = item?.model else { return }
+        let tokens = PortfolioTheme.tokens
+        changeLabel.isAccessibilityElement = false
+        let line = chart.isHidden ? nil : item?.chart
+        if let scrubbed, let line {
+            changeRow.isHidden = false
+            changePill.tint(tokens.textSecondary)
+            changeLabel.attributedText = NSAttributedString(string: StatsFormat.moment(scrubbed.time, range: line.range), attributes: [
+                .font: PortfolioTheme.font(FontType.amountM, .subheadline, maximum: 26), .foregroundColor: tokens.textSecondary
+            ])
+            return
+        }
+        // Over 24 hours the figure is the app's own, the one the rows below add up to, where there is one.
+        var change = (amount: model.changeAmount, percent: model.changePercent, direction: model.direction)
+        var span = PortfolioStrings.hours24
+        if let line, line.range != .day || model.changeAmount == nil, let amount = line.series.change, let relative = line.series.relativeChange {
+            let percent = Decimal(relative * 100)
+            change = (PortfolioFormat.signedFiat(Decimal(amount)), PortfolioFormat.signedPercent(percent),
+                      PortfolioFormat.isFlat(percent) ? .flat : amount < 0 ? .down : .up)
+            span = line.range.title()
+        }
+        changeRow.isHidden = model.isEmpty || change.amount == nil
+        guard let amount = change.amount, let percent = change.percent else { return }
+        let color: UIColor
+        let arrow: String
+        switch change.direction {
+        case .up: color = tokens.success; arrow = "▲ "
+        case .down: color = tokens.error; arrow = "▼ "
+        case .flat: color = tokens.textSecondary; arrow = ""
+        }
+        let tone = model.isDimmed ? tokens.textSecondary : color
+        changePill.tint(tone)
+        let text = NSMutableAttributedString(string: arrow + amount, attributes: [
+            .font: PortfolioTheme.font(FontType.amountM, .subheadline, maximum: 26),
+            .foregroundColor: tone
+        ])
+        text.append(NSAttributedString(string: " · \(percent) · \(span)", attributes: [
+            .font: PortfolioTheme.font(FontType.amountS, .subheadline, maximum: 24),
+            .foregroundColor: tokens.textSecondary
+        ]))
+        changeLabel.attributedText = text
+    }
+
+    /// The line changed on its own, not with the card: the row may need more room than it was given.
+    private func chartDidChange() {
+        let hadChange = !changeRow.isHidden
+        showChart(animated: true)
+        if hadChange == changeRow.isHidden { item?.onHeightChange?() }
+    }
+
+    private func showChart(animated: Bool) {
+        let line = item?.model.flatMap { $0.isEmpty || $0.isLoading ? nil : item?.chart }
+        chart.isHidden = line == nil
+        if let line { chart.show(line, animated: animated) }
+        if line == nil, scrubbed != nil {
+            scrubbed = nil
+            showTotal(animated: false)
+        }
+        showChange()
+    }
+
+    private func scrub(to point: ValueSeries.Point?) {
+        scrubbed = point
+        // Under the finger the figures keep up with it; let go, they roll back.
+        showTotal(animated: point == nil)
+        showChange()
+    }
+
+    /// A new total sends a wave out through the shell, not more often than one can enjoy it.
+    private func rippleIfNew(total: String?, animated: Bool) {
+        guard let total else { return }
+        defer { shownTotal = total }
+        let now = CACurrentMediaTime()
+        guard animated, let shownTotal, shownTotal != total, item?.isSkyVisible == true, now - rippledAt > 20 else { return }
+        rippledAt = now
+        sky.ripple(strength: 0.8)
     }
 
     /// The first time the card is seen it rises into place and the glass buttons pop up in turn.

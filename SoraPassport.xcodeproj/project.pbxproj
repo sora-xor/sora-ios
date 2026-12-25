@@ -2542,6 +2542,34 @@
 		FE722E12B0FD4D6837B786B9 /* SubqueryHistoryOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3657043D284643EA00B783D2 /* SubqueryHistoryOperation.swift */; };
 		FE80F1C394A9727F8CFA2708 /* SoraKeystore in Frameworks */ = {isa = PBXBuildFile; productRef = 2FFFD6AF43210B79AE7D802B /* SoraKeystore */; };
 		FF3AD4F4EC3875BF5F9135AB /* appConfig.plist in Resources */ = {isa = PBXBuildFile; fileRef = 0208CEDB217F04D80043FCD7 /* appConfig.plist */; };
+		0EDF9A9CB2C580CF65C122F8 /* ActivityStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1272D1EEC6332681985DB0F3 /* ActivityStatistics.swift */; };
+		85FBDF29D353ED56F992783D /* ActivityStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1272D1EEC6332681985DB0F3 /* ActivityStatistics.swift */; };
+		FA33152D03572C1DF428A1C0 /* ActivityStatsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65ACE60E81047EDCF3DCB1E8 /* ActivityStatsCard.swift */; };
+		08F40DCBA0B230805F85B2AD /* ActivityStatsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65ACE60E81047EDCF3DCB1E8 /* ActivityStatsCard.swift */; };
+		28EF123925D677B698FC3342 /* NetworkStatsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B55D35BB5FC38AD42D569E /* NetworkStatsCard.swift */; };
+		F88350F8BBA6C1EA18170695 /* NetworkStatsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B55D35BB5FC38AD42D569E /* NetworkStatsCard.swift */; };
+		42F43B1A5D402B376AA0DCC8 /* StatsChartModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE834C61B726934BA77208E /* StatsChartModel.swift */; };
+		E37444D431C20CE236C1593C /* StatsChartModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE834C61B726934BA77208E /* StatsChartModel.swift */; };
+		7F34D57E83C96A7CF189D916 /* StatsChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 004C64B8D9D9B4F4E9C70D84 /* StatsChartView.swift */; };
+		20E35048B8BDD453E6DDA7F9 /* StatsChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 004C64B8D9D9B4F4E9C70D84 /* StatsChartView.swift */; };
+		DF51AF5DCFD382694A38A6DE /* StatsLineFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11CAC820B870199AD8B982B /* StatsLineFeed.swift */; };
+		EC0A51FAA86B5C1661D93874 /* StatsLineFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11CAC820B870199AD8B982B /* StatsLineFeed.swift */; };
+		023D24F911E098022B945B69 /* TokenStatsFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B91941911F65486933A9FBD /* TokenStatsFeed.swift */; };
+		D08F0F82C719553CFB595820 /* TokenStatsFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B91941911F65486933A9FBD /* TokenStatsFeed.swift */; };
+		280622B623B4C4D3012A57DA /* TokenStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C902E2B14356A469A6D88B40 /* TokenStatsView.swift */; };
+		13D0F75D88BE46D69E295B02 /* TokenStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C902E2B14356A469A6D88B40 /* TokenStatsView.swift */; };
+		8BC08DC73940C4A1D63D9C28 /* PIIndexerClient+Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 597E7039D85900D7A9AD089B /* PIIndexerClient+Stats.swift */; };
+		3ECFB1713AE39ACA25438887 /* PIIndexerClient+Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 597E7039D85900D7A9AD089B /* PIIndexerClient+Stats.swift */; };
+		C10D837164FC31B327C3FB14 /* PriceHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E19516A5DB9AA2DFECAA20 /* PriceHistory.swift */; };
+		859399280BCF71B31A323EC8 /* PriceHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E19516A5DB9AA2DFECAA20 /* PriceHistory.swift */; };
+		B7A1FD24717440CADD35204C /* StatsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16F36C5410B0F93CB5D70E4 /* StatsStore.swift */; };
+		C1F0E5CC0D4C2A91382C2425 /* StatsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16F36C5410B0F93CB5D70E4 /* StatsStore.swift */; };
+		3DE3461B2D3B29A45F69ADA2 /* PortfolioChartFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE461F09A1B8AD338243E5D6 /* PortfolioChartFeed.swift */; };
+		402426E16A9BA8967DD95F3C /* PortfolioChartFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE461F09A1B8AD338243E5D6 /* PortfolioChartFeed.swift */; };
+		14E08D59319052066CC68822 /* StatsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8810A03347BDFE9379E8F6FE /* StatsModelTests.swift */; };
+		94A2C17AE84C65E20E9C0576 /* StatsIndexerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7374CDBDAA177B53986E2D /* StatsIndexerTests.swift */; };
+		2F66E6DD16FEDF5590EA58B8 /* StatsScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B468533B86D3BDA1FC4BA8B5 /* StatsScreenTests.swift */; };
+		498E536878AA76F68E248065 /* StatsCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48CDD47F073D5C486A54C496 /* StatsCaptureTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -4026,6 +4054,22 @@
 		EC9F6901510AF8A4769C7B41 /* SoraPassportDev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SoraPassportDev.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F32A0F6FCB2C6D156F32B42A /* AccountOptionsViewFactory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountOptionsViewFactory.swift; sourceTree = "<group>"; };
 		F654FC832472135F94052F7E /* NetworkAvailabilityLayerProtocols.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NetworkAvailabilityLayerProtocols.swift; sourceTree = "<group>"; };
+		1272D1EEC6332681985DB0F3 /* ActivityStatistics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityStatistics.swift; sourceTree = "<group>"; };
+		65ACE60E81047EDCF3DCB1E8 /* ActivityStatsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityStatsCard.swift; sourceTree = "<group>"; };
+		46B55D35BB5FC38AD42D569E /* NetworkStatsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkStatsCard.swift; sourceTree = "<group>"; };
+		1AE834C61B726934BA77208E /* StatsChartModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsChartModel.swift; sourceTree = "<group>"; };
+		004C64B8D9D9B4F4E9C70D84 /* StatsChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsChartView.swift; sourceTree = "<group>"; };
+		D11CAC820B870199AD8B982B /* StatsLineFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsLineFeed.swift; sourceTree = "<group>"; };
+		7B91941911F65486933A9FBD /* TokenStatsFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenStatsFeed.swift; sourceTree = "<group>"; };
+		C902E2B14356A469A6D88B40 /* TokenStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenStatsView.swift; sourceTree = "<group>"; };
+		597E7039D85900D7A9AD089B /* PIIndexerClient+Stats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PIIndexerClient+Stats.swift"; sourceTree = "<group>"; };
+		B1E19516A5DB9AA2DFECAA20 /* PriceHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceHistory.swift; sourceTree = "<group>"; };
+		D16F36C5410B0F93CB5D70E4 /* StatsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsStore.swift; sourceTree = "<group>"; };
+		FE461F09A1B8AD338243E5D6 /* PortfolioChartFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioChartFeed.swift; sourceTree = "<group>"; };
+		8810A03347BDFE9379E8F6FE /* StatsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsModelTests.swift; sourceTree = "<group>"; };
+		1F7374CDBDAA177B53986E2D /* StatsIndexerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsIndexerTests.swift; sourceTree = "<group>"; };
+		B468533B86D3BDA1FC4BA8B5 /* StatsScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsScreenTests.swift; sourceTree = "<group>"; };
+		48CDD47F073D5C486A54C496 /* StatsCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsCaptureTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -4282,6 +4326,7 @@
 				56350F1C5B924C225BA4E1A5 /* PortfolioGlyphs.swift */,
 				2A45116A540571E6BC28CD7F /* PortfolioViews.swift */,
 				256D3F45FAEA0DAB3C55FAEC /* PortfolioSkyView.swift */,
+				FE461F09A1B8AD338243E5D6 /* PortfolioChartFeed.swift */,
 				AA1755DE0E011631191DBB12 /* PortfolioParallaxController.swift */,
 				17338A3FE0A082078A850DF7 /* PortfolioHeroCell.swift */,
 				E4DFFF7DDB14BD3DB847D9A5 /* PortfolioListCell.swift */,
@@ -4318,6 +4363,7 @@
 			children = (
 				F9AC0BBFD79960A6EAD492B0 /* Portfolio */,
 				A10000220000000000000001 /* Modernization */,
+				ED61DFCC528E58D2889AC8EB /* Stats */,
 				84C0A50E240BAE6C0097D9AB /* Crypto */,
 				84A3E6AC2329105700167C00 /* DeepLink */,
 				026AEA4621B10F9D002EEB67 /* Operations */,
@@ -4758,6 +4804,7 @@
 				36E34F832BA05489005A44BC /* Legacy */,
 				369E10C12B91DF230097DB61 /* IconGenerator */,
 				3618AE532AC43C5D00F582BD /* PriceInfo */,
+				95BD7EA8D6628B6C79128AAF /* Stats */,
 				363EAB662A7BCAC400603361 /* MarketCap */,
 				360FF41D2A568E2400D94BA9 /* DemeterFarming */,
 				368E73202A4484F7001B7BAF /* Warning */,
@@ -6843,6 +6890,7 @@
 				364E6E9B2B1CD22600002EE3 /* FarmDetails */,
 				B723EBB12B2B145300FB055C /* EditFarm */,
 				B73A21302B32C4D50091DDE8 /* ClaimRewards */,
+				B0A730C95CDDCC25475431A8 /* Stats */,
 				364BF2182B1C5BB000758323 /* Explore */,
 				364BB48B292A4B7E00DE90A6 /* ActivityDetails */,
 				3692D6972910716800B8B274 /* Activity */,
@@ -7583,6 +7631,42 @@
 			path = SendStatus;
 			sourceTree = "<group>";
 		};
+		B0A730C95CDDCC25475431A8 /* Stats */ = {
+			isa = PBXGroup;
+			children = (
+				1272D1EEC6332681985DB0F3 /* ActivityStatistics.swift */,
+				65ACE60E81047EDCF3DCB1E8 /* ActivityStatsCard.swift */,
+				46B55D35BB5FC38AD42D569E /* NetworkStatsCard.swift */,
+				1AE834C61B726934BA77208E /* StatsChartModel.swift */,
+				004C64B8D9D9B4F4E9C70D84 /* StatsChartView.swift */,
+				D11CAC820B870199AD8B982B /* StatsLineFeed.swift */,
+				7B91941911F65486933A9FBD /* TokenStatsFeed.swift */,
+				C902E2B14356A469A6D88B40 /* TokenStatsView.swift */,
+			);
+			path = Stats;
+			sourceTree = "<group>";
+		};
+		95BD7EA8D6628B6C79128AAF /* Stats */ = {
+			isa = PBXGroup;
+			children = (
+				597E7039D85900D7A9AD089B /* PIIndexerClient+Stats.swift */,
+				B1E19516A5DB9AA2DFECAA20 /* PriceHistory.swift */,
+				D16F36C5410B0F93CB5D70E4 /* StatsStore.swift */,
+			);
+			path = Stats;
+			sourceTree = "<group>";
+		};
+		ED61DFCC528E58D2889AC8EB /* Stats */ = {
+			isa = PBXGroup;
+			children = (
+				8810A03347BDFE9379E8F6FE /* StatsModelTests.swift */,
+				1F7374CDBDAA177B53986E2D /* StatsIndexerTests.swift */,
+				B468533B86D3BDA1FC4BA8B5 /* StatsScreenTests.swift */,
+				48CDD47F073D5C486A54C496 /* StatsCaptureTests.swift */,
+			);
+			path = Stats;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -8204,6 +8288,18 @@
 				6A577741A40F9A3A0D419C8A /* PortfolioHeroCell.swift in Sources */,
 				CE21ABEBB5847302EF70277F /* PortfolioParallaxController.swift in Sources */,
 				7F911F5CAE23CCEA3C59A538 /* PortfolioSkyView.swift in Sources */,
+				3DE3461B2D3B29A45F69ADA2 /* PortfolioChartFeed.swift in Sources */,
+				B7A1FD24717440CADD35204C /* StatsStore.swift in Sources */,
+				C10D837164FC31B327C3FB14 /* PriceHistory.swift in Sources */,
+				8BC08DC73940C4A1D63D9C28 /* PIIndexerClient+Stats.swift in Sources */,
+				280622B623B4C4D3012A57DA /* TokenStatsView.swift in Sources */,
+				023D24F911E098022B945B69 /* TokenStatsFeed.swift in Sources */,
+				DF51AF5DCFD382694A38A6DE /* StatsLineFeed.swift in Sources */,
+				7F34D57E83C96A7CF189D916 /* StatsChartView.swift in Sources */,
+				42F43B1A5D402B376AA0DCC8 /* StatsChartModel.swift in Sources */,
+				28EF123925D677B698FC3342 /* NetworkStatsCard.swift in Sources */,
+				FA33152D03572C1DF428A1C0 /* ActivityStatsCard.swift in Sources */,
+				0EDF9A9CB2C580CF65C122F8 /* ActivityStatistics.swift in Sources */,
 				331969F259668E62D390540D /* PortfolioViews.swift in Sources */,
 				C0476D5955806EDC6EA3FA6D /* PortfolioGlyphs.swift in Sources */,
 				CA10C25693161466A42D892F /* PortfolioTheme.swift in Sources */,
@@ -9419,6 +9515,10 @@
 				5367EBDEA32536EA1DD81171 /* WalletDisplayTests.swift in Sources */,
 				68198C4F35F63154AB59BAE7 /* ClassicPhoneLayoutTests.swift in Sources */,
 				E9836C16D0572920713E5A9F /* ExploreHomeTests.swift in Sources */,
+				2F66E6DD16FEDF5590EA58B8 /* StatsScreenTests.swift in Sources */,
+				498E536878AA76F68E248065 /* StatsCaptureTests.swift in Sources */,
+				94A2C17AE84C65E20E9C0576 /* StatsIndexerTests.swift in Sources */,
+				14E08D59319052066CC68822 /* StatsModelTests.swift in Sources */,
 				2155722DA642452DBD697ED8 /* ExploreFlowBehaviorTests.swift in Sources */,
 				2EB7186F5EB444568F8361F5 /* NexusTransportCoverageTests.swift in Sources */,
 				EBA8E9546CB040F798A7021D /* ExploreScreenBehaviorTests.swift in Sources */,
@@ -9560,6 +9660,18 @@
 				4925536CB0488CDB17461AB0 /* PortfolioHeroCell.swift in Sources */,
 				8C369A411D465BC32F4037ED /* PortfolioParallaxController.swift in Sources */,
 				5D7E1441FBA0B8A324E6BBB1 /* PortfolioSkyView.swift in Sources */,
+				402426E16A9BA8967DD95F3C /* PortfolioChartFeed.swift in Sources */,
+				C1F0E5CC0D4C2A91382C2425 /* StatsStore.swift in Sources */,
+				859399280BCF71B31A323EC8 /* PriceHistory.swift in Sources */,
+				3ECFB1713AE39ACA25438887 /* PIIndexerClient+Stats.swift in Sources */,
+				13D0F75D88BE46D69E295B02 /* TokenStatsView.swift in Sources */,
+				D08F0F82C719553CFB595820 /* TokenStatsFeed.swift in Sources */,
+				EC0A51FAA86B5C1661D93874 /* StatsLineFeed.swift in Sources */,
+				20E35048B8BDD453E6DDA7F9 /* StatsChartView.swift in Sources */,
+				E37444D431C20CE236C1593C /* StatsChartModel.swift in Sources */,
+				F88350F8BBA6C1EA18170695 /* NetworkStatsCard.swift in Sources */,
+				08F40DCBA0B230805F85B2AD /* ActivityStatsCard.swift in Sources */,
+				85FBDF29D353ED56F992783D /* ActivityStatistics.swift in Sources */,
 				4086831EB3350F942B9EFD44 /* PortfolioViews.swift in Sources */,
 				CAC4FD2A80B2AB992927863C /* PortfolioGlyphs.swift in Sources */,
 				FD9CE92B8C2EEFF8C3985873 /* PortfolioTheme.swift in Sources */,

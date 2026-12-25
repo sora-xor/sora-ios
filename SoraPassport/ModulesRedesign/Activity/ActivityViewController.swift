@@ -77,6 +77,16 @@ final class ActivityViewController: SoramitsuViewController {
         return tableView
     }()
     
+    private let statsCard = ActivityStatsCard()
+    /// The card and the page showing under it.
+    private lazy var statsHeader: UIView = {
+        let view = UIView()
+        view.addSubview(statsCard)
+        statsCard.layer.cornerRadius = 24
+        statsCard.layer.cornerCurve = .continuous
+        return view
+    }()
+
     private lazy var activityIndicator: UIActivityIndicatorView = {
         let view = UIActivityIndicatorView(style: .large)
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -177,6 +187,7 @@ final class ActivityViewController: SoramitsuViewController {
                 self?.emptyLabel.sora.isHidden = true
             }
         }
+        viewModel.showStatistics = { [weak self] statistics in self?.showStatistics(statistics) }
         if !LitMotion.allowed {
             emptyLabel.sora.text = R.string.localizable.loading(preferredLanguages: .currentLocale)
             emptyLabel.sora.isHidden = false
@@ -184,6 +195,43 @@ final class ActivityViewController: SoramitsuViewController {
         }
         scheduleLoadingDeadline()
         viewModel.viewDidLoad()
+    }
+
+    // MARK: What the list adds up to
+
+    private func showStatistics(_ statistics: ActivityStatistics?) {
+        guard let statistics else {
+            tableView.tableHeaderView = nil
+            return
+        }
+        let isNew = tableView.tableHeaderView == nil
+        statsCard.show(statistics, animated: true)
+        layoutStatsHeader()
+        if isNew { LitMotion.rise(statsCard) }
+    }
+
+    /// A table does not measure its header by itself.
+    private func layoutStatsHeader() {
+        let width = tableView.bounds.width
+        guard width > 0, statsCard.statistics != nil else { return }
+        statsCard.applyTheme()
+        let height = statsCard.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                                       verticalFittingPriority: .fittingSizeLevel).height.rounded(.up)
+        let size = CGSize(width: width, height: height + 16)
+        guard tableView.tableHeaderView !== statsHeader || statsHeader.frame.size != size else { return }
+        statsCard.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        statsHeader.frame = CGRect(origin: .zero, size: size)
+        tableView.tableHeaderView = statsHeader
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if tableView.tableHeaderView === statsHeader { layoutStatsHeader() }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if tableView.tableHeaderView === statsHeader { layoutStatsHeader() }
     }
 
     private func scheduleLoadingDeadline() {

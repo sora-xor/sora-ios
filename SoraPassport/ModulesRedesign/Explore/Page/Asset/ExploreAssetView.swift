@@ -92,6 +92,13 @@ public final class ExploreAssetView: SoramitsuView {
         return label
     }()
     
+    /// The price over the last 30 days; there only where the page knows it.
+    let sparkline: LitSparkline = {
+        let line = LitSparkline()
+        line.isHidden = true
+        return line
+    }()
+
     public let amountStackView: UIStackView = {
         let stackView = UIStackView()
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -169,6 +176,14 @@ extension ExploreAssetView {
     }
 }
 
+extension ExploreAssetView {
+    func showHistory(_ values: [Double]?) {
+        let isShown = values != nil && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if let values, isShown { sparkline.set(values, animated: window != nil) }
+        sparkline.isHidden = !isShown
+    }
+}
+
 extension ExploreAssetView: ExploreRowDescribing {
     var spokenTexts: [String?] {
         [serialNumber.sora.text, titleLabel.sora.text, subtitleLabel.sora.text, amountUpLabel.sora.text,
@@ -203,7 +218,13 @@ private extension ExploreAssetView {
         stackView.setCustomSpacing(8, after: assetImageView)
         stackView.addArrangedSubview(infoStackView)
         stackView.setCustomSpacing(8, after: infoStackView)
+        stackView.addArrangedSubview(sparkline)
+        stackView.setCustomSpacing(12, after: sparkline)
         stackView.addArrangedSubview(amountStackView)
+        // The figures come first: where a row is short of room, the line gets narrower.
+        let lineWidth = sparkline.widthAnchor.constraint(equalToConstant: 48)
+        lineWidth.priority = .defaultHigh - 10
+        lineWidth.isActive = true
 
         NSLayoutConstraint.activate([
             tappableArea.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -216,6 +237,7 @@ private extension ExploreAssetView {
 
             infoMinimumWidth,
             infoStackView.centerYAnchor.constraint(equalTo: stackView.centerYAnchor),
+            sparkline.heightAnchor.constraint(equalToConstant: 24),
             
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
             stackView.topAnchor.constraint(equalTo: topAnchor, constant: 8),

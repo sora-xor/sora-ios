@@ -85,7 +85,7 @@ final class RedesignWalletViewModel {
     let eventCenter = EventCenter.shared
     let marketCapService: MarketCapServiceProtocol
     let poolsViewModelService: PoolsItemService
-    @MainActor lazy var portfolioHome = PortfolioHome(dataSource: PortfolioHome.makeDataSource(assetManager: assetManager))
+    @MainActor lazy var portfolioHome = PortfolioHome(dataSource: PortfolioHome.makeDataSource(assetManager: assetManager), stats: .shared)
 
     /// The selected wallet's accounts on other networks, shown as XOR rows in
     /// the assets list. Never another wallet's: see `refreshNetworkRows()`.

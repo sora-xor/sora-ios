@@ -119,6 +119,35 @@ public enum PearlChartGeometry {
     }
 }
 
+/// The wave that runs out through the shell once, and what it does to the mark it starts from. Android has the same
+/// curves.
+public enum PearlRipple {
+    /// Seconds from the mark to beyond the header's farthest corner.
+    public static let duration: CFTimeInterval = 1.5
+    /// Seconds until the mark has come to rest.
+    static let settling: CFTimeInterval = 0.9
+
+    /// How far out the crest is and how strong, `elapsed` seconds after it set out. Nil once it is over.
+    static func crest(after elapsed: CFTimeInterval, reach: CGFloat) -> (distance: CGFloat, strength: CGFloat)? {
+        guard elapsed >= 0, elapsed < duration else { return nil }
+        let t = CGFloat(elapsed / duration)
+        let strength = min(t / 0.05, 1) * (1 - min(max((t - 0.5) / 0.5, 0), 1))
+        return (10 + (reach + 40) * t * (1.45 - 0.45 * t), strength)
+    }
+
+    /// When the crest passes a place this far from the mark: the inverse of `crest`.
+    public static func time(reaching distance: CGFloat, reach: CGFloat) -> CFTimeInterval {
+        let way = min(max((distance - 10) / max(reach + 40, 1), 0), 1)
+        return CFTimeInterval((1.45 - (1.45 * 1.45 - 1.8 * way).squareRoot()) / 0.9) * duration
+    }
+
+    /// The mark gives under the finger and springs back.
+    static func markScale(after elapsed: CFTimeInterval) -> CGFloat {
+        guard elapsed >= 0, elapsed < settling else { return 1 }
+        return 1 - 0.13 * CGFloat(exp(-6.5 * elapsed) * sin(15 * elapsed))
+    }
+}
+
 /// Draws the ring chart with `PearlChartShader` into a Metal layer. Frames are drawn only while something moves: the
 /// sheen, the discs spreading, the chart being laid, a highlight easing, or the phone turning.
 public final class PearlChartView: UIView {
@@ -222,6 +251,13 @@ public final class PearlChartView: UIView {
     private var pulseClock: CFTimeInterval = -1
     private var lastTick: CFTimeInterval = 0
     private var bloom: CGFloat = 0
+    /// When the waves on their way out began, and how strong each is. The shader draws two.
+    private var waves: [(from: CFTimeInterval, strength: CGFloat)] = []
+    private var dipFrom: CFTimeInterval?
+    /// From the mark to the view's farthest corner.
+    private var reach: CGFloat {
+        hypot(max(markCenter.x, bounds.width - markCenter.x), max(markCenter.y, bounds.height - markCenter.y))
+    }
     /// The GPU fell behind the sheen for over a second: it rests until then. A busy moment passes, so it tries again
     /// after a rest that doubles each time it is needed.
     private static var restUntil: CFTimeInterval = 0
@@ -378,6 +414,21 @@ public final class PearlChartView: UIView {
         setNeedsFrame()
     }
 
+    /// A wave runs out through the shell, once, and the mark dips and springs back. Returns the seconds until it passes
+    /// `distance` from the mark, for what lies on the shell; nil if nothing will move.
+    @discardableResult
+    public func ripple(strength: CGFloat = 1, passing distance: CGFloat = 0) -> CFTimeInterval? {
+        guard LitMotion.allowed, renderer != nil, window != nil else { return nil }
+        let now = CACurrentMediaTime()
+        waves.removeAll { now - $0.from >= PearlRipple.duration }
+        // The third takes the place of the first, which is nearly out.
+        if waves.count == 2 { waves.removeFirst() }
+        waves.append((now, strength))
+        dipFrom = now
+        setNeedsFrame()
+        return PearlRipple.time(reaching: distance, reach: reach)
+    }
+
     public func setNeedsFrame() {
         needsFrame = true
         updateLink()
@@ -444,7 +495,7 @@ public final class PearlChartView: UIView {
     private var isAlive: Bool { sheenShouldRun || sheenPower > 0.001 || pulseShouldRun || pulseClock >= 0 }
     /// Everything that moves once and then rests.
     private var isSettling: Bool {
-        riseFrom != nil || layFrom != nil || bloom > 0.003 || groups.isEasing || networks.isEasing
+        riseFrom != nil || layFrom != nil || bloom > 0.003 || !waves.isEmpty || dipFrom != nil || groups.isEasing || networks.isEasing
     }
 
     private func updateLink() {
@@ -499,6 +550,8 @@ public final class PearlChartView: UIView {
             bloom *= CGFloat(exp(-Double(dt) * 3.4))
             if bloom <= 0.003 { bloom = 0 }
         }
+        waves.removeAll { now - $0.from >= PearlRipple.duration }
+        if let from = dipFrom, now - from >= PearlRipple.settling { dipFrom = nil }
         if let from = riseFrom {
             rise = CGFloat(min(max((now - from) / riseDuration, 0), 1))
             if rise >= 1 { riseFrom = nil }
@@ -593,10 +646,12 @@ public final class PearlChartView: UIView {
 
     private func fillUniforms(scale: CGFloat) {
         typealias Geometry = PearlChartGeometry
-        let reach = hypot(max(markCenter.x, bounds.width - markCenter.x), max(markCenter.y, bounds.height - markCenter.y))
+        let reach = self.reach
+        let now = CACurrentMediaTime()
         widestDisc = max(widestDisc, Geometry.widestDisc(reaching: reach))
         uniforms.view = SIMD4(Float(bounds.width), Float(bounds.height), Float(scale), Float(widestDisc))
-        uniforms.center = SIMD4(Float(markCenter.x), Float(markCenter.y), Float(Geometry.markRadius), isDarkPage ? 1 : 0)
+        let mark = dipFrom.map { PearlRipple.markScale(after: now - $0) } ?? 1
+        uniforms.center = SIMD4(Float(markCenter.x), Float(markCenter.y), Float(Geometry.markRadius * mark), isDarkPage ? 1 : 0)
         uniforms.pose = SIMD4(Float(tilt.x * Geometry.lean), Float(tilt.y * Geometry.lean),
                               Float(tilt.x * Geometry.lamp), Float(tilt.y * Geometry.lamp))
         uniforms.state = SIMD4(Float(rise), Float(laid), Float(bloom), Float(pulseClock))
@@ -605,6 +660,13 @@ public final class PearlChartView: UIView {
                                Float(Geometry.networkMiddle), Float(Geometry.networkHalf))
         uniforms.discs = SIMD4(Float(Geometry.collarRadius), Float(Geometry.networkDisc),
                                Float(Geometry.groupDisc), Float(Geometry.baseRadius))
+        let crests = waves.map { wave in
+            PearlRipple.crest(after: now - wave.from, reach: reach).map {
+                (Float($0.distance), Float($0.strength * wave.strength))
+            } ?? (0, 0)
+        }
+        let first = crests.first ?? (0, 0), second = crests.count > 1 ? crests[1] : (0, 0)
+        uniforms.ripples = SIMD4(first.0, first.1, second.0, second.1)
         let outer = Self.places(groups.shown, limit: PearlChartUniforms.groupLimit)
         uniforms.groupArcs = outer.arcs
         uniforms.groupInks = outer.inks

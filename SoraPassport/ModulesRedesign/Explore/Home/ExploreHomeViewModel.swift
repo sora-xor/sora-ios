@@ -30,6 +30,9 @@ struct ExploreHomeContent: Equatable {
     /// Loading has finished and there are no current prices: the page says so, and its rows carry no value
     /// and no rank.
     var pricesAreMissing = false
+    var network: ExploreNetwork = .hidden
+    /// The last 30 days of the tokens listed, for the small lines in their rows.
+    var histories: [String: [Double]] = [:]
 }
 
 protocol ExploreHomeViewModelProtocol: AnyObject {
@@ -51,29 +54,40 @@ final class ExploreHomeViewModel {
     private let farmsService: ExploreFarmsViewModelService
     private weak var accountPoolsService: PoolsServiceInputProtocol?
     private let patience: TimeInterval
+    private let stats: StatsStore?
 
     private var cancellables: Set<AnyCancellable> = []
     private var loading: Task<Void, Never>?
     private var gaveUpWaiting = false
+    private var network = ExploreNetwork.hidden
+    private var histories: [String: [Double]] = [:]
+    private var historyIds: [String] = []
+    private var networkTask: Task<Void, Never>?
+    private var historyTask: Task<Void, Never>?
 
     deinit {
         loading?.cancel()
+        networkTask?.cancel()
+        historyTask?.cancel()
     }
 
     /// - Parameter patience: How long a card may keep loading before it says that there is nothing to show. What
     ///   arrives later still replaces that.
+    /// - Parameter stats: Where the network's figures and the price histories are read. Without it the page has neither.
     init(wireframe: ExploreWireframeProtocol,
          assetsService: ExploreAssetViewModelService,
          poolsService: ExplorePoolsViewModelService,
          farmsService: ExploreFarmsViewModelService,
          accountPoolsService: PoolsServiceInputProtocol?,
-         patience: TimeInterval = 12) {
+         patience: TimeInterval = 12,
+         stats: StatsStore? = nil) {
         self.wireframe = wireframe
         self.assetsService = assetsService
         self.poolsService = poolsService
         self.farmsService = farmsService
         self.accountPoolsService = accountPoolsService
         self.patience = patience
+        self.stats = stats
     }
 
     static func content(assets: [ExploreAssetViewModel],
@@ -117,11 +131,55 @@ final class ExploreHomeViewModel {
 
     private func update(assets: [ExploreAssetViewModel], pools: [ExplorePoolViewModel]) {
         let assetManager = poolsService.itemFactory.assetManager
-        let content = Self.content(assets: assets, pools: pools, gaveUpWaiting: gaveUpWaiting) {
+        var content = Self.content(assets: assets, pools: pools, gaveUpWaiting: gaveUpWaiting) {
             assetManager.assetInfo(for: $0)?.symbol
         }
+        content.network = network
+        content.histories = content.pricesAreMissing ? [:] : histories
+        // Without a price of today there is nothing for a line to lead up to.
+        if case let .loaded(tokens) = content.tokens, !content.pricesAreMissing { loadHistories(tokens.compactMap(\.assetId)) }
         if content != self.content {
             self.content = content
+        }
+    }
+
+    // MARK: Figures
+
+    /// Asked again whenever prices are: the store answers from what it holds until that is old.
+    private func loadNetwork() {
+        guard let stats else { return }
+        // Retry even if all the same assets remain in the top eight.
+        historyIds = []
+        networkTask?.cancel()
+        networkTask = Task { @MainActor [weak self] in
+            let saved = await stats.savedNetwork()
+            guard !Task.isCancelled else { return }
+            if self?.network == ExploreNetwork.hidden { self?.show(saved.map { .loaded($0) } ?? .loading) }
+            let read = await stats.networkStatistics()
+            guard !Task.isCancelled else { return }
+            self?.show(read.map { .loaded($0) } ?? .hidden)
+        }
+    }
+
+    @MainActor
+    private func show(_ network: ExploreNetwork) {
+        self.network = network
+        content.network = network
+    }
+
+    private func loadHistories(_ ids: [String]) {
+        guard let stats, !ids.isEmpty, ids != historyIds else { return }
+        historyIds = ids
+        historyTask?.cancel()
+        historyTask = Task { @MainActor [weak self] in
+            let read = await stats.history(of: ids, range: .month)
+            guard !Task.isCancelled, let self else { return }
+            let now = Date()
+            self.histories = read.compactMapValues { history in
+                let series = ValueSeries.price(history.points, range: .month, current: nil, now: now)
+                return series.isDrawable ? series.points.map(\.value) : nil
+            }
+            if !self.content.pricesAreMissing { self.content.histories = self.histories }
         }
     }
 }
@@ -144,7 +202,10 @@ extension ExploreHomeViewModel: ExploreHomeViewModelProtocol {
         for name in [PICatalogs.pricesDidChange, AssetBlacklistStore.didChange] {
             NotificationCenter.default.publisher(for: name)
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.loadAssets() }
+                .sink { [weak self] _ in
+                    self?.loadAssets()
+                    self?.loadNetwork()
+                }
                 .store(in: &cancellables)
         }
         Just(()).delay(for: .seconds(patience), scheduler: DispatchQueue.main)
@@ -155,6 +216,7 @@ extension ExploreHomeViewModel: ExploreHomeViewModelProtocol {
             }
             .store(in: &cancellables)
         loadAssets()
+        loadNetwork()
         poolsService.setup()
         farmsService.setup()
     }

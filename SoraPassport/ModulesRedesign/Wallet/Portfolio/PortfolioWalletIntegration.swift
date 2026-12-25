@@ -24,6 +24,8 @@ final class PortfolioHome {
     /// "XOR on other networks" appeared, stepped aside or changed its title with the scope.
     var reloadOtherNetworks: (() -> Void)?
     private var otherNetworkAmounts: [String: Decimal]?
+    private let chartFeed: PortfolioChartFeed?
+    private let stats: StatsStore?
     private let dataSource: PortfolioDataSource
 
     /// The top of the Wallet tab, above its other cards: the hero, the selected account's key
@@ -37,14 +39,24 @@ final class PortfolioHome {
     }
 
     init(dataSource: PortfolioDataSource, preferences: PortfolioPreferences = PortfolioPreferences(),
-         systemUpdateItem: PortfolioSystemUpdateItem = PortfolioSystemUpdateItem()) {
+         systemUpdateItem: PortfolioSystemUpdateItem = PortfolioSystemUpdateItem(), stats: StatsStore? = nil) {
         self.dataSource = dataSource
+        self.stats = Self.statsStore(for: dataSource, stats)
+        chartFeed = self.stats.map { PortfolioChartFeed(store: $0, preferences: preferences) }
         self.systemUpdateItem = systemUpdateItem
         viewModel = PortfolioViewModel(dataSource: dataSource, preferences: preferences)
         PortfolioFormat.locale = LocalizationManager.shared.isArabic ? Locale(identifier: "en_US")
             : LocalizationManager.shared.selectedLocale
         viewModel.onRender = { [weak self] render in self?.apply(render) }
         bindItems()
+    }
+
+    /// The price history the hero's line is drawn from: the debug sample has one of its own.
+    private static func statsStore(for source: PortfolioDataSource, _ stats: StatsStore?) -> StatsStore? {
+        #if !F_RELEASE
+        if source.isSample { return PortfolioSampleData.statsStore }
+        #endif
+        return stats
     }
 
     /// The data source the build uses: the debug sample when asked for (never in App Store builds),
@@ -59,7 +71,7 @@ final class PortfolioHome {
     }
 
     func attach(host: UIViewController, router: PortfolioHandoffRouting, switcher: PortfolioAccountSwitching) {
-        let coordinator = PortfolioCoordinator(viewModel: viewModel, router: router, switcher: switcher) { [weak self] id in
+        let coordinator = PortfolioCoordinator(viewModel: viewModel, router: router, switcher: switcher, stats: stats) { [weak self] id in
             self?.dataSource.asset(id)
         }
         coordinator.host = host
@@ -72,6 +84,8 @@ final class PortfolioHome {
         heroItem.onCaption = { [weak self] in self?.viewModel.tapCaption() }
         heroItem.onGroup = { [weak self] key in self?.viewModel.tapGroup(key) }
         heroItem.onQuickAction = { [weak self] action in self?.viewModel.quickAction(action) }
+        heroItem.onRange = { [weak self] range in self?.chartFeed?.select(range) }
+        chartFeed?.onChange = { [weak self] model in self?.heroItem.chart = model }
         lensItem.onSelect = { [weak self] lens in self?.viewModel.selectLens(lens) }
         listItem.onRow = { [weak self] row in self?.viewModel.openRow(row) }
         listItem.onChild = { [weak self] child in self?.viewModel.openChild(child) }
@@ -106,6 +120,7 @@ final class PortfolioHome {
 
     private func apply(_ render: PortfolioRender) {
         heroItem.model = render.hero
+        chartFeed?.update(viewModel.snapshot, scope: viewModel.state.scope)
         lensItem.lenses = render.list.lenses
         lensItem.selected = render.list.lens
         listItem.model = render.list
@@ -174,6 +189,13 @@ final class PortfolioTableBinding: NSObject, UIScrollViewDelegate {
         self.host = host
         super.init()
         tableView.scrollViewDelegate = self
+        home.heroItem.onHeightChange = { [weak tableView] in
+            guard let tableView, tableView.window != nil, tableView.bounds.width > 0 else { return }
+            UIView.performWithoutAnimation {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+            }
+        }
         home.listItem.onHeightChange = { [weak self, weak tableView] in
             let table = self?.listTableView ?? tableView
             UIView.performWithoutAnimation {

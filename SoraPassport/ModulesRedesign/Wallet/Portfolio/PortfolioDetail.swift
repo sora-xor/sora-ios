@@ -81,6 +81,8 @@ struct PortfolioDetailModel: Equatable {
     let symbol: String
     let name: String
     let icon: PortfolioIcon
+    /// The token's price; nil without one and for a token held on testnets only.
+    let priceUSD: Decimal?
     let amount: String
     let value: String
     let change: String?
@@ -128,6 +130,7 @@ enum PortfolioDetailPresenter {
 
         return PortfolioDetailModel(tokenId: tokenId, symbol: token.symbol, name: token.name,
                                     icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
+                                    priceUSD: group.isTestnetOnly ? nil : token.priceUSD,
                                     amount: PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol),
                                     value: value, change: PortfolioPresenter.changeText(token.change24h),
                                     direction: PortfolioPresenter.direction(of: token.change24h),

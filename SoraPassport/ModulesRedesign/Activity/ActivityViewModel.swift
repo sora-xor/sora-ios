@@ -27,6 +27,7 @@ final class ActivityViewModel {
     var setupEmptyLabel: (() -> Void)?
     var setupErrorContent: (() -> Void)?
     var hideErrorContent: (() -> Void)?
+    var showStatistics: ((ActivityStatistics?) -> Void)?
 
     weak var view: ActivityViewProtocol?
     var sections: [ActivitySection] = []
@@ -40,6 +41,8 @@ final class ActivityViewModel {
     var isNeedCloseButton: Bool = false
     var pageNumber = 0
     private var pageTask: Task<Void, Never>?
+    /// The transactions of the pages on screen, each once.
+    private var listed: [String: Transaction] = [:]
     private var activityLocations: [String: (section: ActivitySection, row: ActivityItem)] = [:]
 
     /// Where the pages on screen came from.
@@ -319,6 +322,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         sections.insert(contentsOf: notice, at: 0)
 
         let addedRows = updateSections(with: sections)
+        count(page.transactions)
 
         // Count each accepted page, even when it merged into an existing
         // day or the asset filter left no rows. Advancing before another
@@ -334,6 +338,22 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         return !addedRows && page.errorMessage == nil && !endReached
     }
 
+    /// Adds a page to what the card above the list says. A list of one token has no card.
+    @MainActor
+    private func count(_ transactions: [Transaction]) {
+        guard assetId == nil else { return }
+        for transaction in transactions {
+            let key = transaction.base.hashKey
+            if let known = listed[key], known.base.status != .pending { continue }
+            listed[key] = transaction
+        }
+        // A saved copy knows nothing of the days since it was saved.
+        var end = Date()
+        if case let .saved(date) = shownPages { end = min(date, end) }
+        let isComplete = endReached && pageNumber + 1 < PIIndexerClient.maximumHistoryPages
+        showStatistics?(ActivityStatistics(Array(listed.values), isComplete: isComplete, now: end))
+    }
+
     /// Page 1 could not be loaded and there is no saved copy to show: the
     /// "Could not load your activity" text with its Refresh button, and
     /// nothing under it. The list asks again by itself.
@@ -342,6 +362,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         sections = []
         retryRow = nil
         shownPages = .none
+        showStatistics?(nil)
         snapshot = createSnapshot()
         view?.stopAnimating()
         view?.stopPaginationLoader()
@@ -461,6 +482,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         pageTask = nil
         listNumber += 1
         activityLocations.removeAll()
+        listed.removeAll()
         viewModelFactory.currentDate = nil
         pageNumber = 0
         sections = []

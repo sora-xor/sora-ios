@@ -25,6 +25,8 @@ final class PriceItem: NSObject {
     var tokenSymbol: String
     var priceText: String?
     var deltaPriceText: SoramitsuAttributedText?
+    /// The price over time and the token's last day; the card is taller while there is a line.
+    var stats: TokenStatsFeed?
 
     init(icon: String?, tokenName: String, tokenSymbol: String, priceText: String? = nil, deltaPriceText: SoramitsuAttributedText? = nil) {
         self.icon = icon

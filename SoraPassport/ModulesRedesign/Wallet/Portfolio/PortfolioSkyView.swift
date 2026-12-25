@@ -84,6 +84,7 @@ final class PortfolioSkyView: UIView {
     let plain = PortfolioPlainRings()
     let labels = PortfolioRingLabels()
     private var usesChart: Bool { chart.isAvailable }
+    private let markTouch = UIImpactFeedbackGenerator(style: .light)
     private var isReading = false
     private var scrollOffset: CGFloat = 0
     private var model = PortfolioSkyModel()
@@ -117,6 +118,7 @@ final class PortfolioSkyView: UIView {
         plain.layer.isHidden = usesChart
 
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
+        markTouch.prepare()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) {
@@ -233,6 +235,18 @@ final class PortfolioSkyView: UIView {
         updateLoops()
     }
 
+    /// A wave runs out through the shell from under the mark: the coins on the ring hop as it passes them.
+    func ripple(strength: CGFloat = 1) {
+        guard LitMotion.allowed, window != nil else { return }
+        if usesChart {
+            guard let wait = chart.ripple(strength: strength, passing: PearlChartGeometry.groupMiddle) else { return }
+            labels.hop(after: wait, strength: strength)
+        } else {
+            plain.dip(strength: strength)
+            labels.hop(after: 0.18, strength: strength)
+        }
+    }
+
     /// The page moved under the sky: the stack lags behind it, so the card slides over it; pulled down past
     /// the top, the stack swells towards the viewer.
     func setScroll(offset: CGFloat) {
@@ -326,7 +340,13 @@ final class PortfolioSkyView: UIView {
 
     // MARK: Touch
 
-    /// The piece under a point, or nothing: the mark, the white of the discs and the sky take no taps.
+    /// The mark is under this point.
+    func isMark(at point: CGPoint) -> Bool {
+        let center = pose.center
+        return hypot(point.x - center.x, point.y - scrollLag - center.y) <= PearlChartGeometry.markRadius + 4
+    }
+
+    /// The piece under a point, or nothing: the mark, the white of the discs and the sky are none.
     func pieceKey(at point: CGPoint) -> String? {
         guard !model.rings.isEmpty else { return nil }
         // The page's scroll leaves the stack behind.
@@ -337,13 +357,20 @@ final class PortfolioSkyView: UIView {
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        guard let key = pieceKey(at: recognizer.location(in: self)) else { return }
-        onPieceTap?(key)
+        let point = recognizer.location(in: self)
+        if isMark(at: point) {
+            guard LitMotion.allowed else { return }
+            markTouch.impactOccurred()
+            markTouch.prepare()
+            ripple()
+        } else if let key = pieceKey(at: point) {
+            onPieceTap?(key)
+        }
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // Only the rings take touches; everything else falls through to the controls above.
-        pieceKey(at: point) != nil
+        // Only the mark and the rings take touches; everything else falls through to the controls above.
+        isMark(at: point) || pieceKey(at: point) != nil
     }
 }
 
@@ -433,6 +460,17 @@ final class PortfolioRingLabels: UIView {
         }
         for coin in coins { show(coin.view.layer, at: coin.piece.middle, from: 0.4) }
         show(names.layer, at: 0.8, from: 1)
+    }
+
+    /// The wave under them lifts the coins and sets them down.
+    func hop(after wait: CFTimeInterval, strength: CGFloat) {
+        let hop = CAKeyframeAnimation(keyPath: "transform.scale")
+        hop.values = [1, 1 + 0.16 * strength, 1]
+        hop.keyTimes = [0, 0.4, 1]
+        hop.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        hop.duration = 0.34
+        hop.beginTime = CACurrentMediaTime() + max(wait - 0.12, 0)
+        for coin in coins { coin.view.layer.add(hop, forKey: "hop") }
     }
 
     /// When the laying, which eases in and out, gets to a turn of the ring: both from 0 to 1.
@@ -702,6 +740,15 @@ final class PortfolioPlainRings {
         groups.set(newGroups)
         networks.set(newNetworks)
         CATransaction.commit()
+    }
+
+    /// The mark gives and springs back, as the shader's does.
+    func dip(strength: CGFloat) {
+        let dip = CAKeyframeAnimation(keyPath: "transform.scale")
+        dip.values = [1, 1 - 0.09 * strength, 1 + 0.02 * strength, 1]
+        dip.keyTimes = [0, 0.22, 0.6, 1]
+        dip.duration = 0.5
+        mark.add(dip, forKey: "dip")
     }
 
     func place(_ pose: PortfolioRingPose) {

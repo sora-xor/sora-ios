@@ -17,7 +17,7 @@
 import SoraUIKit
 import UIKit
 
-/// Explore's page: Prediction markets, the tokens and the pools worth looking at, one card each.
+/// Explore's page: the network's figures, Prediction markets, the tokens and the pools worth looking at, one card each.
 final class ExploreHomeView: UIView {
     var openPredictionMarkets: (() -> Void)?
     var createPool: (() -> Void)?
@@ -28,6 +28,7 @@ final class ExploreHomeView: UIView {
         didSet { marketsRow.isHidden = !showsPredictionMarkets }
     }
 
+    let networkCard = NetworkStatsCard()
     let marketsRow = ExploreHomeRow(content: CategoryItem(frame: .zero))
     let tokensCard = ExploreHomeCard(row: { ExploreAssetView() })
     let poolsCard = ExploreHomeCard(row: { ExplorePoolView() })
@@ -86,8 +87,15 @@ final class ExploreHomeView: UIView {
 
     func show(_ content: ExploreHomeContent) {
         priceNote.isHidden = !content.pricesAreMissing
+        let hadNetwork = !networkCard.isHidden
+        networkCard.isHidden = content.network == .hidden
+        networkCard.show(content.network, animated: window != nil)
+        if !hadNetwork, !networkCard.isHidden, hasAppeared { LitMotion.rise(networkCard) }
         tokensCard.show(content.tokens, placeholder: ExploreAssetViewModel(),
-                        configure: { $0.configure(with: $1, rank: $1.serialNumber) },
+                        configure: { row, token in
+                            row.configure(with: token, rank: token.serialNumber)
+                            row.showHistory(token.assetId.flatMap { content.histories[$0] })
+                        },
                         select: { [weak self] in self?.selectToken?($0) })
         poolsCard.show(content.pools, placeholder: ExplorePoolViewModel(serialNumber: ""),
                        configure: { $0.configure(with: $1, rank: $1.serialNumber) },
@@ -95,6 +103,7 @@ final class ExploreHomeView: UIView {
     }
 
     func updateTexts() {
+        networkCard.updateTexts()
         let markets = marketsRow.content
         markets.titleLabel.sora.text = R.string.localizable.predictionMarkets(preferredLanguages: .currentLocale)
         markets.subtitleLabel.sora.text = R.string.localizable.pageTitlePolkamarkt(preferredLanguages: .currentLocale)
@@ -119,6 +128,7 @@ final class ExploreHomeView: UIView {
         markets.rightImageView.sora.picture = UIImage(systemName: "chart.bar.fill").map {
             .icon(image: $0, color: .custom(uiColor: Lit.lacquerText))
         }
+        networkCard.isHidden = true
         marketsRow.isHidden = true
         marketsRow.isEnabled = true
         marketsRow.onTap = { [weak self] in self?.openPredictionMarkets?() }
@@ -128,7 +138,7 @@ final class ExploreHomeView: UIView {
 
         addSubview(scrollView)
         scrollView.addSubview(stack)
-        [marketsRow, tokensCard, poolsCard].forEach(stack.addArrangedSubview)
+        [networkCard, marketsRow, tokensCard, poolsCard].forEach(stack.addArrangedSubview)
 
         let content = scrollView.contentLayoutGuide
         NSLayoutConstraint.activate([
