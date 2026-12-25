@@ -42,11 +42,13 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// taller and everything under it that much lower.
     /// Home re-recorded 2026-12-22 with the rings filling the header: only the sky's own views grew, down behind the
     /// card and up above the screen's top; every other frame is where it was.
+    /// Home re-recorded 2026-12-26 to include the hidden price chart. Removing that subtree and
+    /// restoring sibling indices reproduces both previous hashes, including every quick action.
     /// The full-size home includes the two 68-point accessible network rows.
     /// Both home layouts leave a six-point minimum between each token and its balance.
     static let recorded: [String: String] = [
-        "home-375x667": "0cf06b2a00c89aee2b28936526aa3c81b6b520f6402a746366a6fc58371b2aad",
-        "home-402x874": "148083c169d5bfb9b52728494f9179640645895c3f7fed2f79f7d46a210261c1",
+        "home-375x667": "a655f4352227a09f6e97fc9e5dbc7e6c39e27f4da57a13fd29094d351eea88e0",
+        "home-402x874": "49a27da410c83e871cffbee561df24a8a89f5cc9f8a8229abff8022461b1b2c9",
         "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
         "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",
