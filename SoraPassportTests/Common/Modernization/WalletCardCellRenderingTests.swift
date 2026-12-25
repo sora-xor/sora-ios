@@ -180,9 +180,12 @@ import XCTest
             XCTAssertNil(view.pieceKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
         }
     }
-    func testTheMarkAndTheSkyAroundTheRingsDoNotInterceptTouches() {
+    func testTheMarkTakesRippleTapsAndTheSkyStillPassesTouchesThrough() {
         let view = sky(); let edge = PearlChartGeometry.groupMiddle + PearlChartGeometry.groupHalf + PortfolioTheme.Sky.tapSlop
-        for p in [view.markCenter, view.pose.point(0.1, on: .networks, radius: PearlChartGeometry.collarRadius - 1),
+        XCTAssertTrue(view.isMark(at: view.markCenter))
+        XCTAssertTrue(view.point(inside: view.markCenter, with: nil))
+        XCTAssertNil(view.pieceKey(at: view.markCenter), "The ripple must not select a token or network")
+        for p in [view.pose.point(0.1, on: .networks, radius: PearlChartGeometry.collarRadius - 1),
                   view.pose.point(0.3, on: .groups, radius: edge + 1), view.pose.point(0.6, on: .groups, radius: edge + 40)] {
             XCTAssertNil(view.pieceKey(at: p)); XCTAssertFalse(view.point(inside: p, with: nil))
         }
@@ -201,7 +204,7 @@ import XCTest
         XCTAssertEqual(view.pieceKey(at: CGPoint(x: rest.x, y: rest.y + 48)), "second", "the stack lags the page by 24 %")
         XCTAssertEqual(view.pieceKey(at: rest), "sora2", "the inner ring has come down to where the outer one was")
     }
-    func testOnlyTheRingsAcceptTouchesAndVoiceOverUsesTheChips() {
+    func testTheRingsAcceptTouchesAndVoiceOverUsesTheChips() {
         let view = sky()
         XCTAssertTrue(view.point(inside: point(0.2, in: view), with: nil))
         XCTAssertTrue(view.point(inside: point(0.9, .networks, in: view), with: nil))
