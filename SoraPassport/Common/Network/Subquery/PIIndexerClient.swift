@@ -803,6 +803,18 @@ struct PIGraphQLError: Equatable {
             code.contains("TIMEOUT") ||
             code.contains("TIMED_OUT")
     }
+
+    /// PI is between two blocks: its asset and pool views are rebuilt for
+    /// each one, and for about half a second they belong to neither. It says
+    /// so with a code of its own (`STATS_CORE_NOT_READY`), and the same query
+    /// succeeds a moment later.
+    var isBetweenCheckpoints: Bool {
+        guard let code = code?.uppercased() else {
+            return false
+        }
+        return code == "STATS_CORE_NOT_READY" ||
+            code == "CHECKPOINT_VIEW_UNAVAILABLE"
+    }
 }
 
 extension PIGraphQLError: Decodable {
@@ -1011,6 +1023,56 @@ private struct PICanonicalHealthInteger: Decodable {
     }
 }
 
+/// What PI says it can vouch for (`indexerCapabilities`). While it rebuilds
+/// its account views, PI reports `ok: false` on purpose and certifies its
+/// price statistics and history here instead.
+struct PIIndexerCapabilities: Codable, Equatable {
+    let schemaVersion: Int
+    let genesisHash: String?
+    let mode: String
+    let policyHash: String?
+    let statsReady: Bool
+    let historyReady: Bool
+    let coreViewsReady: Bool
+
+    /// The one partial mode this build knows, and the policy it was
+    /// reviewed with. Another mode or policy may mean something else by
+    /// "ready", so it opens nothing.
+    static let certifiedMode = "canonical-stats-history"
+    static let certifiedPolicyHash =
+        "0x1f4e11427a9c0a61a4868af40c9e0bdf263bb44a9ee59886a537c52164f3cdbb"
+
+    private var isReviewedPartialMode: Bool {
+        schemaVersion == 1 &&
+            genesisHash == PIIndexerClient.soraMainnetGenesis &&
+            mode == Self.certifiedMode &&
+            policyHash == Self.certifiedPolicyHash
+    }
+
+    /// Whether PI vouches for these reads although it is not `ok` as a whole.
+    func certifies(_ access: PIReadAccess) -> Bool {
+        guard isReviewedPartialMode else { return false }
+        switch access {
+        case .everything: return false
+        case .core: return statsReady && coreViewsReady
+        case .statistics: return statsReady
+        case .history: return historyReady
+        }
+    }
+}
+
+/// What a read needs PI to be ready for.
+enum PIReadAccess {
+    /// Rewards, configuration, Polkamarkt: only an indexer that is `ok`.
+    case everything
+    /// Token prices and pools.
+    case core
+    /// Price and network snapshots.
+    case statistics
+    /// An account's transfers and swaps.
+    case history
+}
+
 struct PIHealth: Equatable {
     let ok: Bool
     let repositoryReady: Bool
@@ -1037,6 +1099,8 @@ struct PIHealth: Equatable {
     let workerLastSuccessfulIndexTimestamp: Int?
     let workerLastError: String?
     let workerLastErrorTimestamp: Int?
+    /// `nil` when the server does not know the field.
+    var capabilities: PIIndexerCapabilities?
 
     var finalizedCheckpoint: Int? {
         latestIndexedBlock ?? workerLatestIndexedBlock
@@ -1070,6 +1134,7 @@ extension PIHealth: Codable {
         case workerLastSuccessfulIndexTimestamp
         case workerLastError
         case workerLastErrorTimestamp
+        case capabilities
     }
 
     init(from decoder: Decoder) throws {
@@ -1150,6 +1215,11 @@ extension PIHealth: Codable {
             from: container,
             forKey: .workerLastErrorTimestamp
         )
+        // Only in a record this app saved; PI sends it beside `_health`.
+        capabilities = try container.decodeIfPresent(
+            PIIndexerCapabilities.self,
+            forKey: .capabilities
+        )
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1209,6 +1279,7 @@ extension PIHealth: Codable {
             workerLastErrorTimestamp,
             forKey: .workerLastErrorTimestamp
         )
+        try container.encodeIfPresent(capabilities, forKey: .capabilities)
     }
 
     private static func decodeInteger(
@@ -1859,12 +1930,49 @@ struct PIHistoryPageRead {
     let coverage: PIHistoryCoverage
 }
 
-/// The `MobileHealth` query's data, which GraphQL names `_health`.
+/// The `MobileHealth` query's data: `_health` and, from the same moment,
+/// what PI certifies.
 private struct PIHealthPayload: Decodable {
     let health: PIHealth
 
     private enum CodingKeys: String, CodingKey {
         case health = "_health"
+        case indexerCapabilities
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var health = try container.decode(PIHealth.self, forKey: .health)
+        // Capabilities can only open a read, so a record that does not
+        // decode counts as none.
+        health.capabilities = try? container.decodeIfPresent(
+            PIIndexerCapabilities.self,
+            forKey: .indexerCapabilities
+        )
+        self.health = health
+    }
+}
+
+/// Remembers for a while that the server does not know
+/// `indexerCapabilities`, so an older server costs one refused query and not
+/// one before every read.
+final class PICapabilityMemory {
+    static let shared = PICapabilityMemory()
+    static let duration = TimeInterval(10 * 60)
+
+    private let lock = NSLock()
+    private var refusedAt: TimeInterval?
+
+    func isRefused(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return refusedAt.map { now - $0 < Self.duration } ?? false
+    }
+
+    func recordRefusal(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        lock.lock()
+        refusedAt = now
+        lock.unlock()
     }
 }
 
@@ -1943,6 +2051,7 @@ final class PIIndexerClient {
     private let endpoint: URL
     private let session: URLSession
     private let historyShapeMemory: PIHistoryShapeMemory
+    private let capabilityMemory: PICapabilityMemory
     private let cache: PIResponseCache
     private let lastClockSkew = ClockSkew()
     private let retryPause: (TimeInterval) async throws -> Void
@@ -1956,6 +2065,7 @@ final class PIIndexerClient {
         endpoint: URL = PIIndexerClient.endpoint,
         session: URLSession? = nil,
         historyShapeMemory: PIHistoryShapeMemory = .shared,
+        capabilityMemory: PICapabilityMemory = .shared,
         cacheDirectory: URL? = nil,
         retryPause: @escaping (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -1963,6 +2073,7 @@ final class PIIndexerClient {
     ) {
         self.endpoint = endpoint
         self.historyShapeMemory = historyShapeMemory
+        self.capabilityMemory = capabilityMemory
         self.session = session ?? Self.productionSession
         self.retryPause = retryPause
         cache = PIResponseCache(directory: cacheDirectory)
@@ -2013,11 +2124,51 @@ final class PIIndexerClient {
         }
     }
 
-    func health(requireLive: Bool = false) async throws -> PIHealth {
+    /// PI's health now, checked for what the caller is about to read.
+    /// Use a current answer by default. An older status cannot attest to
+    /// the capabilities advertised for a new checkpoint.
+    func health(
+        requireLive: Bool = true,
+        access: PIReadAccess = .everything
+    ) async throws -> PIHealth {
+        if !capabilityMemory.isRefused() {
+            do {
+                return try await healthRead(
+                    requireLive: requireLive,
+                    access: access,
+                    asksForCapabilities: true
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                // An older server. It is asked the older question, and then
+                // has to be `ok`.
+                capabilityMemory.recordRefusal()
+            }
+        }
+        return try await healthRead(
+            requireLive: requireLive,
+            access: access,
+            asksForCapabilities: false
+        )
+    }
+
+    private func healthRead(
+        requireLive: Bool,
+        access: PIReadAccess,
+        asksForCapabilities: Bool
+    ) async throws -> PIHealth {
+        let capabilities = asksForCapabilities ? """
+        indexerCapabilities {
+                schemaVersion genesisHash mode policyHash
+                statsReady historyReady coreViewsReady
+              }
+        """ : ""
         let result: PIHealthPayload = try await execute(
             operationName: "MobileHealth",
             query: """
             query MobileHealth {
+              \(capabilities)
               _health {
                 ok repositoryReady service serviceId schemaVersion ecosystem
                 chainId network publicBaseUrl readOnly
@@ -2028,7 +2179,7 @@ final class PIIndexerClient {
               }
             }
             """,
-            cachePolicy: requireLive
+            cachePolicy: requireLive || access != .everything
                 ? .none
                 : .offline(maximumAge: TimeInterval(24 * 60 * 60)),
             validateAtResponseTime: { payload, nowEpochSeconds in
@@ -2037,7 +2188,8 @@ final class PIIndexerClient {
                 // does not make a healthy indexer look stale.
                 try Self.validateHealth(
                     payload.health,
-                    nowEpochSeconds: nowEpochSeconds
+                    nowEpochSeconds: nowEpochSeconds,
+                    access: access
                 )
             }
         )
@@ -2104,7 +2256,8 @@ final class PIIndexerClient {
 
     static func validateHealth(
         _ health: PIHealth,
-        nowEpochSeconds: Int = Int(Date().timeIntervalSince1970)
+        nowEpochSeconds: Int = Int(Date().timeIntervalSince1970),
+        access: PIReadAccess = .everything
     ) throws {
         // Who answered: these never change for the reviewed production
         // service, so a mismatch is another service and is never papered
@@ -2126,8 +2279,9 @@ final class PIIndexerClient {
         // restarting or reporting a problem has no usable checkpoint for
         // now. That is temporary, so it takes the bounded retry and the
         // last good value like any other missing checkpoint.
+        // PI is `ok`, or it certifies the very kind of data this read is for.
         guard
-            health.ok,
+            health.ok || health.capabilities?.certifies(access) == true,
             health.repositoryReady,
             health.workerAvailable,
             health.workerReady == true,
@@ -2965,11 +3119,15 @@ final class PIIndexerClient {
     private func assetsRead(
         first: Int,
         after: String?,
+        pricedOnly: Bool = false,
         walkStep: WalkStep? = nil
     ) async throws -> PIQualifiedRead<PIConnection<PIAsset>> {
         try validate(pageSize: first)
         try Self.validateCursor(after)
         struct Payload: Decodable { let assets: PIConnection<PIAsset> }
+        let filter = pricedOnly
+            ? #", filter: {priceUSD: {greaterThan: "0"}}"#
+            : ""
         // Only the fields the wallet shows. PI serves `volumeDayUSD` and
         // `volumeWeekUSD` as JSON numbers while its other quantities are
         // strings; nothing reads them, so they are not requested.
@@ -2977,7 +3135,7 @@ final class PIIndexerClient {
             operationName: "MobileAssets",
             query: """
             query MobileAssets($first: Int!, $after: Cursor) {
-              assets(first: $first, after: $after, orderBy: [ID_ASC]) {
+              assets(first: $first, after: $after, orderBy: [ID_ASC]\(filter)) {
                 nodes { id priceUSD liquidity priceChangeDay }
                 pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
                 totalCount
@@ -2988,6 +3146,7 @@ final class PIIndexerClient {
             cachePolicy: walkStep == nil
                 ? .offline(maximumAge: TimeInterval(24 * 60 * 60))
                 : .none,
+            access: .core,
             walkStep: walkStep,
             validateResponse: { payload, _ in
                 try Self.validateConnectionPage(
@@ -3019,32 +3178,63 @@ final class PIIndexerClient {
         ).value
     }
 
-    /// Every asset PI knows. A `.live` qualification is the checkpoint of
-    /// the last page; `.cache` means the live read failed and this is the
-    /// last good catalog.
+    /// Every asset PI has a price for. An asset that is not in it has no
+    /// price: that is what callers show, never a value of zero.
+    ///
+    /// PI's page cursors end with every block, so a walk over the whole
+    /// catalog (957 assets, ten pages) rarely gets to its end on a phone.
+    /// The assets with a price (18 of them on 25 December 2026) fit in one
+    /// answer. A server that refuses the filter is walked as before.
+    ///
+    /// A `.live` qualification is the checkpoint of the last page; `.cache`
+    /// means the live read failed and this is the last good catalog.
     func qualifiedAllAssets(
         pageSize: Int = 100,
         maximumPages: Int = maximumCatalogPages
     ) async throws -> PIQualifiedRead<[PIAsset]> {
         try await lastGoodCatalog(
             name: Self.assetsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validateAssets(values) }
         ) {
-            try await self.retryingStaleCheckpoint {
-                try await self.collectCheckpointedPages(
+            do {
+                return try await self.walkAssets(
+                    pricedOnly: true,
                     pageSize: pageSize,
-                    maximumPages: maximumPages,
-                    itemIdentity: { $0.id }
-                ) { after, previousCheckpoint in
-                    try await self.assetsRead(
-                        first: pageSize,
-                        after: after,
-                        walkStep: WalkStep(
-                            previousCheckpoint: previousCheckpoint
-                        )
+                    maximumPages: maximumPages
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                return try await self.walkAssets(
+                    pricedOnly: false,
+                    pageSize: pageSize,
+                    maximumPages: maximumPages
+                )
+            }
+        }
+    }
+
+    private func walkAssets(
+        pricedOnly: Bool,
+        pageSize: Int,
+        maximumPages: Int
+    ) async throws -> PIQualifiedRead<[PIAsset]> {
+        try await retryingStaleCheckpoint {
+            try await self.collectCheckpointedPages(
+                pageSize: pageSize,
+                maximumPages: maximumPages,
+                itemIdentity: { $0.id }
+            ) { after, previousCheckpoint in
+                try await self.assetsRead(
+                    first: pageSize,
+                    after: after,
+                    pricedOnly: pricedOnly,
+                    walkStep: WalkStep(
+                        previousCheckpoint: previousCheckpoint
                     )
-                }
+                )
             }
         }
     }
@@ -3059,16 +3249,20 @@ final class PIIndexerClient {
     private func poolXYKsRead(
         first: Int,
         after: String?,
+        rewardedOnly: Bool = false,
         walkStep: WalkStep? = nil
     ) async throws -> PIQualifiedRead<PIConnection<PIPoolXYK>> {
         try validate(pageSize: first)
         try Self.validateCursor(after)
         struct Payload: Decodable { let poolXYKs: PIConnection<PIPoolXYK> }
+        let filter = rewardedOnly
+            ? #", filter: {strategicBonusApy: {greaterThan: "0"}}"#
+            : ""
         let result: PIQualifiedRead<Payload> = try await executeQualified(
             operationName: "MobilePoolXYKs",
             query: """
             query MobilePoolXYKs($first: Int!, $after: Cursor) {
-              poolXYKs(first: $first, after: $after, orderBy: [ID_ASC]) {
+              poolXYKs(first: $first, after: $after, orderBy: [ID_ASC]\(filter)) {
                 nodes {
                   id baseAssetId targetAssetId baseAssetReserves targetAssetReserves
                   priceUSD strategicBonusApy poolTokenSupply poolTokenPriceUSD liquidityUSD
@@ -3082,6 +3276,7 @@ final class PIIndexerClient {
             cachePolicy: walkStep == nil
                 ? .offline(maximumAge: TimeInterval(24 * 60 * 60))
                 : .none,
+            access: .core,
             walkStep: walkStep,
             validateResponse: { payload, _ in
                 try Self.validateConnectionPage(
@@ -3106,30 +3301,57 @@ final class PIIndexerClient {
         ).value
     }
 
-    /// Every XYK pool PI knows; qualified like `qualifiedAllAssets`.
+    /// Every XYK pool that pays a bonus, which is all the app shows of a pool
+    /// from PI (its reserves and share come from the chain); qualified like
+    /// `qualifiedAllAssets`, and read in one request for the same reason. A
+    /// pool that is not in it has no yield to show.
     func qualifiedAllPoolXYKs(
         pageSize: Int = 100,
         maximumPages: Int = maximumCatalogPages
     ) async throws -> PIQualifiedRead<[PIPoolXYK]> {
         try await lastGoodCatalog(
             name: Self.poolsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validatePools(values) }
         ) {
-            try await self.retryingStaleCheckpoint {
-                try await self.collectCheckpointedPages(
+            do {
+                return try await self.walkPools(
+                    rewardedOnly: true,
                     pageSize: pageSize,
-                    maximumPages: maximumPages,
-                    itemIdentity: { $0.id }
-                ) { after, previousCheckpoint in
-                    try await self.poolXYKsRead(
-                        first: pageSize,
-                        after: after,
-                        walkStep: WalkStep(
-                            previousCheckpoint: previousCheckpoint
-                        )
+                    maximumPages: maximumPages
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                return try await self.walkPools(
+                    rewardedOnly: false,
+                    pageSize: pageSize,
+                    maximumPages: maximumPages
+                )
+            }
+        }
+    }
+
+    private func walkPools(
+        rewardedOnly: Bool,
+        pageSize: Int,
+        maximumPages: Int
+    ) async throws -> PIQualifiedRead<[PIPoolXYK]> {
+        try await retryingStaleCheckpoint {
+            try await self.collectCheckpointedPages(
+                pageSize: pageSize,
+                maximumPages: maximumPages,
+                itemIdentity: { $0.id }
+            ) { after, previousCheckpoint in
+                try await self.poolXYKsRead(
+                    first: pageSize,
+                    after: after,
+                    rewardedOnly: rewardedOnly,
+                    walkStep: WalkStep(
+                        previousCheckpoint: previousCheckpoint
                     )
-                }
+                )
             }
         }
     }
@@ -3567,6 +3789,10 @@ final class PIIndexerClient {
             // raw GraphQL page here would lose that proof and could bind it to
             // a different concurrent health checkpoint.
             cachePolicy: .none,
+            // Looking up this app's own pending transactions settles what
+            // the owner is told about them, so it needs an indexer that is
+            // `ok`. Reading history to show it needs certified history.
+            access: transactionHashes == nil ? .history : .everything,
             walkStep: walkStep,
             validateResponse: { payload, qualification in
                 try Self.validateConnectionPage(
@@ -4105,7 +4331,7 @@ final class PIIndexerClient {
         return result.map(\.polkamarktSignals)
     }
 
-    private enum CachePolicy {
+    enum CachePolicy {
         case none
         case offline(maximumAge: TimeInterval)
     }
@@ -4132,7 +4358,7 @@ final class PIIndexerClient {
     /// `retryingStaleCheckpoint` runs again and what the catalog snapshot
     /// backs up, so its pages neither retry nor use the page cache on their
     /// own.
-    private struct WalkStep {
+    struct WalkStep {
         /// The live checkpoint the previous page was attributed to, read
         /// immediately before this page. It serves as this page's preflight,
         /// so a walk costs two requests per page instead of three.
@@ -4143,11 +4369,12 @@ final class PIIndexerClient {
     ///   - walkStep: Set for a page of a multi-page read.
     ///   - validateAtResponseTime: Checks that depend on the current time,
     ///     given the time this response's own clock reports.
-    private func executeQualified<Payload: Decodable>(
+    func executeQualified<Payload: Decodable>(
         operationName: String,
         query: String,
         variables: [String: Any] = [:],
         cachePolicy: CachePolicy,
+        access: PIReadAccess = .everything,
         walkStep: WalkStep? = nil,
         validateAtResponseTime: ((Payload, Int) throws -> Void)? = nil,
         validateResponse: (Payload, PIReadQualification?) throws -> Void = { _, _ in }
@@ -4188,6 +4415,7 @@ final class PIIndexerClient {
                     body: body,
                     cacheKey: cacheKey,
                     cachePolicy: cachePolicy,
+                    access: access,
                     knownPreflight: walkStep?.previousCheckpoint,
                     validateAtResponseTime: validateAtResponseTime,
                     validateResponse: validateResponse
@@ -4228,6 +4456,7 @@ final class PIIndexerClient {
                     return try qualifiedCachedRead(
                         entry,
                         operationName: operationName,
+                        access: access,
                         validateAtResponseTime: validateAtResponseTime,
                         validateResponse: validateResponse
                     )
@@ -4250,6 +4479,7 @@ final class PIIndexerClient {
                     return try qualifiedCachedRead(
                         entry,
                         operationName: operationName,
+                        access: access,
                         validateAtResponseTime: validateAtResponseTime,
                         validateResponse: validateResponse
                     )
@@ -4270,6 +4500,7 @@ final class PIIndexerClient {
         body: Data,
         cacheKey: String,
         cachePolicy: CachePolicy,
+        access: PIReadAccess,
         knownPreflight: PIHealth?,
         validateAtResponseTime: ((Payload, Int) throws -> Void)?,
         validateResponse: (Payload, PIReadQualification?) throws -> Void
@@ -4283,7 +4514,10 @@ final class PIIndexerClient {
             if let knownPreflight {
                 preflightHealth = knownPreflight
             } else {
-                preflightHealth = try await health(requireLive: true)
+                preflightHealth = try await health(
+                    requireLive: true,
+                    access: access
+                )
             }
         } else {
             preflightHealth = nil
@@ -4343,7 +4577,10 @@ final class PIIndexerClient {
             // not have gone backwards or become another indexer. This is
             // deliberately per request; a 30-second health cache cannot
             // prove which checkpoint produced an individual page.
-            let postflightHealth = try await health(requireLive: true)
+            let postflightHealth = try await health(
+                requireLive: true,
+                access: access
+            )
             qualification = PIReadQualification(
                 health: try Self.settledResponseCheckpoint(
                     preflight: preflightHealth,
@@ -4408,6 +4645,7 @@ final class PIIndexerClient {
     private func qualifiedCachedRead<Payload: Decodable>(
         _ entry: PIResponseCache.Entry,
         operationName: String,
+        access: PIReadAccess,
         validateAtResponseTime: ((Payload, Int) throws -> Void)? = nil,
         validateResponse: (Payload, PIReadQualification?) throws -> Void
     ) throws -> PIQualifiedRead<Payload> {
@@ -4420,7 +4658,10 @@ final class PIIndexerClient {
             try validateResponse(payload, nil)
             return PIQualifiedRead(value: payload, qualification: nil)
         }
-        let qualification = try Self.cachedQualification(of: entry)
+        let qualification = try Self.cachedQualification(
+            of: entry,
+            access: access
+        )
         try validateResponse(payload, qualification)
         return PIQualifiedRead(
             value: payload,
@@ -4431,7 +4672,8 @@ final class PIIndexerClient {
     /// The checkpoint a cached entry was qualified at, checked as it was
     /// when the entry was saved.
     private static func cachedQualification(
-        of entry: PIResponseCache.Entry
+        of entry: PIResponseCache.Entry,
+        access: PIReadAccess
     ) throws -> PIReadQualification {
         guard let health = entry.health else {
             // Payload-only entries from an older app cannot prove which PI
@@ -4450,7 +4692,8 @@ final class PIIndexerClient {
         }
         try validateHealth(
             health,
-            nowEpochSeconds: Int(savedAt.rounded(.towardZero))
+            nowEpochSeconds: Int(savedAt.rounded(.towardZero)),
+            access: access
         )
         return PIReadQualification(health: health, source: .cache)
     }
@@ -4599,6 +4842,9 @@ final class PIIndexerClient {
             // PI reports a failure of its own (a database error, a timeout)
             // the same way as a query it refuses: HTTP 200 with `errors`.
             // Only when every error says "service failure" is it one.
+            if errors.allSatisfy(\.isBetweenCheckpoints) {
+                throw PIIndexerError.staleCheckpoint
+            }
             throw errors.allSatisfy(\.isServiceFailure)
                 ? PIIndexerError.serviceFailure
                 : PIIndexerError.graphQLErrors
@@ -4754,6 +5000,18 @@ final class PIIndexerClient {
         }
         /// Reads the page at `cursor`, asking again for one lost on the way.
         func loadPage() async throws -> PIQualifiedRead<PIConnection<Node>> {
+            // PI took the first page's query. When it then refuses the very
+            // same query with a cursor, the cursor has ended: in PI's
+            // statistics mode each belongs to one block. The walk starts
+            // again, a bounded number of times.
+            func ended(_ error: Error) -> Error {
+                guard
+                    cursor != nil,
+                    expectedQualification?.health.ok == false,
+                    case PIIndexerError.graphQLErrors = error
+                else { return error }
+                return PIIndexerError.staleCheckpoint
+            }
             let previousLiveHealth =
                 expectedQualification?.source == .live
                     ? expectedQualification?.health
@@ -4770,6 +5028,8 @@ final class PIIndexerClient {
                     )
                 {
                     try await retryPause(transientRetries.pause)
+                } catch {
+                    throw ended(error)
                 }
             }
             guard let read = loaded else {
@@ -4928,6 +5188,7 @@ final class PIIndexerClient {
     private func lastGoodCatalog<Node: Codable & Equatable>(
         name: String,
         scope: String = "",
+        access: PIReadAccess = .everything,
         itemIdentity: @escaping (Node) -> String,
         validate: @escaping ([Node], PIReadQualification) throws -> Void,
         live: () async throws -> PIQualifiedRead<[Node]>
@@ -4968,6 +5229,7 @@ final class PIIndexerClient {
         guard let saved = await savedCatalog(
             name: name,
             scope: scope,
+            access: access,
             itemIdentity: itemIdentity,
             validate: validate
         ) else {
@@ -4994,6 +5256,7 @@ final class PIIndexerClient {
     private func savedCatalog<Node: Codable & Equatable>(
         name: String,
         scope: String = "",
+        access: PIReadAccess = .everything,
         itemIdentity: @escaping (Node) -> String,
         validate: @escaping ([Node], PIReadQualification) throws -> Void
     ) async -> PIQualifiedRead<[Node]>? {
@@ -5009,7 +5272,10 @@ final class PIIndexerClient {
                 CatalogSnapshot<Node>.self,
                 data: entry.payload
             ).catalog
-            let qualification = try Self.cachedQualification(of: entry)
+            let qualification = try Self.cachedQualification(
+                of: entry,
+                access: access
+            )
             let identities = snapshot.nodes.map(itemIdentity)
             guard
                 snapshot.totalCount == snapshot.nodes.count,
@@ -5036,6 +5302,7 @@ final class PIIndexerClient {
     func savedAllAssets() async -> PIQualifiedRead<[PIAsset]>? {
         await savedCatalog(
             name: Self.assetsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validateAssets(values) }
         )
@@ -5046,6 +5313,7 @@ final class PIIndexerClient {
     func savedAllPoolXYKs() async -> PIQualifiedRead<[PIPoolXYK]>? {
         await savedCatalog(
             name: Self.poolsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validatePools(values) }
         )

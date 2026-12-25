@@ -74,8 +74,8 @@ actor MarketCapService {
 extension MarketCapService: MarketCapServiceProtocol {
 
     /// Market data for exactly the requested assets, from the catalog as it
-    /// is now. Empty when the catalog cannot be read or does not hold every
-    /// requested asset.
+    /// is now. An asset without a price is left out; empty when the catalog
+    /// cannot be read.
     func getMarketCap(for assetIds: [String]) async -> Set<MarketCapInfo> {
         // The public production entry point is non-throwing. Fail closed before
         // constructing an operation so empty, duplicate, or unbounded input
@@ -117,8 +117,7 @@ extension MarketCapService: MarketCapServiceProtocol {
                 }
                 guard result.count == response.count else {
                     // Never publish a partially converted catalog. The PI
-                    // operation already required every requested asset and an
-                    // exact integer liquidity; Decimal overflow or any KMM
+                    // operation already required an exact integer liquidity; Decimal overflow or any KMM
                     // bridge contradiction invalidates the whole refresh.
                     continuation.resume(returning: [])
                     return

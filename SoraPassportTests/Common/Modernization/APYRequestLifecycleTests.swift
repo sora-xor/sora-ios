@@ -64,6 +64,13 @@ final class APYRequestLifecycleTests: XCTestCase {
     XCTAssertEqual(value, Decimal(string: "0.125"))
     XCTAssertEqual(e.count, 0)
   }
+  func testAPairMissingFromACatalogOfPairsIsNotLookedUpOnTheChain() async throws {
+    let other = WalletAssetId.pswap.rawValue
+    let (s, e) = await configured([try pool(id: "\(base)-\(other)", base: base, target: other)])
+    let value = await s.getApy(for: base, targetAssetId: target)
+    XCTAssertNil(value)
+    XCTAssertEqual(e.count, 0)
+  }
   func testZeroRateRemainsUnknownInsteadOfInventingYield() async throws {
     let (s, e) = await configured([try pool(base: base, target: target, apy: "0")])
     let value = await s.getApy(for: base, targetAssetId: target)

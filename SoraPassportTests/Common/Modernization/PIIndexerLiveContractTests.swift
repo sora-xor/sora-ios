@@ -2605,6 +2605,30 @@ final class PIMarketCapFromCatalogTests: XCTestCase {
         )
     }
 
+    func testMissingPriceDoesNotDiscardOtherTokensOrAdmitDuplicates() throws {
+        struct Payload: Decodable { let assets: PIConnection<PIAsset> }
+        let catalog = try PIIndexerClient.decodeResponse(
+            Payload.self, from: PIIndexerFixture.data("assets-page")
+        ).assets.values
+        let token = try XCTUnwrap(catalog.first)
+        func read(_ assets: [PIAsset]) -> SubqueryMarketCapInfoOperation<[AssetsInfo]> {
+            let operation = SubqueryMarketCapInfoOperation<[AssetsInfo]>(
+                baseUrl: PIIndexerClient.endpoint,
+                assetIds: [token.id, "unpriced"],
+                catalog: { assets }
+            )
+            OperationQueue().addOperations([operation], waitUntilFinished: true)
+            return operation
+        }
+        guard case let .success(matched) = read([token]).result else {
+            return XCTFail("The token with a price must still appear")
+        }
+        XCTAssertEqual(matched.map(\.tokenId), [token.id])
+        guard case .failure = read([token, token]).result else {
+            return XCTFail("Duplicate market data was accepted")
+        }
+    }
+
     func testMarketCapOperationRefusesAnotherEndpoint() throws {
         var reads = 0
         let operation = SubqueryMarketCapInfoOperation<[AssetsInfo]>(

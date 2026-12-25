@@ -113,10 +113,14 @@ public final class SubqueryMarketCapInfoOperation<ResultType>: PIAsyncOperation<
         try PIIndexerClient.validateProductionEndpoint(baseUrl)
         let assets = try await catalog()
             .filter { requested.contains($0.id) }
-        try PIMarketCapCatalogValidator.requireExactRequestedCoverage(
-            requestedAssetIDs: assetIds,
-            returnedAssetIDs: assets.map(\.id)
-        )
+        // The catalog holds the assets PI has a price for. One that is not in
+        // it has no market data; the others still have theirs.
+        guard !assets.isEmpty else { throw PIIndexerError.missingData }
+        // Filtering the validated request above limits results to a subset.
+        // Duplicate records within that subset still invalidate the answer.
+        guard Set(assets.map(\.id)).count == assets.count else {
+            throw PIIndexerError.invalidResponse
+        }
         let values = try assets.map { asset in
             AssetsInfo(
                 tokenId: asset.id,

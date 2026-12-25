@@ -171,8 +171,11 @@ extension APYService: APYServiceProtocol {
             return Self.presentableApy(pool.strategicBonusApy)
         }
 
-        // Older indexers identified a pool by its reserves account.
+        // Older indexers identified a pool by its reserves account. Today's
+        // identifier is the pair, and a pair that is not in the catalog pays
+        // no bonus.
         guard
+            !catalog.contains(where: { $0.id.contains("-") }),
             let poolPropertiesOperation = try? factory.poolProperties(
                 baseAsset: baseAssetId,
                 targetAsset: targetAssetId
