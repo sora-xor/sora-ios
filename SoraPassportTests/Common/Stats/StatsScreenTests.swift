@@ -224,7 +224,11 @@ final class StatsScreenTests: XCTestCase {
         XCTAssertTrue(view.tokensCard.rows[0].content.sparkline.isHidden)
         view.show(ExploreHomeContent(tokens: .loaded([token]), pools: .loaded([]), network: .loaded(network()), histories: ["xor": [1, 2, 3]]))
         XCTAssertFalse(view.networkCard.isHidden)
-        XCTAssertFalse(view.tokensCard.rows[0].content.sparkline.isHidden)
+        window.layoutIfNeeded()
+        let row = view.tokensCard.rows[0].content
+        XCTAssertFalse(row.sparkline.isHidden)
+        XCTAssertEqual(row.sparkline.bounds.height, 24, accuracy: 0.5)
+        XCTAssertEqual(row.sparkline.frame.midY, row.assetImageView.frame.midY, accuracy: 0.5)
         XCTAssertEqual(view.tokensCard.rows[0].accessibilityLabel, "1, SORA, $2, $1", "the line has nothing to read out")
     }
 

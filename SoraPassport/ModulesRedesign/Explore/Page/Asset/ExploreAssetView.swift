@@ -29,6 +29,8 @@ public final class ExploreAssetView: SoramitsuView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.distribution = .fill
+        // Keep the 24-point sparkline centered next to the 40-point asset icon.
+        stackView.alignment = .center
         stackView.spacing = 0
         stackView.isUserInteractionEnabled = false
         return stackView
