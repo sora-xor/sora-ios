@@ -60,20 +60,11 @@ final class ExplorePageView: SoramitsuView {
                 cell?.set(item: item)
                 return cell ?? UITableViewCell()
             case .asset(let item):
-                let cell: ExploreAssetCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreAssetCell",
-                                                                            for: indexPath) as? ExploreAssetCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
+                return ExploreAssetCell.dequeue(in: tableView, at: indexPath, item: item)
             case .pool(let item):
-                let cell: ExplorePoolCell? = tableView.dequeueReusableCell(withIdentifier: "ExplorePoolCell",
-                                                                            for: indexPath) as? ExplorePoolCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
+                return ExplorePoolCell.dequeue(in: tableView, at: indexPath, item: item)
             case .farm(let item):
-                let cell: ExploreFarmCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreFarmCell",
-                                                                            for: indexPath) as? ExploreFarmCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
+                return ExploreFarmCell.dequeue(in: tableView, at: indexPath, item: item)
             }
         }
     }()
@@ -87,9 +78,9 @@ final class ExplorePageView: SoramitsuView {
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
         tableView.register(HeaderCell.self, forCellReuseIdentifier: "HeaderCell")
-        tableView.register(ExploreAssetCell.self, forCellReuseIdentifier: "ExploreAssetCell")
-        tableView.register(ExplorePoolCell.self, forCellReuseIdentifier: "ExplorePoolCell")
-        tableView.register(ExploreFarmCell.self, forCellReuseIdentifier: "ExploreFarmCell")
+        ExploreAssetCell.register(in: tableView)
+        ExplorePoolCell.register(in: tableView)
+        ExploreFarmCell.register(in: tableView)
         tableView.register(ExploreSectionHeader.self, forHeaderFooterViewReuseIdentifier: "ExploreSectionHeader")
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.tableFooterView = nil

@@ -23,31 +23,11 @@ public final class MainScreenPoolView: SoramitsuControl {
     
     // MARK: - UI
     
-    let currenciesView: SoramitsuView = {
-        let view = SoramitsuView()
-        view.sora.isUserInteractionEnabled = false
-        return view
-    }()
-    
-    let firstCurrencyImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.isUserInteractionEnabled = false
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
-    }()
-    
-    let secondCurrencyImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.isUserInteractionEnabled = false
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
-    }()
+    public let rewardImageView = SoramitsuImageView()
+    private lazy var currenciesView = AssetPairIconView(reward: rewardImageView)
+    var firstCurrencyImageView: SoramitsuImageView { currenciesView.first }
+    var secondCurrencyImageView: SoramitsuImageView { currenciesView.second }
 
-    
     let titleLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textM
@@ -69,27 +49,6 @@ public final class MainScreenPoolView: SoramitsuControl {
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
         return label
-    }()
-    
-    let rewardViewContainter: SoramitsuView = {
-        let view = SoramitsuView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.sora.backgroundColor = .bgPage
-        view.sora.cornerRadius = .circle
-        view.sora.isUserInteractionEnabled = false
-        return view
-    }()
-    
-    public let rewardImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.sora.cornerRadius = .circle
-        view.sora.borderColor = .bgPage
-        view.sora.isUserInteractionEnabled = false
-        view.sora.backgroundColor = .additionalPolkaswap
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
     }()
     
     public let amountUpLabel: SoramitsuLabel = {
@@ -146,12 +105,6 @@ private extension MainScreenPoolView {
     func setup() {
         translatesAutoresizingMaskIntoConstraints = false
         
-        rewardViewContainter.addSubview(rewardImageView)
-        
-        currenciesView.addSubview(firstCurrencyImageView)
-        currenciesView.addSubview(secondCurrencyImageView)
-        currenciesView.addSubview(rewardViewContainter)
-        
         addSubview(currenciesView)
         addSubview(titleLabel)
         addSubview(subtitleLabel)
@@ -159,34 +112,9 @@ private extension MainScreenPoolView {
         addSubview(farmedRewardAssetStackView)
 
         NSLayoutConstraint.activate([
-            firstCurrencyImageView.leadingAnchor.constraint(equalTo: currenciesView.leadingAnchor),
-            firstCurrencyImageView.centerYAnchor.constraint(equalTo: currenciesView.centerYAnchor),
-            firstCurrencyImageView.topAnchor.constraint(equalTo: currenciesView.topAnchor),
-            firstCurrencyImageView.heightAnchor.constraint(equalToConstant: 40),
-            firstCurrencyImageView.widthAnchor.constraint(equalToConstant: 40),
-            
-            secondCurrencyImageView.leadingAnchor.constraint(equalTo: firstCurrencyImageView.leadingAnchor, constant: 24),
-            secondCurrencyImageView.centerYAnchor.constraint(equalTo: currenciesView.centerYAnchor),
-            secondCurrencyImageView.trailingAnchor.constraint(equalTo: currenciesView.trailingAnchor),
-            secondCurrencyImageView.heightAnchor.constraint(equalToConstant: 40),
-            secondCurrencyImageView.widthAnchor.constraint(equalToConstant: 40),
-            
-            rewardViewContainter.centerXAnchor.constraint(equalTo: rewardImageView.centerXAnchor),
-            rewardViewContainter.centerYAnchor.constraint(equalTo: rewardImageView.centerYAnchor),
-            rewardViewContainter.heightAnchor.constraint(equalToConstant: 22),
-            rewardViewContainter.widthAnchor.constraint(equalToConstant: 22),
-            
-            rewardImageView.trailingAnchor.constraint(equalTo: secondCurrencyImageView.trailingAnchor),
-            rewardImageView.bottomAnchor.constraint(equalTo: secondCurrencyImageView.bottomAnchor),
-            rewardImageView.heightAnchor.constraint(equalToConstant: 18),
-            rewardImageView.widthAnchor.constraint(equalToConstant: 18),
-            
             currenciesView.leadingAnchor.constraint(equalTo: leadingAnchor),
             currenciesView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             currenciesView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            currenciesView.heightAnchor.constraint(equalToConstant: 40),
-            currenciesView.widthAnchor.constraint(equalToConstant: 64),
-            
             titleLabel.leadingAnchor.constraint(equalTo: currenciesView.trailingAnchor, constant: 8),
             titleLabel.topAnchor.constraint(equalTo: currenciesView.topAnchor),
             titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
