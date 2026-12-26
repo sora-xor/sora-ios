@@ -149,6 +149,38 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         await settle()
         XCTAssertNotEqual(page.tableView.sectionHeaderHeight, 0)
     }
+
+    func testAssetCellClearsPreviousValuesAndStopsShimmeringWhenDataIsUnavailable() throws {
+        let cell = ExploreAssetCell(style: .default, reuseIdentifier: nil)
+        var loaded = xor
+        loaded.icon = try XCTUnwrap(UIImage(systemName: "circle"))
+        loaded.deltaPrice = .loaded(SoramitsuTextItem(
+            text: "+2%",
+            attributes: SoramitsuTextAttributes(fontData: FontType.textM, textColor: .accentPrimary)
+        ))
+        cell.set(item: ExploreAssetItem(serialNumber: "1", assetViewModel: loaded))
+        let row = try XCTUnwrap(views(ExploreAssetView.self, in: cell).first)
+        XCTAssertEqual(row.assetImageView.image, loaded.icon)
+        XCTAssertEqual(row.amountUpLabel.text, "$2")
+        XCTAssertEqual(row.subtitleLabel.text, "$200")
+        XCTAssertEqual(row.amountDownLabel.text, "+2%")
+
+        cell.set(item: ExploreAssetItem(serialNumber: "2", assetViewModel: ExploreAssetViewModel()))
+        XCTAssertNil(row.assetImageView.image)
+        XCTAssertNil(row.amountUpLabel.text)
+        XCTAssertNil(row.subtitleLabel.text)
+        XCTAssertNil(row.amountDownLabel.sora.attributedText)
+        XCTAssertEqual(row.subtitleLabel.sora.loadingPlaceholder.type, .shimmer)
+        XCTAssertEqual(row.amountDownLabel.sora.loadingPlaceholder.type, .shimmer)
+
+        cell.set(item: ExploreAssetItem(serialNumber: "2", assetViewModel: val))
+        XCTAssertEqual(row.amountUpLabel.text, "$3")
+        XCTAssertNil(row.subtitleLabel.text)
+        XCTAssertNil(row.amountDownLabel.sora.attributedText)
+        XCTAssertEqual(row.subtitleLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(row.amountDownLabel.sora.loadingPlaceholder.type, .none)
+    }
+
     func testFarmCellClearsItsPreviousRewardAndRateWhileLoading() throws {
         let cell = ExploreFarmCell(style: .default, reuseIdentifier: nil)
         let image = try XCTUnwrap(UIImage(systemName: "circle"))
