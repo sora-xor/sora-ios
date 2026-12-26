@@ -149,6 +149,90 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         await settle()
         XCTAssertNotEqual(page.tableView.sectionHeaderHeight, 0)
     }
+
+    func testAssetCellClearsPreviousValuesAndStopsShimmeringWhenDataIsUnavailable() throws {
+        let cell = ExploreAssetCell(style: .default, reuseIdentifier: nil)
+        var loaded = xor
+        loaded.icon = try XCTUnwrap(UIImage(systemName: "circle"))
+        loaded.deltaPrice = .loaded(SoramitsuTextItem(
+            text: "+2%",
+            attributes: SoramitsuTextAttributes(fontData: FontType.textM, textColor: .accentPrimary)
+        ))
+        cell.set(item: ExploreAssetItem(serialNumber: "1", assetViewModel: loaded))
+        let row = try XCTUnwrap(views(ExploreAssetView.self, in: cell).first)
+        XCTAssertEqual(row.assetImageView.image, loaded.icon)
+        XCTAssertEqual(row.amountUpLabel.text, "$2")
+        XCTAssertEqual(row.subtitleLabel.text, "$200")
+        XCTAssertEqual(row.amountDownLabel.text, "+2%")
+
+        cell.set(item: ExploreAssetItem(serialNumber: "2", assetViewModel: ExploreAssetViewModel()))
+        XCTAssertNil(row.assetImageView.image)
+        XCTAssertNil(row.amountUpLabel.text)
+        XCTAssertNil(row.subtitleLabel.text)
+        XCTAssertNil(row.amountDownLabel.sora.attributedText)
+        XCTAssertEqual(row.subtitleLabel.sora.loadingPlaceholder.type, .shimmer)
+        XCTAssertEqual(row.amountDownLabel.sora.loadingPlaceholder.type, .shimmer)
+
+        cell.set(item: ExploreAssetItem(serialNumber: "2", assetViewModel: val))
+        XCTAssertEqual(row.amountUpLabel.text, "$3")
+        XCTAssertNil(row.subtitleLabel.text)
+        XCTAssertNil(row.amountDownLabel.sora.attributedText)
+        XCTAssertEqual(row.subtitleLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(row.amountDownLabel.sora.loadingPlaceholder.type, .none)
+    }
+
+    func testFarmCellClearsItsPreviousRewardAndRateWhileLoading() throws {
+        let cell = ExploreFarmCell(style: .default, reuseIdentifier: nil)
+        let image = try XCTUnwrap(UIImage(systemName: "circle"))
+        var loaded = farm
+        loaded.rewardAssetIcon = image
+        cell.set(item: ExploreFarmItem(serialNumber: "3", farmViewModel: loaded))
+        let row = try XCTUnwrap(views(ExploreFarmView.self, in: cell).first)
+        XCTAssertEqual(row.amountUpLabel.text, "5% APR")
+        XCTAssertEqual(row.rewardImageView.image, image)
+
+        cell.set(item: ExploreFarmItem(serialNumber: "1", farmViewModel: ExploreFarmViewModel(serialNumber: "1")))
+        XCTAssertEqual(row.serialNumber.text, "1")
+        XCTAssertNil(row.rewardImageView.image)
+        XCTAssertEqual(row.rewardImageView.sora.loadingPlaceholder.type, .shimmer)
+        XCTAssertEqual(row.amountUpLabel.text, "")
+        XCTAssertEqual(row.amountUpLabel.sora.loadingPlaceholder.type, .shimmer)
+    }
+
+    func testPoolRateAndRankResetBetweenExploreAndSupply() {
+        var model = pool
+        model.apy = ""
+        let row = ExplorePoolView()
+        row.configure(with: model, rank: "1")
+        XCTAssertFalse(row.serialNumber.isHidden)
+        XCTAssertEqual(row.amountUpLabel.alpha, 0)
+        XCTAssertEqual(row.amountUpLabel.sora.loadingPlaceholder.type, .none)
+        row.configure(with: model)
+        XCTAssertTrue(row.serialNumber.isHidden)
+        XCTAssertEqual(row.amountUpLabel.alpha, 1)
+        model.apy = nil
+        row.configure(with: model, rank: "2")
+        XCTAssertFalse(row.serialNumber.isHidden)
+        XCTAssertEqual(row.amountUpLabel.alpha, 1)
+        XCTAssertEqual(row.amountUpLabel.sora.loadingPlaceholder.type, .shimmer)
+        XCTAssertEqual(row.titleLabel.sora.loadingPlaceholder.type, .none)
+    }
+
+    func testRewardBadgeStaysOnTheTrailingTokenInBothDirections() {
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+            let reward = SoramitsuImageView()
+            let icons = AssetPairIconView(reward: reward)
+            icons.semanticContentAttribute = direction
+            icons.frame = CGRect(x: 0, y: 0, width: 64, height: 40)
+            icons.layoutIfNeeded()
+            let badge = reward.convert(reward.bounds, to: icons)
+            XCTAssertEqual(icons.first.frame.width, 40)
+            XCTAssertEqual(icons.second.frame.width, 40)
+            XCTAssertEqual(icons.second.frame.minX, direction == .forceLeftToRight ? 24 : 0)
+            XCTAssertEqual(badge, CGRect(x: direction == .forceLeftToRight ? 46 : 0, y: 22, width: 18, height: 18))
+        }
+    }
+
     func testLoadingToUnavailableAssetStateHasDifferentDiffableIdentity() {
         var loading = xor; loading.marketCap = .loading
         var unavailable = loading; unavailable.marketCap = .error
