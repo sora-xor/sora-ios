@@ -44,11 +44,8 @@ final class SupplyPoolView: SoramitsuView {
         return label
     }()
     
-    private lazy var poolView: ExplorePoolView = {
-        let view = ExplorePoolView()
-        return view
-    }()
-    
+    private let poolView = ExplorePoolView()
+
     private lazy var supplyLiquidity: SoramitsuButton = {
         let attributedText = SoramitsuTextItem(text: R.string.localizable.commonSupplyLiquidityTitle(preferredLanguages: .currentLocale),
                                                fontData: FontType.buttonM,
@@ -76,18 +73,7 @@ final class SupplyPoolView: SoramitsuView {
     
     func set(item: SupplyPoolItem?) {
         supplyItem = item
-        guard let model = item?.poolViewModel else { return }
-        poolView.serialNumber.sora.isHidden = true
-        poolView.firstCurrencyImageView.sora.picture = model.baseAssetIcon.map { .logo(image: $0) }
-        poolView.secondCurrencyImageView.sora.picture = model.targetAssetIcon.map { .logo(image: $0) }
-        poolView.titleLabel.sora.text = model.title
-        poolView.subtitleLabel.sora.text = model.tvl
-        poolView.amountUpLabel.sora.text = model.apy
-        poolView.firstCurrencyImageView.sora.loadingPlaceholder.type = .none
-        poolView.secondCurrencyImageView.sora.loadingPlaceholder.type = .none
-        poolView.titleLabel.sora.loadingPlaceholder.type = .none
-        poolView.subtitleLabel.sora.loadingPlaceholder.type = .none
-        poolView.amountUpLabel.sora.loadingPlaceholder.type = .none
+        if let item { poolView.configureForSupply(item.poolViewModel) }
     }
 
     private func setupView() {

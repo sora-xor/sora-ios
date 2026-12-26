@@ -582,7 +582,7 @@
 		16EC319D94003CC287C1CB65 /* AccountImportInteractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441FAB225CAC44E00775559 /* AccountImportInteractor.swift */; };
 		1749F318923970281DB9DF19 /* SecurityLayerPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84530A46223BEF3F00AD7598 /* SecurityLayerPresenter.swift */; };
 		1773718864FA1F6EAC3DD56A /* UserStorageVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D4B66128C0AC6A007F98EB /* UserStorageVersion.swift */; };
-		17CE2DBE1C382AC2D82B57DA /* ExploreAssetCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2212B1C639600758323 /* ExploreAssetCell.swift */; };
+		17CE2DBE1C382AC2D82B57DA /* ExplorePageCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2212B1C639600758323 /* ExplorePageCell.swift */; };
 		17D8424B3E44AE161FA9D6F4 /* CallCodingPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949B457726288BF50081BB37 /* CallCodingPath.swift */; };
 		17DC78E7E4B8D8E44AE160FD /* ActivityViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3692D6992910719200B8B274 /* ActivityViewModel.swift */; };
 		1849A7959B9D48BF4F2863E0 /* ActivityItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3692D69D2910725200B8B274 /* ActivityItem.swift */; };
@@ -881,10 +881,10 @@
 		FA19DAA3D3B14502D3462F38 /* PoolReservesReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 831E6FEECD872D7DA8DA79AC /* PoolReservesReader.swift */; };
 		364BF2132B1C433300758323 /* ExplorePageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2122B1C433300758323 /* ExplorePageView.swift */; };
 		364BF2232B1C639600758323 /* ExploreAssetViewModelService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2202B1C639600758323 /* ExploreAssetViewModelService.swift */; };
-		364BF2242B1C639600758323 /* ExploreAssetCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2212B1C639600758323 /* ExploreAssetCell.swift */; };
+		364BF2242B1C639600758323 /* ExplorePageCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2212B1C639600758323 /* ExplorePageCell.swift */; };
 		364BF2252B1C639600758323 /* ExploreAssetItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2222B1C639600758323 /* ExploreAssetItem.swift */; };
 		364BF22B2B1C77B700758323 /* ExplorePoolItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2272B1C77B700758323 /* ExplorePoolItem.swift */; };
-		364BF22C2B1C77B700758323 /* ExplorePoolCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2282B1C77B700758323 /* ExplorePoolCell.swift */; };
+		364BF22C2B1C77B700758323 /* ExplorePairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2282B1C77B700758323 /* ExplorePairView.swift */; };
 		364D61B829928D33004938FA /* AssetIdCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D61B629928D33004938FA /* AssetIdCell.swift */; };
 		364D61B929928D33004938FA /* AssetIdItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D61B729928D33004938FA /* AssetIdItem.swift */; };
 		364D61C029929AE0004938FA /* AppEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D61BC29929AE0004938FA /* AppEventService.swift */; };
@@ -900,7 +900,7 @@
 		364D64DB2A97464400072106 /* ExplorePoolsViewModelService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D64DA2A97464400072106 /* ExplorePoolsViewModelService.swift */; };
 		364E6E892B1C88F600002EE3 /* ExploreFarmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E842B1C88F600002EE3 /* ExploreFarmView.swift */; };
 		364E6E8A2B1C88F600002EE3 /* ExploreFarmViewModelService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E852B1C88F600002EE3 /* ExploreFarmViewModelService.swift */; };
-		364E6E8C2B1C88F600002EE3 /* ExploreFarmCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E872B1C88F600002EE3 /* ExploreFarmCell.swift */; };
+		364E6E8C2B1C88F600002EE3 /* AssetPairIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E872B1C88F600002EE3 /* AssetPairIconView.swift */; };
 		364E6E8D2B1C88F600002EE3 /* ExploreFarmItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E882B1C88F600002EE3 /* ExploreFarmItem.swift */; };
 		364E6E9E2B1CD2C700002EE3 /* FarmDetailsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E9C2B1CD2C700002EE3 /* FarmDetailsViewController.swift */; };
 		364E6E9F2B1CD2C700002EE3 /* FarmDetailsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E9D2B1CD2C700002EE3 /* FarmDetailsViewModel.swift */; };
@@ -2285,10 +2285,10 @@
 		BFD86C4FA9262A5F62E545AF /* SoraUI in Frameworks */ = {isa = PBXBuildFile; productRef = F13CDA4F8EB7F38B40602FBF /* SoraUI */; };
 		BFEFC56B2D0ABD4E803C5871 /* PoolDetailsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7FC09A52B074ECC009EE437 /* PoolDetailsSection.swift */; };
 		C05BB3BD29CDD3F64F116605 /* WalletNetworkFacade+Price.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F88925C957C000775559 /* WalletNetworkFacade+Price.swift */; };
-		C0D826B1BFCC4DE98FAD1B2B /* ExploreFarmCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E872B1C88F600002EE3 /* ExploreFarmCell.swift */; };
+		C0D826B1BFCC4DE98FAD1B2B /* AssetPairIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E6E872B1C88F600002EE3 /* AssetPairIconView.swift */; };
 		C0FF4908225204077B512F5C /* BalanceDetailsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D61CD2993DAA5004938FA /* BalanceDetailsViewController.swift */; };
 		C1E68DAE704BB0288B839B2E /* Sequence+Async.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364D64C22A96191400072106 /* Sequence+Async.swift */; };
-		C20C3A095A8E654798F8A70B /* ExplorePoolCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2282B1C77B700758323 /* ExplorePoolCell.swift */; };
+		C20C3A095A8E654798F8A70B /* ExplorePairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF2282B1C77B700758323 /* ExplorePairView.swift */; };
 		C263269147BF8E8F931E825E /* FireMock in Frameworks */ = {isa = PBXBuildFile; productRef = 4A2FE42A560700DD7E11FCF3 /* FireMock */; };
 		C2A484955EE9D9A1D4C96D3A /* FireMock in Frameworks */ = {isa = PBXBuildFile; productRef = C567D7480F7328C6C8645E1B /* FireMock */; };
 		C2AFD7BDAA815E7D4D407E25 /* AccountMenuItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944929A4290833F500897A56 /* AccountMenuItemView.swift */; };
@@ -3168,10 +3168,10 @@
 		831E6FEECD872D7DA8DA79AC /* PoolReservesReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoolReservesReader.swift; sourceTree = "<group>"; };
 		364BF2122B1C433300758323 /* ExplorePageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplorePageView.swift; sourceTree = "<group>"; };
 		364BF2202B1C639600758323 /* ExploreAssetViewModelService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreAssetViewModelService.swift; sourceTree = "<group>"; };
-		364BF2212B1C639600758323 /* ExploreAssetCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreAssetCell.swift; sourceTree = "<group>"; };
+		364BF2212B1C639600758323 /* ExplorePageCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExplorePageCell.swift; sourceTree = "<group>"; };
 		364BF2222B1C639600758323 /* ExploreAssetItem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreAssetItem.swift; sourceTree = "<group>"; };
 		364BF2272B1C77B700758323 /* ExplorePoolItem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExplorePoolItem.swift; sourceTree = "<group>"; };
-		364BF2282B1C77B700758323 /* ExplorePoolCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExplorePoolCell.swift; sourceTree = "<group>"; };
+		364BF2282B1C77B700758323 /* ExplorePairView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExplorePairView.swift; sourceTree = "<group>"; };
 		364D61B629928D33004938FA /* AssetIdCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AssetIdCell.swift; sourceTree = "<group>"; };
 		364D61B729928D33004938FA /* AssetIdItem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AssetIdItem.swift; sourceTree = "<group>"; };
 		364D61BC29929AE0004938FA /* AppEventService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppEventService.swift; sourceTree = "<group>"; };
@@ -3187,7 +3187,7 @@
 		364D64DA2A97464400072106 /* ExplorePoolsViewModelService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExplorePoolsViewModelService.swift; sourceTree = "<group>"; };
 		364E6E842B1C88F600002EE3 /* ExploreFarmView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreFarmView.swift; sourceTree = "<group>"; };
 		364E6E852B1C88F600002EE3 /* ExploreFarmViewModelService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreFarmViewModelService.swift; sourceTree = "<group>"; };
-		364E6E872B1C88F600002EE3 /* ExploreFarmCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreFarmCell.swift; sourceTree = "<group>"; };
+		364E6E872B1C88F600002EE3 /* AssetPairIconView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AssetPairIconView.swift; sourceTree = "<group>"; };
 		364E6E882B1C88F600002EE3 /* ExploreFarmItem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ExploreFarmItem.swift; sourceTree = "<group>"; };
 		364E6E9C2B1CD2C700002EE3 /* FarmDetailsViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FarmDetailsViewController.swift; sourceTree = "<group>"; };
 		364E6E9D2B1CD2C700002EE3 /* FarmDetailsViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FarmDetailsViewModel.swift; sourceTree = "<group>"; };
@@ -4613,6 +4613,7 @@
 				840932492346451F0013C871 /* ApplicationStatusView */,
 				8409324E2347327B0013C871 /* SoraWindow.swift */,
 				364D64C42A962A3A00072106 /* ItemProtocol.swift */,
+				364E6E872B1C88F600002EE3 /* AssetPairIconView.swift */,
 			);
 			path = View;
 			sourceTree = "<group>";
@@ -5723,6 +5724,8 @@
 			isa = PBXGroup;
 			children = (
 				363EAB622A73938D00603361 /* ExploreItemFactory.swift */,
+				364BF2282B1C77B700758323 /* ExplorePairView.swift */,
+				364BF2212B1C639600758323 /* ExplorePageCell.swift */,
 				367A32272B455CBA001AFA90 /* ExploreSectionHeader.swift */,
 			);
 			path = Common;
@@ -5732,7 +5735,6 @@
 			isa = PBXGroup;
 			children = (
 				364BF2202B1C639600758323 /* ExploreAssetViewModelService.swift */,
-				364BF2212B1C639600758323 /* ExploreAssetCell.swift */,
 				364BF2222B1C639600758323 /* ExploreAssetItem.swift */,
 				36B239A42A94F86200F0357A /* ExploreAssetView.swift */,
 			);
@@ -5743,7 +5745,6 @@
 			isa = PBXGroup;
 			children = (
 				364D64DA2A97464400072106 /* ExplorePoolsViewModelService.swift */,
-				364BF2282B1C77B700758323 /* ExplorePoolCell.swift */,
 				364BF2272B1C77B700758323 /* ExplorePoolItem.swift */,
 				36B239A62A9528E200F0357A /* ExplorePoolView.swift */,
 			);
@@ -5799,7 +5800,6 @@
 			isa = PBXGroup;
 			children = (
 				364E6E852B1C88F600002EE3 /* ExploreFarmViewModelService.swift */,
-				364E6E872B1C88F600002EE3 /* ExploreFarmCell.swift */,
 				364E6E882B1C88F600002EE3 /* ExploreFarmItem.swift */,
 				364E6E842B1C88F600002EE3 /* ExploreFarmView.swift */,
 			);
@@ -8528,7 +8528,7 @@
 				B2CD5DAE2A7A5A1800B16F8A /* EnabledView.swift in Sources */,
 				36E34FB92BA062FF005A44BC /* WalletEventVisitor.swift in Sources */,
 				366A77F52A30DC6800A6DDF9 /* BackupedAccountItem.swift in Sources */,
-				364BF2242B1C639600758323 /* ExploreAssetCell.swift in Sources */,
+				364BF2242B1C639600758323 /* ExplorePageCell.swift in Sources */,
 				364E6E8A2B1C88F600002EE3 /* ExploreFarmViewModelService.swift in Sources */,
 				364BF2132B1C433300758323 /* ExplorePageView.swift in Sources */,
 				367A32262B4551D9001AFA90 /* ExploreSearchPageViewModel.swift in Sources */,
@@ -9176,7 +9176,7 @@
 				B78B31B12B47C8BC005444D1 /* ActivitySection.swift in Sources */,
 				5E340DFC280D422300D62669 /* AccountPools.swift in Sources */,
 				36F94EDC291E545000E211FE /* LiquidityViewFactory.swift in Sources */,
-				364E6E8C2B1C88F600002EE3 /* ExploreFarmCell.swift in Sources */,
+				364E6E8C2B1C88F600002EE3 /* AssetPairIconView.swift in Sources */,
 				9441FACC25CAC79D00775559 /* KeystoreExtensions.swift in Sources */,
 				36356B602919B23300CD3E9E /* PoolListItem.swift in Sources */,
 				3661C9E9285A8F8800660434 /* SetReferrerCall.swift in Sources */,
@@ -9270,7 +9270,7 @@
 				9437130326C28DA800BBE2CD /* SplashInteractor.swift in Sources */,
 				DAC888F2250A88D684CB4213 /* NetworkAvailabilityLayerInteractor.swift in Sources */,
 				36E34FBD2BA06423005A44BC /* ConfirmationPayload.swift in Sources */,
-				364BF22C2B1C77B700758323 /* ExplorePoolCell.swift in Sources */,
+				364BF22C2B1C77B700758323 /* ExplorePairView.swift in Sources */,
 				94795D442507C0AB004BC0C8 /* ModalInputPresentationExtensions.swift in Sources */,
 				36DB198929EDC5CB00B3E3BF /* AccountCreatePresenter.swift in Sources */,
 				364BB477292A3EB000DE90A6 /* ConfirmAssetView.swift in Sources */,
@@ -9900,7 +9900,7 @@
 				0289F972A845D9E861DBB086 /* EnabledView.swift in Sources */,
 				6E6C34B2D799039D81734E1B /* WalletEventVisitor.swift in Sources */,
 				81CD7A1E009D05BAAE80CDCD /* BackupedAccountItem.swift in Sources */,
-				17CE2DBE1C382AC2D82B57DA /* ExploreAssetCell.swift in Sources */,
+				17CE2DBE1C382AC2D82B57DA /* ExplorePageCell.swift in Sources */,
 				5F5231E3D61B5F8E00B75113 /* ExploreFarmViewModelService.swift in Sources */,
 				47E763BB646CBD85E86F756A /* ExplorePageView.swift in Sources */,
 				EEF6B3D408059103AF7B9069 /* ExploreSearchPageViewModel.swift in Sources */,
@@ -10548,7 +10548,7 @@
 				8F28BF19A64C120417095962 /* ActivitySection.swift in Sources */,
 				6CB96C6A1969AB216A3344DC /* AccountPools.swift in Sources */,
 				C5D8505532D50EEA99129AA4 /* LiquidityViewFactory.swift in Sources */,
-				C0D826B1BFCC4DE98FAD1B2B /* ExploreFarmCell.swift in Sources */,
+				C0D826B1BFCC4DE98FAD1B2B /* AssetPairIconView.swift in Sources */,
 				4A20C08537CC48CC742CA70F /* KeystoreExtensions.swift in Sources */,
 				05B10EDFAE206BFB4665ED67 /* PoolListItem.swift in Sources */,
 				1B55408E1FEF76ACFF230F8D /* SetReferrerCall.swift in Sources */,
@@ -10642,7 +10642,7 @@
 				08E1EC985FD4B30C2366191B /* SplashInteractor.swift in Sources */,
 				418D212BCADE5720F9E3ACFB /* NetworkAvailabilityLayerInteractor.swift in Sources */,
 				DE6CD98077D630099B70B144 /* ConfirmationPayload.swift in Sources */,
-				C20C3A095A8E654798F8A70B /* ExplorePoolCell.swift in Sources */,
+				C20C3A095A8E654798F8A70B /* ExplorePairView.swift in Sources */,
 				4ADC775B6CA8C141BA3971A1 /* ModalInputPresentationExtensions.swift in Sources */,
 				ED0FA049EC068A3A961C5980 /* AccountCreatePresenter.swift in Sources */,
 				139AC1D3ED8A1F0BD6E4251F /* ConfirmAssetView.swift in Sources */,
