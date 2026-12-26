@@ -535,6 +535,18 @@ final class TokenIconDecoderTests: XCTestCase {
         XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,"))
     }
 
+    func testLiteralPercentagesSurviveRawAndInlineSVG() {
+        let xml = #"<svg width="100%" height="100%"><rect width="50%" height="75%"/></svg>"#
+        let expected = Data(xml.utf8)
+        let literal = "  <svg><text>%20</text></svg>"
+        XCTAssertEqual(TokenIconDecoder.data(from: literal), Data(literal.utf8))
+        XCTAssertEqual(TokenIconDecoder.data(from: xml), expected)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;utf8," + xml), expected)
+        XCTAssertEqual(TokenIconDecoder.data(from: "%3Csvg%20width%3D%22100%25%22%2F%3E"), Data(#"<svg width="100%"/>"#.utf8))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,%broken"))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/svg+xml,%3Csvg%ZZ"))
+    }
+
     func testRemoteAndPortfolioIconsRenderOnFirstUse() throws {
         let source = "data:image/svg+xml," + svg
         let remote = try XCTUnwrap(RemoteSerializer.shared.image(with: source))
