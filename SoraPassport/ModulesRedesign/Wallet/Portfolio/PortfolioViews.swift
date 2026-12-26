@@ -15,17 +15,12 @@ enum PortfolioIconCache {
         guard let source, !source.isEmpty else { return nil }
         let key = "\(size)|\(source.hashValue)|\(source.count)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        guard var string = source.removingPercentEncoding else { return nil }
-        let isBase64 = string.contains("base64")
-        if let comma = string.firstIndex(of: ",") { string.removeSubrange(...comma) }
-        guard let data = isBase64 ? Data(base64Encoded: string) : Data(string.utf8) else { return nil }
+        guard let data = TokenIconDecoder.data(from: source) else { return nil }
         let target = CGSize(width: size, height: size)
         let image: UIImage?
         if let bitmap = UIImage(data: data) {
             image = bitmap
-        } else if let svg = SVGKImage(data: data) ?? SVGKImage(data: data) {
-            // Retried once: SVGKit sets up its length units on the first length it parses, and with
-            // assertions on, that parse fails on iPhones its table does not list (simulators included).
+        } else if let svg = TokenIconDecoder.svg(from: data) {
             svg.size = target
             image = svg.uiImage
         } else {

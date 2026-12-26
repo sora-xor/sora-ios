@@ -521,6 +521,41 @@ final class PortfolioCaptureSwapPresentation: LiquidityViewModelProtocol {
     func didSelect(variant: Decimal) {}
 }
 
+@MainActor
+final class TokenIconDecoderTests: XCTestCase {
+    private let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0,0,24,24"><rect id="base64" width="24" height="24" fill="red"/></svg>"#
+
+    func testEncodingMarkerIsReadOnlyFromTheDataURLHeader() {
+        let bytes = Data(svg.utf8)
+        XCTAssertEqual(TokenIconDecoder.data(from: svg), bytes)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml," + svg), bytes)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;charset=utf8,%3Csvg%2F%3E"), Data("<svg/>".utf8))
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;BASE64," + bytes.base64EncodedString()), bytes)
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,***"))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,"))
+    }
+
+    func testRemoteAndPortfolioIconsRenderOnFirstUse() throws {
+        let source = "data:image/svg+xml," + svg
+        let remote = try XCTUnwrap(RemoteSerializer.shared.image(with: source))
+        XCTAssertGreaterThan(remote.size.width, 0)
+        let portfolio = try XCTUnwrap(PortfolioIconCache.image(for: source, size: 32))
+        XCTAssertEqual(portfolio.size, CGSize(width: 32, height: 32))
+    }
+
+    func testBase64BitmapStillRendersInBothViews() throws {
+        let size = CGSize(width: 16, height: 16)
+        let bytes = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let source = "data:image/png;base64," + bytes.base64EncodedString()
+        XCTAssertEqual(TokenIconDecoder.data(from: source), bytes)
+        XCTAssertNotNil(RemoteSerializer.shared.image(with: source))
+        XCTAssertEqual(PortfolioIconCache.image(for: source, size: 16)?.size, size)
+    }
+}
+
 /// Regular functional tests of the production UIKit portfolio. These use only invented local
 /// balances and exercise rendered controls; no screenshot driver or live wallet is required.
 @MainActor

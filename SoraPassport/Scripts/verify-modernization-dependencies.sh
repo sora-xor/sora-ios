@@ -47,6 +47,8 @@ release_xcconfig="${root}/SoraPassport/Configs/SoraPassport.release.xcconfig"
 production_info_plist="${root}/SoraPassport/Info.plist"
 shared_features_manifest="${root}/VendorPackages/shared-features-spm/Package.swift"
 rswift_manifest="${root}/VendorPackages/Rswift/Package.swift"
+codec_manifest="${root}/VendorPackages/NexusTransferCodec/Package.swift"
+codec_resolution="${root}/VendorPackages/NexusTransferCodec/Package.resolved"
 google_signin_manifest="${root}/VendorPackages/GoogleSignIn-iOS/Package.swift"
 google_api_manifest="${root}/VendorPackages/google-api-objectivec-client-for-rest/Package.swift"
 jose_manifest="${root}/VendorPackages/JOSESwift/Package.swift"
@@ -869,6 +871,7 @@ fi
 
 for swiftpm_manifest in \
     "${shared_features_manifest}" \
+    "${codec_manifest}" \
     "${rswift_manifest}" \
     "${google_signin_manifest}" \
     "${google_api_manifest}"
@@ -883,6 +886,7 @@ done
 if /usr/bin/grep -E \
     'from:|upToNextMajor|upToNextMinor|\.branch\(|\.range\(|\.\.<' \
     "${shared_features_manifest}" \
+    "${codec_manifest}" \
     "${rswift_manifest}" \
     "${google_signin_manifest}" \
     "${google_api_manifest}" >/dev/null; then
@@ -983,6 +987,24 @@ do
     require_reviewed_sha1 "SwiftPM pin ${swiftpm_identity}" "${swiftpm_revision}"
     swiftpm_pin_index=$((swiftpm_pin_index + 1))
 done
+
+# The codec's standalone SwiftPM tests resolve independently of the Xcode app.
+if [ ! -f "${codec_resolution}" ] ||
+   [ -L "${codec_resolution}" ] ||
+   [ "$(sha256_file "${codec_resolution}")" != "${NEXUS_CODEC_SWIFTPM_RESOLUTION_SHA256:-}" ] ||
+   ! /usr/bin/python3 - "${swiftpm_resolution}" "${codec_resolution}" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+app_pins, codec_pins = (json.loads(Path(path).read_text())["pins"] for path in sys.argv[1:])
+if not codec_pins or any(pin not in app_pins for pin in codec_pins):
+    raise SystemExit("standalone codec dependencies differ from the app")
+PY
+then
+    echo "error: reviewed NexusTransferCodec resolution is absent or has drifted"
+    exit 1
+fi
 
 if [ ! -f "${rswift_resolution}" ] ||
    [ -L "${rswift_resolution}" ] ||

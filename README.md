@@ -183,7 +183,9 @@ python3 SoraPassport/Scripts/test-swiftpm-advisories.py
 python3 SoraPassport/Scripts/audit-swiftpm-advisories.py --output /absolute/path/swiftpm-advisories.json
 ```
 
-It checks immutable SwiftPM source revisions. Prebuilt binaries are kept out of the
+It checks the app, R.swift and standalone NexusTransferCodec lockfiles. The
+build gate also verifies that the codec's pins match the app's resolution.
+Prebuilt binaries are kept out of the
 tree by the build gate's repository scan (`SoraPassport/Scripts/scan-repository-binaries.py`).
 An incomplete scan fails.
 
