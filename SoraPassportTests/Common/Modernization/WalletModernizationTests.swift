@@ -1322,11 +1322,7 @@ final class WalletModernizationTests: XCTestCase {
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
 
     func testSharedTwelveAndTwentyFourWordVectorsPreserveSora2Identity() throws {
-        let fixtureURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let fixtureURL = RepositoryFixtures.root
             .appendingPathComponent(
                 "Fixtures/Modernization/wallet-derivation-v1.json"
             )
@@ -3281,11 +3277,7 @@ final class WalletModernizationTests: XCTestCase {
             ).requireHeight(for: Self.admittedTairaConfiguration())
         )
 
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let sourceRoot = RepositoryFixtures.root
         let nexusSource = try String(
             contentsOf: sourceRoot.appendingPathComponent(
                 "SoraPassport/Common/Model/NexusWalletService.swift"
@@ -9818,7 +9810,7 @@ final class WalletModernizationTests: XCTestCase {
             context.persistentStoreCoordinator = databaseCoordinator
             try context.performAndWait {
                 if database == "account" {
-                    try AccountItemMapper().populate(entity: CDAccountItem(context: context), from: account, using: context)
+                    try AccountItemMapper().populate(entity: CDAccountItem(walletContext: context), from: account, using: context)
                 }
                 try context.save()
             }
@@ -19840,11 +19832,7 @@ final class WalletModernizationTests: XCTestCase {
             ])
         )
 
-        let fixtureURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let fixtureURL = RepositoryFixtures.root
             .appendingPathComponent(
                 "Fixtures/Modernization/polkamarkt-runtime-v130.json"
             )
@@ -20158,11 +20146,7 @@ final class WalletModernizationTests: XCTestCase {
         ]
         XCTAssertEqual(Set(translationKeys.values), expectedTranslationKeys)
 
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let sourceRoot = RepositoryFixtures.root
         let localizableRoot = sourceRoot.appendingPathComponent(
             "SoraPassport/SoraLocalizable",
             isDirectory: true
@@ -20337,21 +20321,8 @@ final class WalletModernizationTests: XCTestCase {
                 "not-a-chain-hash"
             )
         )
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let commonTypes = try Data(
-            contentsOf: sourceRoot.appendingPathComponent(
-                "SoraPassport/Resources/runtime-default.json"
-            )
-        )
-        let chainTypes = try Data(
-            contentsOf: sourceRoot.appendingPathComponent(
-                "SoraPassport/Resources/runtime-sora.json"
-            )
-        )
+        let commonTypes = try RepositoryFixtures.runtimeTypes("runtime-default")
+        let chainTypes = try RepositoryFixtures.runtimeTypes("runtime-sora")
         XCTAssertEqual(
             commonTypes.count,
             ReviewedSoraRuntimeSnapshotAdmission.reviewedCommonTypesBytes

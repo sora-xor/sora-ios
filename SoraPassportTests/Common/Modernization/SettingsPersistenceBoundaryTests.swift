@@ -397,7 +397,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     private let endpoint = URL(string: "wss://node.example.invalid:9944/Rpc?network=sora")!
     func testConnectionRoundTripKeepsEndpointNetworkNameAndSignedOrdering() throws {
         let context = try context("UserDataModel"), mapper = ManagedConnectionItemMapper()
-        let row = CDConnectionItem(context: context)
+        let row = try CDConnectionItem(walletContext: context)
         let original = ManagedConnectionItem(title: "Custom 日本語", url: endpoint, type: 69, order: -3)
         try mapper.populate(entity: row, from: original, using: context)
         try context.save()
@@ -407,7 +407,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     }
     func testUpdatingConnectionReplacesOldFieldsWithoutAnotherRow() throws {
         let context = try context("UserDataModel"), mapper = ManagedConnectionItemMapper()
-        let row = CDConnectionItem(context: context)
+        let row = try CDConnectionItem(walletContext: context)
         let old = ManagedConnectionItem(title: "Old", url: endpoint, type: 69, order: 1)
         let changed = ManagedConnectionItem(title: "Renamed", url: endpoint, type: 42, order: 7)
         try mapper.populate(entity: row, from: old, using: context)
@@ -418,7 +418,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     func testIncompleteConnectionCannotInventAnEndpointOrTitle() throws {
         let context = try context("UserDataModel"), mapper = ManagedConnectionItemMapper()
         for missingEndpoint in [true, false] {
-            let row = CDConnectionItem(context: context)
+            let row = try CDConnectionItem(walletContext: context)
             row.identifier = missingEndpoint ? nil : endpoint.absoluteString
             row.title = missingEndpoint ? "Present" : nil
             XCTAssertThrowsError(try mapper.transform(entity: row)) {
@@ -427,14 +427,14 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
         }
     }
     func testInvalidConnectionURLIsRejectedWithoutChangingItsStoredText() throws {
-        let context = try context("UserDataModel"), row = CDConnectionItem(context: context)
+        let context = try context("UserDataModel"), row = try CDConnectionItem(walletContext: context)
         row.identifier = "https://[invalid"; row.title = "Broken"
         XCTAssertThrowsError(try ManagedConnectionItemMapper().transform(entity: row))
         XCTAssertEqual(row.identifier, "https://[invalid"); XCTAssertEqual(row.title, "Broken")
     }
     func testCustomNodeRoundTripPreservesItsAPIKeyConfiguration() throws {
         let context = try context("SubstrateDataModel"), mapper = ChainNodeModelMapper()
-        let row = CDChainNode(context: context)
+        let row = try CDChainNode(walletContext: context)
         let original = ChainNodeModel(url: endpoint, name: "My endpoint", apikey: .init(queryName: "auth", keyName: "fixture-key-name"))
         try mapper.populate(entity: row, from: original, using: context); try context.save()
         XCTAssertEqual(try mapper.transform(entity: row), original)
@@ -443,7 +443,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     }
     func testChangingToAPublicNodeClearsThePreviousAPIKeyConfiguration() throws {
         let context = try context("SubstrateDataModel"), mapper = ChainNodeModelMapper()
-        let row = CDChainNode(context: context)
+        let row = try CDChainNode(walletContext: context)
         try mapper.populate(entity: row, from: ChainNodeModel(url: endpoint, name: "Protected", apikey: .init(queryName: "auth", keyName: "old-key")), using: context)
         let publicNode = ChainNodeModel(url: endpoint, name: "Public", apikey: nil)
         try mapper.populate(entity: row, from: publicNode, using: context)
@@ -453,7 +453,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     func testIncompleteCustomNodeCannotInventIdentityFields() throws {
         let context = try context("SubstrateDataModel"), mapper = ChainNodeModelMapper()
         for missingURL in [true, false] {
-            let row = CDChainNode(context: context)
+            let row = try CDChainNode(walletContext: context)
             row.url = missingURL ? nil : endpoint; row.name = missingURL ? "Present" : nil
             XCTAssertThrowsError(try mapper.transform(entity: row)) { XCTAssertTrue($0 is ChainNodeMapperError) }
         }
@@ -461,13 +461,13 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
     func testIncompleteAPIKeyConfigurationDoesNotCreateAnAuthenticationParameter() throws {
         let context = try context("SubstrateDataModel"), mapper = ChainNodeModelMapper()
         for missingQuery in [true, false] {
-            let row = CDChainNode(context: context); row.url = endpoint; row.name = "Incomplete"
+            let row = try CDChainNode(walletContext: context); row.url = endpoint; row.name = "Incomplete"
             row.apiQueryName = missingQuery ? nil : "auth"; row.apiKeyName = missingQuery ? "key" : nil
             XCTAssertNil(try mapper.transform(entity: row).apikey)
         }
     }
     func testChainOptionsAndExternalServicesAreReadFromThePersistedRecord() throws {
-        let context = try context("SubstrateDataModel"), row = CDChain(context: context)
+        let context = try context("SubstrateDataModel"), row = try CDChain(walletContext: context)
         row.chainId = "fixture"; row.name = "Fixture"; row.addressPrefix = 69
         row.isEthereumBased = true; row.isTestnet = true; row.hasCrowdloans = true; row.isOrml = true; row.isTipRequired = true
         row.stakingApiType = "staking"; row.stakingApiUrl = endpoint
@@ -480,7 +480,7 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
         XCTAssertEqual(chain.externalApi?.crowdloans, .init(type: "crowdloans", url: endpoint))
     }
     func testIncompleteExternalServicesStayAbsentWhileACompleteServiceRemains() throws {
-        let context = try context("SubstrateDataModel"), row = CDChain(context: context)
+        let context = try context("SubstrateDataModel"), row = try CDChain(walletContext: context)
         row.chainId = "fixture"; row.name = "Fixture"
         row.stakingApiType = "staking"; row.historyApiUrl = endpoint
         row.crowdloansApiType = "crowdloans"; row.crowdloansApiUrl = endpoint
@@ -489,9 +489,9 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
         XCTAssertNotNil(chain.externalApi?.crowdloans); XCTAssertNil(chain.options)
     }
     func testIncompleteNodeKeyConfigurationAlsoRemainsAbsentInItsParentChain() throws {
-        let context = try context("SubstrateDataModel"), row = CDChain(context: context)
+        let context = try context("SubstrateDataModel"), row = try CDChain(walletContext: context)
         row.chainId = "fixture"; row.name = "Fixture"
-        let node = CDChainNode(context: context); node.url = endpoint; node.name = "Endpoint"; node.apiQueryName = "auth"
+        let node = try CDChainNode(walletContext: context); node.url = endpoint; node.name = "Endpoint"; node.apiQueryName = "auth"
         row.nodes = NSSet(object: node)
         let chain = try ChainModelMapper().transform(entity: row)
         XCTAssertEqual(chain.nodes, [ChainNodeModel(url: endpoint, name: "Endpoint", apikey: nil)])

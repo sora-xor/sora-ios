@@ -20,6 +20,19 @@ import RobinHood
 import CoreData
 import IrohaCrypto
 
+extension NSManagedObject {
+    // An upgrade may have several model versions loaded. Resolve the row in
+    // the destination store, since +entity cannot choose a version by class.
+    convenience init(walletContext context: NSManagedObjectContext) throws {
+        let name = String(describing: Self.self)
+        guard let entity = NSEntityDescription.entity(forEntityName: name, in: context),
+              entity.managedObjectClassName == NSStringFromClass(Self.self) else {
+            throw CocoaError(.managedObjectValidation)
+        }
+        self.init(entity: entity, insertInto: context)
+    }
+}
+
 enum AccountItemMapperError: Error {
     case invalidEntity
 }
@@ -42,7 +55,7 @@ final class AccountItemMapper: CoreDataMapperProtocol {
         entity.username = model.username
         entity.order = model.order
         entity.isSelected = model.isSelected
-        let cdSettings = CDAccountSettings(context: context)
+        let cdSettings = try CDAccountSettings(walletContext: context)
         cdSettings.orderedAssets = model.settings.orderedAssetIds as NSArray?
         cdSettings.visibleAssets = model.settings.visibleAssetIds as NSArray?
         entity.settings = cdSettings

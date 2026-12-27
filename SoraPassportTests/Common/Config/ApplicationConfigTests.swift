@@ -52,8 +52,7 @@ class ApplicationConfigTests: XCTestCase {
     }
 
     func testAppConfigExplorerURLsUseSorametrics() throws {
-        let root = try repositoryRoot()
-        let plistURL = root.appendingPathComponent("SoraPassport/Configs/appConfig.plist")
+        let plistURL = try XCTUnwrap(Bundle.main.url(forResource: "appConfig", withExtension: "plist"))
         let data = try Data(contentsOf: plistURL)
         let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let strings = collectStrings(from: plist)
@@ -66,7 +65,7 @@ class ApplicationConfigTests: XCTestCase {
     }
 
     func testCocoaPodsArtifactsAreRemovedFromProject() throws {
-        let root = try repositoryRoot()
+        let root = RepositoryFixtures.root
         let fileManager = FileManager.default
 
         XCTAssertFalse(fileManager.fileExists(atPath: root.appendingPathComponent("Podfile").path))
@@ -86,7 +85,7 @@ class ApplicationConfigTests: XCTestCase {
         // Nothing receives push: no push entitlement and no remote-notification
         // background mode, so FirebaseMessaging had nothing to do but fetch an
         // FCM token at launch.
-        let root = try repositoryRoot()
+        let root = RepositoryFixtures.root
         let entitlements = try String(contentsOf: root.appendingPathComponent("SoraPassport/SoraPassport.entitlements"))
         XCTAssertFalse(entitlements.contains("aps-environment"))
         let backgroundModes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
@@ -102,7 +101,7 @@ class ApplicationConfigTests: XCTestCase {
         // Firebase Analytics ships Google's closed GoogleAppMeasurement binary,
         // and Crashlytics needs Google's closed symbol-upload tool, so the app
         // uses neither. Crash reports come from Apple (Xcode Organizer).
-        let root = try repositoryRoot()
+        let root = RepositoryFixtures.root
         let project = try String(contentsOf: root.appendingPathComponent("SoraPassport.xcodeproj/project.pbxproj"))
         XCTAssertFalse(project.contains("firebase-ios-sdk"))
         XCTAssertFalse(project.contains("productName = Firebase"))
@@ -359,6 +358,29 @@ class ApplicationConfigTests: XCTestCase {
     /// (a custom node at a URL 3.9.0 bundles, a selected node under PI's
     /// name) must save again without a constraint conflict, and the next sync
     /// must see no change.
+    @MainActor
+    func testChainSyncPropagatesLookupFailuresWithoutInsertingReplacementRows() throws {
+        let store = try ChainTestStore()
+        defer { store.remove() }
+        let node = try XCTUnwrap(SoraNodeConnectionPolicy.bundledMainnetNodes.first)
+        let chain = store.legacyChain(nodes: [node], selected: node, custom: nil)
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "SubstrateDataModel", withExtension: "momd"))
+        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: url))
+
+        for name in ["CDAssetInfo", "CDChainNode"] {
+            let coordinator = FailingChainLookupCoordinator(managedObjectModel: model)
+            coordinator.rejectedEntity = name
+            try coordinator.addPersistentStore(ofType: NSInMemoryStoreType, configurationName: nil, at: nil)
+            let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+            context.persistentStoreCoordinator = coordinator
+            let entity = try CDChain(walletContext: context)
+            XCTAssertThrowsError(try ChainModelMapper().populate(entity: entity, from: chain, using: context)) {
+                XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadUnknown, name)
+            }
+            XCTAssertFalse(context.insertedObjects.contains { $0.entity.name == name }, name)
+        }
+    }
+
     func testChainSyncDropsCompromisedCustomNodeFromOlderRelease() throws {
         let store = try ChainTestStore()
         defer { store.remove() }
@@ -537,23 +559,6 @@ class ApplicationConfigTests: XCTestCase {
     ) -> ChainModel {
         ChainModel(chainId: chainId, name: "SORA", nodes: [], addressPrefix: prefix,
                    icon: nil, selectedNode: selected, customNodes: custom, iosMinAppVersion: nil)
-    }
-
-    private func repositoryRoot() throws -> URL {
-        var directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let fileManager = FileManager.default
-
-        while directory.path != "/" {
-            if fileManager.fileExists(atPath: directory.appendingPathComponent("SoraPassport.xcodeproj").path) {
-                return directory
-            }
-
-            directory.deleteLastPathComponent()
-        }
-
-        throw NSError(domain: "ApplicationConfigTests", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "Unable to locate repository root from \(#filePath)"
-        ])
     }
 
     private func collectStrings(from value: Any) -> [String] {
@@ -744,5 +749,16 @@ private final class ChainTestStore {
             assets: [.xor],
             whitelist: .empty
         )
+    }
+}
+
+private final class FailingChainLookupCoordinator: NSPersistentStoreCoordinator, @unchecked Sendable {
+    var rejectedEntity: String?
+
+    override func execute(_ request: NSPersistentStoreRequest, with context: NSManagedObjectContext) throws -> Any {
+        if let fetch = request as? NSFetchRequest<NSFetchRequestResult>, fetch.entityName == rejectedEntity {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return try super.execute(request, with: context)
     }
 }

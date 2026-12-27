@@ -56,7 +56,7 @@ extension ManagedAccountItemMapper: CoreDataMapperProtocol {
         entity.username = model.username
         entity.order = model.order
         entity.isSelected = model.isSelected
-        let cdSettings = CDAccountSettings(context: context)
+        let cdSettings = try CDAccountSettings(walletContext: context)
         cdSettings.orderedAssets = model.settings.orderedAssetIds as NSArray?
         cdSettings.visibleAssets = model.settings.visibleAssetIds as NSArray?
         entity.settings = cdSettings
