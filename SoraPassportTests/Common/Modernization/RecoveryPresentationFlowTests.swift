@@ -4,7 +4,6 @@ import CoreData
 import IrohaCrypto
 import RobinHood
 import SoraUI
-import MessageUI
 import SoraKeystore
 import UIKit
 import XCTest
@@ -713,22 +712,34 @@ final class PresentationUtilityCoverageTests: XCTestCase {
         XCTAssertEqual(config.contentAppearanceAnimator.duration, 0.25); XCTAssertEqual(config.contentDissmisalAnimator.duration, 0.25)
     }
     func testUnavailableEmailComposerDoesNotPresentOrClaimCompletion() {
-        // XCTest runs this suite on an unconfigured iOS simulator.
-        XCTAssertFalse(MFMailComposeViewController.canSendMail())
-        let host = PresentationMailHost(); var completions = [Bool]()
-        let result = PresentationMailRoute().writeEmail(with: SocialMessage(body: "Public support request", subject: "Support", recepients: ["support@example.invalid"]), from: host, completionHandler: { completions.append($0) })
+        let host = PresentationMailHost(), route = PresentationMailRoute(mailAvailable: false)
+        var completions = [Bool]()
+        let result = route.writeEmail(with: SocialMessage(body: "Public support request", subject: "Support", recepients: ["support@example.invalid"]), from: host, completionHandler: { completions.append($0) })
+        XCTAssertEqual(route.capabilityChecks, 1)
         XCTAssertFalse(result); XCTAssertEqual(host.presentations, 0); XCTAssertTrue(completions.isEmpty)
     }
     func testUnavailableEmailCanBeRequestedAgainWithoutLeavingComposerStateBusy() {
-        XCTAssertFalse(MFMailComposeViewController.canSendMail())
-        let host = PresentationMailHost(), route = PresentationMailRoute()
+        let host = PresentationMailHost(), route = PresentationMailRoute(mailAvailable: false)
         XCTAssertFalse(route.writeEmail(with: SocialMessage(), from: host, completionHandler: nil))
         XCTAssertFalse(route.writeEmail(with: SocialMessage(subject: "Another request"), from: host, completionHandler: nil))
+        // A busy composer would reject the second request before checking Mail.
+        XCTAssertEqual(route.capabilityChecks, 2)
         XCTAssertEqual(host.presentations, 0)
     }
 }
 
-private struct PresentationMailRoute: EmailPresentable {}
+private final class PresentationMailRoute: EmailPresentable {
+    private let mailAvailable: Bool
+    private(set) var capabilityChecks = 0
+
+    init(mailAvailable: Bool) { self.mailAvailable = mailAvailable }
+
+    func canSendMail() -> Bool {
+        capabilityChecks += 1
+        return mailAvailable
+    }
+}
+
 private final class PresentationMailHost: UIViewController, ControllerBackedProtocol {
     var presentations = 0
     override func present(_ viewControllerToPresent: UIViewController, animated: Bool, completion: (() -> Void)? = nil) { presentations += 1; completion?() }

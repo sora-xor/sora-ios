@@ -29,8 +29,9 @@ final class RetainedMigrationEvidenceUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        #if targetEnvironment(simulator)
-        throw XCTSkip("Requires the protected physical-device controller and a production-IPA-derived installation; a rebuilt simulator app is not migration evidence")
+        // This test launches the production bundle by ID, independently of the scheme's app.
+        #if targetEnvironment(simulator) || DEBUG
+        throw XCTSkip("Requires a protected device run with a Release runner and production-IPA-derived installation.")
         #endif
     }
 

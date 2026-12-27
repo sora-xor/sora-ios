@@ -21,6 +21,8 @@ import MessageUI
 typealias EmailComposerCompletion = (Bool) -> Void
 
 protocol EmailPresentable {
+    func canSendMail() -> Bool
+
     @discardableResult
     func writeEmail(with message: SocialMessage,
                     from view: ControllerBackedProtocol,
@@ -28,12 +30,15 @@ protocol EmailPresentable {
 }
 
 extension EmailPresentable {
+    func canSendMail() -> Bool { MFMailComposeViewController.canSendMail() }
+
     @discardableResult
     func writeEmail(with message: SocialMessage,
                     from view: ControllerBackedProtocol,
                     completionHandler: EmailComposerCompletion?) -> Bool {
         return MFEmailPresenter.shared.presentComposer(with: message,
                                                        from: view,
+                                                       canSendMail: canSendMail,
                                                        completionBlock: completionHandler)
     }
 }
@@ -48,12 +53,13 @@ private class MFEmailPresenter: NSObject, MFMailComposeViewControllerDelegate {
 
     func presentComposer(with message: SocialMessage,
                          from view: ControllerBackedProtocol,
+                         canSendMail: () -> Bool,
                          completionBlock: EmailComposerCompletion?) -> Bool {
         guard self.message == nil else {
             return false
         }
 
-        guard MFMailComposeViewController.canSendMail() else {
+        guard canSendMail() else {
             return false
         }
 
