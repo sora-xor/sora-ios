@@ -4099,6 +4099,19 @@ final class WalletInterruptedWriteTests: XCTestCase {
         super.tearDown()
     }
 
+    func testFirstWriteAndReplacementInDeviceTemporaryDirectory() throws {
+        let directory = try makeDirectory()
+        let file = directory.appendingPathComponent("new-record.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        for generation in [1, 2] {
+            let data = try JSONEncoder().encode(["generation": generation])
+            try DurableFileWriter.write(data, to: file, fileManager: .default, protection: .complete)
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            XCTAssertEqual(try FileProtectionMetadata.protectionClass(at: file, fileManager: .default), .complete)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["new-record.json"])
+    }
+
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ik2-\(UUID().uuidString)", isDirectory: true)

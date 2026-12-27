@@ -1977,8 +1977,10 @@ enum DurableFileWriter {
             targetName != "..",
             !targetName.contains("\0"),
             targetName.utf8.count <= 255,
+            // On device a new file and its existing directory can receive
+            // different /var aliases. Compare two standardized parent URLs.
             targetURL.standardizedFileURL
-                .deletingLastPathComponent().path ==
+                .deletingLastPathComponent().standardizedFileURL.path ==
                 directoryURL.standardizedFileURL.path
         else {
             throw Failure.invalidTarget
