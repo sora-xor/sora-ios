@@ -1,40 +1,55 @@
 import XCTest
 
-class SoraPassportUITests: XCTestCase {
-
-    override func setUp() {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-
-        // In UI tests it is usually best to stop immediately when a failure occurs.
-        continueAfterFailure = false
-
-        // UI tests must launch the application that they test. Doing this in setup will make sure it happens for each test method.
-        XCUIApplication().launch()
-
-        // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
-    }
-
-    override func tearDown() {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
+final class SoraPassportUITests: XCTestCase {
     func testExample() {
-        // Use recording to get started writing UI tests.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 30))
     }
-
 }
 
 /// Opt-in UI acceptance for an already-created, disposable simulator wallet.
 /// It never creates an account, accepts terms, signs, or submits a transaction.
 final class WalletUXVisualAcceptanceTests: XCTestCase {
+    private func openPreparedApplication(showHoldings: Bool = false) throws -> XCUIApplication {
+        #if targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        guard let bundle = env["SORA_SIMULATOR_APP_BUNDLE"] else {
+            // Preserve the manually prepared, already running development target.
+            let app = XCUIApplication(bundleIdentifier: "co.jp.soramitsu.sora.dev.flex")
+            app.activate()
+            return app
+        }
+        guard bundle == "co.jp.soramitsu.sora.dev",
+              env["SORA_SIMULATOR_FIXTURES"] == "PUBLIC_FIXTURES_ONLY",
+              let expected = env["SORA_SIMULATOR_EXPECTED_UDID"], !expected.isEmpty,
+              env["SIMULATOR_UDID"] == expected else {
+            throw XCTSkip("The development fixture belongs to a different simulator")
+        }
+        let app = XCUIApplication(bundleIdentifier: bundle)
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-selectedLocalization", "en",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        if showHoldings {
+            // An empty wallet has no asset button. Use the Debug portfolio's
+            // fixed balances so the row is independent of a live node.
+            app.launchArguments += ["-PortfolioSample", "full"]
+        }
+        app.launch()
+        return app
+        #else
+        throw XCTSkip("UX fixtures require a disposable simulator")
+        #endif
+    }
+
     func testOnboardingScrollingKeyboardAndRecoveryChoices() throws {
         guard ProcessInfo.processInfo.environment["SORA_UX_ONBOARDING"] == "1" else {
             throw XCTSkip("Requires the isolated empty UX simulator")
         }
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "co.jp.soramitsu.sora.dev.flex")
-        app.activate()
+        let app = try openPreparedApplication()
         let create = app.buttons["Create account"]
         XCTAssertTrue(create.waitForExistence(timeout: 20))
         for _ in 0 ..< 8 where !create.isHittable { app.swipeUp() }
@@ -81,35 +96,45 @@ final class WalletUXVisualAcceptanceTests: XCTestCase {
             throw XCTSkip("Requires the isolated UX sample wallet simulator")
         }
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "co.jp.soramitsu.sora.dev.flex")
-        app.activate()
+        let automated = ProcessInfo.processInfo.environment["SORA_SIMULATOR_APP_BUNDLE"] != nil
+        let app = try openPreparedApplication(showHoldings: automated)
         // A wallet without its owner PIN binding shows the explanation instead.
         let pinPrompt = app.staticTexts.matching(NSPredicate(format: "label IN %@", [
             "Enter Pin Code",
             "Enter your PIN. SORA needs it once to protect the wallets on this iPhone."
         ])).firstMatch
-        if pinPrompt.waitForExistence(timeout: 5) {
-            let pin = try XCTUnwrap(ProcessInfo.processInfo.environment["SORA_UX_SAMPLE_PIN"])
-            for digit in pin { app.staticTexts[String(digit)].tap() }
+        if automated {
+            XCTAssertTrue(app.otherElements["MainViewAccessibilityId"].waitForExistence(timeout: 60))
         }
-        XCTAssertTrue(app.buttons["UX Sample"].waitForExistence(timeout: 25))
+        if automated || pinPrompt.waitForExistence(timeout: 5) {
+            let pin = try XCTUnwrap(ProcessInfo.processInfo.environment["SORA_UX_SAMPLE_PIN"])
+            for digit in pin {
+                let button = app.buttons[String(digit)]
+                if button.exists { button.tap() } else { app.staticTexts[String(digit)].firstMatch.tap() }
+            }
+        }
+        let scope = app.buttons[automated ? "All wallets" : "UX Sample"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 60))
         let table = app.tables.firstMatch
-        XCTAssertTrue(table.exists)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        let token = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "XOR, ", " XOR")
+        // The table can expose offscreen controls with a zero frame. Resolve
+        // the row again after scrolling instead of steering by its old frame.
+        var holdings: XCUIElement { table.buttons.matching(token).firstMatch }
         table.swipeUp()
-        let holdings = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "0 XOR")).firstMatch
-        XCTAssertTrue(holdings.isHittable, "Holdings must remain reachable below the enlarged wallet header")
-        let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = "Sample wallet scrolled holdings"
-        capture.lifetime = .keepAlways
-        add(capture)
+        for _ in 0 ..< 6 {
+            if holdings.exists && holdings.isHittable { break }
+            table.swipeUp(velocity: .slow)
+        }
+        keep(app, name: "Sample wallet scrolled holdings")
+        XCTAssertTrue(holdings.exists && holdings.isHittable,
+                      "Holdings must remain reachable below the enlarged wallet header")
         table.swipeDown()
         let activity = app.tabBars.buttons["Activity"]
         XCTAssertTrue(activity.exists)
         activity.tap()
-        let activityCapture = XCTAttachment(screenshot: app.screenshot())
-        activityCapture.name = "Sample wallet Activity"
-        activityCapture.lifetime = .keepAlways
-        add(activityCapture)
+        XCTAssertTrue(activity.isSelected)
+        keep(app, name: "Sample wallet Activity")
         let wallet = app.tabBars.buttons["Wallet"]
         XCTAssertTrue(wallet.exists)
         wallet.tap()

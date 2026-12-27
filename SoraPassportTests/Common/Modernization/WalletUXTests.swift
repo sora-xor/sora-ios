@@ -5437,6 +5437,7 @@ final class ScreenFitTests: XCTestCase {
                 report.append("\(name): \(problems.count) problems, \(BrokenConstraints.log.count) broken constraints")
                 problems.forEach { report.append("  " + $0) }
                 Set(BrokenConstraints.log.map(Self.plain)).sorted().prefix(30).forEach { report.append("  broke " + $0) }
+                BrokenConstraints.firstStack.forEach { report.append("  first from " + $0) }
                 try report.joined(separator: "\n").write(to: output.appendingPathComponent("fit-report.txt"), atomically: true, encoding: .utf8)
                 let acknowledgement = output.appendingPathComponent("capture-ack.txt")
                 try? FileManager.default.removeItem(at: acknowledgement)
@@ -5445,6 +5446,18 @@ final class ScreenFitTests: XCTestCase {
                 for _ in 0..<300 where !pictured {
                     pictured = (try? String(contentsOf: acknowledgement, encoding: .utf8)) == name
                     if !pictured { try await Task.sleep(nanoseconds: 100_000_000) }
+                }
+                // Two consecutive fixtures may both claim keyboard focus. Keep the
+                // current key window alive through dismissal so the next one
+                // does not inherit its keyboard's safe-area transition.
+                let editing = Self.descendants(UIView.self, of: window).contains {
+                    $0.isFirstResponder && ($0 is UITextView || $0 is UITextField)
+                }
+                if editing {
+                    let hidden = XCTNSNotificationExpectation(name: UIResponder.keyboardDidHideNotification)
+                    window.endEditing(true)
+                    // A hardware keyboard may not post a hide notification.
+                    _ = await XCTWaiter().fulfillment(of: [hidden], timeout: 1)
                 }
                 close(window)
                 XCTAssertTrue(pictured, "no picture was taken of \(name)")

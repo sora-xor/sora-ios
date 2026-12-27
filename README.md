@@ -144,16 +144,37 @@ they do not require funds or submit transactions, and failures fail the run. The
 scheme retains its six existing `JSONRPCPoolXYKTests` exclusions because those
 fixtures depend on a historical funded account and storage layout.
 
-Existing live-network, visual-fixture, simulator-upgrade, and physical-device
-evidence tests retain their explicit admission requirements. Without opt-in
-environment settings, the UI target runs its ordinary launch test and records
-four setup-dependent skips. The two visual tests require separately prepared
-empty or sample-wallet simulators; the historical upgrade test requires its
-public-fixture prepare/launch/verify harness. Physical migration evidence requires
-the protected controller and a production-IPA-derived installation and cannot be
-qualified by this simulator coverage run.
+The ordinary UI test checks that the app reaches the foreground with a visible
+window. Ten more cases have separate prerequisites. Six HASHI tests use a local
+chain fixture. Two large-text tests use disposable development simulators. The
+historical upgrade test uses the public-fixture matrix. The retained migration
+test requires the protected controller and a production-IPA-derived installation.
 
-Choose an available simulator name if yours differs. Debug simulator signing uses
+### Large-text UI tests
+
+Build the Debug scheme with `xcodebuild build-for-testing` for a simulator.
+Set `TEST_RUN` to the resulting `SoraPassport_iphonesimulator*.xctestrun` path.
+Use a fresh, empty simulator named `SORA-Codex-SimulatorMatrix` for each case.
+Set `EMPTY_ID` and `SAMPLE_ID` to their respective simulator UUIDs. Use a fresh
+output directory for each run.
+
+```sh
+python3 scripts/run-simulator-upgrade-matrix.py --udid "$EMPTY_ID" \
+  --xctestrun "$TEST_RUN" --output ./ux-onboarding --cases ux-onboarding
+python3 scripts/run-simulator-upgrade-matrix.py --udid "$SAMPLE_ID" \
+  --xctestrun "$TEST_RUN" --output ./ux-sample --cases ux-sample
+```
+
+Both cases use English and the largest accessibility text size. The first stops
+at the recovery choices. The second prepares public test vector 9, opens the
+sample wallet with the populated Debug portfolio, checks scrolling and tab
+navigation, and verifies the underlying wallet afterwards. The runner treats
+skipped or missing visual tests as failures.
+Keep the result bundles for their screenshots and delete the disposable
+simulators after testing.
+
+The simulator name in the ordinary unit test command can vary. The matrix
+runner checks the disposable simulator name and UUID. Debug signing uses
 Xcode's local ad-hoc identity so tests can access Keychain.
 
 The Debug suite covers the optional sample and migration-evidence helpers, which
