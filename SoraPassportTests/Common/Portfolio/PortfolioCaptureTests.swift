@@ -307,10 +307,13 @@ final class PortfolioCaptureHomeController: SoramitsuViewController {
     private var binding: PortfolioTableBinding?
 
     private let variant: PortfolioSampleData.Variant
+    private let estimatedRowHeight: CGFloat
 
-    init(home: PortfolioHome, variant: PortfolioSampleData.Variant) {
+    init(home: PortfolioHome, variant: PortfolioSampleData.Variant,
+         estimatedRowHeight: CGFloat = UITableView.automaticDimension) {
         self.home = home
         self.variant = variant
+        self.estimatedRowHeight = estimatedRowHeight
         super.init()
     }
 
@@ -322,7 +325,7 @@ final class PortfolioCaptureHomeController: SoramitsuViewController {
         super.viewDidLoad()
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         tableView.sora.backgroundColor = .custom(uiColor: .clear)
-        tableView.sora.estimatedRowHeight = UITableView.automaticDimension
+        tableView.sora.estimatedRowHeight = estimatedRowHeight
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 65, right: 0)
         tableView.sectionHeaderTopPadding = 0
