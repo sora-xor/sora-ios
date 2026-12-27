@@ -609,7 +609,8 @@ final class WalletRecoveryExporterTests: XCTestCase {
             afterInitialSourceVerification: { url in
                 guard
                     !changed,
-                    url == fixture.storeURL
+                    // The device can spell the same container /var or /private/var.
+                    url.resolvingSymlinksInPath().path == fixture.storeURL.resolvingSymlinksInPath().path
                 else {
                     return
                 }

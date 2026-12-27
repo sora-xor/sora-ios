@@ -229,6 +229,29 @@ final class ClassicPhoneLayoutTests: XCTestCase {
         window.layoutIfNeeded()
     }
 
+    // On the physical 27.2.1 runtime, the two labels containing a middle dot
+    // measured 49 and 184 points instead of 48 and 182.5. The only other
+    // changes were the adjacent spacers, pill bounds and the status light.
+    // Select that recording by measuring an independent label, never by
+    // matching the observed screen hash or the frames under test.
+    private static let wideDotHome = [
+        "home-375x667": "fe44f3f054dbfc86bc1a187638365b183d4e61ac9b4d1d84c8d7e1c02a5b4a72",
+        "home-402x874": "a63d1584d255e8ee95f5e130181a69b446a84eeacafa7b0f7a5269d7cc3878bf",
+    ]
+
+    private static func baseline(_ key: String) -> String? {
+        #if !targetEnvironment(simulator)
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        if version.majorVersion == 27, version.minorVersion == 2, let home = wideDotHome[key] {
+            let sample = UILabel()
+            sample.font = FontType.eyebrow.font
+            sample.text = "LIVE · 2h"
+            if (sample.intrinsicContentSize.width * 2).rounded() == 98 { return home }
+        }
+        #endif
+        return recorded[key]
+    }
+
     private func compare(_ name: String, _ phone: Phone, _ window: UIWindow,
                          file: StaticString = #filePath, line: UInt = #line) {
         let key = "\(name)-\(phone.name)"
@@ -237,7 +260,7 @@ final class ClassicPhoneLayoutTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("classic-layout-\(key).txt")
         try? frames.write(to: url, atomically: true, encoding: .utf8)
         print("CLASSIC-LAYOUT \(key) \(hash) \(url.path)")
-        guard let expected = Self.recorded[key] else {
+        guard let expected = Self.baseline(key) else {
             XCTFail("No recorded layout for \(key): \(hash)", file: file, line: line)
             return
         }
@@ -252,8 +275,17 @@ final class ClassicPhoneLayoutTests: XCTestCase {
             let frame = view.convert(view.bounds, to: window)
             func half(_ value: CGFloat) -> String { String(format: "%.1f", (value * 2).rounded() / 2) }
             let name = String(describing: type(of: view))
+            // With accessibility automation enabled, UIKit supplies asset names
+            // for otherwise unlabelled image views. Keep app-defined identifiers.
+            let identifier = view.accessibilityIdentifier.flatMap { id -> String? in
+                if view is UIImageView, ["googleIcon", "Wallet/delete", "Wallet/faceId",
+                                         "arrow.down.left", "arrow.up.right", "chevron.down", "info.circle"].contains(id) {
+                    return nil
+                }
+                return id
+            }
             lines.append("\(path) \(name) \(half(frame.minX)) \(half(frame.minY)) \(half(frame.width)) \(half(frame.height))"
-                + (view.isHidden ? " hidden" : "") + (view.accessibilityIdentifier.map { " #\($0)" } ?? ""))
+                + (view.isHidden ? " hidden" : "") + (identifier.map { " #\($0)" } ?? ""))
             // What UIKit builds inside its own controls is its business and changes with the system.
             guard !(view is UILabel), !(view is UIImageView), !(view is UISwitch), !(view is UITextField),
                   !(view is UIActivityIndicatorView), !(view is UIVisualEffectView) else { return }
