@@ -69,8 +69,8 @@ private final class PortfolioReadFixture {
     let keyData = Data(repeating:3,count:32), queue = OperationQueue(), engine = PortfolioReadEngine(), runtime: PortfolioReadRuntime
     let address: String; var subject: PortfolioSora2BalanceReader!
     static let coder: Result<RuntimeCoderFactory,Error> = Result {
-        let root = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId:PIIndexerClient.soraMainnetGenesis,runtimeMetadataItem:SoraPassport.RuntimeMetadataItem(chain:PIIndexerClient.soraMainnetGenesis,version:133,txVersion:131,metadata:Data(contentsOf:root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")),resolver:nil),ownTypes:Data(contentsOf:root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),dataHasher:.twox256)
+        let root = RepositoryFixtures.root
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId:PIIndexerClient.soraMainnetGenesis,runtimeMetadataItem:SoraPassport.RuntimeMetadataItem(chain:PIIndexerClient.soraMainnetGenesis,version:133,txVersion:131,metadata:Data(contentsOf:root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")),resolver:nil),ownTypes:RepositoryFixtures.runtimeTypes("runtime-sora"),dataHasher:.twox256)
         return RuntimeCoderFactory(catalog:snapshot.typeRegistryCatalog,specVersion:133,txVersion:131,metadata:snapshot.metadata)
     }
     init() throws {

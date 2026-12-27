@@ -240,12 +240,12 @@ private final class CoordinatorFixture {
     let markets: [String: String]
     var subject: PolkamarktTransactionCoordinator!
     var context: CoordinatorContext!
-    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let root = RepositoryFixtures.root
     static let metadata = try! Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec130.scale"))
     static let coder: Result<RuntimeCoderFactory, Swift.Error> = Result {
         let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis,
             runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 130, txVersion: 130, metadata: metadata, resolver: nil),
-            ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+            ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         return RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 130, txVersion: 130, metadata: snapshot.metadata)
     }
     init() throws {

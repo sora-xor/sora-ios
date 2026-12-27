@@ -1605,6 +1605,7 @@
 		8409324F2347327B0013C871 /* SoraWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8409324E2347327B0013C871 /* SoraWindow.swift */; };
 		84093251234752900013C871 /* NetworkAvailabilityLayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84093250234752900013C871 /* NetworkAvailabilityLayerService.swift */; };
 		84146E1722AEFB1700F18F1C /* String+Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84146E1622AEFB1700F18F1C /* String+Video.swift */; };
+		9A0353C908EF421D86E8DDEE /* RepositoryFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */; };
 		84146E2B22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */; };
 		841985B0247694BA004D9E03 /* Decimal+Ethereum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 841985AF247694BA004D9E03 /* Decimal+Ethereum.swift */; };
 		8427C3C02381DBE2003B0708 /* InMemoryKeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */; };
@@ -3611,6 +3612,8 @@
 		8409324E2347327B0013C871 /* SoraWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoraWindow.swift; sourceTree = "<group>"; };
 		84093250234752900013C871 /* NetworkAvailabilityLayerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkAvailabilityLayerService.swift; sourceTree = "<group>"; };
 		84146E1622AEFB1700F18F1C /* String+Video.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+Video.swift"; sourceTree = "<group>"; };
+		7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryFixtures.swift; sourceTree = "<group>"; };
+		1A673A0D652044E2B8035857 /* stage-repository-fixtures.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "stage-repository-fixtures.py"; sourceTree = "<group>"; };
 		84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreDataCacheTestFacade.swift; sourceTree = "<group>"; };
 		841985AF247694BA004D9E03 /* Decimal+Ethereum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Decimal+Ethereum.swift"; sourceTree = "<group>"; };
 		8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InMemoryKeychainManager.swift; sourceTree = "<group>"; };
@@ -5063,6 +5066,8 @@
 				945A574925DE8495003E4023 /* SubstrateStorageTestFacade.swift */,
 				02A0534A2225B34600CA290F /* DatabaseHelpers.swift */,
 				84E8DEBB225DC98200640754 /* IdentityGenerator.swift */,
+				7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */,
+				1A673A0D652044E2B8035857 /* stage-repository-fixtures.py */,
 				84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */,
 				8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */,
 			);
@@ -7726,6 +7731,7 @@
 				02623EC52178C0930011250E /* Sources */,
 				02623EC62178C0930011250E /* Frameworks */,
 				02623EC72178C0930011250E /* Resources */,
+				4B12B2E977884A6D8C18FABF /* Stage unit test fixtures */,
 			);
 			buildRules = (
 			);
@@ -8268,6 +8274,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -e\n/bin/sh \"$PROJECT_DIR/SoraPassport/Scripts/inject-google-signin-info-plist.sh\"\n";
+		};
+		4B12B2E977884A6D8C18FABF /* Stage unit test fixtures */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(PROJECT_DIR)/SoraPassportTests/Helpers/stage-repository-fixtures.py",
+			);
+			name = "Stage unit test fixtures";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RepositoryFixtures",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -9570,6 +9592,7 @@
 				0208CED2217EF8670043FCD7 /* RTests.swift in Sources */,
 				026AEA4F21B1237D002EEB67 /* IdentityVerifyOperationTests.swift in Sources */,
 				84324BAE240FB91200CA339A /* SecondaryIdentityCreateOperationTests.swift in Sources */,
+				9A0353C908EF421D86E8DDEE /* RepositoryFixtures.swift in Sources */,
 				84146E2B22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift in Sources */,
 				026AEA5121B15E95002EEB67 /* IdentityLocalRemoveOperationTests.swift in Sources */,
 				843BBB0723B1F5370047100A /* LanguageGenerator.swift in Sources */,

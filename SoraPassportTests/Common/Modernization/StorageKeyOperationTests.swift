@@ -7,12 +7,12 @@ import XCTest
 @testable import SoraPassport
 
 final class StorageKeyOperationTests: XCTestCase {
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private static let root = RepositoryFixtures.root
     private let remote = StorageKeyFactory()
     private func factory(_ type: StorageEntryType, path: StorageCodingPath = .account) throws -> RuntimeCoderFactory {
         let root = Self.root
         let bytes = try Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale"))
-        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: bytes, resolver: nil), ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: bytes, resolver: nil), ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         // Encode a small legacy runtime storage declaration, then load it through the real SCALE decoder.
         let entry = RuntimeMetadataV1.StorageEntryMetadata(name: path.itemName, modifier: .optional, type: type, defaultValue: Data(), documentation: [])
         let module = RuntimeMetadataV1.ModuleMetadata(name: path.moduleName, storage: .init(prefix: path.moduleName, entries: [entry]), calls: nil, events: nil, constants: [], errors: [], index: 0)
@@ -33,7 +33,7 @@ final class StorageKeyOperationTests: XCTestCase {
 
     func testRealDemeterPoolKeyHashesBothDimensionsAsTheRuntimeDeclares() throws {
         let root = Self.root
-        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil), ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil), ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         let factory = RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
         let entry = try XCTUnwrap(factory.metadata.getStorageMetadata(in: "DemeterFarmingPlatform", storageName: "Pools"))
         guard case let .nMap(info) = entry.type else { return XCTFail("Expected the runtime's actual pool tuple key") }

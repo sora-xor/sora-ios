@@ -48,8 +48,7 @@ final class RuntimeProviderLifecycleTests: XCTestCase {
       queue: queue, events: events, repository: repository)
   }
   private func snapshot(version: UInt32 = 133) throws -> RuntimeSnapshot {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let root = RepositoryFixtures.root
     let value = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(
       chainId: PIIndexerClient.soraMainnetGenesis,
       runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(
@@ -57,8 +56,7 @@ final class RuntimeProviderLifecycleTests: XCTestCase {
         metadata: Data(
           contentsOf: root.appendingPathComponent(
             "Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-      ownTypes: Data(
-        contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),
+      ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"),
       dataHasher: .twox256)
     return RuntimeSnapshot(
       localCommonHash: "common", localChainHash: "chain",

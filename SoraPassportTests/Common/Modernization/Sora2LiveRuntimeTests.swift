@@ -32,28 +32,16 @@ final class Sora2LiveRuntimeTests: XCTestCase {
     private static let node = "https://metadata.test/"
     private static let otherNode = "https://other.test/"
 
-    private var sourceRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func fixtureMetadata() throws -> Data {
         try Data(
-            contentsOf: sourceRoot.appendingPathComponent(
+            contentsOf: RepositoryFixtures.root.appendingPathComponent(
                 "Fixtures/Modernization/sora2-metadata-spec133.scale"
             )
         )
     }
 
     private func chainTypes() throws -> Data {
-        try Data(
-            contentsOf: sourceRoot.appendingPathComponent(
-                "SoraPassport/Resources/runtime-sora.json"
-            )
-        )
+        try RepositoryFixtures.runtimeTypes("runtime-sora")
     }
 
     private func item(
