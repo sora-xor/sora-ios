@@ -185,17 +185,30 @@ runner checks the disposable simulator name and UUID. Debug signing uses
 Xcode's local ad-hoc identity so tests can access Keychain.
 
 To run the live fold and privacy tests, use an Apple silicon Mac with Xcode
-27.2 and the iPhone Duo runtime. Build the full SoraPassport scheme for
-testing with the Debug simulator configuration. Set `TEST_RUN` to its
+and a simulator runtime that supports iPhone Duo. Build the full SoraPassport
+scheme for testing with the Debug simulator configuration. Set `TEST_RUN` to its
 `.xctestrun` file and choose a new output directory.
 
 ```sh
 python3 scripts/run-duo-tests.py --xctestrun "$TEST_RUN" --output ./duo-results
 ```
 
-The runner creates a disposable Duo and removes it on exit. It checks the
-draft and partially entered PIN across a fold, then checks that a synthetic
-preview disappears when switching displays in each direction. Inspect the
+The runner creates a disposable Duo using the newest compatible installed
+runtime and removes it on exit. Pass `--runtime` with a runtime identifier
+to reproduce a specific configuration.
+
+On Duo runtimes 27.2 (`24B91016s`) and 27.3 (`24C64`), CoreSimulator can
+report a failed migration progress window even when every migration plug-in
+succeeded and `simctl` exited zero. The runner records the terminal status
+in `boot.json` and preserves `boot.log`. It allows display checks after this
+specific incident only when the plug-in results and the simulator's
+`migration.log` agree. The boot remains marked `progress-window-failed`.
+Other failures stop the run. Pass `--require-clean-boot` to stop on any
+boot failure. These display checks cannot qualify a wallet migration.
+
+The runner checks the draft and partially entered PIN across a fold, then
+checks that a synthetic preview disappears when switching displays in
+each direction. Inspect the
 three result bundles and logs in the output directory. A skip, timeout or
 missing checkpoint fails the run.
 
