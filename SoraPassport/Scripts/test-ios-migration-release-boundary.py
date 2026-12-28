@@ -276,30 +276,41 @@ class MigrationReleaseBoundaryTests(unittest.TestCase):
 
         environment = dict(os.environ)
         environment["IOS_APP_STORE_BUILD_NUMBER_LOWER_BOUND"] = "2026081001"
-        repository_output = subprocess.run(
-            [
-                "/bin/sh",
-                str(ARCHIVER),
-                "--archive-and-export",
-                "--build-number",
-                "2026081002",
-                "--archive-path",
-                str(ROOT / "forbidden.xcarchive"),
-                "--export-path",
-                str(ROOT / "forbidden-export"),
-            ],
-            cwd=ROOT,
-            env=environment,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=30,
-        )
-        self.assertNotEqual(repository_output.returncode, 0)
-        self.assertIn("mode 0700", repository_output.stderr)
-        self.assertFalse((ROOT / "forbidden.xcarchive").exists())
-        self.assertFalse((ROOT / "forbidden-export").exists())
+        # Check both guards independently of the checkout's own permissions.
+        with tempfile.TemporaryDirectory(prefix=".archive-test-", dir=ROOT) as temporary:
+            parent = Path(temporary)
+            archive = parent / "forbidden.xcarchive"
+            export = parent / "forbidden-export"
+            for mode, diagnostic in (
+                (0o755, "candidate archive path parent must be current-user-owned mode 0700"),
+                (0o700, "candidate archive path must remain outside the repository"),
+            ):
+                with self.subTest(parent_mode=oct(mode)):
+                    parent.chmod(mode)
+                    result = subprocess.run(
+                        [
+                            "/bin/sh",
+                            str(ARCHIVER),
+                            "--archive-and-export",
+                            "--build-number",
+                            "2026081002",
+                            "--archive-path",
+                            str(archive),
+                            "--export-path",
+                            str(export),
+                        ],
+                        cwd=ROOT,
+                        env=environment,
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(os.path.lexists(archive))
+                    self.assertFalse(os.path.lexists(export))
 
         stale_environment = dict(os.environ)
         stale_environment["IOS_APP_STORE_BUILD_NUMBER_LOWER_BOUND"] = "2026081002"

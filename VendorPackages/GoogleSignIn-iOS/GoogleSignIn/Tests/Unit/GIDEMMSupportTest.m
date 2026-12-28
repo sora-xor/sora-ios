@@ -28,6 +28,7 @@
 
 #import "GoogleSignIn/Sources/GIDEMMErrorHandler.h"
 #import "GoogleSignIn/Sources/GIDMDMPasscodeState.h"
+#import "GoogleSignIn/Sources/GIDSignInStrings.h"
 #import "GoogleSignIn/Tests/Unit/OIDAuthState+Testing.h"
 #import "GoogleSignIn/Tests/Unit/GIDFailingOIDAuthState.h"
 #import "GoogleSignIn/Tests/Unit/GIDFakeFetcher.h"
@@ -108,7 +109,9 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
 
   // Pretend to touch the "Cancel" button.
   UIAlertAction *action = alert.actions[0];
-  XCTAssertEqualObjects(action.title, @"Cancel");
+  XCTAssertEqual(action.style, UIAlertActionStyleCancel);
+  XCTAssertEqualObjects(action.title,
+                        [GIDSignInStrings localizedStringForKey:@"Cancel" text:@"Cancel"]);
   action.actionHandler(action);
 
   [self waitForExpectations:@[emmErrorExpectation] timeout:1];
