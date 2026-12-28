@@ -682,6 +682,74 @@ private struct DuoLoading: Loadable {
     var activityIndicatorWindow: UIWindow?
 }
 
+extension WalletDisplayTests {
+    private struct HingeTimeout: Error, CustomStringConvertible {
+        let stage: String
+        let observed: String
+        var description: String { "Timed out waiting for \(stage), last hinge status \(observed)" }
+    }
+
+    // Keep the deadline independent of the simulator's scheduling delays. A transient
+    // observation during the layout change is insufficient to complete a stage.
+    private func waitForTransition(
+        _ stage: String,
+        timeout: TimeInterval = 900,
+        matches: () -> Bool,
+        observed: () -> String,
+        whileWaiting: () -> Void = {},
+        settle: () async throws -> Void = {}
+    ) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            try Task.checkCancellation()
+            if matches() {
+                try await settle()
+                if matches() { return }
+            }
+            whileWaiting()
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        throw HingeTimeout(stage: stage, observed: observed())
+    }
+
+    func testHingeWaitRejectsReopenedDisplayDuringLayout() async throws {
+        var closed = true
+        do {
+            try await waitForTransition(
+                "closed-again", timeout: 0, matches: { closed },
+                observed: { closed ? "closed" : "open" }, settle: { closed = false }
+            )
+            XCTFail("An unstable close must not complete the fold")
+        } catch let error as HingeTimeout {
+            XCTAssertEqual(error.stage, "closed-again")
+            XCTAssertEqual(error.observed, "open")
+        }
+    }
+
+    func testHingeWaitTimesOutBeforeCheckingConcealment() async throws {
+        do {
+            try await waitForTransition(
+                "closed-again", timeout: 0, matches: { false }, observed: { "open" },
+                settle: { XCTFail("The display never closed") }
+            )
+            XCTFail("A missing close must not complete the fold")
+        } catch let error as HingeTimeout {
+            XCTAssertEqual(error.observed, "open")
+        }
+    }
+
+    func testHingeWaitAcceptsStableTransitionAfterPolling() async throws {
+        var closed = false
+        var layouts = 0
+        try await waitForTransition(
+            "closed-again", timeout: 10, matches: { closed }, observed: { String(closed) },
+            whileWaiting: { closed = true }, settle: { layouts += 1 }
+        )
+        XCTAssertEqual(layouts, 1)
+    }
+}
+
 /// The wallet in the app's own window on a simulator with a hinge (iPhone Duo).
 ///
 /// These three tests replace the app's window, add a disposable PIN when the simulator has none, and
@@ -778,19 +846,17 @@ extension WalletDisplayTests {
             print("DUO " + report)
             try report.write(to: directory.appendingPathComponent("duo-" + stage + ".txt"), atomically: true, encoding: .utf8)
         }
-        func waitFor(_ state: UIHinge.Status, _ stage: String) async throws {
+        func waitFor(_ state: UIHinge.Status, _ stage: String, whileWaiting: () -> Void = {}) async throws {
             try record("waiting-" + stage)
-            for _ in 0..<1800 {
-                if pose == state {
+            try await waitForTransition(
+                stage, matches: { pose == state }, observed: { String(pose.rawValue) },
+                whileWaiting: whileWaiting,
+                settle: {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     window.layoutIfNeeded()
-                    try record(stage)
-                    return
                 }
-                try await Task.sleep(nanoseconds: 500_000_000)
-            }
-            XCTFail("Did not observe the requested hinge status for " + stage)
-            throw NSError(domain: "DuoPose", code: 1)
+            )
+            try record(stage)
         }
         func centerReachable(_ control: UIView, in host: UIWindow) -> Bool {
             let center = control.convert(CGPoint(x: control.bounds.midX, y: control.bounds.midY), to: host)
@@ -886,9 +952,7 @@ extension WalletDisplayTests {
             var lastVisible = revealedAt
             let initialSize = window.bounds.size
             try record("open-revealed")
-            try record("waiting-closed-again")
-            for _ in 0..<9000 {
-                if pose == .closed { break }
+            try await waitFor(.closed, "closed-again") {
                 let now = ProcessInfo.processInfo.systemUptime
                 if value.text == "SYNTHETIC-PREVIEW" {
                     lastVisible = now
@@ -899,18 +963,15 @@ extension WalletDisplayTests {
                         revealedAt = now
                     }
                 }
-                try await Task.sleep(nanoseconds: 100_000_000)
             }
-            XCTAssertEqual(pose, .closed)
-            try await Task.sleep(nanoseconds: 1_000_000_000)
-            try record("closed-again")
+            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - lastVisible, 5, "The preview must be visible just before closing")
             print("DUO privacy secondsSinceShow=\(ProcessInfo.processInfo.systemUptime - revealedAt) secondsSinceLastVisible=\(ProcessInfo.processInfo.systemUptime - lastVisible)")
             XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - revealedAt, 60, "The hinge move must precede the ordinary secret timeout")
         } else {
             reveal.sendActions(for: .touchUpInside)
             try record("stationary-hide-by-button")
         }
-        XCTAssertTrue(value.text?.isEmpty != false)
+        XCTAssertTrue(value.text?.isEmpty != false && value.isHidden)
         XCTAssertTrue(navigation.topViewController === secret)
         navigation.popViewController(animated: false)
         XCTAssertTrue(navigation.topViewController === send)
@@ -973,27 +1034,27 @@ extension WalletDisplayTests {
         let originalSize = window.bounds.size
         print("DUO-PRIVACY ready, hinge=\(initial.rawValue), size=\(originalSize)")
         let initialClosed = initial == .closed
-        let deadline = now() + 900
         var lastVisible = now()
         var concealTime: TimeInterval?
-        while now() < deadline {
-            let visible = value.text == "SYNTHETIC-PREVIEW"
-            if visible { lastVisible = now() }
-            if !visible && concealTime == nil { concealTime = now() }
-            if pose != .unknown && (pose == .closed) != initialClosed { break }
-            if pose == initial && window.bounds.size == originalSize && visible && now() - revealedAt >= 20 {
-                // Renew via the real Show button while the original display is
-                // still active. This keeps a slow operator inside the 60 s timer.
-                reveal.sendActions(for: .touchUpInside)
-                reveal.sendActions(for: .touchUpInside)
-                XCTAssertTrue(value.text == "SYNTHETIC-PREVIEW")
-                revealedAt = now()
+        try await waitForTransition(
+            "display change",
+            matches: { pose != .unknown && (pose == .closed) != initialClosed },
+            observed: { String(pose.rawValue) },
+            whileWaiting: {
+                let visible = value.text == "SYNTHETIC-PREVIEW"
+                if visible { lastVisible = now() }
+                if !visible && concealTime == nil { concealTime = now() }
+                if pose == initial && window.bounds.size == originalSize && visible && now() - revealedAt >= 20 {
+                    // Renew via the real Show button while the original display is
+                    // still active. This keeps a slow operator inside the 60 s timer.
+                    reveal.sendActions(for: .touchUpInside)
+                    reveal.sendActions(for: .touchUpInside)
+                    XCTAssertTrue(value.text == "SYNTHETIC-PREVIEW")
+                    revealedAt = now()
+                }
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
-        }
+        )
         let crossedAt = now()
-        XCTAssertNotEqual(pose, .unknown)
-        XCTAssertNotEqual(pose == .closed, initialClosed)
         for _ in 0..<10 {
             if value.text?.isEmpty != false { break }
             try await Task.sleep(nanoseconds: 100_000_000)
