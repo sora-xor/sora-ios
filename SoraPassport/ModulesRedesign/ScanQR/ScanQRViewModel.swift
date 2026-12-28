@@ -520,6 +520,7 @@ extension ScanQRViewModel: ScanQRViewModelProtocol {
         }
     }
     
+    @MainActor
     func showMyQrCode() {
         if isGeneratedQRCodeScreenShown {
             view?.controller.dismiss(animated: true)

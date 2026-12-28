@@ -339,6 +339,7 @@ extension ContactsViewModel: ContactsViewModelProtocol {
         scheduleSearch()
     }
     
+    @MainActor
     func openQR() {
         guard isCurrentWallet else { return }
         wireframe.showScanQR(on: view?.controller,

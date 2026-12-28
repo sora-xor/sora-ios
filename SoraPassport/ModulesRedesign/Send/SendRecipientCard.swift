@@ -11,7 +11,7 @@ import UIKit
 final class SendRecipientCard: SoramitsuView {
     /// The text of the field changed.
     var onText: ((String) -> Void)?
-    var onScan: (() -> Void)?
+    var onScan: (@MainActor () -> Void)?
     /// The chosen recipient was taken back.
     var onClear: (() -> Void)?
     var copyAddress: (String) -> Void = { UIPasteboard.general.string = $0 }

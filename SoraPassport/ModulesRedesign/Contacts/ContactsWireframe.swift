@@ -22,6 +22,7 @@ import RobinHood
 import SoraFoundation
 
 protocol ContactsWireframeProtocol {    
+    @MainActor
     func showScanQR(on view: UIViewController?,
                     networkFacade: WalletNetworkOperationFactoryProtocol,
                     assetManager: AssetManagerProtocol,

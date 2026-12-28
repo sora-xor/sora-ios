@@ -45,11 +45,13 @@ protocol AccountCreateInteractorOutputProtocol: AnyObject {
     func didReceive(backupDerivationPath: String)
     func didReceiveMnemonicGeneration(error: Swift.Error)
     func didReceive(words: [String], afterConfirmationFail: Bool)
+    @MainActor
     func didCompleteConfirmation(for account: AccountItem)
     func didReceive(error: Swift.Error)
 }
 
 protocol AccountCreateWireframeProtocol: AlertPresentable, ErrorPresentable, ModalAlertPresenting, Authorizable, Loadable {
+    @MainActor
     func proceed(on controller: UIViewController?)
     func confirm(from view: AccountCreateViewProtocol?,
                  request: AccountCreationRequest,

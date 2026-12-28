@@ -22,8 +22,8 @@ final class AccountImportedItem: NSObject {
     let accountName: String?
     let accountAddress: String
     let areThereAnotherAccounts: Bool
-    var continueTapHandler: (() -> Void)? = nil
-    var loadMoreTapHandler: (() -> Void)? = nil
+    var continueTapHandler: (@MainActor () -> Void)?
+    var loadMoreTapHandler: (@MainActor () -> Void)?
 
     init(accountName: String? = nil, accountAddress: String, areThereAnotherAccounts: Bool) {
         self.accountName = accountName
