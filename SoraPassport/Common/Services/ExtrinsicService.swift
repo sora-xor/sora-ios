@@ -1559,10 +1559,11 @@ enum Sora2SignedFeeRevalidation {
 /// Mirrors the bounded JSON-RPC operation while exposing the exact point at
 /// which the engine is invoked. Merely configuring parameters is still a
 /// definitive pre-transport state.
-private final class PreparedExtrinsicRPCOperation: BaseOperation<String> {
+// The phase lock serializes request state. Configuration and response use locked slots.
+private final class PreparedExtrinsicRPCOperation: BaseOperation<String>, @unchecked Sendable {
     let engine: JSONRPCEngine
     let method: String
-    var parameters: [String]?
+    @OperationSlot var parameters: [String]?
     let timeout: Int
     let preTransportValidation: () throws -> Void
     let transportDidHandoff: () -> Void
@@ -1601,7 +1602,7 @@ private final class PreparedExtrinsicRPCOperation: BaseOperation<String> {
         }
 
         let semaphore = DispatchSemaphore(value: 0)
-        var callResult: Result<String, Error>?
+        let responseSlot = OperationSlot<Result<String, Error>>()
         do {
             try preTransportValidation()
             guard !isCancelled else {
@@ -1621,7 +1622,7 @@ private final class PreparedExtrinsicRPCOperation: BaseOperation<String> {
                     method,
                     params: parameters
                 ) { (response: Result<String, Error>) in
-                    callResult = response
+                    responseSlot.wrappedValue = response
                     semaphore.signal()
                 }
                 requestId = issuedRequestId
@@ -1649,7 +1650,7 @@ private final class PreparedExtrinsicRPCOperation: BaseOperation<String> {
                 return
             }
 
-            if let callResult {
+            if let callResult = responseSlot.wrappedValue {
                 result = callResult
             }
         } catch {

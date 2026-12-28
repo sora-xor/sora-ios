@@ -90,3 +90,131 @@ final class StorageKeyOperationTests: XCTestCase {
 }
 private enum StorageTestError: Error { case upstream }
 private final class StorageTestLocalKeys: ChainStorageIdFactoryProtocol { func createIdentifier(for key: Data) -> String { "local:" + key.toHex() } }
+
+final class WalletOperationHandoffTests: XCTestCase {
+    private final class RecordingManager: OperationManagerProtocol {
+        var scheduled: [Operation] = []
+        func enqueue(operations: [Operation], in mode: OperationMode) {
+            scheduled.append(contentsOf: operations)
+        }
+    }
+
+    private final class SilentTask: Longrunable {
+        typealias ResultType = Int
+        let started = DispatchSemaphore(value: 0)
+        let cancelled = DispatchSemaphore(value: 0)
+        func start(with completionClosure: @escaping (Result<Int, Error>) -> Void) {
+            started.signal()
+        }
+        func cancel() { cancelled.signal() }
+    }
+
+    func testConfigurationOverrideRunsOnceAndIsClearedOnCancellation() {
+        final class CustomOperation: BaseOperation<Int>, @unchecked Sendable {
+            @OperationSlot private var customConfiguration: OperationConfigBlock?
+            override var configurationBlock: OperationConfigBlock? {
+                get { customConfiguration }
+                set { customConfiguration = newValue }
+            }
+        }
+
+        let operation = CustomOperation()
+        var calls = 0
+        operation.configurationBlock = { calls += 1 }
+        operation.main()
+        operation.main()
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(operation.configurationBlock)
+
+        let cancelled = CustomOperation()
+        cancelled.configurationBlock = { XCTFail("Cancelled configuration ran") }
+        cancelled.cancel()
+        cancelled.main()
+        XCTAssertNil(cancelled.configurationBlock)
+    }
+
+    func testOnlyTheFirstSynchronousResponseIsPublished() throws {
+        struct DoubleCallback: Longrunable {
+            typealias ResultType = Int
+            func start(with callback: @escaping (Result<Int, Error>) -> Void) {
+                callback(.success(1))
+                callback(.success(2))
+            }
+            func cancel() {}
+        }
+        let operation = LongrunOperation(longrun: AnyLongrun(longrun: DoubleCallback()))
+        operation.main()
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 1)
+    }
+
+    func testCancellingAnUnresponsiveTaskReleasesTheWorker() {
+        let task = SilentTask()
+        let operation = LongrunOperation(longrun: AnyLongrun(longrun: task))
+        let finished = expectation(description: "Worker returned without a callback")
+        operation.completionBlock = { finished.fulfill() }
+        let queue = OperationQueue()
+        queue.addOperation(operation)
+        XCTAssertEqual(task.started.wait(timeout: .now() + 10), .success)
+        operation.cancel()
+        operation.cancel()
+        wait(for: [finished], timeout: 10)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertNil(operation.result)
+        XCTAssertEqual(task.cancelled.wait(timeout: .now()), .success)
+        XCTAssertEqual(task.cancelled.wait(timeout: .now()), .timedOut)
+    }
+
+    func testSecondStartIsRejectedAndCancellationReachesTheScheduledBatch() {
+        let manager = RecordingManager()
+        let child = BaseOperation<Int>()
+        let batch = OperationCombiningService<Int>(operationManager: manager) {
+            [CompoundOperationWrapper(targetOperation: child)]
+        }
+        batch.start { _ in }
+        XCTAssertEqual(batch.state, .running)
+        var rejected = false
+        batch.start { result in
+            if case .failure(OperationCombiningServiceError.alreadyRunningOrFinished) = result {
+                rejected = true
+            }
+        }
+        XCTAssertTrue(rejected)
+        XCTAssertEqual(manager.scheduled.count, 2)
+        batch.cancel()
+        XCTAssertEqual(batch.state, .finished)
+        XCTAssertTrue(manager.scheduled.allSatisfy(\.isCancelled))
+        // The test manager holds the operations instead of executing them.
+        manager.scheduled.forEach { $0.completionBlock = nil }
+    }
+
+    func testCancellingWhileBuildingDependenciesDoesNotEnqueueThem() {
+        let manager = RecordingManager()
+        let child = BaseOperation<Int>()
+        var batch: OperationCombiningService<Int>!
+        batch = OperationCombiningService(operationManager: manager) { [weak child] in
+            batch.cancel()
+            return [CompoundOperationWrapper(targetOperation: try XCTUnwrap(child))]
+        }
+        defer { batch = nil }
+        var completed = 0
+        batch.start { result in
+            if case .failure(BaseOperationError.parentOperationCancelled) = result { completed += 1 }
+        }
+        XCTAssertEqual(completed, 1)
+        XCTAssertEqual(batch.state, .finished)
+        XCTAssertTrue(manager.scheduled.isEmpty)
+        XCTAssertTrue(child.isCancelled)
+    }
+
+    func testConfigurationIsClaimedOnceAndMayReadItsOwnSlot() {
+        let operation = BaseOperation<Int>()
+        var count = 0
+        operation.configurationBlock = { [weak operation] in
+            XCTAssertNil(operation?.configurationBlock)
+            count += 1
+        }
+        operation.main()
+        operation.main()
+        XCTAssertEqual(count, 1)
+    }
+}

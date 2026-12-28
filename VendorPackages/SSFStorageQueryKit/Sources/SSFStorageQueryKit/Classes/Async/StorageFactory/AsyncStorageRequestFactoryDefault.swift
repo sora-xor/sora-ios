@@ -165,7 +165,7 @@ final class AsyncStorageRequestDefault: AsyncStorageRequestFactory {
             storageKeyFactory: storageKeyFactory,
             keyParams: keyParams
         )
-        let keys = try await keysWorker.performEncoding()
+        let keys = try keysWorker.performEncoding()
 
         return try await queryItemsByPrefix(
             engine: engine,

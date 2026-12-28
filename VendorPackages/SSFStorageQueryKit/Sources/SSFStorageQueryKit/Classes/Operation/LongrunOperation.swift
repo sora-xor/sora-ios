@@ -68,8 +68,8 @@ class LongrunOperation<T>: BaseOperation<T> {
             return
         }
 
-        Task {
-            longrun.start { [weak self] result in
+        Task { [self] in
+            self.longrun.start { [weak self] result in
                 self?.result = result
                 self?.finish()
             }

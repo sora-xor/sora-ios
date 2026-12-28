@@ -29,8 +29,10 @@ enum StorageKeyEncodingOperationError: Error {
     case invalidStoragePath
 }
 
-class UnkeyedEncodingOperation: BaseOperation<Data> {
-    var codingFactory: RuntimeCoderFactoryProtocol?
+// OperationQueue runs each encoder once. OperationSlot protects mutable
+// inputs handed off by the configuration callbacks before encoding.
+final class UnkeyedEncodingOperation: BaseOperation<Data>, @unchecked Sendable {
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
     let storageKeyFactory: StorageKeyFactoryProtocol
@@ -81,9 +83,9 @@ class UnkeyedEncodingOperation: BaseOperation<Data> {
     }
 }
 
-class MapKeyEncodingOperation<T: Encodable>: BaseOperation<[Data]> {
-    var keyParams: [T]?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+final class MapKeyEncodingOperation<T: Encodable>: BaseOperation<[Data]>, @unchecked Sendable {
+    @OperationSlot var keyParams: [T]?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
     let storageKeyFactory: StorageKeyFactoryProtocol
@@ -172,10 +174,10 @@ class MapKeyEncodingOperation<T: Encodable>: BaseOperation<[Data]> {
     }
 }
 
-class DoubleMapKeyEncodingOperation<T1: Encodable, T2: Encodable>: BaseOperation<[Data]> {
-    var keyParams1: [T1]?
-    var keyParams2: [T2]?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+final class DoubleMapKeyEncodingOperation<T1: Encodable, T2: Encodable>: BaseOperation<[Data]>, @unchecked Sendable {
+    @OperationSlot var keyParams1: [T1]?
+    @OperationSlot var keyParams2: [T2]?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
     let storageKeyFactory: StorageKeyFactoryProtocol
@@ -265,9 +267,9 @@ class DoubleMapKeyEncodingOperation<T1: Encodable, T2: Encodable>: BaseOperation
     }
 }
 
-class NMapKeyEncodingOperation: BaseOperation<[Data]> {
-    var keyParams: [[any NMapKeyParamProtocol]]?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+final class NMapKeyEncodingOperation: BaseOperation<[Data]>, @unchecked Sendable {
+    @OperationSlot var keyParams: [[any NMapKeyParamProtocol]]?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
     let storageKeyFactory: StorageKeyFactoryProtocol

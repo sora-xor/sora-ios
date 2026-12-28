@@ -18,7 +18,8 @@
 import sorawallet
 import Foundation
 
-public final class SubqueryReferralRewardsOperation<ResultType>: PIAsyncOperation<ResultType> {
+// Inputs are immutable after initialization. PIAsyncOperation serializes start, cancellation and completion.
+public final class SubqueryReferralRewardsOperation<ResultType>: PIAsyncOperation<ResultType>, @unchecked Sendable {
     private let address: String
     private let count: Int
     private let client: PIIndexerClient

@@ -12,7 +12,9 @@ import Foundation
  *  Operation does nothing if result is set when operation starts.
  */
 
-public final class ClosureOperation<ResultType>: BaseOperation<ResultType> {
+// The closure is immutable and executed once by OperationQueue. Its caller
+// remains responsible for the objects captured by the closure.
+public final class ClosureOperation<ResultType>: BaseOperation<ResultType>, @unchecked Sendable {
     /// Closure to execute to produce operation result.
     public let closure: () throws -> ResultType
 
