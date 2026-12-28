@@ -110,9 +110,16 @@ xcodebuild test -project SoraPassport.xcodeproj -scheme SoraPassport \
   -configuration Debug \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' \
   -only-testing:SoraPassportTests -onlyUsePackageVersionsFromResolvedFile \
+  LM_FORCE_LINK_GENERATION=YES \
   -parallel-testing-enabled NO
 
 ```
+
+The project runs App Intents metadata extraction even when the app has no
+intents. Pass `LM_FORCE_LINK_GENERATION=YES` to xcodebuild so Swift package
+targets also run the scan. The coverage, Release test and archive scripts
+already do this. The Google Sign-In phase runs on every build because its
+client settings can change independently of the processed Info.plist.
 
 The complete production line-coverage gate runs the app unit, integration, and UI
 test targets, plus the app-owned NexusTransferCodec package. Use a disposable

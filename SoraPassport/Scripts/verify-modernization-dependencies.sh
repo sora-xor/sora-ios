@@ -152,14 +152,15 @@ for target_id in target_ids:
         phase.get("isa") != "PBXShellScriptBuildPhase"
         or phase.get("shellPath") != "/bin/sh"
         or phase.get("shellScript") != expected_script
+        or str(phase.get("alwaysOutOfDate")) != "1"
         or phase.get("inputPaths") != expected_input_paths
         or phase.get("inputFileListPaths") != []
         or str(phase.get("buildActionMask")) != "2147483647"
         or str(phase.get("runOnlyForDeploymentPostprocessing")) != "0"
     ):
         fail(
-            f"{target_name} Google Sign-In phase must declare the exact processed "
-            "Info.plist input dependency"
+            f"{target_name} Google Sign-In phase must run every build and declare "
+            "the exact processed Info.plist input dependency"
         )
     observed[target_name] = phase_id
 
@@ -1154,6 +1155,7 @@ run_release_source_gate() {
         echo "error: Xcode Swift parser is unavailable for the iOS release source gate" >&2
         return 1
     fi
+    # Syntax-only parsing runs on the Mac. Do not inherit an iOS sysroot from Xcode.
     for swift_source in \
         "${modernization_tests}" \
         "${account_creation_helper}" \
@@ -1161,7 +1163,7 @@ run_release_source_gate() {
         "${websocket_engine}" \
         "${reachability_manager}"
     do
-        if ! /usr/bin/xcrun swiftc -frontend -parse "${swift_source}"; then
+        if ! /usr/bin/xcrun --sdk macosx swiftc -frontend -parse "${swift_source}"; then
             echo "error: iOS release Swift source does not parse: ${swift_source}" >&2
             return 1
         fi

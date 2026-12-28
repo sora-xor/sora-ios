@@ -65,6 +65,7 @@ PY
 source_packages="${SORA_SOURCE_PACKAGES_PATH:-$stage_parent/SourcePackages}"
 args=(-project "$stage/SoraPassport.xcodeproj" -scheme SoraPassport -configuration Release
       -destination generic/platform=iOS -onlyUsePackageVersionsFromResolvedFile
+      LM_FORCE_LINK_GENERATION=YES
       "MARKETING_VERSION=$SORA_MARKETING_VERSION" "CURRENT_PROJECT_VERSION=$SORA_BUILD_NUMBER"
       -clonedSourcePackagesDirPath "$source_packages")
 [[ -z "${SORA_DERIVED_DATA_PATH:-}" ]] || args+=(-derivedDataPath "$SORA_DERIVED_DATA_PATH")
