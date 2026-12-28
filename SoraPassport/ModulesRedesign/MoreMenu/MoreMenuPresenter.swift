@@ -141,35 +141,35 @@ final class MoreMenuPresenter: MoreMenuPresenterProtocol {
     }
 
     func showAppSettings() {
-        wireframe.showAppSettings(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showAppSettings(from: self?.view) }
     }
 
     func showAccounts() {
-        wireframe.showChangeAccountView(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showChangeAccountView(from: self?.view) }
     }
 
     func showPolkamarkt() {
-        wireframe.showPolkamarkt(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showPolkamarkt(from: self?.view) }
     }
 
     func showNodes() {
-        wireframe.showNodes(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showNodes(from: self?.view) }
     }
 
     func showHashiBridge() {
-        wireframe.showHashiBridge(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showHashiBridge(from: self?.view) }
     }
 
     func showInviteFriends() {
-        wireframe.showFriendsView(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showFriendsView(from: self?.view) }
     }
 
     func showInformation() {
-        wireframe.showInformation(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showInformation(from: self?.view) }
     }
 
     func showLoginAndSecurity() {
-        wireframe.showSecurity(from: view)
+        performWalletUI { [weak self] in self?.wireframe.showSecurity(from: self?.view) }
     }
 }
 

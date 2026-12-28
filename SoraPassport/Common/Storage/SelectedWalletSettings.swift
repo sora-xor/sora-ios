@@ -1484,32 +1484,24 @@ final class WalletCloudBackupRecoveryService {
         drive = recoveryDrive
         authorizedAccount = { chosen.value }
         self.backupAccountStore = backupAccountStore
-        authorize = {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
-                Task { @MainActor in
-                    chosen.value = nil
-                    // Recovery must let the user choose the backup's Google account
-                    // even when ordinary cloud browsing already has a saved session.
-                    GIDSignIn.sharedInstance.signIn(withPresenting: viewController, hint: nil,
-                        additionalScopes: [kGTLRAuthScopeDriveAppdata]) { result, error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        guard let user = result?.user,
-                              user.grantedScopes?.contains(kGTLRAuthScopeDriveAppdata) == true else {
-                            continuation.resume(returning: false)
-                            return
-                        }
-                        recoveryDrive.set(authorizer: user.fetcherAuthorizer)
-                        let userID = (user.userID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let email = user.profile?.email.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        chosen.value = userID.isEmpty ? nil
-                            : CloudStorageAccountIdentity(userID: userID, email: email.isEmpty ? nil : email)
-                        continuation.resume(returning: true)
-                    }
-                }
+        authorize = { @MainActor in
+            chosen.value = nil
+            // Recovery must offer account selection even if ordinary browsing
+            // already has a saved session. Bind the account only after consent.
+            let response: GIDSignInResult? = try await GIDSignIn.sharedInstance.signIn(
+                withPresenting: viewController, hint: nil,
+                additionalScopes: [kGTLRAuthScopeDriveAppdata]
+            )
+            guard let user = response?.user,
+                  user.grantedScopes?.contains(kGTLRAuthScopeDriveAppdata) == true else {
+                return false
             }
+            recoveryDrive.set(authorizer: user.fetcherAuthorizer)
+            let userID = (user.userID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let email = user.profile?.email.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            chosen.value = userID.isEmpty ? nil
+                : CloudStorageAccountIdentity(userID: userID, email: email.isEmpty ? nil : email)
+            return true
         }
     }
 

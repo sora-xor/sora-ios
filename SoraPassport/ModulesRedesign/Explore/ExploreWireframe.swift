@@ -21,14 +21,19 @@ import SoraUIKit
 
 
 protocol ExploreWireframeProtocol {
+    @MainActor
     func showAssetDetails(on viewController: UIViewController?, assetId: String)
+    @MainActor
     func showAccountPoolDetails(on viewController: UIViewController?, poolInfo: PoolInfo)
+    @MainActor
     func showLiquidity(on controller: UIViewController?)
+    @MainActor
     func showFarmDetails(on viewController: UIViewController?, farm: Farm)
 }
 
 extension ExploreWireframeProtocol {
     /// Opens a pool: with the account's own position when it has one.
+    @MainActor
     func showPool(_ pool: ExplorePoolViewModel, accountPools: PoolsServiceInputProtocol?, on controller: UIViewController?) {
         let baseAssetId = pool.baseAssetId ?? "", targetAssetId = pool.targetAssetId ?? ""
         if let own = accountPools?.loadTargetPools(for: baseAssetId).first(where: { $0.targetAssetId == targetAssetId }) {

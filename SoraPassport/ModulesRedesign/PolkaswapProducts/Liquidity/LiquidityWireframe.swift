@@ -327,6 +327,7 @@ enum LiquidityTransferInfoFactory {
 }
 
 protocol LiquidityWireframeProtocol: AlertPresentable {
+    @MainActor
     func showChoiсeBaseAsset(on controller: UIViewController?,
                              assetManager: AssetManagerProtocol,
                              fiatService: FiatServiceProtocol,

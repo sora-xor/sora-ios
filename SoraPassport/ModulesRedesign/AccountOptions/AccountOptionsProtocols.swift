@@ -61,21 +61,27 @@ protocol AccountOptionsInteractorOutputProtocol: AnyObject {
 }
 
 protocol AccountOptionsWireframeProtocol: Loadable {
+    @MainActor
     func showPassphrase(from view: AccountOptionsViewProtocol?, account: AccountItem)
+    @MainActor
     func showRawSeed(from view: AccountOptionsViewProtocol?, account: AccountItem)
+    @MainActor
     func showJson(account: AccountItem, from view: AccountOptionsViewProtocol?)
     func showRoot()
     func back(from view: AccountOptionsViewProtocol?)
     func dismissAfterDeletion(from view: AccountOptionsViewProtocol?)
+    @MainActor
     func showLogout(from view: AccountOptionsViewProtocol?, isNeedCustomNodeText: Bool, completionBlock: (() -> Void)?)
     /// Shows the backup password screen, which reads the wallet secret only
     /// under `authorization`, or under one `reauthorize` asks for once it
     /// has lapsed or been used.
+    @MainActor
     func setupBackupAccountPassword(on controller: AccountOptionsViewProtocol?,
                                     account: OpenBackupAccount,
                                     authorization: AccountOptionsCloudBackupAuthorization,
                                     reauthorize: @escaping AccountOptionsCloudBackupReauthorization,
                                     completion: @escaping () -> Void)
+    @MainActor
     func authorizeCloudBackup(from view: AccountOptionsViewProtocol?,
                               completion: @escaping AuthorizationCompletionBlock)
 }

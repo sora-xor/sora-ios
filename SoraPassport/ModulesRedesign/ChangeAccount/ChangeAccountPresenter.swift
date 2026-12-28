@@ -275,7 +275,10 @@ extension ChangeAccountPresenter: ChangeAccountPresenterProtocol {
             return
         }
 
-        wireframe?.showExportAccounts(accounts: accountItemsToExport, from: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showExportAccounts(accounts: accountItemsToExport, from: view)
+        }
     }
 
     private func explain(_ title: String, message: String? = nil, from controller: UIViewController) {
@@ -330,9 +333,12 @@ extension ChangeAccountPresenter: ChangeAccountPresenterProtocol {
     }
 
     private func showAddAccountStart(from controller: UIViewController) {
-        wireframe?.showStart(from: controller) { [weak self] in
-            self?.getAccounts()
-            self?.serviceCoordinator.checkMigration()
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showStart(from: controller) { [weak self] in
+                self?.getAccounts()
+                self?.serviceCoordinator.checkMigration()
+            }
         }
     }
 

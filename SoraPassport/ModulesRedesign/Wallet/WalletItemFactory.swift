@@ -54,9 +54,11 @@ final class WalletItemFactory: WalletItemFactoryProtocol {
         let friendsItem = FriendsItem()
         
         friendsItem.onClose = { [weak walletViewModel] in
-            guard let walletViewModel = walletViewModel else { return }
-            walletViewModel.closeReferralProgram()
-            walletViewModel.updateItems()
+            performWalletUI { [weak walletViewModel] in
+                guard let walletViewModel else { return }
+                walletViewModel.closeReferralProgram()
+                walletViewModel.updateItems()
+            }
         }
         
         friendsItem.onTap = { [weak walletViewModel] in
@@ -120,7 +122,7 @@ final class WalletItemFactory: WalletItemFactoryProtocol {
         editViewItem.onTap = { [weak walletViewModel] in
             guard let walletViewModel = walletViewModel else { return }
             walletViewModel.showEditView(poolsService: poolsService, editViewService: editViewService) { [weak walletViewModel] in
-                Task { @MainActor in walletViewModel?.updateItems() }
+                performWalletUI { [weak walletViewModel] in walletViewModel?.updateItems() }
             }
         }
         

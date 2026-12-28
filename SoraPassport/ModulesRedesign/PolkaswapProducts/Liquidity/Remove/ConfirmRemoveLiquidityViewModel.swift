@@ -444,9 +444,12 @@ extension ConfirmRemoveLiquidityViewModel {
             item: swapTransaction,
             accountAddress: reviewedAccount?.address
         ))
-        guard isConfirmationActive else { return }
-        wireframe?.showActivityDetails(on: view?.controller, model: swapTransaction, assetManager: assetManager) { [weak self] in
-            self?.view?.dismiss(competion: self?.completionHandler)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            guard isConfirmationActive else { return }
+            wireframe?.showActivityDetails(on: view?.controller, model: swapTransaction, assetManager: assetManager) { [weak self] in
+                self?.view?.dismiss(competion: self?.completionHandler)
+            }
         }
     }
 }

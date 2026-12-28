@@ -239,6 +239,9 @@ private extension AssetDetailsViewModel {
                                    type: type == .frozen ? .header : .body)
         }
         
-        wireframe.showFrozenBalance(frozenDetailViewModels: models)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showFrozenBalance(frozenDetailViewModels: models)
+        }
     }
 }

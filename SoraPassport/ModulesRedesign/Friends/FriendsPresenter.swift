@@ -166,7 +166,10 @@ extension FriendsPresenter: InputLinkPresenterOutput {
                                                  tokenId: WalletAssetId.xor.rawValue)
 
         EventCenter.shared.notify(with: NewTransactionCreatedEvent(item: transaction))
-        wireframe.showActivityDetails(from: controller, model: transaction, completion: completion)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showActivityDetails(from: controller, model: transaction, completion: completion)
+        }
     }
     
     func moveForward(controller: UIViewController?) {
@@ -205,7 +208,10 @@ extension FriendsPresenter: InputRewardAmountPresenterOutput {
                                                   type: type)
 
         EventCenter.shared.notify(with: NewTransactionCreatedEvent(item: transaction))
-        wireframe.showActivityDetails(from: controller, model: transaction, completion: completion)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showActivityDetails(from: controller, model: transaction, completion: completion)
+        }
     }
 }
 

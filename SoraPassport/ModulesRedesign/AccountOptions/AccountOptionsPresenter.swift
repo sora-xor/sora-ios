@@ -82,24 +82,30 @@ final class AccountOptionsPresenter {
     private func showPasswordScreen(with account: OpenBackupAccount?,
                                     authorization: AccountOptionsCloudBackupAuthorization?) {
         guard let account, let authorization else { return }
-        wireframe?.setupBackupAccountPassword(on: view,
-                                              account: account,
-                                              authorization: authorization,
-                                              reauthorize: { [weak self] completion in
-            guard let self else { return completion(nil) }
-            self.reauthorizeCloudBackup(completion: completion)
-        }, completion: { [weak self] in
-            guard let self = self else { return }
-            self.backupState = ApplicationConfig.shared.backupedAccountAddresses.contains(account.address) ? .backedUp : .notBackedUp
-            self.view?.setupOptions(with: self.backupState, hasEntropy: self.interactor.accountHasEntropy)
-        })
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.setupBackupAccountPassword(on: view,
+                                                  account: account,
+                                                  authorization: authorization,
+                                                  reauthorize: { [weak self] completion in
+                guard let self else { return completion(nil) }
+                self.reauthorizeCloudBackup(completion: completion)
+            }, completion: { [weak self] in
+                guard let self = self else { return }
+                self.backupState = ApplicationConfig.shared.backupedAccountAddresses.contains(account.address) ? .backedUp : .notBackedUp
+                self.view?.setupOptions(with: self.backupState, hasEntropy: self.interactor.accountHasEntropy)
+            })
+        }
     }
     
     /// The backup password screen asks again through the same authorization
     /// as creating the backup did.
     private func reauthorizeCloudBackup(completion: @escaping (AccountOptionsCloudBackupAuthorization?) -> Void) {
-        wireframe.authorizeCloudBackup(from: view) { [weak self] isAuthorized in
-            completion(isAuthorized ? self?.interactor.makeCloudBackupAuthorization() : nil)
+        performWalletUI { [weak self] in
+            guard let self else { return completion(nil) }
+            wireframe.authorizeCloudBackup(from: view) { [weak self] isAuthorized in
+                completion(isAuthorized ? self?.interactor.makeCloudBackupAuthorization() : nil)
+            }
         }
     }
 
@@ -124,9 +130,12 @@ final class AccountOptionsPresenter {
     /// account; if it lapses before the operation runs, it is asked for
     /// once more.
     private func authorizeCloudBackup(then operation: @escaping (AccountOptionsCloudBackupAuthorization) -> Void) {
-        wireframe.authorizeCloudBackup(from: view) { [weak self] isAuthorized in
-            guard let self, isAuthorized else { return }
-            operation(self.interactor.makeCloudBackupAuthorization())
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.authorizeCloudBackup(from: view) { [weak self] isAuthorized in
+                guard let self, isAuthorized else { return }
+                operation(self.interactor.makeCloudBackupAuthorization())
+            }
         }
     }
 
@@ -195,15 +204,24 @@ extension AccountOptionsPresenter: AccountOptionsPresenterProtocol {
     }
 
     func showPassphrase() {
-        wireframe.showPassphrase(from: view, account: interactor.currentAccount)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showPassphrase(from: view, account: interactor.currentAccount)
+        }
     }
 
     func showRawSeed() {
-        wireframe.showRawSeed(from: view, account: interactor.currentAccount)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showRawSeed(from: view, account: interactor.currentAccount)
+        }
     }
 
     func showJson() {
-        wireframe.showJson(account: interactor.currentAccount, from: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showJson(account: interactor.currentAccount, from: view)
+        }
     }
     
     func deleteBackup() {

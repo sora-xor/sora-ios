@@ -22,6 +22,7 @@ import RobinHood
 import SoraFoundation
 
 protocol PoolListWireframeProtocol {
+    @MainActor
     func showPoolDetails(on viewController: UIViewController?,
                          poolInfo: PoolInfo,
                          assetManager: AssetManagerProtocol,

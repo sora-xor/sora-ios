@@ -183,18 +183,21 @@ extension PoolListViewModel: PoolsServiceOutput {
     func showPoolDetails(poolInfo: PoolInfo) {
         guard let assetManager = assetManager, let poolsService = poolsService else { return }
 
-        wireframe.showPoolDetails(on: view,
-                                  poolInfo: poolInfo,
-                                  assetManager: assetManager,
-                                  fiatService: fiatService,
-                                  poolsService: poolsService,
-                                  providerFactory: providerFactory,
-                                  operationFactory: operationFactory,
-                                  assetsProvider: assetsProvider,
-                                  marketCapService: marketCapService, 
-                                  farmingService: farmingService,
-                                  feeProvider: feeProvider,
-                                  dismissHandler: dismissIfNeeded)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showPoolDetails(on: view,
+                                      poolInfo: poolInfo,
+                                      assetManager: assetManager,
+                                      fiatService: fiatService,
+                                      poolsService: poolsService,
+                                      providerFactory: providerFactory,
+                                      operationFactory: operationFactory,
+                                      assetsProvider: assetsProvider,
+                                      marketCapService: marketCapService,
+                                      farmingService: farmingService,
+                                      feeProvider: feeProvider,
+                                      dismissHandler: dismissIfNeeded)
+        }
     }
 }
 

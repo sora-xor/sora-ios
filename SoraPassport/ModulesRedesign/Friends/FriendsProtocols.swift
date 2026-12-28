@@ -71,6 +71,7 @@ protocol FriendsWireframeProtocol: SharingPresentable, AlertPresentable,
 
     func showReferrerScreen(from controller: UIViewController, referrer: String)
     
+    @MainActor
     func showActivityDetails(from controller: UIViewController?, model: Transaction, completion: (() -> Void)?)
     func setViewControllers(from controller: UIViewController?, currentController: UIViewController?, referrer: String)
 }

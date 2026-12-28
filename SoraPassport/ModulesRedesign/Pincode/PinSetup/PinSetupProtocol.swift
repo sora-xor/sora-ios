@@ -84,6 +84,7 @@ extension PinSetupInteractorOutputProtocol {
 
 protocol PinSetupWireframeProtocol: AlertPresentable, ErrorPresentable {
     func dismiss(from view: PinSetupViewProtocol?)
+    @MainActor
     func showMain(from view: PinSetupViewProtocol?)
     func showSignup(from view: PinSetupViewProtocol?)
     func showPinUpdatedNotify(

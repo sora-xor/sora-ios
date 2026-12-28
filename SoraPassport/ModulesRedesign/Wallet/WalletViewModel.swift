@@ -36,8 +36,10 @@ enum UpdatedSection {
 protocol RedesignWalletViewModelProtocol: AnyObject {
     var reloadItem: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
+    @MainActor
     func fetchAssets(completion: @escaping ([SoramitsuTableViewItemProtocol]) -> Void)
     func closeReferralProgram()
+    @MainActor
     func updateItems()
     func updateAssets(updatedSection: UpdatedSection)
     func showFullListAssets()
@@ -295,23 +297,26 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                                             assetManager: assetManager,
                                             fiatService: fiatService)
         
-        wireframe?.showFullListAssets(on: view?.controller,
-                                      assetManager: assetManager,
-                                      fiatService: fiatService,
-                                      assetViewModelFactory: factory,
-                                      providerFactory: providerFactory,
-                                      poolsService: poolsService,
-                                      networkFacade: networkFacade,
-                                      accountId: accountId,
-                                      address: address,
-                                      polkaswapNetworkFacade: polkaswapNetworkFacade,
-                                      qrEncoder: qrEncoder,
-                                      sharingFactory: sharingFactory,
-                                      referralFactory: referralFactory,
-                                      assetsProvider: assetsProvider,
-                                      marketCapService: marketCapService, 
-                                      farmingService: farmingService,
-                                      updateHandler: updateAssets)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showFullListAssets(on: view?.controller,
+                                          assetManager: assetManager,
+                                          fiatService: fiatService,
+                                          assetViewModelFactory: factory,
+                                          providerFactory: providerFactory,
+                                          poolsService: poolsService,
+                                          networkFacade: networkFacade,
+                                          accountId: accountId,
+                                          address: address,
+                                          polkaswapNetworkFacade: polkaswapNetworkFacade,
+                                          qrEncoder: qrEncoder,
+                                          sharingFactory: sharingFactory,
+                                          referralFactory: referralFactory,
+                                          assetsProvider: assetsProvider,
+                                          marketCapService: marketCapService,
+                                          farmingService: farmingService,
+                                          updateHandler: updateAssets)
+        }
     }
     
     func showFullListPools() {
@@ -319,19 +324,22 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                                             assetManager: assetManager,
                                            fiatService: fiatService)
         
-        wireframe?.showFullListPools(on: view?.controller,
-                                     poolsService: poolsService,
-                                     networkFacade: networkFacade,
-                                     polkaswapNetworkFacade: polkaswapNetworkFacade,
-                                     assetManager: assetManager,
-                                     fiatService: fiatService,
-                                     poolViewModelFactory: factory,
-                                     providerFactory: providerFactory,
-                                     operationFactory: networkFacade,
-                                     assetsProvider: assetsProvider,
-                                     marketCapService: marketCapService,
-                                     farmingService: farmingService,
-                                     updateHandler: updateAssets)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showFullListPools(on: view?.controller,
+                                         poolsService: poolsService,
+                                         networkFacade: networkFacade,
+                                         polkaswapNetworkFacade: polkaswapNetworkFacade,
+                                         assetManager: assetManager,
+                                         fiatService: fiatService,
+                                         poolViewModelFactory: factory,
+                                         providerFactory: providerFactory,
+                                         operationFactory: networkFacade,
+                                         assetsProvider: assetsProvider,
+                                         marketCapService: marketCapService,
+                                         farmingService: farmingService,
+                                         updateHandler: updateAssets)
+        }
     }
     
     func showAssetDetails(with assetInfo: AssetInfo) {
@@ -343,52 +351,64 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                                             assetManager: assetManager,
                                                fiatService: fiatService)
 
-        wireframe?.showAssetDetails(on: view?.controller,
-                                    assetInfo: assetInfo,
-                                    assetManager: assetManager,
-                                    fiatService: fiatService,
-                                    assetViewModelFactory: factory,
-                                    poolsService: poolsService,
-                                    poolViewModelsFactory: poolFactory,
-                                    providerFactory: providerFactory,
-                                    networkFacade: networkFacade,
-                                    accountId: accountId,
-                                    address: address,
-                                    polkaswapNetworkFacade: polkaswapNetworkFacade,
-                                    qrEncoder: qrEncoder,
-                                    sharingFactory: sharingFactory,
-                                    referralFactory: referralFactory,
-                                    assetsProvider: assetsProvider,
-                                    marketCapService: marketCapService,
-                                    farmingService: farmingService)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showAssetDetails(on: view?.controller,
+                                        assetInfo: assetInfo,
+                                        assetManager: assetManager,
+                                        fiatService: fiatService,
+                                        assetViewModelFactory: factory,
+                                        poolsService: poolsService,
+                                        poolViewModelsFactory: poolFactory,
+                                        providerFactory: providerFactory,
+                                        networkFacade: networkFacade,
+                                        accountId: accountId,
+                                        address: address,
+                                        polkaswapNetworkFacade: polkaswapNetworkFacade,
+                                        qrEncoder: qrEncoder,
+                                        sharingFactory: sharingFactory,
+                                        referralFactory: referralFactory,
+                                        assetsProvider: assetsProvider,
+                                        marketCapService: marketCapService,
+                                        farmingService: farmingService)
+        }
     }
 
     func showPoolDetails(with pool: PoolInfo) {
-        wireframe?.showPoolDetails(on: view?.controller,
-                                   poolInfo: pool,
-                                   assetManager: assetManager,
-                                   fiatService: fiatService,
-                                   poolsService: poolsService,
-                                   providerFactory: providerFactory,
-                                   operationFactory: networkFacade,
-                                   assetsProvider: assetsProvider,
-                                   marketCapService: marketCapService,
-                                   farmingService: farmingService)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showPoolDetails(on: view?.controller,
+                                       poolInfo: pool,
+                                       assetManager: assetManager,
+                                       fiatService: fiatService,
+                                       poolsService: poolsService,
+                                       providerFactory: providerFactory,
+                                       operationFactory: networkFacade,
+                                       assetsProvider: assetsProvider,
+                                       marketCapService: marketCapService,
+                                       farmingService: farmingService)
+        }
     }
     
     func showReferralProgram(assetManager: AssetManagerProtocol) {
-        wireframe?.showReferralProgram(from: view,
-                                       walletContext: walletContext,
-                                       assetManager: assetManager)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showReferralProgram(from: view,
+                                           walletContext: walletContext,
+                                           assetManager: assetManager)
+        }
     }
     
     func showEditView(poolsService: PoolsServiceInputProtocol,
                       editViewService: EditViewServiceProtocol,
                       completion: (() -> Void)?) {
-        wireframe?.showEditView(from: view,
-                                poolsService: poolsService,
-                                editViewService: editViewService,
-                                completion: completion)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showEditView(from: view,
+                                    poolsService: poolsService,
+                                    editViewService: editViewService,
+                                    completion: completion)
+        }
     }
     
     /// Opens Send at once. A wallet that can send on more than one network gets them as pills in the form;
@@ -707,21 +727,22 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     }
 
     func showBackupAccount() {
-        wireframe?.showAccountOptions(from: view,
-                                      account: SelectedWalletSettings.shared.currentAccount)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showAccountOptions(from: view,
+                                          account: SelectedWalletSettings.shared.currentAccount)
+        }
     }
 }
 
 extension RedesignWalletViewModel: EventVisitorProtocol {
-    @MainActor
     func processAccountBackuped(event: AccountBackuped) {
-        updateItems()
+        performWalletUI { [weak self] in self?.updateItems() }
     }
 
     /// Switching account in a sheet does not make the wallet reappear; drop
     /// the previous wallet's network rows at once.
-    @MainActor
     func processSelectedAccountChanged(event: SelectedAccountChanged) {
-        refreshNetworkRows()
+        performWalletUI { [weak self] in self?.refreshNetworkRows() }
     }
 }

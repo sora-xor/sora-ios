@@ -38,13 +38,21 @@ protocol MoreMenuPresenterProtocol: AnyObject {
 }
 
 protocol MoreMenuWireframeProtocol: ErrorPresentable, AlertPresentable, HelpPresentable, WebPresentable {
+    @MainActor
     func showChangeAccountView(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showPolkamarkt(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showFriendsView(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showNodes(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showInformation(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showAppSettings(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showSecurity(from view: MoreMenuViewProtocol?)
+    @MainActor
     func showHashiBridge(from view: MoreMenuViewProtocol?)
 }
 

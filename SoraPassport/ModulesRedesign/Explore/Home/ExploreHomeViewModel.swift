@@ -223,11 +223,17 @@ extension ExploreHomeViewModel: ExploreHomeViewModelProtocol {
 
     func select(token: ExploreAssetViewModel) {
         guard let id = token.assetId else { return }
-        wireframe.showAssetDetails(on: view?.controller, assetId: id)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showAssetDetails(on: view?.controller, assetId: id)
+        }
     }
 
     func select(pool: ExplorePoolViewModel) {
         guard pool.poolId != nil else { return }
-        wireframe.showPool(pool, accountPools: accountPoolsService, on: view?.controller)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showPool(pool, accountPools: accountPoolsService, on: view?.controller)
+        }
     }
 }

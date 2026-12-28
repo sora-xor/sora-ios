@@ -24,6 +24,7 @@ import RobinHood
 protocol ConfirmTransactionWireframeProtocol {
     func showActivityIndicator()
     func hideActivityIndicator()
+    @MainActor
     func showActivityDetails(on controller: UIViewController?, model: Transaction, assetManager: AssetManagerProtocol, completion: (() -> Void)?)
 }
 
