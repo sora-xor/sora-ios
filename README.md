@@ -184,6 +184,27 @@ The simulator name in the ordinary unit test command can vary. The matrix
 runner checks the disposable simulator name and UUID. Debug signing uses
 Xcode's local ad-hoc identity so tests can access Keychain.
 
+To run the live fold and privacy tests, use an Apple silicon Mac with Xcode
+27.2 and the iPhone Duo runtime. Build the full SoraPassport scheme for
+testing with the Debug simulator configuration. Set `TEST_RUN` to its
+`.xctestrun` file and choose a new output directory.
+
+```sh
+python3 scripts/run-duo-tests.py --xctestrun "$TEST_RUN" --output ./duo-results
+```
+
+The runner creates a disposable Duo and removes it on exit. It checks the
+draft and partially entered PIN across a fold, then checks that a synthetic
+preview disappears when switching displays in each direction. Inspect the
+three result bundles and logs in the output directory. A skip, timeout or
+missing checkpoint fails the run.
+
+The helper in `scripts/DuoPose.m` uses an undocumented simulator sensor
+interface that can change between Xcode versions. It is compiled separately
+for the simulator and never linked into the app. For a manual run, follow
+the opt-in flags in `WalletDisplayTests.swift` and use the
+[Device Hub hinge controls](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub).
+
 The Debug suite covers the optional sample and migration-evidence helpers, which
 ordinary Release hosts exclude. Eleven durable-write fault-injection cases explicitly
 skip ordinary Release hosts because their checkpoint observer is absent; the other
