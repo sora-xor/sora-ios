@@ -1182,3 +1182,9 @@
 "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds." = "この本番用アドレスは長いため、1つのQRコードに収まりません。全文をコピーするかテキストで共有してください。ネットワークが対応するまで送金しないでください。";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "今はPINを確認できませんでした。ウォレットの鍵は変更されていません。もう一度お試しください。";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "このiPhoneにウォレットを保存できませんでした。リカバリーフレーズは変更されていません。もう一度お試しください。";
+
+"Recipient address" = "送金先アドレス";
+"Balance" = "残高";
+"Network fee" = "ネットワーク手数料";
+"Account" = "アカウント";
+"Copy" = "コピー";

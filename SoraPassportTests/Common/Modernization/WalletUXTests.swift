@@ -127,6 +127,31 @@ final class TairaFaucetAppTests: XCTestCase {
 }
 
 final class WalletUXTests: XCTestCase {
+    func testGeneratedLocalizationNamesPreserveOriginalLookupKeys() {
+        let strings = R.string.localizable.self
+        XCTAssertEqual(strings.notNow.key, "not.now")
+        XCTAssertEqual(strings.review.key, "review")
+        XCTAssertEqual(strings.comingSoon.key, "coming.soon")
+        XCTAssertEqual(strings.send.key, "Send")
+        XCTAssertEqual(strings.open.key, "Open %@")
+        XCTAssertEqual(strings.networkFee.key, "network.fee")
+        XCTAssertEqual(strings.recipientAddress.key, "recipient.address")
+        XCTAssertEqual(strings.whereItLivesWithName.key, "%@ · where it lives")
+        XCTAssertEqual(strings.comingSoonLabel.key, "Coming soon")
+        XCTAssertEqual(strings.createProtectedRecoveryExportQuestion.key, "Create protected recovery export?")
+        XCTAssertEqual(strings.moveItem.key, "Move %@")
+        XCTAssertEqual(strings.networkFeeLabel.key, "Network fee")
+        XCTAssertEqual(strings.notNowLabel.key, "Not now")
+        XCTAssertEqual(strings.openLabel.key, "Open")
+        XCTAssertEqual(strings.recipientAddressLabel.key, "Recipient address")
+        XCTAssertEqual(strings.reviewItem.key, "Review %@")
+        XCTAssertEqual(strings.sendItem.key, "Send %@")
+        XCTAssertEqual(strings.setAsideUnfinishedTransactionRecordsQuestion.key, "Set aside unfinished transaction records?")
+        XCTAssertEqual(strings.setUpThisIPhoneAgainQuestion.key, "Set up this iPhone again?")
+        XCTAssertEqual(strings.signingKeyWithName.key, "Signing key · %@")
+        XCTAssertEqual(strings.swapItem.key, "Swap %@")
+    }
+
     func testTairaPendingJournalRetainsAndCannotChangeSigningNetwork() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

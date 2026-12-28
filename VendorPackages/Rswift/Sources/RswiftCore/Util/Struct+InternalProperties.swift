@@ -104,12 +104,12 @@ extension Struct {
             .prefix(1)
             .flatMap { locale -> [String] in
               if languageBundle(locale.identifier, in: resourceBundle) != nil {
-                if let language = locale.languageCode, languageBundle(language, in: resourceBundle) != nil {
+                if let language = locale.language.languageCode?.identifier, languageBundle(language, in: resourceBundle) != nil {
                   return [locale.identifier, language]
                 } else {
                   return [locale.identifier]
                 }
-              } else if let language = locale.languageCode, languageBundle(language, in: resourceBundle) != nil {
+              } else if let language = locale.language.languageCode?.identifier, languageBundle(language, in: resourceBundle) != nil {
                 return [language]
               } else {
                 return []

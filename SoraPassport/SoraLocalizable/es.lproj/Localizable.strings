@@ -924,3 +924,10 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Esta cuenta tiene una transferencia del puente HASHI sin terminar. Eliminar la cuenta eliminaría la clave que la termina. Termina primero la transferencia y vuelve a intentarlo. No se eliminó nada.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "No se pudo comprobar el PIN en este momento. Las claves de tu cartera no han cambiado. Inténtalo de nuevo.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "No se pudo guardar la cartera en este iPhone. Tu frase de recuperación no ha cambiado. Inténtalo de nuevo.";
+
+"Recipient address" = "Dirección del receptor";
+"Balance" = "Saldo";
+"Refresh" = "Refrescar";
+"Network fee" = "Comisión de red";
+"Account" = "Cuenta";
+"Copy" = "Copiar";
