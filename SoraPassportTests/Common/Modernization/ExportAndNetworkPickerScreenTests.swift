@@ -596,16 +596,14 @@ extension AccountExportFileBoundaryTests {
     /// Wallet-stealing malware reads the clipboard: showing the raw seed never puts it there.
     @MainActor
     func testRawSeedExportNeverTouchesTheClipboard() throws {
-        let original = UIPasteboard.general.items
-        defer { UIPasteboard.general.items = original }
-        UIPasteboard.general.string = "Public clipboard fixture"
+        let originalChangeCount = UIPasteboard.general.changeCount
         let (interactor, output, _, _) = try rawSeedFixture()
         let view = RawSeedExportView(), presenter = AccountExportRawSeedPresenter()
         presenter.view = view; presenter.interactor = interactor; interactor.presenter = presenter
         presenter.exportRawSeed()
         XCTAssertTrue(output.values.isEmpty)
         XCTAssertEqual(view.values.map(\.0), ["0x" + String(repeating: "07", count: 32)])
-        XCTAssertEqual(UIPasteboard.general.string, "Public clipboard fixture")
+        XCTAssertEqual(UIPasteboard.general.changeCount, originalChangeCount)
     }
     @MainActor
     func testRawSeedExportWithMissingMaterialPublishesOnlyEmptyValues() throws {
@@ -641,10 +639,11 @@ extension AccountExportFileBoundaryTests {
     /// With a seed the screen offers Show and nothing to copy; without one, only Export JSON.
     @MainActor
     func testRawSeedScreenOffersNoCopyAndExportJSONOnlyWithoutASeed() throws {
-        let original = UIPasteboard.general.items
-        defer { UIPasteboard.general.items = original }
-        UIPasteboard.general.string = "Public clipboard fixture"
+        let originalChangeCount = UIPasteboard.general.changeCount
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
         let controller = AccountExportRawSeedViewController()
+        controller.pathPasteboard = pasteboard
         let presenter = RawSeedScreenPresenter(); controller.presenter = presenter
         controller.loadViewIfNeeded()
         func buttons() -> [SoramitsuButton] { soramitsuButtons(in: controller.view).filter { !$0.isHidden } }
@@ -662,9 +661,10 @@ extension AccountExportFileBoundaryTests {
         for control in controls {
             control.sendActions(for: .touchUpInside)
             control.sendActions(for: .primaryActionTriggered)
-            XCTAssertNotEqual(UIPasteboard.general.string, "0xPUBLIC_SYNTHETIC_SEED")
+            XCTAssertNotEqual(pasteboard.string, "0xPUBLIC_SYNTHETIC_SEED")
         }
-        XCTAssertEqual(UIPasteboard.general.string, "//public", "only the path was copied")
+        XCTAssertEqual(pasteboard.string, "//public", "only the path was copied")
+        XCTAssertEqual(UIPasteboard.general.changeCount, originalChangeCount)
         controller.set(rawSeed: "", derivationPath: "")
         let export = try XCTUnwrap(buttons().first { $0.sora.title == "Export JSON" })
         export.sendActions(for: .touchUpInside)
@@ -682,7 +682,7 @@ private final class RawSeedExportOutput: AccountExportRawSeedInteractorOutputPro
     var values = [(String, String)]()
     func set(rawSeed: String, derivationPath: String) { values.append((rawSeed, derivationPath)) }
 }
-@MainActor private final class RawSeedExportView: UIViewController, AccountExportRawSeedViewProtocol {
+@MainActor private final class RawSeedExportView: UIViewController, @MainActor AccountExportRawSeedViewProtocol {
     var values = [(String, String)]()
     func set(rawSeed: String, derivationPath: String) { values.append((rawSeed, derivationPath)) }
 }

@@ -183,6 +183,7 @@ struct WalletRecoveryScreenActions {
                 unresolvedMigrationJournal: { false }, unresolvedWalletCommitJournal: { false },
                 startupVerificationMarker: marker.isRetryableStartupFailure ? marker : nil))
     }
+    var copyText: (String) -> Void = { UIPasteboard.general.string = $0 }
     var exportPackage: () throws -> URL = { try WalletRecoveryExporter().createRecoveryPackage().packageURL }
     var openSupport: (URL) -> Void = { UIApplication.shared.open($0) }
 
@@ -352,9 +353,6 @@ final class WalletRecoveryViewController: UIViewController {
 
         WalletSafeMode.detail(exportStatusLabel)
         exportStatusLabel.isHidden = true
-        exportStatusLabel.accessibilityIdentifier =
-            RetainedMigrationEvidenceHarness
-                .recoveryExportSuccessAccessibilityIdentifier
 
         let backupHelpButton = WalletSafeMode.button(.tertiary, title: WalletUX.text("Recovery export help"))
         backupHelpButton.addTarget(
@@ -608,7 +606,7 @@ final class WalletRecoveryViewController: UIViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let result = Result { try self.actions.accounts() }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [self] in
                 self.setKeyRecoveryBusy(false)
                 guard !self.didRetry else { return }
                 switch result {
@@ -675,7 +673,7 @@ final class WalletRecoveryViewController: UIViewController {
         setKeyRecoveryBusy(true)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try self.actions.prepareKeys(account) }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [self] in
                 self.setKeyRecoveryBusy(false)
                 switch result {
                 case let .success((service, true)):
@@ -928,7 +926,7 @@ final class WalletRecoveryViewController: UIViewController {
         let operatingSystem = ProcessInfo.processInfo.operatingSystemVersion
         let protection = UIApplication.shared.isProtectedDataAvailable
             ? WalletUX.text("Available") : WalletUX.text("Unavailable")
-        UIPasteboard.general.string = [
+        let report = [
             "SORA \(version) (\(build))",
             WalletUX.text("Recovery report format: 2"),
             diagnostic?.summary ?? WalletUX.text("Latest verification: not recorded; retry required"),
@@ -938,6 +936,7 @@ final class WalletRecoveryViewController: UIViewController {
             "iOS: \(operatingSystem.majorVersion).\(operatingSystem.minorVersion).\(operatingSystem.patchVersion)",
             WalletUX.format("Protected data when copied: %@", protection)
         ].compactMap { $0 }.joined(separator: "\n")
+        actions.copyText(report)
     }
 
     /// Old marker text is history, not the latest failure. Copy only the known
@@ -972,8 +971,8 @@ final class WalletRecoveryViewController: UIViewController {
             UIAlertAction(
                 title: WalletUX.text("Copy instructions"),
                 style: .default
-            ) { _ in
-                UIPasteboard.general.string = instructions
+            ) { [weak self] _ in
+                self?.actions.copyText(instructions)
             }
         )
         alert.addAction(
@@ -1009,14 +1008,16 @@ final class WalletRecoveryViewController: UIViewController {
         alert.addAction(
             UIAlertAction(title: WalletUX.text("Cancel"), style: .cancel)
         )
-        alert.addAction(
-            UIAlertAction(
-                title: WalletUX.text("Create export"),
-                style: .default
-            ) { [weak self] _ in
-                self?.createRecoveryExport()
-            }
-        )
+        let create = UIAlertAction(
+            title: WalletUX.text("Create export"),
+            style: .default
+        ) { [weak self] _ in
+            self?.createRecoveryExport()
+        }
+        create.accessibilityIdentifier =
+            RetainedMigrationEvidenceHarness
+                .recoveryExportCreateAccessibilityIdentifier
+        alert.addAction(create)
         present(alert, animated: true)
     }
 
@@ -1027,6 +1028,8 @@ final class WalletRecoveryViewController: UIViewController {
         isExporting = true
         exportButton.isEnabled = false
         exportProgress.startAnimating()
+        // The status label is reused for progress, failure and success on every attempt.
+        exportStatusLabel.accessibilityIdentifier = nil
         exportStatusLabel.text =
             WalletUX.text("Verifying preserved files. Wallet data and Keychain will not be changed.")
         exportStatusLabel.isHidden = false
@@ -1064,9 +1067,13 @@ final class WalletRecoveryViewController: UIViewController {
             WalletUX.text("Protected export created."),
             WalletUX.text("Keychain secrets remain only on this device.")
         ].joined(separator: " ")
+        exportStatusLabel.accessibilityIdentifier =
+            RetainedMigrationEvidenceHarness
+                .recoveryExportSuccessAccessibilityIdentifier
         exportStatusLabel.isHidden = false
-        RetainedMigrationEvidenceHarness.shared
-            .recordRecoveryArchiveExport(url)
+        // A modal share sheet would cover the authorized case's status and receipt.
+        let presentation = RetainedMigrationEvidenceHarness.shared.recordRecoveryArchiveExport(url)
+        guard presentation == .share else { return }
 
         let activity = UIActivityViewController(
             activityItems: [url],
@@ -1086,6 +1093,7 @@ final class WalletRecoveryViewController: UIViewController {
         isExporting = false
         exportButton.isEnabled = true
         exportProgress.stopAnimating()
+        exportStatusLabel.accessibilityIdentifier = nil
         exportStatusLabel.text = packageStayedPrivate
             ? WalletUX.text("The recovery package was not shared. It remains in this app's private cache on this device.")
             : WalletUX.text("No recovery package was published.")
@@ -1173,6 +1181,7 @@ enum WalletPinPrompt {
 /// inactive or the screen is captured, and a screenshot shows the standard
 /// warning.
 final class WalletRecoveryPhraseViewController: UIViewController {
+    lazy var pathPasteboard = UIPasteboard.general
     private var entries: [WalletRecoveryPhraseReveal.Entry]
     private let wordsLabel = UILabel()
     private let derivationStack = UIStackView()
@@ -1335,8 +1344,8 @@ final class WalletRecoveryPhraseViewController: UIViewController {
                 WalletSafeMode.body(label, alignment: .natural)
                 label.text = "\(entry.name)\n\(WalletUX.text("Also save this derivation path:"))\n\(path)"
                 let button = WalletSafeMode.button(.tertiary, title: WalletUX.text("Copy derivation path"))
-                button.addAction(UIAction { _ in
-                    UIPasteboard.general.setItems([["public.utf8-plain-text": path]],
+                button.addAction(UIAction { [weak self] _ in
+                    self?.pathPasteboard.setItems([["public.utf8-plain-text": path]],
                         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
                 }, for: .touchUpInside)
                 derivationStack.addArrangedSubview(label)

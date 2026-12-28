@@ -23,6 +23,7 @@ import Anchorage
 final class AccountExportRawSeedViewController: SoramitsuViewController, ControllerBackedProtocol {
 
     var presenter: AccountExportRawSeedPresenterProtocol!
+    lazy var pathPasteboard = UIPasteboard.general
     var onSecretShown: (() -> Void)?
     private var hasSeed = false
     private var rawSeed = ""
@@ -192,7 +193,7 @@ final class AccountExportRawSeedViewController: SoramitsuViewController, Control
 
     @objc private func copyPath() {
         guard revealed, WalletSecretCopy.allowsCopying(derivationPath: backupPath) else { return }
-        UIPasteboard.general.setItems([["public.utf8-plain-text": backupPath]],
+        pathPasteboard.setItems([["public.utf8-plain-text": backupPath]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(45)])
     }
 

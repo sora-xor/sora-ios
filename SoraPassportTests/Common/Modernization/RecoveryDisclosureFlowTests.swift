@@ -9,13 +9,11 @@ final class RecoveryDisclosureFlowTests: XCTestCase {
     private var previousWindow: UIWindow?
     private var previousLanguage = "en"
     private var animations = true
-    private var pasteboard = [[String: Any]]()
     override func setUp() {
         super.setUp()
         previousLanguage = LocalizationManager.shared.selectedLocalization
         LocalizationManager.shared.selectedLocalization = "en"
         animations = UIView.areAnimationsEnabled; UIView.setAnimationsEnabled(false)
-        pasteboard = UIPasteboard.general.items
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         previousWindow = scene?.windows.first { $0.isKeyWindow }
         window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: UIScreen.main.bounds)
@@ -26,7 +24,6 @@ final class RecoveryDisclosureFlowTests: XCTestCase {
         await settle()
         window.isHidden = true; window.rootViewController = nil; window = nil
         previousWindow?.makeKeyAndVisible()
-        UIPasteboard.general.items = pasteboard
         LocalizationManager.shared.selectedLocalization = previousLanguage
         UIView.setAnimationsEnabled(animations)
         try await super.tearDown()
@@ -127,10 +124,16 @@ final class RecoveryDisclosureFlowTests: XCTestCase {
         XCTAssertFalse(all(UIButton.self, in: c.view).contains { $0.title(for: .normal) == "Copy derivation path" })
     }
     func testCopyingDerivationPathNeverCopiesRecoveryWords() throws {
-        let c = open(); try reveal(c)
+        let originalChangeCount = UIPasteboard.general.changeCount
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        let c = open()
+        c.pathPasteboard = pasteboard
+        try reveal(c)
         let copy = try XCTUnwrap(all(UIButton.self, in: c.view).first { $0.title(for: .normal) == "Copy derivation path" })
         copy.sendActions(for: .touchUpInside)
-        XCTAssertEqual(UIPasteboard.general.string, "//public-fixture")
+        XCTAssertEqual(pasteboard.string, "//public-fixture")
+        XCTAssertEqual(UIPasteboard.general.changeCount, originalChangeCount)
     }
     func testRepeatedRevealDoesNotAccumulateDerivationRows() throws {
         let c = open(); try reveal(c)
@@ -141,7 +144,7 @@ final class RecoveryDisclosureFlowTests: XCTestCase {
     }
     func testDisclosureControllerReleasesItsObservers() async throws {
         var c: WalletRecoveryPhraseViewController? = open()
-        weak var weakController = c
+        weak let weakController = c
         window.rootViewController = UIViewController(); c = nil
         await settle()
         XCTAssertNil(weakController)
