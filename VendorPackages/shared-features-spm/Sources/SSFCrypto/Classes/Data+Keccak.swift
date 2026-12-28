@@ -6,7 +6,11 @@
 //
 
 import Foundation
+#if compiler(>=6.0)
+internal import keccak
+#else
 @_implementationOnly import keccak
+#endif
 
 enum KeccakError: Error {
     case internalFailure
