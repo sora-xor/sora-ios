@@ -23,6 +23,14 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
         XCTAssertEqual(decoded.salt, salt); XCTAssertEqual(decoded.scryptN, 0x01020304)
         XCTAssertEqual(decoded.scryptP, 0x05060708); XCTAssertEqual(decoded.scryptR, 0x090a0b0c)
     }
+    func testScryptHeaderAcceptsAnUnalignedDataSlice() throws {
+        let header = try SoraPassport.ScryptParameters(salt: Data(0..<32), scryptN: 0x01020304, scryptP: 2, scryptR: 16)
+        let packet = Data([0xFF]) + header.encode() + Data([0xAA])
+        let slice = packet.dropFirst().dropLast()
+        XCTAssertEqual(slice.startIndex, 1)
+        XCTAssertEqual(try SoraPassport.ScryptParameters(data: slice).encode(), header.encode())
+    }
+
     func testScryptRejectsTruncatedHeadersAndInvalidSaltSizes() {
         for length in [0, 1, 31, 32, 43] { XCTAssertThrowsError(try SoraPassport.ScryptParameters(data: Data(repeating: 0, count: length))) }
         for length in [0, 31, 33] { XCTAssertThrowsError(try SoraPassport.ScryptParameters(salt: Data(repeating: 0, count: length), scryptN: 1, scryptP: 1, scryptR: 1)) }
@@ -64,6 +72,18 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(RewardDestinationArg.self, from: Data(json.utf8)), json)
         }
     }
+    func testChainStorageKeepsTheBinaryGenesisPrefixSeparateFromTextKeys() throws {
+        let genesis = Chain.sora.genesisHash()
+        let binary = try Data(hexStringSSF: genesis)
+        let remote = Data([0x00, 0x01, 0xFE, 0xFF])
+        let stored = try StorageHasher.twox256.hash(data: binary + remote).toHex()
+        let subscription = try LocalStorageKeyFactory.ChainKeys(chain: .sora)
+        XCTAssertEqual(subscription.createIdentifier(for: remote), stored)
+        let text = try LocalStorageKeyFactory().createKey(from: remote, key: genesis)
+        XCTAssertEqual(text, try StorageHasher.twox256.hash(data: Data(genesis.utf8) + remote).toHex())
+        XCTAssertNotEqual(stored, text)
+    }
+
     func testLocalStorageKeysSeparateChainsRemoteKeysAndAssetNamespaces() throws {
         let factory = LocalStorageKeyFactory(), remote = Data([1, 2, 3])
         let first = try factory.createKey(from: remote, key: "sora-mainnet")
@@ -75,6 +95,14 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
         XCTAssertNotEqual(try factory.createFromStoragePath(path, encodableElement: UInt32(1), chainId: "mainnet"), try factory.createFromStoragePath(path, encodableElement: UInt32(2), chainId: "mainnet"))
     }
     private var asset: WalletAsset { WalletAsset(identifier: "fixture-XOR", name: LocalizableResource { _ in "SORA" }, symbol: "XOR", precision: 2) }
+    func testLanguageKeepsExplicitRegionAndDoesNotInferOneFromLanguageAlone() {
+        let locale = Locale(identifier: "en")
+        let regional = SoraPassport.Language(code: "pt_BR")
+        XCTAssertEqual(regional.title(in: locale), locale.localizedString(forLanguageCode: "pt"))
+        XCTAssertEqual(regional.region(in: locale), locale.localizedString(forRegionCode: "BR"))
+        XCTAssertNil(SoraPassport.Language(code: "pt").region(in: locale))
+    }
+
     func testWalletDateFormattingUsesEachRequestedLocaleAndTimeZone() {
         let date = Date(timeIntervalSince1970: 0)
         let status = DateFormatter.statusDateFormatter; status.locale = Locale(identifier: "en_US_POSIX"); status.timeZone = TimeZone(secondsFromGMT: 0)

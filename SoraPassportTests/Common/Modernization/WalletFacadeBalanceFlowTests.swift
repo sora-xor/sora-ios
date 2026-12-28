@@ -384,7 +384,7 @@ private final class FacadeBalanceFixture {
           identifier: id, name: LocalizableResource { _ in id }, symbol: id, precision: precision)
       })
     let chain = AnyDataProviderRepository(InMemoryDataProviderRepository<ChainStorageItem>())
-    let ids = try ChainStorageIdFactory(chain: .sora)
+    let ids = try LocalStorageKeyFactory.ChainKeys(chain: .sora)
     let request = StorageRequestFactory(
       remoteFactory: StorageKeyFactory(), operationManager: OperationManager())
     let signer = FacadeBalanceNoSigner()

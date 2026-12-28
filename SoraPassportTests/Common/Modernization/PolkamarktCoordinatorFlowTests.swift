@@ -263,7 +263,7 @@ private final class CoordinatorFixture {
         let accountSettings = WalletAccountSettings(accountId: key.toHex(), assets: [])
         let requestFactory = StorageRequestFactory(remoteFactory: StorageKeyFactory(), operationManager: OperationManager())
         let chain = AnyDataProviderRepository(InMemoryDataProviderRepository<ChainStorageItem>())
-        let ids = try ChainStorageIdFactory(chain: .sora); let signer = CoordinatorNoSigner()
+        let ids = try LocalStorageKeyFactory.ChainKeys(chain: .sora); let signer = CoordinatorNoSigner()
         let node = WalletNetworkOperationFactory(engine: engine, requestFactory: requestFactory, runtimeService: runtime, accountSettings: accountSettings, cryptoType: .sr25519, accountSigner: signer, extrinsicService: extrinsics, dummySigner: signer, chainStorage: chain, localStorageIdFactory: ids)
         let facade = WalletNetworkFacade(accountSettings: accountSettings, nodeOperationFactory: node, coingeckoOperationFactory: CoordinatorPrices(), polkaswapNetworkOperationFactory: PolkaswapNetworkOperationFactory(engine: engine), chainStorage: chain, localStorageIdFactory: ids, txStorage: AnyDataProviderRepository(InMemoryDataProviderRepository<TransactionHistoryItem>()), contactsOperationFactory: CoordinatorContacts(), accountsRepository: AnyDataProviderRepository(InMemoryDataProviderRepository<AccountItem>()), address: account.address, networkType: SoraPassport.Chain.sora.addressType(), assetManager: CoordinatorAssets(), totalPriceAssetId: nil, runtimeService: runtime, requestFactory: requestFactory, engine: engine, demeterFarmingService: CoordinatorFarms())
         context = CoordinatorContext(facade: facade); settings.polkamarktEnabled = true

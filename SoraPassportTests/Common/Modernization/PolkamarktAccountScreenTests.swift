@@ -262,7 +262,7 @@ private final class RuntimeScreenFixture {
         let accountSettings = WalletAccountSettings(accountId: key.toHex(), assets: [])
         let requestFactory = StorageRequestFactory(remoteFactory: StorageKeyFactory(), operationManager: OperationManager())
         let chain = AnyDataProviderRepository(InMemoryDataProviderRepository<ChainStorageItem>())
-        let ids = try ChainStorageIdFactory(chain: .sora); let signer = RuntimeScreenNoSigner()
+        let ids = try LocalStorageKeyFactory.ChainKeys(chain: .sora); let signer = RuntimeScreenNoSigner()
         let node = WalletNetworkOperationFactory(engine: engine, requestFactory: requestFactory, runtimeService: runtime, accountSettings: accountSettings, cryptoType: .sr25519, accountSigner: signer, extrinsicService: extrinsics, dummySigner: signer, chainStorage: chain, localStorageIdFactory: ids)
         let facade = WalletNetworkFacade(accountSettings: accountSettings, nodeOperationFactory: node, coingeckoOperationFactory: RuntimeScreenPrices(), polkaswapNetworkOperationFactory: PolkaswapNetworkOperationFactory(engine: engine), chainStorage: chain, localStorageIdFactory: ids, txStorage: AnyDataProviderRepository(InMemoryDataProviderRepository<TransactionHistoryItem>()), contactsOperationFactory: RuntimeScreenContacts(), accountsRepository: AnyDataProviderRepository(InMemoryDataProviderRepository<AccountItem>()), address: account.address, networkType: SoraPassport.Chain.sora.addressType(), assetManager: RuntimeScreenAssets(), totalPriceAssetId: nil, runtimeService: runtime, requestFactory: requestFactory, engine: engine, demeterFarmingService: RuntimeScreenFarms())
         context = RuntimeScreenContext(facade: facade); settings.polkamarktEnabled = true

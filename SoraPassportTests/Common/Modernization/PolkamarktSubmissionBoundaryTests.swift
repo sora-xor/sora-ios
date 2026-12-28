@@ -355,7 +355,7 @@ private final class SubmitFlowFixture {
     let requestFactory = StorageRequestFactory(
       remoteFactory: StorageKeyFactory(), operationManager: OperationManager())
     let chain = AnyDataProviderRepository(InMemoryDataProviderRepository<ChainStorageItem>())
-    let ids = try ChainStorageIdFactory(chain: .sora)
+    let ids = try LocalStorageKeyFactory.ChainKeys(chain: .sora)
     let signer = SubmitFlowNoSigner()
     let node = WalletNetworkOperationFactory(
       engine: engine, requestFactory: requestFactory, runtimeService: runtime,

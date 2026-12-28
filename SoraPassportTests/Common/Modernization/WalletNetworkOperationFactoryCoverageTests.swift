@@ -123,7 +123,7 @@ final class WalletNetworkOperationFactoryCoverageTests: XCTestCase {
             accountSettings: WalletAccountSettings(accountId: receiver, assets: assets ?? [asset(xor), asset(val, precision: 6), asset(token6, precision: 6)]),
             cryptoType: .sr25519, accountSigner: signer, extrinsicService: service, dummySigner: signer,
             chainStorage: storage ?? AnyDataProviderRepository(FactoryEmptyStorage()),
-            localStorageIdFactory: try ChainStorageIdFactory(chain: .sora)), service)
+            localStorageIdFactory: try LocalStorageKeyFactory.ChainKeys(chain: .sora)), service)
     }
     private func transfer(amount: Decimal = 1, asset: String? = nil, destination: String? = nil,
                           type: TransactionType = .outgoing) -> TransferInfo {
@@ -1105,7 +1105,7 @@ extension WalletNetworkOperationFactoryCoverageTests {
     }
     func testCachedUpgradedFlagPreservesBothBooleanValues() async throws {
         let repository = InMemoryDataProviderRepository<ChainStorageItem>()
-        let key = try ChainStorageIdFactory(chain: .sora).createIdentifier(for: StorageKeyFactory().updatedDualRefCount())
+        let key = try LocalStorageKeyFactory.ChainKeys(chain: .sora).createIdentifier(for: StorageKeyFactory().updatedDualRefCount())
         let (factory, _) = try make(storage: AnyDataProviderRepository(repository))
         for value in [true, false] {
             let item = ChainStorageItem(identifier: key, data: Data([value ? 1 : 0]))
@@ -1121,7 +1121,7 @@ extension WalletNetworkOperationFactoryCoverageTests {
     }
     func testUnreadableCachedUpgradeFlagCannotBecomeTrue() async throws {
         let repository = InMemoryDataProviderRepository<ChainStorageItem>()
-        let key = try ChainStorageIdFactory(chain: .sora).createIdentifier(for: StorageKeyFactory().updatedDualRefCount())
+        let key = try LocalStorageKeyFactory.ChainKeys(chain: .sora).createIdentifier(for: StorageKeyFactory().updatedDualRefCount())
         let item = ChainStorageItem(identifier: key, data: Data())
         _ = try await run(CompoundOperationWrapper(targetOperation: repository.saveOperation({ [item] }, { [] })))
         let (factory, _) = try make(storage: AnyDataProviderRepository(repository))
