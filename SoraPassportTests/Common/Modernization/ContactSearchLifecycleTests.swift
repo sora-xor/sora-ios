@@ -32,6 +32,26 @@ final class ContactSearchLifecycleTests: XCTestCase {
     private func recent(_ address: String) -> SendRecipientRow { .choice(SendRecipientChoice(address: address, name: nil) {}) }
     private func tap(_ rows: [SendRecipientRow]) throws { try XCTUnwrap(rows.compactMap(\.choice).first).select() }
 
+    func testContactDelegateUsesTheAddressAndRechecksTheWallet() {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let (model, _, view, _) = fixture()
+        var chosen: [String] = []
+        model.completion = { chosen.append($0.firstName) }
+        func select(_ address: String) {
+            model.didSelect(contact: ContactViewModel(firstName: address, lastName: "",
+                accountId: "public-key", image: nil, name: "Display name"))
+        }
+        select("   ")
+        select("current-wallet")
+        XCTAssertTrue(chosen.isEmpty)
+        XCTAssertEqual(view.errors.count, 1)
+        select("recipient")
+        XCTAssertEqual(chosen, ["recipient"])
+        SelectedWalletSettings.shared.commitInternalValue(nil)
+        select("other")
+        XCTAssertEqual(chosen, ["recipient"])
+    }
+
     func testAResultFromAnEarlierSearchCannotChooseOrCancelTheCurrentSearch() async throws {
         let (model, service, _, _) = fixture()
         var rows: [SendRecipientRow] = [], chosen: [String] = []

@@ -46,7 +46,7 @@ final class RewardFooterCell: SoramitsuTableViewCell {
 
 extension RewardFooterCell: Reusable {
     func bind(viewModel: CellViewModel) {
-        guard let viewModel = viewModel as? RewardFooterViewModel else { return }
+        guard viewModel is RewardFooterViewModel else { return }
     }
 }
 

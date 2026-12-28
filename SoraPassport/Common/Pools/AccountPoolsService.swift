@@ -395,7 +395,7 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
             }
             readBaseAssetIds = Set(baseAssetIds)
             guard let fetchRemotePoolsOperation = try? detailsProvider?.getAccountPoolsDetails(baseAssetIds: baseAssetIds) else { return }
-            let savedPools = localPools.filter { $0.accountId == detailsProvider?.accountSettings.accountId }
+            let savedPools = localPools.filter { $0.accountId == self.detailsProvider?.accountSettings.accountId }
             
             let processingOperation: BaseOperation<PoolsChanges> = ClosureOperation { [weak self] in
                 guard let self = self else { return PoolsChanges(newOrUpdatedItems: [], removedItems: []) }

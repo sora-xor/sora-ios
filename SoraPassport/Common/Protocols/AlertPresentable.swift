@@ -174,21 +174,28 @@ extension AlertPresentable {
 }
 
 extension UIAlertController {
-    public static func present(message: String?, title: String?,
-                               closeAction: String?, with presenter: UIViewController, completion: (() -> Void)? = nil) {
-        // UIKit must be used on the main thread; some callers finish network work on a
-        // background queue (ported from the 3.8.x line, b890dd5c).
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async {
-                UIAlertController.present(message: message, title: title, closeAction: closeAction, with: presenter, completion: completion)
+    public nonisolated static func present(
+        message: String?, title: String?, closeAction: String?,
+        with presenter: UIViewController, completion: (() -> Void)? = nil
+    ) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                showMessage(message, title: title, closeAction: closeAction, from: presenter, completion: completion)
             }
-            return
+        } else {
+            DispatchQueue.main.async {
+                showMessage(message, title: title, closeAction: closeAction, from: presenter, completion: completion)
+            }
         }
-        let alertView = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        let action = UIAlertAction(title: closeAction, style: .cancel, handler: { _ in
-            completion?()
-        })
-        alertView.addAction(action)
-        presenter.present(alertView, animated: true, completion: nil)
+    }
+
+    @MainActor
+    private static func showMessage(
+        _ message: String?, title: String?, closeAction: String?,
+        from presenter: UIViewController, completion: (() -> Void)?
+    ) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: closeAction, style: .cancel) { _ in completion?() })
+        presenter.present(alert, animated: true)
     }
 }

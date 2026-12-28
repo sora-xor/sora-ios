@@ -68,7 +68,7 @@ extension AccountCreateWireframe: AccountCreateWireframeProtocol {
 
 extension AccountCreateWireframe: Authorizable {
     func authorize() {
-        guard let presentingController = UIApplication.shared.keyWindow?.rootViewController?.topModalViewController,
+        guard let presentingController = UIApplication.shared.soraWindowScene?.keyWindow?.rootViewController?.topModalViewController,
               let authorizationView = PinViewFactory.createRedesignScreenAuthorizationView(with: self, cancellable: false) else { return }
 
         authorizationView.controller.modalTransitionStyle = .crossDissolve

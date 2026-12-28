@@ -1971,10 +1971,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                     selectedAccount: selectedAccountSnapshot,
                     progress: { [weak self] step in
                         // The main queue keeps the steps in order.
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                self?.sendCame(to: step, flow: sendFlow)
-                            }
+                        DispatchQueue.main.async { [weak self] in
+                            self?.sendCame(to: step, flow: sendFlow)
                         }
                     }
                 )

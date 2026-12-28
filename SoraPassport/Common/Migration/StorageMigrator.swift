@@ -1631,7 +1631,7 @@ final class UserStorageMigrator {
         }
         var unfinished: [(URL, UserStorageMigrationJournal)] = []
         for attempt in attempts {
-            try completeIncompletePreflightAttemptIfProven(at: attempt)
+            _ = try completeIncompletePreflightAttemptIfProven(at: attempt)
             let journal = try readBoundedJSON(
                 UserStorageMigrationJournal.self,
                 at: attempt.appendingPathComponent("journal.json"),

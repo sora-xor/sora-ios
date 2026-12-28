@@ -28,7 +28,7 @@ final class NexusSendTrackingTests: XCTestCase {
     }
     var tracking: NexusSendTracking {
       NexusSendTracking(
-        delay: NexusSendTracking.standardDelay, lifetime: 120, lookAfterAnswer: 20, readLimit: 0.2, checksLimit: 0.2,
+        delay: { NexusSendTracking.standardDelay(elapsed: $0) }, lifetime: 120, lookAfterAnswer: 20, readLimit: 0.2, checksLimit: 0.2,
         now: { self.now() }, sleep: { try await self.sleep($0) })
     }
   }

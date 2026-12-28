@@ -574,9 +574,13 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let f = try make()
     let p = try await prepare(f)
     f.read.onProof = {
-      try? f.store.recordExplicitRemoval(
-        walletId: f.account.walletId, expectedWalletIds: [f.account.walletId],
-        selectedWalletId: f.account.walletId)
+      do {
+        try f.store.recordExplicitRemoval(
+          walletId: f.account.walletId, expectedWalletIds: [f.account.walletId],
+          selectedWalletId: f.account.walletId)
+      } catch {
+        XCTFail("The during-read removal did not complete: \(error)")
+      }
     }
     let result = try await send(f, p)
     XCTAssertEqual(result.state, .committedPendingReconciliation)

@@ -2,7 +2,5 @@ import Foundation
 @testable import SoraPassport
 
 func createRandomLanguageList() -> [Language] {
-    return Locale.isoLanguageCodes.map { code in
-        return Language(code: code)
-    }
+    Locale.LanguageCode.isoLanguageCodes.map { Language(code: $0.identifier) }
 }

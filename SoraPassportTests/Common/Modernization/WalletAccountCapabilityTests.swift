@@ -115,8 +115,8 @@ final class WalletAccountCapabilityTests: XCTestCase {
     func testSendPreflightBlocksReadOnlyWithRepairActionAndDiscardsStaleSelection() async throws {
         let (prepared, _, _, _) = try fixture()
         let account = prepared.account
-        let previous = UIApplication.shared.keyWindow
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try XCTUnwrap(UIApplication.shared.soraWindowScene)
+        let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
         window.frame = UIScreen.main.bounds
         let animations = UIView.areAnimationsEnabled

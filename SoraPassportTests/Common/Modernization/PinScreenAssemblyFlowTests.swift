@@ -900,6 +900,7 @@ final class BiometryEnrollmentApprovalTests: XCTestCase {
 
 /// The four-digit upgrade on the unlock screen: a failed change never leaves
 /// both entries full and the keypad silent.
+@MainActor
 final class InputPincodeUpgradeFailureTests: XCTestCase {
     private var oldLanguage = "en"
     override func setUp() { super.setUp(); oldLanguage = LocalizationManager.shared.selectedLocalization; LocalizationManager.shared.selectedLocalization = "en" }

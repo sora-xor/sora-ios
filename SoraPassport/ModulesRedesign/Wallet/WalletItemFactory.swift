@@ -119,9 +119,9 @@ final class WalletItemFactory: WalletItemFactoryProtocol {
         
         editViewItem.onTap = { [weak walletViewModel] in
             guard let walletViewModel = walletViewModel else { return }
-            walletViewModel.showEditView(poolsService: poolsService,
-                                         editViewService: editViewService,
-                                         completion: walletViewModel.updateItems)
+            walletViewModel.showEditView(poolsService: poolsService, editViewService: editViewService) { [weak walletViewModel] in
+                Task { @MainActor in walletViewModel?.updateItems() }
+            }
         }
         
         return editViewItem

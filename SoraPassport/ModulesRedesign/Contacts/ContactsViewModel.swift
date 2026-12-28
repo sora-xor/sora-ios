@@ -373,16 +373,9 @@ extension ContactsViewModel: EventVisitorProtocol {
 }
 
 extension ContactsViewModel: ContactViewModelDelegate {
-    
     func didSelect(contact: ContactViewModelProtocol) {
-        let receiveInfo = ReceiveInfo(accountId: contact.accountId,
-                                      assetId: assetId,
-                                      amount: nil,
-                                      details: nil)
-
-        let payload = TransferPayload(receiveInfo: receiveInfo,
-                                      receiverName: contact.name)
-
+        // SearchData stores the address in firstName and the public key in accountId.
+        guard !contact.firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        choose(ScanQRResult(firstName: contact.firstName))
     }
-    
 }

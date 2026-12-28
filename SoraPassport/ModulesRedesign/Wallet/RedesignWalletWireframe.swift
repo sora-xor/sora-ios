@@ -382,7 +382,7 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
                   qrEncoder: WalletQREncoderProtocol,
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
-        sendPreflight(controller, nil) { [self] in
+        sendPreflight(controller, nil) {
             let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
                                           selectedAddress: selectedAddress,
                                           fiatService: fiatService,

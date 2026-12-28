@@ -2765,7 +2765,7 @@ final class WalletKeySafetyTests: XCTestCase {
         XCTAssertTrue(device.keychain.added.isEmpty && !device.keychain.changedExistingItems)
         // A 1.x install that proves itself still gets the explicit upgrade.
         let proven = try Installation()
-        try HistoricalWriter.version1(phrase: phrase(entropy: 0x34, bytes: 20), keystore: proven.keychain.base)
+        _ = try HistoricalWriter.version1(phrase: phrase(entropy: 0x34, bytes: 20), keystore: proven.keychain.base)
         XCTAssertTrue(try LegacyWalletUpgradePolicy.shouldDeferStorageMigration(storeExists: false,
             keystore: proven.keychain, hasWatchOnlyWallet: false, snapshot: nil))
         XCTAssertEqual(try proven.rootDecision(selected: nil), [.legacyWalletUpgrade])
@@ -3048,11 +3048,11 @@ final class WalletKeySafetyTests: XCTestCase {
 
     @MainActor
     private func makeWelcomeBackWindow() -> (window: UIWindow, cleanup: () -> Void) {
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
         let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+        if let scene = UIApplication.shared.soraWindowScene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: UIScreen.main.bounds)
@@ -3145,7 +3145,7 @@ final class WalletKeySafetyTests: XCTestCase {
     func testLegacyUpgradeRunsByItselfAndItsCompletionArrivesAfterLaunchRoutingReturns() throws {
         for hasPIN in [false, true] {
             let device = try Installation()
-            try HistoricalWriter.version1(phrase: phrase(entropy: 0x12, bytes: 20), keystore: device.keychain.base)
+            _ = try HistoricalWriter.version1(phrase: phrase(entropy: 0x12, bytes: 20), keystore: device.keychain.base)
             if hasPIN { try device.keychain.base.addKey(Data("1234".utf8), with: KeystoreTag.pincode.rawValue) }
             let importer = LegacyUpgradeImportSpy()
             let window = SoraWindow(frame: UIScreen.main.bounds)
@@ -3179,14 +3179,14 @@ final class WalletKeySafetyTests: XCTestCase {
         for (label, alreadySelected) in [("an account is selected", true), ("the entropy is not a phrase", false)] {
             let device = try Installation()
             if alreadySelected {
-                try HistoricalWriter.version1(phrase: phrase(entropy: 0x12, bytes: 20), keystore: device.keychain.base)
+                _ = try HistoricalWriter.version1(phrase: phrase(entropy: 0x12, bytes: 20), keystore: device.keychain.base)
             } else {
                 try device.keychain.base.addKey(Data(repeating: 7, count: 7), with: KeystoreTag.legacyEntropy.rawValue)
             }
             let importer = LegacyUpgradeImportSpy()
             let window = SoraWindow(frame: UIScreen.main.bounds)
             let interactor = try device.rootInteractor(selected: alreadySelected ? selected : nil, legacyImporter: importer)
-            try autoreleasepool {
+            autoreleasepool {
                 let presenter = RootPresenterFactory.createPresenter(
                     with: window, interactor: interactor,
                     wireframe: RootWireframe(keystore: device.keychain, settings: device.settings))
@@ -5519,7 +5519,6 @@ extension WalletInterruptedWriteTests {
         _ = try sora2.stage(account: first.address, hash: transactionHash(0xa1))
         let folder = base.appendingPathComponent("SORA/PendingTransactions")
         let root = base.appendingPathComponent("WalletSetAside")
-        let coordinator = WalletLifecycleCoordinator(recoveryGate: device.isolatedGate())
         let keys = try device.keychain.bytes()
         func nexusCount() async throws -> Int { try await NexusPendingTransactionStore(baseURL: base).all().count }
         func polkamarktCount() async throws -> Int { try await PolkamarktPendingStore(baseURL: base).all().count }
@@ -6815,7 +6814,7 @@ final class WalletUpdateSelfRepairTests: XCTestCase {
 
     func testAOneXWalletBesideAnEmptyDatabaseStillUpgrades() throws {
         let device = try Installation()
-        try HistoricalWriter.version1(phrase: phrase(entropy: 0x11, bytes: 20), keystore: device.keychain.base)
+        _ = try HistoricalWriter.version1(phrase: phrase(entropy: 0x11, bytes: 20), keystore: device.keychain.base)
         device.settings.set(value: "Public legacy fixture", for: KeystoreTag.legacyUsername.rawValue)
         try savePIN(device)
         try KeySafetyStore.write([], to: device.storeURL)
@@ -8106,9 +8105,8 @@ final class WalletSecretSealUpdateTests: XCTestCase {
         defer { secret.resetBytes(in: 0..<secret.count) }
         XCTAssertEqual(secret, plain[KeystoreTag.secretKeyTagForAddress(account.address)])
         let publicKey = try SNPublicKey(rawData: account.publicKeyData)
-        let signature = try XCTUnwrap(try SNSigner(keypair: SNKeypair(privateKey: SNPrivateKey(rawData: secret),
-                                                                      publicKey: publicKey))
-            .sign(Data("taira".utf8)) as? SNSignature)
+        let keypair = SNKeypair(privateKey: try SNPrivateKey(rawData: secret), publicKey: publicKey)
+        let signature = try SNSigner(keypair: keypair).sign(Data("taira".utf8))
         XCTAssertTrue(SNSignatureVerifier().verify(signature, forOriginalData: Data("taira".utf8), using: publicKey))
 
         // The next launch has nothing left to convert and opens the same way.

@@ -74,8 +74,8 @@ extension L10n {
 
     static func getFormat(for key: String, localization: String, bundle: Bundle) -> String {
         var checked = Set<String>()
-        let languages = [localization, Locale(identifier: localization).languageCode, "en"]
-            .compactMap { $0 }
+        let languageCode: String? = Locale(identifier: localization).language.languageCode?.identifier
+        let languages = [localization, languageCode, "en"].compactMap { $0 }
         let missingValue = UUID().uuidString
 
         for language in languages {

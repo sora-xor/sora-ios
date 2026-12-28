@@ -78,12 +78,7 @@ final class RuntimeHotBootSnapshotFactory {
             )
 
             let decoder = try ScaleDecoder(data: self.runtimeItem.metadata)
-            var runtimeMetadata: RuntimeMetadata
-            if let resolver = self.runtimeItem.resolver {
-                runtimeMetadata = try RuntimeMetadata(scaleDecoder: decoder)
-            } else {
-                runtimeMetadata = try RuntimeMetadata(scaleDecoder: decoder)
-            }
+            let runtimeMetadata = try RuntimeMetadata(scaleDecoder: decoder)
 
             let catalog = try TypeRegistryCatalog.createFromTypeDefinition(
                 self.commonTypes,

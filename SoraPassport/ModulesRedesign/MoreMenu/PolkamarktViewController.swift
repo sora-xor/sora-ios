@@ -1313,7 +1313,7 @@ extension PolkamarktViewController: UISearchResultsUpdating {
     }
 }
 
-extension PolkamarktViewController: Localizable {
+extension PolkamarktViewController: @MainActor Localizable {
     func applyLocalization() {
         title = PolkamarktL10n.pageTitle(
             localizationManager?.preferredLocalizations
@@ -2703,7 +2703,7 @@ final class PolkamarktMarketViewController: WalletTableViewController {
     }
 }
 
-extension PolkamarktMarketViewController: Localizable {
+extension PolkamarktMarketViewController: @MainActor Localizable {
     func applyLocalization() {
         if market.title == nil {
             title = PolkamarktL10n.pageTitle(

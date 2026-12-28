@@ -58,7 +58,7 @@ protocol InputAssetAmountWireframeProtocol: AlertPresentable {
                                  assetsProvider: AssetProviderProtocol?)
 }
 
-final class InputAssetAmountWireframe: InputAssetAmountWireframeProtocol {
+final class InputAssetAmountWireframe: @MainActor InputAssetAmountWireframeProtocol {
 
     @MainActor
     func showChoiceBaseAsset(on controller: UIViewController?,

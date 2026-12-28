@@ -446,13 +446,13 @@ enum IrohaConnectWire {
         guard data.count <= IrohaConnectFrame.maximumBytes else {
             throw IrohaConnectError.protocolViolation("frame is too large")
         }
-        var reader = Reader(data)
+        let reader = Reader(data)
         let sid = try reader.field("frame.sid", maximum: 32)
         guard sid.count == 32 else { throw violation("frame SID must be 32 bytes") }
         let direction = try Reader(try reader.field("frame.direction", maximum: 4)).u32("frame.direction")
         guard direction <= 1 else { throw violation("invalid frame direction") }
         let sequence = try Reader(try reader.field("frame.sequence", maximum: 8)).u64("frame.sequence")
-        var kindReader = Reader(try reader.field("frame.kind", maximum: IrohaConnectFrame.maximumBytes))
+        let kindReader = Reader(try reader.field("frame.kind", maximum: IrohaConnectFrame.maximumBytes))
         try reader.finish("frame")
         let tag = try kindReader.u32("frame.kind.tag")
         let bodyLength = try kindReader.length("frame.kind.length", maximum: IrohaConnectFrame.maximumBytes)
@@ -463,7 +463,7 @@ enum IrohaConnectWire {
         case 0:
             kind = .control(try decodeControl(body))
         case 1:
-            var cipher = Reader(body)
+            let cipher = Reader(body)
             let innerDirection = try Reader(try cipher.field("ciphertext.direction", maximum: 4)).u32("ciphertext.direction")
             let bytes = try decodeByteVector(try cipher.field("ciphertext.bytes", maximum: IrohaConnectFrame.maximumBytes), label: "ciphertext.bytes", maximum: IrohaConnectFrame.maximumBytes)
             try cipher.finish("ciphertext")
@@ -567,15 +567,15 @@ enum IrohaConnectWire {
         guard UInt64(payload.count) == payloadLength, crc64XZ(payload) == checksum else {
             throw violation("envelope length or checksum mismatch")
         }
-        var reader = Reader(payload)
+        let reader = Reader(payload)
         let sequence = try Reader(try reader.field("envelope.sequence", maximum: 8)).u64("envelope.sequence")
-        var value = Reader(try reader.field("envelope.payload", maximum: 524_288))
+        let value = Reader(try reader.field("envelope.payload", maximum: 524_288))
         try reader.finish("envelope")
         let tag = try value.u32("envelope.payload.tag")
         let decoded: IrohaConnectEnvelopePayload
         switch tag {
         case 0:
-            var control = Reader(try value.field("envelope.control", maximum: 16_384))
+            let control = Reader(try value.field("envelope.control", maximum: 16_384))
             let controlTag = try control.u32("envelope.control.tag")
             if controlTag == 0 {
                 let who = try Reader(try control.field("close.who", maximum: 4)).u32("close.who")
@@ -711,12 +711,12 @@ enum IrohaConnectWire {
     }
 
     private static func decodeControl(_ data: Data) throws -> IrohaConnectControl {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let tag = try reader.u32("control.tag")
         let length = try reader.length("control.length", maximum: 64_000)
         let body = try reader.bytes(length, "control.body")
         try reader.finish("control")
-        var fields = Reader(body)
+        let fields = Reader(body)
         switch tag {
         case 0:
             let appPublicKey = try fields.field("open.app_pk", maximum: 32)
@@ -725,7 +725,7 @@ enum IrohaConnectWire {
                 try fields.field("open.app_meta", maximum: 16_384),
                 label: "open.app_meta"
             ) { bytes in
-                var inner = Reader(bytes)
+                let inner = Reader(bytes)
                 let name = try decodeString(try inner.field("app.name", maximum: 512), label: "app.name")
                 guard !name.isEmpty else { throw violation("app name is empty") }
                 let url = try decodeOption(try inner.field("app.url", maximum: 4_096), label: "app.url") {
@@ -737,7 +737,7 @@ enum IrohaConnectWire {
                 try inner.finish("app metadata")
                 return IrohaConnectAppMetadata(name: name, url: url, iconHash: icon)
             }
-            var constraints = Reader(try fields.field("open.constraints", maximum: 64))
+            let constraints = Reader(try fields.field("open.constraints", maximum: 64))
             let network = try IrohaConnectNetworkLiteral(bytes: constraints.field("open.network_id", maximum: 32))
             try constraints.finish("open.constraints")
             let permissions = try decodeOption(
@@ -793,11 +793,11 @@ enum IrohaConnectWire {
             try fields.finish("ping")
             return tag == 4 ? .ping(nonce) : .pong(nonce)
         case 6:
-            var event = Reader(try fields.field("server_event.event", maximum: 32_768))
+            let event = Reader(try fields.field("server_event.event", maximum: 32_768))
             try fields.finish("server_event")
             let eventTag = try event.u32("server_event.tag")
             let length = try event.length("server_event.length", maximum: 32_000)
-            var body = Reader(try event.bytes(length, "server_event.body"))
+            let body = Reader(try event.bytes(length, "server_event.body"))
             try event.finish("server_event")
             guard eventTag == 0 else { throw violation("unsupported server event") }
             let height = try Reader(try body.field("server_event.height", maximum: 8)).u64("server_event.height")
@@ -811,7 +811,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodePermissions(_ data: Data) throws -> IrohaConnectPermissions {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let methods = try decodeStringVector(try reader.field("permissions.methods", maximum: 4_096), label: "permissions.methods")
         let events = try decodeStringVector(try reader.field("permissions.events", maximum: 4_096), label: "permissions.events")
         let resources = try decodeOption(try reader.field("permissions.resources", maximum: 16_384), label: "permissions.resources") {
@@ -822,7 +822,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeProof(_ data: Data) throws -> IrohaConnectSignInProof {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let domain = try decodeString(try reader.field("proof.domain", maximum: 512), label: "proof.domain")
         let uri = try decodeString(try reader.field("proof.uri", maximum: 4_096), label: "proof.uri")
         let statement = try decodeString(try reader.field("proof.statement", maximum: 8_192), label: "proof.statement")
@@ -839,7 +839,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeWalletSignature(_ data: Data) throws -> Data {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let algorithm = try reader.field("signature.algorithm", maximum: 1)
         guard algorithm == Data([0]) else { throw violation("signature is not Ed25519") }
         let signature = try decodeByteVector(try reader.field("signature.bytes", maximum: 72), label: "signature.bytes", maximum: 64)
@@ -849,7 +849,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeStringVector(_ data: Data, label: String) throws -> [String] {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).count", maximum: 64)
         var output: [String] = []
         for index in 0 ..< count {
@@ -860,7 +860,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeString(_ data: Data, label: String) throws -> String {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).length", maximum: 524_288)
         let bytes = try reader.bytes(count, label)
         try reader.finish(label)
@@ -871,7 +871,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeByteVector(_ data: Data, label: String, maximum: Int) throws -> Data {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).count", maximum: maximum)
         let output = try reader.bytes(count, label)
         try reader.finish(label)
@@ -884,7 +884,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeOption<T>(_ data: Data, label: String, _ decode: (Data) throws -> T) throws -> T? {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let tag = try reader.byte("\(label).tag")
         if tag == 0 {
             try reader.finish(label)

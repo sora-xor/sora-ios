@@ -122,7 +122,7 @@ final class AssetManager: AssetManagerProtocol {
                     return
                 }
                 self.updateChain(chain)
-            case let .delete(_):
+            case .delete:
                 break
             }
         }
@@ -164,7 +164,7 @@ final class AssetManager: AssetManagerProtocol {
 
     func setup(for accountSettings: SelectedWalletSettings) {
         self.accountSettings = accountSettings
-        Logger.shared.info("ASSET MANAGER SETUP \(chain?.chainAssets)")
+        Logger.shared.info("ASSET MANAGER SETUP \(String(describing: chain?.chainAssets))")
         let chainAssets = chain?.chainAssets.map { $0.asset } ?? []
         self.updateWhitelisted(chainAssets)
     }
@@ -209,7 +209,7 @@ final class AssetManager: AssetManagerProtocol {
     }
 
     func visibleCount() -> UInt {
-        Logger.shared.info("VISIBLE COUNT \(settings?.visibleAssetIds?.count)")
+        Logger.shared.info("VISIBLE COUNT \(String(describing: settings?.visibleAssetIds?.count))")
         guard let visibleAssets = settings?.visibleAssetIds,
               visibleAssets.count > 0 else {
             return 1
@@ -302,14 +302,14 @@ final class AssetManager: AssetManagerProtocol {
     }
 
     func updateAssetList(_ list: [AssetInfo]) {
-        Logger.shared.info("ASSETS UPDATE \(self.assets?.count)")
+        Logger.shared.info("ASSETS UPDATE \(String(describing: self.assets?.count))")
         saveSelection(of: assets ?? [])
     }
 
     func saveAssetList(_ list: [AssetInfo]) {
         self.assets = list
 
-        Logger.shared.info("ASSETS UPDATE \(self.assets?.count)")
+        Logger.shared.info("ASSETS UPDATE \(String(describing: self.assets?.count))")
         saveSelection(of: list)
     }
 

@@ -1213,9 +1213,10 @@ final class CardPresentationTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        previousWindow = UIApplication.shared.keyWindow
+        let scene = UIApplication.shared.soraWindowScene
+        previousWindow = scene?.keyWindow
         presenter = UIViewController()
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+        if let scene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: UIScreen.main.bounds)

@@ -17,6 +17,19 @@ import Combine
 import RobinHood
 @testable import SoraPassport
 
+extension UIViewController {
+    /// Apply the size to the child so an offscreen parent need not propagate its own traits.
+    func setTestContentSize(_ category: UIContentSizeCategory, forChild child: UIViewController) {
+        if #available(iOS 17.0, *) {
+            child.traitOverrides.preferredContentSizeCategory = category
+            child.updateTraitsIfNeeded()
+            child.viewIfLoaded?.updateTraitsIfNeeded()
+        } else {
+            setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: child)
+        }
+    }
+}
+
 final class AnalyticsPriceAdmissionTests: XCTestCase {
     func testOnlyPositiveRecentQuotesAreUsable() throws {
         let now = Date(timeIntervalSince1970: 2_000_000)
@@ -1099,7 +1112,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testAssetDetailsNavigationContainerOffersWorkingClose() async throws {
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         defer { previousWindow?.makeKeyAndVisible() }
         let presenter = UIViewController()
         let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
@@ -1126,7 +1139,7 @@ final class WalletUXTests: XCTestCase {
     @MainActor
     func testLongAssetBalanceKeepsTokenNameReadable() async throws {
         let previousTheme = SoramitsuUI.shared.themeMode
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         defer { SoramitsuUI.shared.themeMode = previousTheme; previousWindow?.makeKeyAndVisible() }
         SoramitsuUI.shared.themeMode = .manual(.light)
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1164,7 +1177,7 @@ final class WalletUXTests: XCTestCase {
                     controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
                 ])
                 controller.didMove(toParent: host)
-                host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: controller)
+                host.setTestContentSize(category, forChild: controller)
                 window.rootViewController = host
                 window.makeKeyAndVisible()
                 host.view.layoutIfNeeded(); controller.view.layoutIfNeeded(); row.layoutIfNeeded(); controller.view.layoutIfNeeded()
@@ -1204,7 +1217,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_APP_STORE"] == "1" else {
             throw XCTSkip("Opt-in native App Store screenshots")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1299,7 +1312,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_RECOVERY_UI"] == "1" else {
             throw XCTSkip("Opt-in production-screen capture")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1352,7 +1365,7 @@ final class WalletUXTests: XCTestCase {
                             controller.view.topAnchor.constraint(equalTo: host.view.topAnchor),
                             controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
                         ])
-                        host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: large ? .accessibilityExtraExtraExtraLarge : .large), forChild: controller)
+                        host.setTestContentSize(large ? .accessibilityExtraExtraExtraLarge : .large, forChild: controller)
                         window.rootViewController = host; window.makeKeyAndVisible()
                         await drainPINCallbacks()
                         if count == -2 {
@@ -1385,7 +1398,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_RECOVERY_UI"] == "1" else {
             throw XCTSkip("Enable SORA_CAPTURE_RECOVERY_UI for the isolated simulator visual audit")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -1410,7 +1423,7 @@ final class WalletUXTests: XCTestCase {
                 controller.view.topAnchor.constraint(equalTo: host.view.topAnchor),
                 controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
             ])
-            host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: controller)
+            host.setTestContentSize(category, forChild: controller)
             window.rootViewController = host; window.makeKeyAndVisible()
             await drainPINCallbacks()
             configure()
@@ -1769,8 +1782,7 @@ final class WalletUXTests: XCTestCase {
     @MainActor
     private func makeSceneHostedWindow(frame: CGRect) -> UIWindow {
         let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first {
+        if let scene = UIApplication.shared.soraWindowScene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: frame)
@@ -1818,7 +1830,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testResumeAuthorizationPreservesRecoveryAndGoogleCompletionAfterTimeout() async throws {
-        let previousKeyWindow = UIApplication.shared.keyWindow
+        let previousKeyWindow = UIApplication.shared.soraWindowScene?.keyWindow
         for pin in ["1234", "123456"] {
             let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
             defer { window.isHidden = true; window.rootViewController = nil; previousKeyWindow?.makeKeyAndVisible() }
@@ -2060,7 +2072,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testResumeAuthorizationFailureKeepsOpaqueLockAndAllowsRetry() async throws {
-        let previousKeyWindow = UIApplication.shared.keyWindow
+        let previousKeyWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
         let original = UIViewController()
         window.rootViewController = original
@@ -4602,7 +4614,7 @@ final class ScreenFitTests: XCTestCase {
     // MARK: Explore, the token picker's search, asset details
 
     /// Tokens as Explore and the token picker list them: long names, and prices from a dollar to a few millionths.
-    static let moreTokens: [(String, String, String, String)] = [
+    nonisolated static let moreTokens: [(String, String, String, String)] = [
         ("XOR", "SORA", "$0.0000412", "$1.23M"), ("VAL", "SORA Validator Token", "$0.0218", "$456.78K"),
         ("PSWAP", "Polkaswap", "$0.00008125", "$98.7K"), ("TBCD", "100x SORA TBC Dollar", "$0.0123", "$1.2K"),
         ("XSTUSD", "SORA Synthetic USD", "$1.00", "$345.6K"), ("KEN", "Kensetsu", "$0.000000012345", "$12.3K"),

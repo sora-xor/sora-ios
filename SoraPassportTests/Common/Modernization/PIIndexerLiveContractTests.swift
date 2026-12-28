@@ -800,8 +800,9 @@ final class PIIndexerClockTests: XCTestCase {
 
 final class PIIndexerAdvancingReadTests: XCTestCase {
     private var cacheDirectory: URL!
-    private var pauses: [TimeInterval] = []
     private let pauseLock = NSLock()
+    private var recordedPauses: [TimeInterval] = []
+    private var pauses: [TimeInterval] { pauseLock.withLock { recordedPauses } }
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -810,7 +811,7 @@ final class PIIndexerAdvancingReadTests: XCTestCase {
                 "pi-tests-\(UUID().uuidString)",
                 isDirectory: true
             )
-        pauses = []
+        pauseLock.withLock { recordedPauses.removeAll() }
     }
 
     override func tearDown() {
@@ -825,9 +826,8 @@ final class PIIndexerAdvancingReadTests: XCTestCase {
             historyShapeMemory: PIHistoryShapeMemory(),
             cacheDirectory: cacheDirectory,
             retryPause: { [weak self] seconds in
-                self?.pauseLock.lock()
-                self?.pauses.append(seconds)
-                self?.pauseLock.unlock()
+                guard let self else { return }
+                self.pauseLock.withLock { self.recordedPauses.append(seconds) }
             }
         )
     }
@@ -2229,11 +2229,10 @@ private final class PriceTestPriceInfo: PriceInfoServiceProtocol {
     }
 
     func getPriceInfo(for _: [String]) async -> PriceInfo {
-        lock.lock()
-        count += 1
-        let info = current
-        lock.unlock()
-        return info
+        lock.withLock {
+            count += 1
+            return current
+        }
     }
 }
 
@@ -2254,9 +2253,7 @@ private final class PriceTestExplorePools: ExplorePoolsServiceInputProtocol {
     }
 
     func getPools(with _: [PIExactFiatData]) async throws -> [ExplorePool] {
-        lock.lock()
-        count += 1
-        lock.unlock()
+        lock.withLock { count += 1 }
         return []
     }
 }
@@ -2815,10 +2812,11 @@ final class PIIndexerLiveTests: XCTestCase {
                     assetIds: Array(Set(requested)),
                     catalog: { catalog }
                 )
-                OperationQueue().addOperations(
-                    [operation],
-                    waitUntilFinished: true
-                )
+                let queue = OperationQueue()
+                await withCheckedContinuation { (completion: CheckedContinuation<Void, Never>) in
+                    operation.completionBlock = { completion.resume() }
+                    queue.addOperation(operation)
+                }
                 // The production service, for every asset of the catalog
                 // (review round 4: it no longer caches on its own).
                 let whole = await MarketCapService(catalog: { catalog })
@@ -4673,7 +4671,7 @@ extension PIIndexerAdvancingReadTests {
         async throws
     {
         for code in [URLError.Code.networkConnectionLost, .timedOut] {
-            pauses = []
+            pauseLock.withLock { recordedPauses.removeAll() }
             let indexer = try indexer()
             indexer.heightForHealthRead = { _, height in height + 1 }
             indexer.answerForPageRead = { [unowned self] read in
@@ -5309,6 +5307,7 @@ final class PIRound4PriceTests: XCTestCase {
     /// so the first prices are yesterday's ($2). When the live catalog
     /// arrives ($3) the value under the amount and the balance follow.
     /// Before, they stayed at yesterday's price while the screen was open.
+    @MainActor
     func testSendAmountFollowsThePricesWhenTheLiveCatalogArrives()
         async throws
     {
@@ -5368,6 +5367,7 @@ final class PIRound4PriceTests: XCTestCase {
     /// balance: the first price answer put "0 ($0)" in its place, any
     /// amount typed was "not enough balance", and the notice was written
     /// to the label from the balance provider's queue.
+    @MainActor
     func testSendAmountKeepsBalanceUnavailableWhenPricesArrive() async throws {
         let fiat = SwitchableFiat(try xor(at: "2"))
         let manager = PriceTestAssetManager(assets: assets())

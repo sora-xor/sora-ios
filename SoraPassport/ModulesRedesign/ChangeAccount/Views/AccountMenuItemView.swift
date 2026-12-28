@@ -62,7 +62,9 @@ final class AccountMenuItemView: SoramitsuView {
             $0.sora.addHandler(for: .touchUpInside) { [weak self] in
                 self?.onMoreTap()
             }
-            $0.contentEdgeInsets = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+            var configuration = UIButton.Configuration.plain()
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+            $0.configuration = configuration
         }
     }()
 

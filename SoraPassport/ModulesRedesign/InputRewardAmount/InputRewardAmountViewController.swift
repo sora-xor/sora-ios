@@ -119,7 +119,7 @@ final class InputRewardAmountViewController: SoramitsuViewController {
 
     @objc
     private func keyboardWillHide(_ notification:Notification) {
-        if let keyboardSize = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+        if notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] is NSValue {
             tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         }
     }

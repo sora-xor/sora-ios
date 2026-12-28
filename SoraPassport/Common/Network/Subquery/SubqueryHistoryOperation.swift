@@ -743,8 +743,9 @@ public final class SubqueryHistoryOperation<ResultType>:
             page: page,
             filter: filter,
             client: PIIndexerClient(),
-            canonicalBlockHash:
-                PISoraHistoryBlockResolver.canonicalBlockHash
+            canonicalBlockHash: { height in
+                try await PISoraHistoryBlockResolver.canonicalBlockHash(at: height)
+            }
         )
     }
 

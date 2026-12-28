@@ -175,10 +175,7 @@ final class Sora2MainnetLiveSigningTests: XCTestCase {
         ))
         for _ in 0 ..< 2 {
             let operations = service.createLiveRuntimeOperations()
-            OperationQueue().addOperations(
-                operations.all,
-                waitUntilFinished: true
-            )
+            await finishRuntimeOperations(operations.all)
             guard case let .success(serviceLive) = operations.identity.result else {
                 return XCTFail("Live runtime operations failed: \(String(describing: operations.identity.result))")
             }
@@ -819,5 +816,29 @@ final class Sora2MainnetLiveSigningTests: XCTestCase {
             configuration: .ephemeral
         ).data(for: request)
         return try JSONDecoder().decode(NodeResponse.self, from: data)
+    }
+}
+
+// A fresh queue keeps the barrier scoped to this batch. Do not block the
+// cooperative executor while the runtime operations wait on their dependencies.
+private func finishRuntimeOperations(_ operations: [Operation]) async {
+    let queue = OperationQueue()
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        for operation in operations { queue.addOperation(operation) }
+        queue.addBarrierBlock { done.resume() }
+    }
+}
+
+final class Sora2RuntimeOperationQueueTests: XCTestCase {
+    func testBatchAwaitsDependenciesAndCancelledOperationsOffline() async {
+        let first = BlockOperation {}
+        let second = BlockOperation { XCTAssertTrue(first.isFinished) }
+        second.addDependency(first)
+        let cancelled = BlockOperation { XCTFail("Cancelled work must not execute") }
+        cancelled.cancel()
+        await finishRuntimeOperations([second, first, cancelled])
+        XCTAssertTrue(first.isFinished)
+        XCTAssertTrue(second.isFinished)
+        XCTAssertTrue(cancelled.isFinished)
     }
 }

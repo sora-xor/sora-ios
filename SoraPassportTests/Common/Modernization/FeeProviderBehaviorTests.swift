@@ -174,7 +174,9 @@ final class FeeProviderBehaviorTests: XCTestCase {
     let (p, s) = make()
     let done = expectation(description: "fee callback")
     done.assertForOverFulfill = true
-    p.getFee(for: TransactionType.outgoing) { value in
+    // Exercise the callback overload, including its delivery queue.
+    let getFee: (TransactionType, @escaping (Decimal) -> Void) -> Void = p.getFee(for:completion:)
+    getFee(.outgoing) { value in
       XCTAssertTrue(Thread.isMainThread)
       XCTAssertEqual(value, Decimal(string: "1.234567890123456789"))
       done.fulfill()

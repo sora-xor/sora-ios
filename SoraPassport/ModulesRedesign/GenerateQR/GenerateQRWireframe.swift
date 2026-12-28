@@ -85,7 +85,7 @@ protocol GenerateQRWireframeProtocol: AnyObject {
                   marketCapService: MarketCapServiceProtocol)
 }
 
-final class GenerateQRWireframe: GenerateQRWireframeProtocol {
+final class GenerateQRWireframe: @MainActor GenerateQRWireframeProtocol {
     
     weak var controller: UIViewController?
     private let sendPreflight: WalletAccountCapability.SendPreflight

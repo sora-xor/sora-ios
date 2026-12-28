@@ -105,7 +105,7 @@ final class WalletQRCaptureService: NSObject {
     }
 
     private static func makeCaptureSession(delegate: AVCaptureMetadataOutputObjectsDelegate) throws -> AVCaptureSession {
-        let device = AVCaptureDevice.devices(for: .video).first { $0.position == .back}
+        let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
 
         guard let camera = device else {
             throw WalletQRCaptureServiceError.deviceAccessRestricted

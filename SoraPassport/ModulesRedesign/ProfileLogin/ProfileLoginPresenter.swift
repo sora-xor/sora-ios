@@ -37,7 +37,7 @@ struct ProfileLoginEnvironment {
 
     static var live: ProfileLoginEnvironment {
         ProfileLoginEnvironment(settings: SettingsManager.shared,
-            presentingController: { UIApplication.shared.keyWindow?.rootViewController?.topModalViewController },
+            presentingController: { UIApplication.shared.soraWindowScene?.keyWindow?.rootViewController?.topModalViewController },
             authenticate: { pin in
                 let ownerPIN = WalletOwnerPIN(keystore: Keychain(), settings: SettingsManager.shared)
                 return try ownerPIN.authenticateCurrent(pin, currentAccounts: { try WalletAccountAddresses.accounts() })

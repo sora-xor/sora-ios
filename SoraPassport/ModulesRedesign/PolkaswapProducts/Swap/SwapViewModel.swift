@@ -79,7 +79,7 @@ final class SwapViewModel {
         didSet {
             let fiatText = balanceText(known: firstAssetBalanceKnown, balance: firstAssetBalance, of: firstAssetId)
             view?.updateFirstAsset(balance: fiatText)
-            checkBalances()
+            _ = checkBalances()
             
             let inputedFiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
             let text = shouldShowBalanceError ? R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale) : inputedFiatText

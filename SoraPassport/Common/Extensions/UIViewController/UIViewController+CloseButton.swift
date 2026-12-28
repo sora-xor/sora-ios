@@ -71,4 +71,4 @@ extension UIViewController {
 }
 
 // Closing by pulling a list down past its top is the card's own (`BlurViewController`).
-extension SoramitsuViewController: UIScrollViewDelegate {}
+extension SoramitsuViewController: @retroactive UIScrollViewDelegate {}
