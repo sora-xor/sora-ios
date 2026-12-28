@@ -18,9 +18,24 @@ final class OperationCombiningService<T>: Longrunable {
     let operationManager: OperationManagerProtocol
     let operationsPerBatch: Int
 
-    private(set) var state: State = .waiting
+    private let lock = NSLock()
+    private var phase: State = .waiting
+    private var scheduled: [Operation] = []
 
-    private var wrappers: [CompoundOperationWrapper<T>]?
+    var state: State {
+        lock.lock()
+        defer { lock.unlock() }
+        return phase
+    }
+
+    private func finish() {
+        lock.lock()
+        phase = .finished
+        let previous = scheduled
+        scheduled = []
+        lock.unlock()
+        withExtendedLifetime(previous) {}
+    }
 
     init(
         operationManager: OperationManagerProtocol,
@@ -28,17 +43,20 @@ final class OperationCombiningService<T>: Longrunable {
         operationsClosure: @escaping () throws -> [CompoundOperationWrapper<T>]
     ) {
         self.operationManager = operationManager
-        self.operationsClosure = operationsClosure
         self.operationsPerBatch = operationsPerBatch
+        self.operationsClosure = operationsClosure
     }
 
     func start(with completionClosure: @escaping (Result<ResultType, Error>) -> Void) {
-        guard state == .waiting else {
+        lock.lock()
+        guard phase == .waiting else {
+            lock.unlock()
             completionClosure(.failure(OperationCombiningServiceError.alreadyRunningOrFinished))
             return
         }
 
-        state = .waiting
+        phase = .running
+        lock.unlock()
 
         do {
             let wrappers = try operationsClosure()
@@ -61,8 +79,7 @@ final class OperationCombiningService<T>: Longrunable {
             }
 
             mapOperation.completionBlock = { [weak self] in
-                self?.state = .finished
-                self?.wrappers = nil
+                self?.finish()
 
                 do {
                     let result = try mapOperation.extractNoCancellableResultData()
@@ -75,20 +92,32 @@ final class OperationCombiningService<T>: Longrunable {
             let dependencies = wrappers.flatMap(\.allOperations)
             dependencies.forEach { mapOperation.addDependency($0) }
 
-            operationManager.enqueue(operations: dependencies + [mapOperation], in: .transient)
-
+            let batch = dependencies + [mapOperation]
+            lock.lock()
+            guard phase == .running else {
+                lock.unlock()
+                mapOperation.completionBlock = nil
+                batch.forEach { $0.cancel() }
+                completionClosure(.failure(BaseOperationError.parentOperationCancelled))
+                return
+            }
+            scheduled = batch
+            lock.unlock()
+            operationManager.enqueue(operations: batch, in: .transient)
         } catch {
+            finish()
             completionClosure(.failure(error))
         }
     }
 
     func cancel() {
-        if state == .running {
-            wrappers?.forEach { $0.cancel() }
-            wrappers = nil
-        }
-
-        state = .finished
+        lock.lock()
+        let batch = scheduled
+        scheduled = []
+        phase = .finished
+        lock.unlock()
+        // Cancellation can synchronously invoke observers and completions.
+        batch.forEach { $0.cancel() }
     }
 }
 

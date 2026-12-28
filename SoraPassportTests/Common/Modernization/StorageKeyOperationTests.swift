@@ -218,3 +218,92 @@ final class WalletOperationHandoffTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 }
+
+final class WalletAsyncOperationTests: XCTestCase {
+    func testCancellationBeforeEnqueueSkipsConfigurationAndWork() {
+        let operation = SSFUtils.AwaitOperation<Int> {
+            XCTFail("Cancelled work should never start")
+            return 1
+        }
+        operation.configurationBlock = { XCTFail("Cancelled work should never configure") }
+        operation.cancel()
+        let completed = expectation(description: "queue released the cancelled operation")
+        operation.completionBlock = { completed.fulfill() }
+        let queue = OperationQueue()
+        queue.addOperation(operation)
+        wait(for: [completed], timeout: 5)
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertNil(operation.result)
+    }
+
+    func testInFlightCancellationReachesTaskAndIgnoresLateResult() {
+        let started = expectation(description: "task started")
+        let interrupted = expectation(description: "task received cancellation")
+        let operation = SSFUtils.AwaitOperation<Int> {
+            started.fulfill()
+            do {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            } catch is CancellationError {
+                interrupted.fulfill()
+            }
+            return 1
+        }
+        operation.start()
+        wait(for: [started], timeout: 5)
+        XCTAssertTrue(operation.isExecuting)
+        operation.cancel()
+        wait(for: [interrupted], timeout: 5)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertNil(operation.result)
+    }
+
+    func testConfigurationResultSkipsWorkAndCannotBeRestarted() throws {
+        let operation = SSFUtils.AwaitOperation<Int> {
+            XCTFail("Configured operation should finish without a task")
+            return 1
+        }
+        operation.configurationBlock = { [weak operation] in operation?.result = .success(2) }
+        operation.start()
+        operation.configurationBlock = { XCTFail("Operation ran twice") }
+        operation.start()
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 2)
+    }
+
+    func testCallbackCanOnlyPublishItsFirstResult() throws {
+        let delivered = expectation(description: "both responses delivered")
+        let operation = RobinHoodAsyncOperation<Int>(start: { complete in
+            complete(.success(1))
+            complete(.success(2))
+            delivered.fulfill()
+        })
+        operation.start()
+        wait(for: [delivered], timeout: 5)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 1)
+    }
+
+    func testCallbackCancellationIsIdempotentAndRejectsLateResponse() throws {
+        let started = expectation(description: "callback registered")
+        let cancelled = expectation(description: "provider cancelled once")
+        cancelled.assertForOverFulfill = true
+        let callback = OperationSlot<RobinHoodAsyncOperation<Int>.Completion>()
+        let operation = RobinHoodAsyncOperation<Int>(start: { complete in
+            callback.wrappedValue = complete
+            started.fulfill()
+        }, cancel: { cancelled.fulfill() })
+        operation.start()
+        wait(for: [started], timeout: 5)
+        operation.cancel()
+        operation.cancel()
+        try XCTUnwrap(callback.wrappedValue)(.success(1))
+        wait(for: [cancelled], timeout: 5)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertNil(operation.result)
+    }
+}
