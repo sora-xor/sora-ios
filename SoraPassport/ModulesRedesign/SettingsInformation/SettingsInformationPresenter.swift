@@ -231,14 +231,9 @@ final class SettingsInformationPresenter: SettingsInformationPresenterProtocol {
     
 }
 
-extension SettingsInformationPresenter: Localizable {
+extension SettingsInformationPresenter: LocalizedWalletPresenter {
     private var languages: [String]? {
         localizationManager?.preferredLocalizations
-    }
-    
-    @MainActor
-    func applyLocalization() {
-        reload()
     }
 }
 

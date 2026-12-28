@@ -15,10 +15,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Foundation
 import SoraFoundation
 
 public extension Localizable {
     func applyLocalization() {
 
+    }
+}
+
+/// Localization changes can be delivered on the queue that changed the language.
+/// Keep the initial refresh synchronous when the view is already on the main thread.
+protocol LocalizedWalletPresenter: Localizable {
+    @MainActor func reload()
+}
+
+extension LocalizedWalletPresenter {
+    func applyLocalization() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { reload() }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.reload() }
+        }
     }
 }

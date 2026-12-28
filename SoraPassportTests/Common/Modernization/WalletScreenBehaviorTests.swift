@@ -266,6 +266,30 @@ final class WalletScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(presenter.proceeds, 1)
     }
 
+    func testLocalizationRefreshIsImmediateOnMainAndReturnsToMainFromBackground() async {
+        final class Presenter: LocalizedWalletPresenter {
+            @MainActor var refreshed: (() -> Void)?
+            @MainActor func reload() { refreshed?() }
+        }
+
+        let presenter = Presenter()
+        let observer: Localizable = presenter
+        var calls = 0
+        presenter.refreshed = { calls += 1 }
+        observer.applyLocalization()
+        XCTAssertEqual(calls, 1)
+
+        let completed = expectation(description: "Background localization refreshed the UI")
+        presenter.refreshed = {
+            XCTAssertTrue(Thread.isMainThread)
+            calls += 1
+            completed.fulfill()
+        }
+        DispatchQueue.global().async { observer.applyLocalization() }
+        await fulfillment(of: [completed], timeout: 10)
+        XCTAssertEqual(calls, 2)
+    }
+
     func testInformationFactoryRendersAllSectionsAndLocalizationRefresh() async throws {
         let view = try XCTUnwrap(SettingsInformationFactory.createInformation().controller as? SettingsInformationViewController)
         mount(view)

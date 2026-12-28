@@ -154,7 +154,7 @@ extension SetupNameImportRootPresenter: UsernameSetupPresenterProtocol {
 
     private func saveName(for account: AccountItem, displayName: String, requestID: UUID) {
         settingsManager.performUpdateName(account: account, displayName: displayName) { [weak self] result in
-            let finish = { [weak self] in
+            let finish = { @MainActor [weak self] in
                 guard let self, self.activeImport == requestID else { return }
                 self.activeImport = nil
                 switch result {
@@ -169,8 +169,11 @@ extension SetupNameImportRootPresenter: UsernameSetupPresenterProtocol {
                     }
                 }
             }
-            if Thread.isMainThread { finish() }
-            else { DispatchQueue.main.async(execute: finish) }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { finish() }
+            } else {
+                DispatchQueue.main.async { finish() }
+            }
         }
     }
 

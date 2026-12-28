@@ -126,14 +126,9 @@ final class ProfileLoginPresenter: ProfileLoginPresenterProtocol, AuthorizationP
     }
 }
 
-extension ProfileLoginPresenter: Localizable {
+extension ProfileLoginPresenter: LocalizedWalletPresenter {
     private var languages: [String]? {
         localizationManager?.preferredLocalizations
     }
 
-    @MainActor
-    func applyLocalization() {
-        let model = createModel()
-        view?.update(model: model)
-    }
 }
