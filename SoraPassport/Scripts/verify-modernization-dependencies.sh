@@ -9,6 +9,17 @@ else
             /bin/pwd -P
     )"
 fi
+
+# This local Swift package needs no upstream CocoaPods sample tooling.
+# Check both manifests so a vendor refresh cannot silently restore Bundler.
+for upstream_file in Gemfile Gemfile.lock .cocoapods.yml; do
+    upstream_path="${root}/VendorPackages/GoogleSignIn-iOS/${upstream_file}"
+    if [ -e "${upstream_path}" ] || [ -L "${upstream_path}" ]; then
+        echo "error: remove unused Google Sign-In CocoaPods tooling: ${upstream_file}" >&2
+        exit 1
+    fi
+done
+
 root="$(
     CDPATH= cd "${root}" && /bin/pwd -P
 )" || {
