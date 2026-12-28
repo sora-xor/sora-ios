@@ -111,7 +111,7 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
         f.service.loadAccountPools(); await settle(); equal(f.output.values.count, 1)
     }
     func testDelegateIsHeldWeakly() throws {
-        let f = try PoolServiceFixture(); var delegate: PoolServiceOutput? = PoolServiceOutput(); weak var weakDelegate = delegate
+        let f = try PoolServiceFixture(); var delegate: PoolServiceOutput? = PoolServiceOutput(); weak let weakDelegate = delegate
         f.service.appendDelegate(delegate: delegate!); delegate = nil; XCTAssertNil(weakDelegate)
     }
     func testPoolCallbacksArriveOnMainQueue() async throws {
@@ -171,7 +171,7 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
     }
     func testReleasedServiceCancelsItsLiveSubscriptions() throws {
         let f = try PoolServiceFixture(); f.service.subscribePoolReserves(baseAsset: f.xor, targetAsset: f.val)
-        weak var weakService = f.service; let ids = f.service.subscriptionIds; f.service = nil
+        weak let weakService = f.service; let ids = f.service.subscriptionIds; f.service = nil
         XCTAssertNil(weakService); equal(f.engine.cancelled, ids)
     }
     func testMissingSubscriptionEngineDoesNotCrash() throws {

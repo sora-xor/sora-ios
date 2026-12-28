@@ -391,7 +391,7 @@ private final class RecentScreenAssets: AssetProviderProtocol {
         let p = pool(); let fiat = PoolValueFiat(), apy = PoolValueAPY(), center = NotificationCenter()
         var source: PoolDetailsItemService? = PoolDetailsItemService(poolInfo: p, apyService: apy, fiatService: fiat,
             detailsFactory: DetailViewModelFactory(assetManager: PoolValueAssets()), notificationCenter: center)
-        weak var retained = source
+        weak let retained = source
         source?.setup(with: p); await requests(1, in: fiat)
         source = nil; await wait { retained == nil }
         let before = await fiat.count; center.post(name: PICatalogs.pricesDidChange, object: nil)

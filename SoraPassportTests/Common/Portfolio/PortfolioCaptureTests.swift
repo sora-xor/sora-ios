@@ -310,10 +310,10 @@ final class PortfolioCaptureHomeController: SoramitsuViewController {
     private let estimatedRowHeight: CGFloat
 
     init(home: PortfolioHome, variant: PortfolioSampleData.Variant,
-         estimatedRowHeight: CGFloat = UITableView.automaticDimension) {
+         estimatedRowHeight: CGFloat? = nil) {
         self.home = home
         self.variant = variant
-        self.estimatedRowHeight = estimatedRowHeight
+        self.estimatedRowHeight = estimatedRowHeight ?? UITableView.automaticDimension
         super.init()
     }
 

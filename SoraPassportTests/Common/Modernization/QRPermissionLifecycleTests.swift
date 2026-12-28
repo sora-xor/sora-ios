@@ -165,7 +165,7 @@ final class QRPermissionLifecycleTests: XCTestCase {
   func testDelegateIsWeaklyOwned() {
     let f = make(.authorized)
     var delegate: CapturePermissionDelegate? = CapturePermissionDelegate(key: f.key)
-    weak var observed = delegate
+    weak let observed = delegate
     f.service.delegate = delegate
     delegate = nil
     XCTAssertNil(observed)

@@ -122,7 +122,7 @@ final class BackupPasswordScreenFlowTests: XCTestCase {
   }
   func testPresenterReplacementReleasesTheOldPresenter() async {
     var old: PasswordScreenModel? = PasswordScreenModel()
-    weak var reference = old
+    weak let reference = old
     let view = make(old!)
     view.viewModel = PasswordScreenModel()
     old = nil
@@ -132,7 +132,7 @@ final class BackupPasswordScreenFlowTests: XCTestCase {
   func testSubscriptionsDoNotRetainThePasswordScreen() async {
     let model = PasswordScreenModel()
     var view: SetupPasswordViewController? = make(model)
-    weak var reference = view
+    weak let reference = view
     view = nil
     await settle()
     XCTAssertNil(reference)

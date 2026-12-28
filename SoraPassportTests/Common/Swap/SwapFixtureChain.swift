@@ -290,7 +290,7 @@ final class SwapFixtureInteractor: PolkaswapMainInteractorInputProtocol {
 
 /// The production token picker, slippage and market screens, opened as the app opens them. The review screen
 /// is the production one too, on the fixture's wallet service, so nothing it could send leaves the test.
-final class SwapFixtureRoutes: LiquidityWireframeProtocol {
+final class SwapFixtureRoutes: @MainActor LiquidityWireframeProtocol {
     private let real = LiquidityWireframe()
     private let wallet: SwapFixtureWalletService
     private let assets: SwapFixtureAssets

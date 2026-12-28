@@ -1664,7 +1664,7 @@ final class WalletCloudBackupRecoveryService {
             }
         }
         var firstSourceError: Error?
-        func readSource<T>(_ action: () throws -> T) -> T? {
+        func readSource<Value>(_ action: () throws -> Value) -> Value? {
             do { return try action() }
             catch { firstSourceError = firstSourceError ?? error; return nil }
         }

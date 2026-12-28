@@ -82,6 +82,7 @@ extension MainTabBarWireframeProtocol {
 }
 
 protocol MainTabBarViewFactoryProtocol: AnyObject {
+    @MainActor
     static func createView() -> MainTabBarViewProtocol?
     static func reloadWalletView(on view: MainTabBarViewProtocol,
                                  wireframe: MainTabBarWireframeProtocol)

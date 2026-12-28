@@ -110,9 +110,9 @@ final class ChangeAccountPresenter {
     }
     
     private func makeModels(from accounts: [AccountItem], selectedAccountAddress: String) -> [AccountMenuItem] {
-        return accounts.map { [weak self] account -> AccountMenuItem in
+        return accounts.map { account -> AccountMenuItem in
             
-            let icon = try? iconGenerator.generateFromAddress(account.address)
+            let icon = try? self.iconGenerator.generateFromAddress(account.address)
                 .imageWithFillColor(UIColor.white,
                                     size: CGSize(width: 40.0, height: 40.0),
                                     contentScale: UIScreen.main.scale)
@@ -120,12 +120,12 @@ final class ChangeAccountPresenter {
             return AccountMenuItem(title: account.username.isEmpty ? account.address : account.username,
                                    image: icon,
                                    isSelected: account.address == selectedAccountAddress,
-                                   isMultiselectionMode: mode == .edit,
-                                   onTap: {
+                                   isMultiselectionMode: self.mode == .edit,
+                                   onTap: { [weak self] in
                                        guard let self, let currentIndex = self.accounts.firstIndex(where: { $0.address == account.address }) else { return }
                                        self.selectItem(at: currentIndex)
                                    },
-                                   onMore: {
+                                   onMore: { [weak self] in
                                        guard let self, let currentIndex = self.accounts.firstIndex(where: { $0.address == account.address }) else { return }
                                        self.editItem(at: currentIndex)
                                    })

@@ -189,7 +189,7 @@ final class FriendsInteractorFlowTests: XCTestCase {
     func testDeinitCancelsEverySubscription() async throws {
         let f = try FriendsFlowFixture(); await ready(f)
         let ids = f.engine.subscriptions.map(\.id)
-        weak var weakInteractor = f.interactor
+        weak let weakInteractor = f.interactor
         f.interactor = nil
         XCTAssertNil(weakInteractor)
         XCTAssertEqual(f.engine.cancelled.sorted(), ids.sorted())

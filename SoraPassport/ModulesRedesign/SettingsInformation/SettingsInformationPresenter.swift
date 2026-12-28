@@ -44,6 +44,7 @@ extension SettingsInformationSection: Hashable {
 
 protocol SettingsInformationPresenterProtocol: AnyObject {
     var view: SettingsInformationViewController? { get set }
+    @MainActor
     func reload()
 }
 

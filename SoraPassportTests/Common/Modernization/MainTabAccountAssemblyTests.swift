@@ -633,7 +633,10 @@ final class MainTabFactoryRouteCoverageTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        previousWindow = UIApplication.shared.windows.first(where: \.isKeyWindow)
+        previousWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: \.isKeyWindow)
         animations = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
     }
@@ -645,36 +648,63 @@ final class MainTabFactoryRouteCoverageTests: XCTestCase {
         UIView.setAnimationsEnabled(animations)
         super.tearDown()
     }
-    private func mount(_ tab: MainTabBarViewController) async {
+    private func mount(_ tab: MainTabBarViewController) {
         // The tab's route is under test; its account pages have their own lifecycle suites.
         tab.viewControllers = [UIViewController()]
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let scene = previousWindow?.windowScene
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: UIScreen.main.bounds)
         window.frame = scene?.coordinateSpace.bounds ?? UIScreen.main.bounds
         window.rootViewController = tab; window.makeKeyAndVisible(); self.window = window
-        await settle()
+        window.layoutIfNeeded()
     }
-    private func settle() async { try? await Task.sleep(nanoseconds: 70_000_000) }
+
+    private func waitForPresentation(on tab: MainTabBarViewController) async throws {
+        let presented = try XCTUnwrap(tab.presentedViewController)
+        if let transition = presented.transitionCoordinator {
+            let finished = XCTestExpectation(description: "Swap route presentation completed")
+            if transition.animate(alongsideTransition: nil, completion: { _ in finished.fulfill() }) {
+                await fulfillment(of: [finished], timeout: 5)
+            }
+        }
+        XCTAssertTrue(tab.presentedViewController === presented)
+        XCTAssertFalse(presented.isBeingPresented)
+    }
+
+    private func dismissDisclaimer(on tab: MainTabBarViewController) async {
+        let dismissed = expectation(description: "Swap disclaimer dismissed")
+        tab.dismiss(animated: false) { dismissed.fulfill() }
+        await fulfillment(of: [dismissed], timeout: 5)
+        XCTAssertNil(tab.presentedViewController)
+    }
+
     private func disclaimer(_ tab: MainTabBarViewController) throws -> SwapDisclaimerViewModel {
         let controller = try XCTUnwrap(tab.presentedViewController?.children.first as? SwapDisclaimerViewController)
         return try XCTUnwrap(controller.viewModel as? SwapDisclaimerViewModel)
     }
     func testInitialSwapShowsDisclaimerBeforeConsent() async throws {
-        let f = try RebuildFixture(), tab = try f.open(); await mount(tab)
-        tab.middleButtonHadler?(); await settle()
+        let f = try RebuildFixture(), tab = try f.open(); mount(tab)
+        tab.middleButtonHadler?()
+        try await waitForPresentation(on: tab)
         XCTAssertNotNil(try disclaimer(tab)); XCTAssertEqual(f.disclaimerMarks, 0)
     }
     func testInitialSwapUsesSavedConsentAndPresentsTheSwapScreen() async throws {
         let f = try RebuildFixture(); f.hasDisclaimer = true
-        let tab = try f.open(); await mount(tab); tab.middleButtonHadler?(); await settle()
+        let tab = try f.open(); mount(tab)
+        tab.middleButtonHadler?()
+        try await waitForPresentation(on: tab)
         let navigation = try XCTUnwrap(tab.presentedViewController?.children.first as? UINavigationController)
         XCTAssertTrue(navigation.viewControllers.first is PolkaswapViewController)
         XCTAssertEqual(f.disclaimerMarks, 0)
     }
     func testInitialDisclaimerAcceptanceRecordsConsentAndOpensPreparedSwap() async throws {
-        let f = try RebuildFixture(), tab = try f.open(); await mount(tab)
-        tab.middleButtonHadler?(); await settle(); let model = try disclaimer(tab)
-        tab.dismiss(animated: false); await settle(); model.completion?(); await settle()
+        let f = try RebuildFixture(), tab = try f.open(); mount(tab)
+        tab.middleButtonHadler?()
+        try await waitForPresentation(on: tab)
+        let model = try disclaimer(tab)
+        await dismissDisclaimer(on: tab)
+        model.completion?()
+        try await waitForPresentation(on: tab)
         XCTAssertEqual(f.disclaimerMarks, 1)
         let navigation = try XCTUnwrap(tab.presentedViewController?.children.first as? UINavigationController)
         XCTAssertTrue(navigation.viewControllers.first is PolkaswapViewController)
@@ -693,15 +723,21 @@ final class MainTabFactoryRouteCoverageTests: XCTestCase {
         f.hasConnection = false; tab.middleButtonHadler?(); XCTAssertNil(tab.presentedViewController)
     }
     func testAccountChangeAfterDisclaimerDoesNotApproveOrPresentSwap() async throws {
-        let f = try RebuildFixture(), tab = try f.open(); await mount(tab)
-        tab.middleButtonHadler?(); await settle(); let model = try disclaimer(tab)
-        tab.dismiss(animated: false); await settle(); f.selected = try f.account(byte: 0x65)
+        let f = try RebuildFixture(), tab = try f.open(); mount(tab)
+        tab.middleButtonHadler?()
+        try await waitForPresentation(on: tab)
+        let model = try disclaimer(tab)
+        await dismissDisclaimer(on: tab)
+        f.selected = try f.account(byte: 0x65)
         model.completion?(); XCTAssertEqual(f.disclaimerMarks, 0); XCTAssertNil(tab.presentedViewController)
     }
     func testRecoveryAfterDisclaimerDoesNotApproveOrPresentSwap() async throws {
-        let f = try RebuildFixture(), tab = try f.open(); await mount(tab)
-        tab.middleButtonHadler?(); await settle(); let model = try disclaimer(tab)
-        tab.dismiss(animated: false); await settle(); f.recovery = true
+        let f = try RebuildFixture(), tab = try f.open(); mount(tab)
+        tab.middleButtonHadler?()
+        try await waitForPresentation(on: tab)
+        let model = try disclaimer(tab)
+        await dismissDisclaimer(on: tab)
+        f.recovery = true
         model.completion?(); XCTAssertEqual(f.disclaimerMarks, 0); XCTAssertNil(tab.presentedViewController)
     }
     func testWalletAndActivityTabTitlesFollowTheScopedLanguage() throws {

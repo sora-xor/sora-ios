@@ -82,7 +82,7 @@ import XCTest
   func testDetailRebindingDoesNotRetainOldModels() {
     let cell = ConfirmDetailsCell()
     var old: DetailViewModel? = detail("Old")
-    weak var reference = old
+    weak let reference = old
     cell.set(item: ConfirmDetailsItem(detailViewModels: [old!]), context: nil)
     old = nil
     cell.set(item: ConfirmDetailsItem(detailViewModels: [detail("New")]), context: nil)
@@ -116,7 +116,7 @@ import XCTest
   func testButtonRebindingReleasesTheOldItem() {
     let cell = SoramitsuButtonCell()
     var item: SoramitsuButtonItem? = SoramitsuButtonItem(title: text("Old"), handler: nil)
-    weak var reference = item
+    weak let reference = item
     cell.set(item: item!, context: nil)
     item = nil
     cell.set(item: SoramitsuButtonItem(title: text("Current"), handler: nil), context: nil)
@@ -221,7 +221,7 @@ import XCTest
     let model = ReviewRenderingModel()
     var view: ConfirmViewController? = ConfirmViewController(viewModel: model)
     view?.loadViewIfNeeded()
-    weak var reference = view
+    weak let reference = view
     view = nil
     await settle()
     XCTAssertNil(reference)

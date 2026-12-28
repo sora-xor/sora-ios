@@ -107,7 +107,7 @@ final class WalletCardEditingFlowTests: XCTestCase {
   }
   func testRebindingReleasesThePreviousCardItem() {
     var old: EnabledItem? = item(["Old"], ids: [1])
-    weak var observed = old
+    weak let observed = old
     let c = bind(old!)
     c.set(item: item(["Current"], ids: [3]), context: nil)
     old = nil
@@ -183,7 +183,7 @@ final class WalletCardEditingFlowTests: XCTestCase {
   }
   func testEditorModelIsReleasedAfterReplacement() async {
     var old: EditingScreenModel? = EditingScreenModel()
-    weak var observed = old
+    weak let observed = old
     let v = make(old!)
     v.viewModel = EditingScreenModel()
     old = nil
@@ -193,7 +193,7 @@ final class WalletCardEditingFlowTests: XCTestCase {
   func testEditorControllerIsReleasedWithSubscriptions() async {
     let m = EditingScreenModel()
     var v: EditViewController? = make(m)
-    weak var observed = v
+    weak let observed = v
     v = nil
     await settle()
     XCTAssertNil(observed)

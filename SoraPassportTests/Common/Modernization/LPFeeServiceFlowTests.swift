@@ -57,7 +57,7 @@ final class LPFeeServiceFlowTests: XCTestCase {
     func testCompletedFeeReadDoesNotRetainItsService() async {
         let engine = LPFlowEngine(); let manager = LPFlowManager()
         var service: LPFeeService? = LPFeeService(engine: engine, runtime: nil, operationManager: manager)
-        weak var weakService = service
+        weak let weakService = service
         await drain(manager); service = nil; XCTAssertNil(weakService)
     }
     func testOtherDEXIdentifiersUseTheXSTSchedule() async {

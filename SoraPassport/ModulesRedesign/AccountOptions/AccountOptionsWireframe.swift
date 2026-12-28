@@ -226,7 +226,7 @@ final class AccountOptionsWireframe: AccountOptionsWireframeProtocol, Authorizat
             fatalError()
         }
 
-        _ = SplashPresenterFactory.createSplashPresenter(with: rootWindow)
+        SplashPresenterFactory.createSplashPresenter(with: rootWindow)
     }
 
     @MainActor

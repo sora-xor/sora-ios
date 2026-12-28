@@ -334,6 +334,7 @@ private extension ManageAssetListViewModel {
         setupItems?(resultItems)
     }
     
+    @MainActor
     func showAssetDetails(with assetInfo: AssetInfo) {
         guard let assetManager = assetManager, let fiatService = fiatService else { return }
 

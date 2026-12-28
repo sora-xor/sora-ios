@@ -249,7 +249,7 @@ private final class NamingSettings: SelectedWalletSettingsProtocol {
         let settings = NamingSettings(), events = CreatedNamingEvents()
         settings.currentAccount = NamingFixture.account("created-wallet")
         var pending: SetupNameCreateAccountPresenter? = SetupNameCreateAccountPresenter(accountRepository: AnyDataProviderRepository(InMemoryDataProviderRepository<AccountItem>()), eventCenter: events, operationManager: OperationManager(), selectedSettings: settings)
-        pending?.proceed(); weak var released = pending; pending = nil
+        pending?.proceed(); weak let released = pending; pending = nil
         XCTAssertNil(released); settings.finishName(.success(NamingFixture.account("created-wallet"))); await settle()
         XCTAssertTrue(events.events.isEmpty)
     }

@@ -20,6 +20,7 @@ import UIKit
 import SoraUIKit
 
 protocol ActivityWireframeProtocol {
+    @MainActor
     func showActivityDetails(on controller: UIViewController?, model: Transaction, assetManager: AssetManagerProtocol)
 }
 

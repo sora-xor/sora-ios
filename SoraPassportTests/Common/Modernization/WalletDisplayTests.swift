@@ -121,12 +121,18 @@ final class WalletDisplayTests: XCTestCase {
     // MARK: Moving between screens
 
     func testAMoveToAnotherScreenIsToldAndATurnIsNot() {
-        final class Count { var value = 0 }
+        // The notification is delivered on the posting thread.
+        final class Count: @unchecked Sendable {
+            private let lock = NSLock()
+            private var total = 0
+            func increment() { lock.withLock { total += 1 } }
+            var value: Int { lock.withLock { total } }
+        }
         let center = NotificationCenter()
         let tracker = WalletDisplay.ScreenTracker(center: center)
         let count = Count()
         let token = center.addObserver(forName: WalletDisplay.screenDidChangeNotification, object: nil, queue: nil) { _ in
-            count.value += 1
+            count.increment()
         }
         defer { center.removeObserver(token) }
 
@@ -664,7 +670,6 @@ final class WalletDisplayTests: XCTestCase {
     }
 }
 
-@MainActor
 private final class DuoAmountModel: InputAssetAmountViewModelProtocol {
     var inputedFirstAmount: Decimal = 0
     func viewDidLoad() {}
@@ -800,13 +805,16 @@ extension WalletDisplayTests {
         } else {
             try record("stationary-draft")
         }
-        let field = try XCTUnwrap(descendants(of: send.view).compactMap { $0 as? UITextField }.first)
+        // The recipient field precedes the amount field on the current send screen.
+        let field = send.assetView.textField
+        XCTAssertEqual(field.accessibilityIdentifier, "send.amount")
         XCTAssertTrue(centerReachable(field, in: window), "Amount field is reachable")
         field.becomeFirstResponder()
         field.insertText("17")
         field.sendActions(for: .editingChanged)
         field.resignFirstResponder()
         let draft = field.text
+        XCTAssertEqual(draft, "17")
         XCTAssertEqual(model.inputedFirstAmount, 17)
         var loading = DuoLoading()
         loading.showActivityIndicator()

@@ -39,7 +39,7 @@ struct NexusSendTracking {
     let sleep: @Sendable (TimeInterval) async throws -> Void
 
     static let standard = NexusSendTracking(
-        delay: standardDelay,
+        delay: { standardDelay(elapsed: $0) },
         lifetime: 120,
         lookAfterAnswer: 20,
         readLimit: 5,

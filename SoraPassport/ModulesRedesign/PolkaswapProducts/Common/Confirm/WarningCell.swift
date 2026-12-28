@@ -69,7 +69,7 @@ final class WarningCell: SoramitsuTableViewCell {
 
 extension WarningCell: SoramitsuTableViewCellProtocol {
     func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
-        guard let item = item as? WarningItem else {
+        guard item is WarningItem else {
             assertionFailure("Incorect type of item")
             return
         }

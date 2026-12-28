@@ -291,7 +291,7 @@ final class AccountPickerSelectionFlowTests: XCTestCase {
   }
   func testPresenterIsNotRetainedByRowsOrCapabilityCallbacks() async {
     var f: PickerFlowFixture? = await make()
-    weak var p = f?.subject
+    weak let p = f?.subject
     let rows = f!.view.models
     let callbacks = f!.probes
     f!.subject = nil

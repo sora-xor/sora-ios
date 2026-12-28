@@ -22,6 +22,7 @@ import SoraUIKit
 protocol ProfileLoginPresenterProtocol: AnyObject {
     var view: ProfileLoginView? { get set }
 
+    @MainActor
     func reload()
 }
 

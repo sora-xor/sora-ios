@@ -156,7 +156,7 @@ final class AccountCreationHelper {
     }
 }
 
-extension InMemorySettingsManager: SelectedWalletSettingsProtocol {
+extension InMemorySettingsManager: @retroactive SelectedWalletSettingsProtocol {
     public var currentAccount: SoraPassport.AccountItem? {
         value(of: AccountItem.self, for: SettingsKey.selectedAccount.rawValue)
     }

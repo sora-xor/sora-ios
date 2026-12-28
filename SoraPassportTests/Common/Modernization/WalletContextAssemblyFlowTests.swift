@@ -140,7 +140,7 @@ final class WalletContextAssemblyFlowTests: XCTestCase {
   func testLocalizationObserverDoesNotKeepAnUnusedContextAlive() async throws {
     let f = try make()
     var c: CommonWalletContextProtocol? = try f.context()
-    weak var observed = c
+    weak let observed = c
     c = nil
     f.localization.selectedLocalization = "ja"
     try await Task.sleep(nanoseconds: 30_000_000)

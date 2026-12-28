@@ -139,7 +139,7 @@ final class ReusablePresentationFlowTests: XCTestCase {
     cell.bind(viewModel: NodesHeaderViewModel(title: "Custom"))
     XCTAssertEqual(all(UILabel.self, in: cell).compactMap(\.text), ["Custom"])
   }
-  private static let reviewAddress = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+  private nonisolated static let reviewAddress = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
   private func review(_ symbol: String, _ amount: String, fiat: String = "$3", to: String = reviewAddress,
     name: String? = nil, image: WalletImageViewModelProtocol? = nil) -> SendReviewItem
   { .init(imageViewModel: image, symbol: symbol, amount: amount, fiat: fiat, recipient: to, recipientName: name) }
@@ -532,7 +532,7 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
         try actions(view).forEach(perform); XCTAssertEqual(calls, 0)
     }
     func testRetainedMenuActionsAreHarmlessAfterTheirRowIsReleased() throws {
-        var view: NodeView? = NodeView(); weak var retained = view; var calls = 0
+        var view: NodeView? = NodeView(); weak let retained = view; var calls = 0
         view?.updateView(model: NodeViewModel(node: node(), isSelected: false, isCustom: true))
         view?.onCopy = { _ in calls += 1 }; view?.onEdit = { _ in calls += 1 }; view?.onRemove = { _ in calls += 1 }
         let menu = try actions(XCTUnwrap(view)); view = nil

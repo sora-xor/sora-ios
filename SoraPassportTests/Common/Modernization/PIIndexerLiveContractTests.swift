@@ -1249,7 +1249,7 @@ final class PIIndexerAdvancingReadTests: XCTestCase {
     func testAnotherServiceThatIsNotReadyIsStillAnotherService() throws {
         struct Payload: Decodable { let _health: PIHealth }
         func health(serviceId: String, ready: Bool) throws -> PIHealth {
-            try PIIndexerClient.decodeResponse(
+            let payload = try PIIndexerClient.decodeResponse(
                 Payload.self,
                 from: Data(
                     PIAdvancingIndexer.health(
@@ -1260,7 +1260,8 @@ final class PIIndexerAdvancingReadTests: XCTestCase {
                         workerStartupComplete: ready
                     ).utf8
                 )
-            )._health
+            )
+            return payload._health
         }
 
         XCTAssertThrowsError(
@@ -2537,7 +2538,7 @@ final class PIPriceDisplayTests: XCTestCase {
                 try? await Task.sleep(nanoseconds: 20_000_000)
             }
         )
-        weak var released = service
+        weak let released = service
 
         service?.setup()
         await wait("three rounds") { pauses.value >= 3 }

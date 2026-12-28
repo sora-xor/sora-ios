@@ -90,7 +90,7 @@ import XCTest
 }
 @MainActor private final class LoadingFixture: UIViewController, LoadableViewProtocol {}
 @MainActor private final class InteractiveLoadingFixture: UIViewController, LoadableViewProtocol {
-  var shouldDisableInteractionWhenLoading: Bool { false }
+  nonisolated var shouldDisableInteractionWhenLoading: Bool { false }
 }
 
 @MainActor private final class RootAnimationWindow: UIWindow {

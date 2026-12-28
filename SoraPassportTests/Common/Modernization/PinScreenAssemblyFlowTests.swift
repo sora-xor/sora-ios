@@ -43,7 +43,7 @@ final class PinScreenAssemblyFlowTests: XCTestCase {
   }
   func testInitialPinAssemblyDoesNotRetainItsViewThroughPresenter() throws {
     var v: PincodeViewController? = try setup().0
-    weak var observed = v
+    weak let observed = v
     let p = try XCTUnwrap(v?.presenter as? SetupPincodePresenter)
     v = nil
     XCTAssertNil(observed)
@@ -126,7 +126,7 @@ final class PinScreenAssemblyFlowTests: XCTestCase {
     var v: PincodeViewController? = try XCTUnwrap(
       PinViewFactory.createRedesignScreenAuthorizationView(with: route, cancellable: true)
         as? PincodeViewController)
-    weak var observed = v
+    weak let observed = v
     let p = try XCTUnwrap(v?.presenter as? AuthorizationPresenter)
     v = nil
     XCTAssertNil(observed)
@@ -232,7 +232,7 @@ final class PinSetupPresenterLifecycleTests: XCTestCase {
         XCTAssertEqual(v.biometryRequests, 1); XCTAssertNil(decision); v.biometryCompletion?(false); XCTAssertEqual(decision, false)
     }
     func testPresenterDoesNotKeepThePinEntryScreenAlive() {
-        let p = SetupPincodePresenter(); var view: PinPresenterView? = PinPresenterView(); weak var prior = view; p.view = view; view = nil
+        let p = SetupPincodePresenter(); var view: PinPresenterView? = PinPresenterView(); weak let prior = view; p.view = view; view = nil
         XCTAssertNil(prior); p.start(); p.deleteButtonTapped()
     }
 }

@@ -304,7 +304,7 @@ private final class UsernameRouteSpy: UsernameSetupWireframeProtocol {
         var p: OnboardingMainPresenter? = OnboardingMainPresenter(locale: Locale(identifier: "en"))
         let host = OnboardingActionHost(), input = OnboardingActionInput(), route = OnboardingActionRoute()
         p?.view = host; p?.interactor = input; p?.wireframe = route; p?.activateAccountRestore()
-        let select = try XCTUnwrap(route.sheets.last); weak var released = p; p = nil
+        let select = try XCTUnwrap(route.sheets.last); weak let released = p; p = nil
         XCTAssertNil(released); OnboardingImportMethod.allCases.forEach(select)
         XCTAssertTrue(route.restore.isEmpty); XCTAssertTrue(route.signups.isEmpty); XCTAssertEqual(input.reads, 0)
     }

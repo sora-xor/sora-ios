@@ -303,11 +303,6 @@ private extension ActivityViewModelFactory {
     func setReferrerTransactionViewModel(from setReferrer: SetReferrerTransaction) -> ActivityContentViewModel {
         let assetInfo = assetManager.assetInfo(for: setReferrer.tokenId)
         
-        var symbolViewModel: WalletImageViewModelProtocol?
-        if let fromIconString = assetInfo?.icon {
-            symbolViewModel = WalletSvgImageViewModel(svgString: fromIconString)
-        }
-        
         let isRTL = LocalizationManager.shared.isRightToLeft
         let invitationText = R.string.localizable.activityInvitationCount("1", preferredLanguages: .currentLocale)
         let balanceText = SoramitsuTextItem(text: setReferrer.isMyReferrer ? "--" : invitationText,
@@ -330,12 +325,6 @@ private extension ActivityViewModelFactory {
     func claimRewardTransactionViewModel(from transaction: ClaimReward) -> ActivityContentViewModel {
         let asset = walletAssets.first(where: { $0.identifier == transaction.rewardTokenId })
         let assetInfo = assetManager.assetInfo(for: asset?.identifier ?? "")
-        
-        var symbolViewModel: WalletImageViewModelProtocol?
-        
-        if let iconString = assetInfo?.icon {
-            symbolViewModel = WalletSvgImageViewModel(svgString: iconString)
-        }
         
         let isRTL = LocalizationManager.shared.isRightToLeft
         let firstBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(transaction.amount.decimalValue) ?? ""

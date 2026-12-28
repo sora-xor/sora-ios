@@ -212,7 +212,7 @@ import XCTest
   func testPublishedSnapshotDoesNotKeepTheModelAlive() throws {
     var f: BackupPasswordModelFixture? = make()
     let item = try row(f!)
-    weak var model = f?.model
+    weak let model = f?.model
     f = nil
     XCTAssertNil(model)
     withExtendedLifetime(item) {}
@@ -590,9 +590,13 @@ private final class BackupPasswordImporter: AccountImportInteractorInputProtocol
   }
 }
 
-private final class DriveBindingAuthorizer: NSObject, GTMFetcherAuthorizationProtocol {
+private final class DriveBindingAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
   let userEmail: String?
   init(userEmail: String?) { self.userEmail = userEmail }
+  func authorizeRequest(_ request: NSMutableURLRequest?, completionHandler handler: @escaping (Error?) -> Void) {
+    // Only the in-memory Drive fixture consumes this identity.
+    handler(URLError(.userAuthenticationRequired))
+  }
   func authorizeRequest(_ request: NSMutableURLRequest?, delegate: Any, didFinish selector: Selector) {}
   func stopAuthorization() {}
   func stopAuthorization(for request: URLRequest) {}

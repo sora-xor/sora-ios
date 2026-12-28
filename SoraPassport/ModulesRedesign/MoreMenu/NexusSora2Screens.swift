@@ -1556,7 +1556,7 @@ final class NexusSendFlow {
         resultViewModel = viewModel
         if let statusController {
             statusController.onDetails = { [weak self, weak statusController] in
-                guard let self, let statusController else { return }
+                guard self != nil, let statusController else { return }
                 let details = ActivityDetailsViewController(viewModel: viewModel)
                 viewModel.view = details
                 NexusSora2Presentation.presentDetails(details, from: statusController)

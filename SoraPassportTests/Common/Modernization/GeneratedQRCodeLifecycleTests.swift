@@ -156,10 +156,10 @@ final class GeneratedQRCodeLifecycleTests: XCTestCase {
         let f = make(); f.model.viewDidLoad(); f.model.viewDidLoad(); XCTAssertTrue(f.service.operations[0].isCancelled); XCTAssertFalse(f.service.operations[1].isCancelled)
     }
     func testDiscardedModelCancelsGenerationWithoutPublishing() async {
-        var f: Fixture? = make(); let service = f!.service; weak var model = f!.model; let output = f!.output; f!.model.viewDidLoad(); f = nil; await pause(); XCTAssertNil(model); XCTAssertTrue(service.operations[0].isCancelled); service.complete(0); await pause(); XCTAssertEqual(output.received.count, 1); XCTAssertNil(output.received.last?.qrImage)
+        var f: Fixture? = make(); let service = f!.service; weak let model = f!.model; let output = f!.output; f!.model.viewDidLoad(); f = nil; await pause(); XCTAssertNil(model); XCTAssertTrue(service.operations[0].isCancelled); service.complete(0); await pause(); XCTAssertEqual(output.received.count, 1); XCTAssertNil(output.received.last?.qrImage)
     }
     func testRetainingAReceiveRowDoesNotRetainItsScreenModel() async {
-        var f: Fixture? = make(); let output = f!.output; weak var model = f!.model; f!.model.viewDidLoad(); f!.service.complete(0); await wait { output.received.last?.qrImage != nil }; f = nil; await pause(); XCTAssertNil(model)
+        var f: Fixture? = make(); let output = f!.output; weak let model = f!.model; f!.model.viewDidLoad(); f!.service.complete(0); await wait { output.received.last?.qrImage != nil }; f = nil; await pause(); XCTAssertNil(model)
     }
     func testGenerationFailureDoesNotPublishOrShareAnImage() async {
         let f = make(); f.model.viewDidLoad(); f.service.completions[0](.failure(GeneratedQRError.expected)); await pause(); XCTAssertEqual(f.output.received.last?.address, owner.address); XCTAssertNil(f.output.received.last?.qrImage); XCTAssertNil(f.output.received.last?.shareHandler); XCTAssertEqual(f.output.received.last?.isGenerating, false); XCTAssertTrue(f.output.shared.isEmpty)

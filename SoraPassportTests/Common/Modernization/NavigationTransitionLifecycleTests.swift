@@ -521,7 +521,7 @@ final class PortfolioParallaxLifecycleTests: XCTestCase {
             motionPolicy: { (true, false, false) })
         controller?.setHeroVisible(true); controller?.start()
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        weak var released = controller
+        weak let released = controller
         controller = nil
         XCTAssertNil(released)
         XCTAssertFalse(manager.active)

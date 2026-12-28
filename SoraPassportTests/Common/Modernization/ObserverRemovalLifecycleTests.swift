@@ -12,7 +12,7 @@ final class ObserverRemovalLifecycleTests: XCTestCase {
     let queue = DispatchQueue(label: "observer-event-fixture")
     let center = EventCenter(syncQueue: DispatchQueue(label: "observer-events"))
     var observer: RemovingEventObserver? = RemovingEventObserver(center: center)
-    weak var reference = observer
+    weak let reference = observer
     center.add(observer: observer!, dispatchIn: queue)
     let completed = expectation(description: "registration drained")
     center.notify(with: SelectedAccountChanged(), completionOnMain: { completed.fulfill() })
@@ -29,7 +29,7 @@ final class ObserverRemovalLifecycleTests: XCTestCase {
     let center: EventCenter
     center = EventCenter(syncQueue: queue)
     var observer: RemovingEventObserver? = RemovingEventObserver(center: center)
-    weak var reference = observer
+    weak let reference = observer
     queue.suspend()
     center.remove(observer: observer!)
     observer = nil
@@ -64,7 +64,7 @@ final class ObserverRemovalLifecycleTests: XCTestCase {
   func testAssetObserverCanRemoveItselfDuringDeinitialization() async {
     let provider = AssetProvider(refresh: {}, schedule: { _, _ in })
     var observer: RemovingBalanceObserver? = RemovingBalanceObserver(provider: provider)
-    weak var reference = observer
+    weak let reference = observer
     provider.add(observer: observer!)
     try? await Task.sleep(nanoseconds: 20_000_000)
     observer = nil
@@ -77,7 +77,7 @@ final class ObserverRemovalLifecycleTests: XCTestCase {
   func testRemovingAnUnregisteredAssetObserverDoesNotRetainIt() async {
     let provider = AssetProvider(refresh: {}, schedule: { _, _ in })
     var observer: RemovingBalanceObserver? = RemovingBalanceObserver(provider: provider)
-    weak var reference = observer
+    weak let reference = observer
     provider.remove(observer: observer!)
     observer = nil
     XCTAssertNil(reference)

@@ -7481,7 +7481,7 @@ extension WalletUpdateSelfRepairTests {
 
 /// Interrupted automatic repair must retain the complete planned inventory.
 final class WalletRecoveryInventoryRegressionTests: XCTestCase {
-    private final class RejectStagedDatabaseRead: FileManager, @unchecked Sendable {
+    private final class RejectStagedDatabaseRead: FileManager {
         override func copyItem(at source: URL, to destination: URL) throws {
             if source.path.contains("/rebuilt/") { throw CocoaError(.fileReadNoPermission) }
             try super.copyItem(at: source, to: destination)

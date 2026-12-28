@@ -57,7 +57,7 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
       }
     }
   }
-  private func make(amount: String = "2", tracking: NexusSendTracking = quick) throws -> Fixture {
+  private func make(amount: String = "2", tracking: NexusSendTracking? = nil) throws -> Fixture {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     directories.append(directory)
     let settings = InMemorySettingsManager()
@@ -100,7 +100,7 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
       readClient: read, submissionClient: transport, signer: sign, finalityReader: finality,
       pendingStore: pending, settings: settings, networkStore: { store },
       lifecycleCoordinator: lifecycle, recoveryGate: gate,
-      tracking: tracking)
+      tracking: tracking ?? Self.quick)
     return Fixture(
       model: model, read: read, sign: sign, finality: finality, transport: transport,
       pending: pending,
