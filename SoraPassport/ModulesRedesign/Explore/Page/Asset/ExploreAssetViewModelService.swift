@@ -61,7 +61,9 @@ final class ExploreAssetViewModelService {
     func setup() async -> [ExploreAssetViewModel] {
         
         let assetIds = assetInfos.map { $0.assetId }
-        let result = await priceInfoService.getPriceInfo(for: assetIds)
+        let read = await priceInfoService.getPriceInfo(for: assetIds)
+        // Prices saved on an earlier day would pass for today's here, where nothing says how old they are.
+        let result = read.pricesAsOf == nil ? read : PriceInfo(fiatData: [], marketCapInfo: [])
 
         // An asset without a price has no known market cap. It sorts last
         // and shows neither a price nor a market cap, never "$0".
@@ -78,13 +80,16 @@ final class ExploreAssetViewModelService {
                 ? .error
                 : .loaded("$" + marketCap.marketCap.formatNumber())
             
-            let deltaArributedText = LoadingState.loaded(marketCap.oldPrice.priceDeltaAttributedText())
+            let deltaArributedText: LoadingState<SoramitsuAttributedText?> = price == nil
+                ? .error
+                : .loaded(marketCap.oldPrice.priceDeltaAttributedText())
             
             return self.itemFactory.createExploreAssetViewModel(
                 with: marketCap.tokenId,
                 price: price,
                 deltaPrice: deltaArributedText,
-                marketCap: marketCapText
+                marketCap: marketCapText,
+                liquidityUSD: price == nil ? nil : marketCap.marketCap
             )
         }
         
@@ -94,6 +99,8 @@ final class ExploreAssetViewModelService {
         for index in fullListAssets.indices {
             fullListAssets[index].serialNumber = String(index + 1)
         }
+        // A newer read has taken over: this older one must not replace what it lists.
+        guard !Task.isCancelled else { return viewModels }
         viewModels = fullListAssets
         return fullListAssets
     }

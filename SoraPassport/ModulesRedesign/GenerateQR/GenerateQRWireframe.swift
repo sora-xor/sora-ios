@@ -59,8 +59,12 @@ protocol GenerateQRWireframeProtocol: AnyObject {
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?)
+
+    @MainActor
+    func showScanIssue(on controller: UIViewController?, message: String)
 
     @MainActor
     func showFeeEstimationError(
@@ -84,9 +88,12 @@ protocol GenerateQRWireframeProtocol: AnyObject {
 final class GenerateQRWireframe: GenerateQRWireframeProtocol {
     
     weak var controller: UIViewController?
-    
-    init(controller: UIViewController?) {
+    private let sendPreflight: WalletAccountCapability.SendPreflight
+
+    init(controller: UIViewController?,
+         sendPreflight: @escaping WalletAccountCapability.SendPreflight = WalletAccountCapability.liveSendPreflight) {
         self.controller = controller
+        self.sendPreflight = sendPreflight
     }
     
     @MainActor
@@ -111,7 +118,6 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
         let assetListController = ProductListViewController(viewModel: viewModel)
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: assetListController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -160,7 +166,6 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
         guard let currentUser = SelectedWalletSettings.shared.currentAccount else { return }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let scanView = ScanQRViewFactory.createView(assetManager: assetManager,
                                                     currentUser: currentUser,
@@ -185,9 +190,13 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                                  fiatService: FiatServiceProtocol,
                                  recipientAddress: String,
                                  firstAssetAmount: Decimal,
+                                 reviewedPrecision: Int16,
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?) {
-        WalletAccountCapability.preflightSend(from: controller) { [self] in
+        guard let sender = SelectedWalletSettings.shared.currentAccount, sender.isSelected else { return }
+        sendPreflight(controller, sender.address) { [self] in
+            guard let current = SelectedWalletSettings.shared.currentAccount, current.isSelected,
+                  WalletCredentialRepair.sameIdentity(current, sender) else { return }
             let viewModel = ConfirmSendingViewModel(wireframe: ConfirmWireframe(),
                                                     fiatService: fiatService,
                                                     assetManager: assetManager,
@@ -195,6 +204,7 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                                                     assetId: assetId,
                                                     recipientAddress: recipientAddress,
                                                     firstAssetAmount: firstAssetAmount,
+                                                    reviewedPrecision: reviewedPrecision,
                                                     transactionType: .outgoing,
                                                     fee: fee,
                                                     walletService: walletService,
@@ -207,11 +217,17 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
             navigationController.addCustomTransitioning()
 
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
             containerView.add(navigationController)
 
             controller?.present(containerView, animated: true)
         }
+    }
+
+    @MainActor
+    func showScanIssue(on controller: UIViewController?, message: String) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: R.string.localizable.commonOk(preferredLanguages: .currentLocale), style: .default))
+        controller?.present(alert, animated: true)
     }
 
     @MainActor
@@ -258,30 +274,18 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                   qrEncoder: WalletQREncoderProtocol,
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
-        WalletAccountCapability.preflightSend(from: controller) { [self] in
-            let viewModel = InputAssetAmountViewModel(selectedTokenId: selectedTokenId,
-                                                      selectedAddress: selectedAddress,
-                                                      fiatService: fiatService,
-                                                      assetManager: assetManager,
-                                                      providerFactory: providerFactory,
-                                                      networkFacade: networkFacade,
-                                                      wireframe: InputAssetAmountWireframe(),
-                                                      assetsProvider: assetsProvider,
-                                                      qrEncoder: qrEncoder,
-                                                      sharingFactory: sharingFactory,
-                                                      marketCapService: marketCapService)
-            let inputAmountController = InputAssetAmountViewController(viewModel: viewModel)
-            viewModel.view = inputAmountController
-
-            let navigationController = UINavigationController(rootViewController: inputAmountController)
-            navigationController.navigationBar.backgroundColor = .clear
-            navigationController.addCustomTransitioning()
-
-            let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
-            containerView.add(navigationController)
-
-            controller?.present(containerView, animated: true)
+        sendPreflight(controller, nil) { [self] in
+            let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
+                                          selectedAddress: selectedAddress,
+                                          fiatService: fiatService,
+                                          assetManager: assetManager,
+                                          providerFactory: providerFactory,
+                                          networkFacade: networkFacade,
+                                          assetsProvider: assetsProvider,
+                                          qrEncoder: qrEncoder,
+                                          sharingFactory: sharingFactory,
+                                          marketCapService: marketCapService)
+            Sora2SendForm.present(form, from: controller)
         }
     }
 }

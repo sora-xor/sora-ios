@@ -90,7 +90,6 @@ final class FarmDetailsWireframe: FarmDetailsWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: poolDetailsController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -119,7 +118,6 @@ final class FarmDetailsWireframe: FarmDetailsWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: stakeDetailsController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -151,7 +149,6 @@ final class FarmDetailsWireframe: FarmDetailsWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: stakeDetailsController)
         navigationController.navigationBar.backgroundColor = .clear

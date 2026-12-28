@@ -195,7 +195,7 @@ extension FarmDetailsViewModel: FarmDetailsViewModelProtocol, AlertPresentable {
         
         var supplyLiquidityItem: SupplyPoolItem?
         
-        if let poolInfo,
+        if let poolInfo, !farm.isRemoved,
            let poolViewModel = viewModels.first(where: { $0.baseAssetId == poolInfo.baseAssetId && $0.targetAssetId == poolInfo.targetAssetId }),
            poolInfo.accountPoolBalance?.isZero ?? true {
             supplyLiquidityItem = itemFactory.createSupplyLiquidityItem(poolViewModel: poolViewModel, viewModel: self)

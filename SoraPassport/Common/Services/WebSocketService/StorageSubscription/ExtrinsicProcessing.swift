@@ -26,6 +26,8 @@ struct ExtrinsicProcessingResult {
     let fee: BigUInt?
     let peerId: AccountAddress?
     let isSuccess: Bool
+    /// The wallet's own account signed it: `peerId` is who it was sent to, not who it came from.
+    var isSentByAccount = true
 }
 
 protocol ExtrinsicProcessing {
@@ -158,7 +160,8 @@ final class ExtrinsicProcessor {
                 callPath: callPath,
                 fee: fee,
                 peerId: try? SS58AddressFactory().addressFromAccountId(data: peerId, type: 69),
-                isSuccess: isSuccess
+                isSuccess: isSuccess,
+                isSentByAccount: account.accountId == sender?.accountId
             )
 
         } catch {

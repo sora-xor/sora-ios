@@ -164,7 +164,7 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
                 title: R.string.localizable.poolDetailsActiveFarms(preferredLanguages: .currentLocale),
                 farmViewModels: farmViewModels
             ) { [weak self] id in
-                guard let self, let farm = self.detailsContent.first(where: { $0.id == id }) else { return }
+                guard let self, let farm = self.stakedFarm(with: id) else { return }
                 self.wireframe?.showFarmDetails(
                     on: self.view?.controller,
                     poolsService: self.poolsService,
@@ -183,7 +183,7 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
         }
         
         let userFarmIds = userFarms.map { $0.id }
-        let offerToStakeFarms = detailsContent.filter { !userFarmIds.contains($0.id) }
+        let offerToStakeFarms = detailsContent.filter { !userFarmIds.contains($0.id) && !$0.isRemoved }
         if !offerToStakeFarms.isEmpty {
             let farmViewModels = itemFactory.farmsItem(with: offerToStakeFarms)
             
@@ -209,6 +209,13 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
         return PoolDetailsSection(items: items)
     }
     
+    /// The farm of one of the account's own stakes: its catalog entry, or, when the catalog has none,
+    /// what the stake itself says. A stake always leads to the screen where it can be withdrawn.
+    private func stakedFarm(with id: String) -> Farm? {
+        detailsContent.first { $0.id == id } ??
+            poolInfo.farms.first { $0.id == id }.map { Farm(of: $0, assetManager: assetManager) }
+    }
+
     func apyInfoButtonTapped() {
         wireframe?.present(
             message: R.string.localizable.polkaswapSbApyInfo(),

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import SoraKeystore
+import SoraUIKit
 import UIKit
 
 /// The selected wallet's network accounts that this build and the user's
@@ -70,7 +71,7 @@ final class WalletNetworkTagView: UIView {
         case .main:
             color = WalletUX.accent
         case .testnet:
-            color = .systemOrange
+            color = PortfolioTheme.warning
         case .comingSoon:
             color = WalletUX.secondary
         }
@@ -104,24 +105,247 @@ final class WalletNetworkTagView: UIView {
     }
 }
 
-/// The one question the wallet asks about networks, and only when there is a
-/// real choice: which network to receive or send on. The main network is
-/// first. Each row shows the network's tag, the XOR balance and the address.
+/// The main network comes first. A network that has not launched yet can
+/// still offer its address, but has no balance to display.
+struct WalletNetworkChoiceRow: Equatable {
+    let choice: WalletNetworkChoice
+    var title: String { choice.network.name }
+    var address: String { WalletNetworkAccounts.shortAddress(choice.account.address) }
+    var balance: String? { choice.network.isLive ? choice.balance.map { "\($0) XOR" } : nil }
+    var reason: String? { choice.network.isLive ? choice.unavailableReason : nil }
+    var tag: WalletNetworkTag? { choice.tag }
+    var isAvailable: Bool { choice.isAvailable }
+    var identifier: String { "wallet.network-choice.\(choice.network.id.rawValue)" }
+
+    init(_ choice: WalletNetworkChoice) {
+        self.choice = choice
+    }
+}
+
+final class WalletNetworkChoicesItem: NSObject {
+    let rows: [WalletNetworkChoiceRow]
+    let footer: String
+    var onPick: ((WalletNetworkChoiceRow) -> Void)?
+
+    init(rows: [WalletNetworkChoiceRow], footer: String) {
+        self.rows = rows
+        self.footer = footer
+    }
+}
+
+extension WalletNetworkChoicesItem: SoramitsuTableViewItemProtocol {
+    var cellType: AnyClass { WalletNetworkChoicesCell.self }
+    var backgroundColor: SoramitsuColor { .custom(uiColor: .clear) }
+}
+
+final class WalletNetworkChoiceControl: UIControl {
+    let name = UILabel()
+    let tagLabel = UILabel()
+    let balance = UILabel()
+    let address = UILabel()
+    let reason = UILabel()
+    let badge = UIImageView()
+    private let header = UIStackView()
+    private let spacer = UIView()
+    private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
+
+    init(_ row: WalletNetworkChoiceRow) {
+        super.init(frame: .zero)
+        badge.image = PortfolioBadges.network(PortfolioNetwork(row.choice.network.id), size: 36)
+        badge.contentMode = .scaleAspectFit
+        chevron.contentMode = .scaleAspectFit
+        chevron.tintColor = Lit.inkTertiary
+        chevron.isHidden = !row.isAvailable
+        name.text = row.title
+        tagLabel.text = row.tag?.title
+        balance.text = row.balance
+        address.text = row.address
+        address.semanticContentAttribute = .forceLeftToRight
+        reason.text = row.reason
+        func style(
+            _ label: UILabel, _ font: UIFont, _ textStyle: UIFont.TextStyle, _ color: UIColor, maximum: CGFloat = 24
+        ) {
+            label.font = UIFontMetrics(forTextStyle: textStyle).scaledFont(for: font, maximumPointSize: maximum)
+            label.adjustsFontForContentSizeCategory = true
+            label.textColor = color
+            label.numberOfLines = 0
+            label.lineBreakMode = .byWordWrapping
+            label.isHidden = label.text?.isEmpty != false
+        }
+        style(name, FontType.textBoldM.font, .body, WalletUX.foreground, maximum: 28)
+        let color = row.tag == .testnet ? PortfolioTheme.warning : row.tag == .main ? Lit.lacquerText : WalletUX.secondary
+        style(tagLabel, FontType.textBoldXS.font, .caption1, color)
+        style(balance, FontType.textBoldS.font, .subheadline, WalletUX.foreground, maximum: 28)
+        style(address, .monospacedSystemFont(ofSize: 13, weight: .regular), .footnote, WalletUX.secondary, maximum: 21)
+        style(reason, FontType.textS.font, .footnote, WalletUX.secondary)
+        address.lineBreakMode = .byCharWrapping
+        balance.lineBreakMode = .byCharWrapping
+
+        [name, tagLabel, spacer, balance].forEach(header.addArrangedSubview)
+        let text = UIStackView(arrangedSubviews: [header, address, reason])
+        text.axis = .vertical
+        text.spacing = 4
+        let line = UIStackView(arrangedSubviews: [badge, text, chevron])
+        line.alignment = .center
+        line.spacing = 12
+        line.isUserInteractionEnabled = false
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = row.isAvailable
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 36), badge.heightAnchor.constraint(equalToConstant: 36),
+            line.leadingAnchor.constraint(equalTo: leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: 15),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -15)
+        ])
+        isEnabled = row.isAvailable
+        isAccessibilityElement = true
+        accessibilityIdentifier = row.identifier
+        accessibilityTraits = row.isAvailable ? .button : [.button, .notEnabled]
+        accessibilityLabel = [row.title, row.tag?.title].compactMap { $0 }.joined(separator: ", ")
+        accessibilityValue = [row.balance.map(AmountThreshold.spoken), row.choice.account.address, row.reason]
+            .compactMap { $0 }.joined(separator: ", ")
+        arrange(for: 0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? Lit.ink.withAlphaComponent(0.05) : .clear }
+    }
+
+    /// Reserve the badge and disclosure arrow first. A long balance or a
+    /// localized tag moves to its own line instead of truncating the name.
+    func arrange(for width: CGFloat) {
+        let room = max(0, width - 48 - (chevron.isHidden ? 0 : 24))
+        let labels = [name, tagLabel, balance].filter { !$0.isHidden }
+        let widths = labels.map { label in
+            ceil(((label.text ?? "") as NSString).size(withAttributes: [.font: label.font as Any]).width)
+        }
+        let stacked = name.font.pointSize >= 24 || widths.reduce(0, +) + CGFloat(labels.count) * 6 > room
+        // Give multiline labels a stable wrapping width before the table
+        // measures them. A stacked header can still have single-line values.
+        for (label, textWidth) in zip(labels, widths) {
+            let wraps = textWidth > room
+            label.numberOfLines = wraps ? 0 : 1
+            label.preferredMaxLayoutWidth = wraps ? room : 0
+        }
+        address.preferredMaxLayoutWidth = room
+        reason.preferredMaxLayoutWidth = room
+        balance.textAlignment = stacked ? .natural : .right
+        let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
+        let alignment: UIStackView.Alignment = stacked ? .fill : .firstBaseline
+        let spacing: CGFloat = stacked ? 3 : 6
+        if header.axis != axis {
+            header.rearranging {
+                header.axis = axis
+                header.alignment = alignment
+                header.spacing = spacing
+            }
+        } else {
+            header.alignment = alignment
+            header.spacing = spacing
+        }
+        spacer.isHidden = stacked
+    }
+}
+
+final class WalletNetworkChoicesCell: SoramitsuTableViewCell, SoramitsuTableViewCellProtocol {
+    private let stackView = UIStackView()
+    private let footerLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        let card = SoramitsuView()
+        card.sora.material = .glass
+        card.sora.cornerRadius = .max
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+        stackView.axis = .vertical
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stackView)
+        footerLabel.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: FontType.textS.font, maximumPointSize: 24)
+        footerLabel.adjustsFontForContentSizeCategory = true
+        footerLabel.textColor = WalletUX.secondary
+        footerLabel.numberOfLines = 0
+        footerLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(footerLabel)
+        let bottom = footerLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -16)
+        bottom.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            stackView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            stackView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            stackView.topAnchor.constraint(equalTo: card.topAnchor),
+            stackView.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            footerLabel.leadingAnchor.constraint(equalTo: stackView.leadingAnchor),
+            footerLabel.trailingAnchor.constraint(equalTo: stackView.trailingAnchor),
+            footerLabel.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12), bottom
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override func willMeasure(forWidth width: CGFloat) {
+        footerLabel.preferredMaxLayoutWidth = max(0, width - 64)
+        for case let control as WalletNetworkChoiceControl in stackView.arrangedSubviews {
+            control.arrange(for: width - 64)
+        }
+    }
+
+    func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
+        guard let item = item as? WalletNetworkChoicesItem else { return }
+        stackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, row) in item.rows.enumerated() {
+            if index > 0 {
+                let rule = UIView()
+                rule.backgroundColor = Lit.rule
+                rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+                stackView.addArrangedSubview(rule)
+            }
+            let control = WalletNetworkChoiceControl(row)
+            control.addAction(UIAction { [weak item] _ in
+                guard row.isAvailable else { return }
+                item?.onPick?(row)
+            }, for: .touchUpInside)
+            stackView.addArrangedSubview(control)
+        }
+        footerLabel.text = item.footer
+        willMeasure(forWidth: bounds.width)
+    }
+}
+
 @MainActor
-final class WalletNetworkPickerViewController: WalletTableViewController {
-    private let action: WalletNetworkAction
+final class WalletNetworkPickerViewController: SoramitsuViewController {
     private let choices: [WalletNetworkChoice]
+    private var isPicking = false
     private let onPick: @MainActor (WalletNetworkChoice) -> Void
+    private(set) var item: WalletNetworkChoicesItem?
+
+    private(set) lazy var tableView: SoramitsuTableView = {
+        let tableView = SoramitsuTableView()
+        tableView.sora.backgroundColor = .custom(uiColor: .clear)
+        tableView.sora.estimatedRowHeight = UITableView.automaticDimension
+        tableView.sora.context = SoramitsuTableViewContext(scrollView: tableView, viewController: self)
+        tableView.sectionHeaderHeight = .zero
+        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        return tableView
+    }()
 
     init(
-        action: WalletNetworkAction,
         choices: [WalletNetworkChoice],
         onPick: @escaping @MainActor (WalletNetworkChoice) -> Void
     ) {
-        self.action = action
         self.choices = choices
         self.onPick = onPick
-        super.init(style: .insetGrouped)
+        super.init()
     }
 
     @available(*, unavailable)
@@ -130,98 +354,41 @@ final class WalletNetworkPickerViewController: WalletTableViewController {
     }
 
     static func present(
-        action: WalletNetworkAction,
         choices: [WalletNetworkChoice],
         from source: UIViewController,
         onPick: @escaping @MainActor (WalletNetworkChoice) -> Void
     ) {
-        let picker = WalletNetworkPickerViewController(action: action, choices: choices, onPick: onPick)
-        let navigation = SoraNavigationController(rootViewController: picker)
-        if let sheet = navigation.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
-        }
-        source.present(navigation, animated: true)
+        let picker = WalletNetworkPickerViewController(choices: choices, onPick: onPick)
+        let navigation = UINavigationController(rootViewController: picker)
+        navigation.addCustomTransitioning()
+        NexusSora2Presentation.present(picker, from: source, navigation: navigation)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = WalletUX.text(action == .receive ? "Receive on" : "Send on")
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: WalletUX.text("Close"),
-            style: .plain,
-            target: self,
-            action: #selector(closePicker)
-        )
-        tableView.accessibilityIdentifier = action == .receive
-            ? "wallet.network-picker.receive"
-            : "wallet.network-picker.send"
+        title = WalletUX.text("Receive on")
+        navigationItem.title = title
+        addCloseButton()
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        tableView.accessibilityIdentifier = "wallet.network-picker.receive"
+        let item = WalletNetworkChoicesItem(
+            rows: choices.map(WalletNetworkChoiceRow.init),
+            footer: WalletUX.text("Each network has its own address. Share the address of the network the sender uses."))
+        item.onPick = { [weak self] row in self?.pick(row.choice) }
+        self.item = item
+        tableView.sora.sections = [SoramitsuTableViewSection(rows: [item])]
     }
 
-    @objc private func closePicker() {
-        dismiss(animated: true)
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int {
-        1
-    }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        choices.count
-    }
-
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch action {
-        case .receive:
-            return WalletUX.text("Each network has its own address. Share the address of the network the sender uses.")
-        case .send:
-            return WalletUX.text("The recipient needs an address on the network you choose.")
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let choice = choices[indexPath.row]
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = choice.network.name
-        let amount = choice.network.isLive
-            ? choice.balance.map { "\($0) XOR" }
-            : WalletUX.text("Address ready")
-        content.secondaryText = [amount, WalletNetworkAccounts.shortAddress(choice.account.address), choice.unavailableReason]
-            .compactMap { $0 }
-            .joined(separator: "\n")
-        content.secondaryTextProperties.numberOfLines = 0
-        cell.contentConfiguration = content
-        if let tag = choice.tag {
-            let tagView = WalletNetworkTagView(networkTag: tag)
-            tagView.sizeToContent()
-            cell.accessoryView = tagView
-        }
-        cell.selectionStyle = choice.isAvailable ? .default : .none
-        cell.accessibilityIdentifier = "wallet.network-choice.\(choice.network.id.rawValue)"
-        cell.accessibilityTraits = choice.isAvailable ? .button : [.button, .notEnabled]
-        return cell
-    }
-
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        super.tableView(tableView, willDisplay: cell, forRowAt: indexPath)
-        // The base table styles every row as enabled: a network that cannot be
-        // used for this action must read as unavailable.
-        guard !choices[indexPath.row].isAvailable else { return }
-        if var content = cell.contentConfiguration as? UIListContentConfiguration {
-            content.textProperties.color = WalletUX.secondary
-            content.secondaryTextProperties.color = WalletUX.secondary
-            cell.contentConfiguration = content
-        }
-        cell.accessoryView?.alpha = 0.5
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        let choice = choices[indexPath.row]
-        guard choice.isAvailable else {
-            return
-        }
+    func pick(_ choice: WalletNetworkChoice) {
+        guard !isPicking, choice.isAvailable, choices.contains(choice) else { return }
+        isPicking = true
         let onPick = onPick
         dismiss(animated: true) {
             Task { @MainActor in onPick(choice) }

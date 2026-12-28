@@ -262,8 +262,7 @@ private extension FriendsPresenter {
 
         var items: [CellViewModel] = []
 
-        let invitationCount = setReferrerFee > 0 && !setReferrerFee.isNaN && !referralBalance.isNaN
-            ? (max(0, referralBalance) / setReferrerFee).rounded(mode: .down) : 0
+        let invitationCount = ReferralAmounts.available(reserved: referralBalance, price: setReferrerFee)
         items.append(AvailableInvitationsViewModel(accountAddress: selectedAccount.address,
                                                    invitationCount: invitationCount,
                                                    bondedAmount: referralBalance,
@@ -292,7 +291,7 @@ private extension FriendsPresenter {
     }
 
     func updateScreen() {
-        if setReferrerFee.isNaN || setReferrerFee <= 0 || referralBalance.isNaN || referralBalance < setReferrerFee {
+        if ReferralAmounts.available(reserved: referralBalance, price: setReferrerFee) == 0 {
             DispatchQueue.main.async {
                 self.view?.startInvitingScreen(with: self.referrer)
             }
@@ -310,6 +309,7 @@ private extension FriendsPresenter {
         guard let view = view?.controller else { return }
         wireframe.showInputRewardAmountViewController(from: view,
                                                       fee: type == .bond ? bondFee : unbondFee,
+                                                      invitationPrice: setReferrerFee,
                                                       bondedAmount: referralBalance,
                                                       type: type,
                                                       delegate: self)

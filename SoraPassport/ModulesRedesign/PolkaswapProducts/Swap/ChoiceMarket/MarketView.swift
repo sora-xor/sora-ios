@@ -57,7 +57,7 @@ final class MarketView: SoramitsuControl {
         self.type = type
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.sora.text = type.titleForLocale(.current)
+        titleLabel.sora.text = type.displayTitle
         setup()
         setupLayout()
     }

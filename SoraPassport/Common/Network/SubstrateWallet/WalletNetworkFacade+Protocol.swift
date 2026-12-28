@@ -25,8 +25,17 @@ import SoraKeystore
 
 extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
 
+    /// The read behind every check made before signing. It answers for each asset asked for, also one
+    /// the owner has not chosen to show in the wallet's list: a token left out would be taken for one
+    /// whose balance cannot be read, and could never be sent or supplied.
     func fetchBalanceOperation(_ assets: [String]) -> CompoundOperationWrapper<[BalanceData]?> {
-        return fetchBalanceOperation(assets, onlyVisible: true)
+        return fetchBalanceOperation(assets, onlyVisible: false)
+    }
+
+    /// The assets a balance read asks for: each requested one the account has, once, in the order asked.
+    static func balanceReadIdentifiers(requested: [String], account: [String], excluding: String?) -> [String] {
+        var seen = Set<String>()
+        return requested.filter { seen.insert($0).inserted && $0 != excluding && account.contains($0) }
     }
 
     func fetchBalanceOperation(
@@ -34,14 +43,11 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         onlyVisible: Bool,
         markingUnavailable: Bool = false
     ) -> CompoundOperationWrapper<[BalanceData]?> {
-        var seen = Set<String>()
-        let userAssets: [WalletAsset] = assets.compactMap { identifier in
-            guard seen.insert(identifier).inserted, identifier != totalPriceAssetId?.rawValue else {
-                return nil
-            }
-
-            return accountSettings.assets.first { $0.identifier == identifier }
-        }
+        let userAssets: [WalletAsset] = Self.balanceReadIdentifiers(
+            requested: assets,
+            account: accountSettings.assets.map(\.identifier),
+            excluding: totalPriceAssetId?.rawValue
+        ).compactMap { identifier in accountSettings.assets.first { $0.identifier == identifier } }
         // hack while Capital can't change order
 
         let sortedAssets = assetManager.sortedAssets(userAssets, onlyVisible: onlyVisible)
@@ -162,6 +168,11 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
                 .createWithResult(())
 
             let transferWrapper: CompoundOperationWrapper = nodeOperationFactory.transferOperation(info)
+            // The saved swap call is scaled as the signed one was: by the
+            // decimals of each asset in the account's settings.
+            let swapPrecisions = info.type == .swap
+                ? SwapAssetPrecisions(info: info, assets: accountSettings.assets)
+                : nil
 
             let txSaveOperation = txStorage.saveOperation({
                 let txHash = try Sora2LegacySubmissionProjection
@@ -173,7 +184,8 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
                     transactionHash: txHash,
                     senderAddress: self.address,
                     networkType: currentNetworkType,
-                    addressFactory: addressFactory
+                    addressFactory: addressFactory,
+                    swapPrecisions: swapPrecisions
                 )
                 return [item]
             }, { [] })
@@ -223,27 +235,34 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         info: TransferInfo,
         preTransportValidation: @escaping () throws -> Void
     ) async throws -> Data {
-        guard let transactionHash = try? Data(
-            hexStringSSF: submission.transactionHash
-        ) else {
+        let pending: TransactionHistoryItem
+        do {
+            guard let call = submission.preparedExtrinsic.call,
+                  let hash = try? Data(hexStringSSF: submission.transactionHash),
+                  hash.count == 32 else {
+                throw WalletNetworkOperationFactoryError.invalidContext
+            }
+            guard info.fees.count == 1, let fee = info.fees.first,
+                  fee.feeDescription.type == "fee",
+                  fee.feeDescription.assetId == WalletAssetId.xor.rawValue,
+                  fee.value.decimalValue == submission.fee,
+                  try Decimal.exactTransferFee(submission.rawFee) == submission.fee else {
+                throw WalletNetworkOperationFactoryError.invalidFee
+            }
+            pending = try TransactionHistoryItem.createFromPreparedTransfer(
+                info,
+                transactionHash: hash,
+                senderAddress: address,
+                rawFee: submission.rawFee,
+                exactCall: call,
+                assets: accountSettings.assets
+            )
+            // Persist the checked call and exact fee before starting transport.
+            try await performLocalHistorySave(updates: [pending], deletes: [])
+        } catch {
             submission.discard()
-            throw WalletNetworkOperationFactoryError.invalidContext
+            throw error
         }
-        let pending = try TransactionHistoryItem.createFromTransferInfo(
-            info,
-            transactionHash: transactionHash,
-            senderAddress: address,
-            networkType: networkType,
-            addressFactory: SS58AddressFactory()
-        )
-
-        // Persist the exact local hash and reviewed exact fee before any RPC
-        // transport. Restart reconciliation therefore never needs to rebuild or
-        // infer a different ordinary transfer.
-        try await performLocalHistorySave(
-            updates: [pending],
-            deletes: []
-        )
 
         do {
             return try await nodeOperationFactory.submitPreparedTransfer(

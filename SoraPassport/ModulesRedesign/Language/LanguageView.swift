@@ -31,7 +31,7 @@ final class LanguageView: SoramitsuViewController & LanguageViewProtocol {
     private lazy var tableView: SoramitsuTableView = {
         let tableView = SoramitsuTableView(type: .plain)
         tableView.sectionHeaderHeight = 0
-        tableView.sora.backgroundColor = .bgSurface
+        tableView.sora.backgroundColor = .custom(uiColor: Lit.milk)
         tableView.sora.cornerMask = .top
         tableView.sora.cornerRadius = .extraLarge
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension

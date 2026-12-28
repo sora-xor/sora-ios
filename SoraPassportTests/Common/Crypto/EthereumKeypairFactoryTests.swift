@@ -22,32 +22,23 @@ class EthereumKeypairFactoryTests: XCTestCase {
                    privateKey: "59aab2dba6342d09d026c2acd576d24fee746c18fd4f057c0817f07917987d90",
                    entropy: "2ae57d19ffa15040a9ed921f0c2e203f14cf6619")
     ]
-/*
-    func testSuccessPrivateKeyGenerationFromMnemonic() {
-        do {
-            let keypairFactory = EthereumKeypairFactory()
 
-            for test in Self.testVectors {
-                let privateKey = try keypairFactory.derivePrivateKey(from: test.mnemonic).soraHex
-                XCTAssertEqual(privateKey, test.privateKey)
+    func testSuccessPrivateKeyGenerationFromMnemonic() throws {
+        for vector in Self.testVectors {
+            try EthereumKeyDerivation.withKey(mnemonic: vector.mnemonic) { key in
+                let expected = try Data(hex: vector.privateKey)
+                XCTAssertTrue(key.privateKey == expected)
             }
-        } catch {
-            XCTFail("Unexpected error \(error)")
         }
     }
 
-    func testSuccessPrivateKeyGenerationFromEntropy() {
-        do {
-            let keypairFactory = EthereumKeypairFactory()
-
-            for test in Self.testVectors {
-                let entropy = Data(hexStringSSF:test.entropy)!
-                let privateKey = try keypairFactory.derivePrivateKey(from: entropy).soraHex
-                XCTAssertEqual(privateKey, test.privateKey)
+    func testSuccessPrivateKeyGenerationFromEntropy() throws {
+        for vector in Self.testVectors {
+            let entropy = try Data(hex: vector.entropy)
+            try EthereumKeyDerivation.withKey(entropy: entropy) { key in
+                let expected = try Data(hex: vector.privateKey)
+                XCTAssertTrue(key.privateKey == expected)
             }
-        } catch {
-            XCTFail("Unexpected error \(error)")
         }
     }
- */
 }

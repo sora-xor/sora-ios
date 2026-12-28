@@ -2,8 +2,22 @@ import Foundation
 import Starscream
 
 extension WebSocketEngine: WebSocketDelegate {
-    public func didReceive(event: WebSocketEvent, client _: WebSocketClient) {
+    public func didReceive(event: WebSocketEvent, client: WebSocketClient) {
         mutex.lock()
+
+        defer {
+            mutex.unlock()
+        }
+
+        // A socket that was replaced while its event waited for the lock.
+        guard client === connection else { return }
+
+        switch event {
+        case .binary, .text, .ping, .pong:
+            unansweredPings = 0
+        default:
+            break
+        }
 
         switch event {
         case let .binary(data):
@@ -20,11 +34,13 @@ extension WebSocketEngine: WebSocketDelegate {
             handleCancelled()
         case let .waiting(error):
             handleDisconnectedEvent(reason: error.localizedDescription, code: 1)
+        case .timeout:
+            // This was not handled: after lost packets the engine stayed in
+            // `connecting` and never tried again.
+            handleDisconnectedEvent(reason: "Connection timed out", code: 1)
         default:
             logger?.warning("Unhandled event \(event)")
         }
-
-        mutex.unlock()
     }
 
     private func handleCancelled() {
@@ -93,13 +109,18 @@ extension WebSocketEngine: WebSocketDelegate {
         if let data = string.data(using: .utf8) {
             process(data: data)
         } else {
-            logger?.warning("Unsupported text event: \(string)")
+            // Like a response that fails to parse: the size at warning
+            // level, the text at debug level only.
+            logger?.warning("Unsupported text event of \(string.utf8.count) bytes")
+            logger?.debug("Unsupported text event: \(string)")
         }
     }
 
     private func handleConnectedEvent() {
         logger?.debug("connection established")
 
+        attemptScheduler.cancel()
+        unansweredPings = 0
         changeState(.connected)
         sendAllPendingRequests()
 
@@ -133,11 +154,16 @@ extension WebSocketEngine: ReachabilityListenerDelegate {
     public func didChangeReachability(by manager: ReachabilityManagerProtocol) {
         mutex.lock()
 
-        if manager.isReachable, case .notReachable = state {
-            logger?.debug("Network became reachable, retrying connection")
+        if manager.isReachable {
+            switch state {
+            case .notReachable, .waitingReconnection:
+                logger?.debug("Network became reachable, retrying connection")
 
-            reconnectionScheduler.cancel()
-            startConnecting(0)
+                reconnectionScheduler.cancel()
+                startConnecting(0)
+            default:
+                break
+            }
         }
 
         mutex.unlock()
@@ -150,6 +176,8 @@ extension WebSocketEngine: SchedulerDelegate {
 
         if scheduler === pingScheduler {
             handlePing(scheduler: scheduler)
+        } else if scheduler === attemptScheduler {
+            handleAttemptTimeout()
         } else {
             handleReconnection(scheduler: scheduler)
         }
@@ -166,6 +194,17 @@ extension WebSocketEngine: SchedulerDelegate {
     }
 
     private func handlePing(scheduler _: SchedulerProtocol) {
+        guard case .connected = state else { return }
+
+        // The connection is open and the node has gone silent. No event ever
+        // reports that, so the engine stayed `connected` and got no answers.
+        if unansweredPings >= Self.maxUnansweredPings {
+            connection.forceDisconnect()
+            handleDisconnectedEvent(reason: "The node stopped answering", code: 1)
+            return
+        }
+
+        unansweredPings += 1
         schedulePingIfNeeded()
 
         connection.callbackQueue.async {

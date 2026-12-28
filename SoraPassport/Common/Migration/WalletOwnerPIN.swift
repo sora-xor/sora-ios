@@ -21,6 +21,9 @@ final class WalletOwnerPIN {
 
     enum Failure: LocalizedError, Equatable {
         case invalidRecord, authenticationRequired, persistenceFailed, invalidPIN
+        /// A PIN change whose journal is saved but could not be finished yet.
+        /// The next unlock finishes it first, so the new PIN is the one to use.
+        case newPINPending
         var errorDescription: String? {
             switch self {
             case .authenticationRequired:
@@ -29,6 +32,8 @@ final class WalletOwnerPIN {
                 return WalletUX.text("Enter a valid PIN.")
             case .invalidRecord, .persistenceFailed:
                 return WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged.")
+            case .newPINPending:
+                return WalletUX.text("Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged.")
             }
         }
     }
@@ -42,6 +47,13 @@ final class WalletOwnerPIN {
             version = 1
             salt = try Data.generateRandomBytes(of: 16)
             verifier = try Self.derive(pin, salt: salt)
+        }
+
+        /// The binding a PIN verifier already holds (`WalletPINVerifier.binding`).
+        init(salt: Data, verifier: Data) {
+            version = 1
+            self.salt = salt
+            self.verifier = verifier
         }
 
         func matches(_ pin: String) throws -> Bool {
@@ -62,15 +74,51 @@ final class WalletOwnerPIN {
     }
 
     struct Throttle: Codable, Equatable {
+        /// Seconds since the device started, counting the time it sleeps, as the
+        /// countdown on screen does. Setting the date does not move it.
+        static let continuousClock = "continuous"
+
         var failures: Int
         var wait: TimeInterval
         var uptime: TimeInterval
         var boot: String
+        /// Missing in a record written up to 3.9.6. That clock stopped while the
+        /// iPhone slept, so a wait the screen had counted down was refused again
+        /// with most of it left. Such a record is still read on its own clock.
+        var clock: String? = nil
+
+        /// Seconds of the wait still to go. After a restart (or a start later
+        /// than now) the step begins again: that never shortens a wait.
+        mutating func remaining(at time: Time) -> (left: TimeInterval, restarted: Bool) {
+            guard wait > 0 else { return (0, false) }
+            let current = clock == Self.continuousClock ? time.uptime : time.awake
+            guard boot == time.boot, current >= uptime else {
+                begin(at: time)
+                return (wait, true)
+            }
+            return (wait - (current - uptime), false)
+        }
+
+        mutating func begin(at time: Time) {
+            uptime = time.uptime
+            boot = time.boot
+            clock = Self.continuousClock
+        }
+
+        struct Time {
+            let uptime: TimeInterval
+            /// The earlier clock, which stops while the device sleeps.
+            let awake: TimeInterval
+            let boot: String
+        }
     }
 
+    /// Version 1 (up to 3.9.4) carried the new PIN itself; version 2 carries
+    /// only its verifier. Both finish; only version 2 is written.
     private struct Rotation: Codable {
         let version: Int
-        let pin: Data
+        var pin: Data? = nil
+        var pinVerifier: WalletPINVerifier? = nil
         let bindings: [String: Binding]
         let finishSetup: Bool
         var setupIntents: [String: UUID]? = nil
@@ -103,11 +151,12 @@ final class WalletOwnerPIN {
     /// Only minted after a submitted PIN matches this install's PIN. A stored
     /// PIN or biometric success never mints an authorization.
     final class Authorization {
-        fileprivate let pinDigest: Data
+        /// `WalletPINRecord.generation` of the PIN it was minted for.
+        fileprivate let generation: Data
         fileprivate let addresses: Set<String>
         fileprivate var consumed = false
-        fileprivate init(pin: Data, addresses: Set<String>) {
-            pinDigest = Data(SHA256.hash(data: pin))
+        fileprivate init(generation: Data, addresses: Set<String>) {
+            self.generation = generation
             self.addresses = addresses
         }
     }
@@ -117,18 +166,21 @@ final class WalletOwnerPIN {
     private let recoveryGate: WalletRecoveryCapabilityGate
     private let now: () -> Date
     private let uptime: () -> TimeInterval
+    private let awakeUptime: () -> TimeInterval
     private let boot: () -> String
 
     init(keystore: KeystoreProtocol, settings: SettingsManagerProtocol,
          recoveryGate: WalletRecoveryCapabilityGate = .shared,
          now: @escaping () -> Date = Date.init,
-         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         uptime: @escaping () -> TimeInterval = SecurityLayerInteractor.continuousUptime,
+         awakeUptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          boot: @escaping () -> String = WalletOwnerPIN.bootIdentifier) {
         self.keystore = keystore
         self.settings = settings
         self.recoveryGate = recoveryGate
         self.now = now
         self.uptime = uptime
+        self.awakeUptime = awakeUptime
         self.boot = boot
     }
 
@@ -156,15 +208,36 @@ final class WalletOwnerPIN {
         return try action()
     }
 
+    /// What `read` and `recoverRotation` accept; `save` and `saveRotation`
+    /// refuse to write anything beyond it.
+    private static let maximumRecordBytes = 1024 * 1024
+    private static let maximumRotationBindings = 4096
+
+    /// The encoded record and its read-back are zeroed once compared: a
+    /// rotation journal can hold a PIN, and every record holds verifiers.
+    /// A record its reader would refuse is never written.
     private func save<T: Codable>(_ value: T, tag: String) throws {
-        let bytes = try JSONEncoder().encode(value)
+        var bytes = try JSONEncoder().encode(value)
+        defer { WalletSecretWipe.wipe(&bytes) }
+        guard bytes.count < Self.maximumRecordBytes else { throw Failure.invalidRecord }
         try keystore.saveKey(bytes, with: tag)
-        guard try keystore.fetchKey(for: tag) == bytes else { throw Failure.persistenceFailed }
+        var readBack = try keystore.fetchKey(for: tag)
+        defer { WalletSecretWipe.wipe(&readBack) }
+        guard readBack == bytes else { throw Failure.persistenceFailed }
     }
 
+    /// A journal `recoverRotation` would refuse is never written: it would
+    /// stop every later PIN check.
+    private func saveRotation(_ transaction: Rotation) throws {
+        guard transaction.bindings.count <= Self.maximumRotationBindings else { throw Failure.invalidRecord }
+        try save(transaction, tag: Self.rotationTag)
+    }
+
+    /// The bytes read are zeroed once decoded.
     private func read<T: Decodable>(_ type: T.Type, tag: String) throws -> T? {
-        guard let data = try keystore.loadIfKeyExists(tag) else { return nil }
-        guard data.count < 1024 * 1024 else { throw Failure.invalidRecord }
+        guard var data = try keystore.loadIfKeyExists(tag) else { return nil }
+        defer { WalletSecretWipe.wipe(&data) }
+        guard data.count < Self.maximumRecordBytes else { throw Failure.invalidRecord }
         return try JSONDecoder().decode(type, from: data)
     }
 
@@ -173,8 +246,24 @@ final class WalletOwnerPIN {
     func recoverRotation() throws {
         try Self.synchronized {
             guard let transaction = try read(Rotation.self, tag: Self.rotationTag) else { return }
-            guard transaction.version == 1, transaction.bindings.count <= 4096,
-                  let pin = String(data: transaction.pin, encoding: .utf8), Self.validPIN(pin) else {
+            guard transaction.bindings.count <= Self.maximumRotationBindings else { throw Failure.invalidRecord }
+            // Version 1 names the PIN; version 2 its verifier, whose own binding
+            // is the one every wallet in the transaction gets.
+            let pin: String?
+            var verifier: WalletPINVerifier
+            switch transaction.version {
+            case 1:
+                guard let bytes = transaction.pin, let value = String(data: bytes, encoding: .utf8),
+                      Self.validPIN(value) else { throw Failure.invalidRecord }
+                pin = value
+                verifier = try WalletPINVerifier(pin: value)
+            case 2:
+                guard let recorded = transaction.pinVerifier, recorded.isWellFormed else {
+                    throw Failure.invalidRecord
+                }
+                pin = nil
+                verifier = recorded
+            default:
                 throw Failure.invalidRecord
             }
             for (address, operationID) in transaction.setupIntents ?? [:] {
@@ -184,13 +273,19 @@ final class WalletOwnerPIN {
                 }
             }
             for (address, binding) in transaction.bindings.sorted(by: { $0.key < $1.key }) {
-                guard try binding.matches(pin) else { throw Failure.invalidRecord }
+                if let pin {
+                    guard try binding.matches(pin) else { throw Failure.invalidRecord }
+                } else {
+                    guard verifier.owns(binding) else { throw Failure.invalidRecord }
+                }
                 try save(binding, tag: address + Self.bindingSuffix)
             }
-            try keystore.saveKey(transaction.pin, with: KeystoreTag.pincode.rawValue)
-            guard try keystore.fetchKey(for: KeystoreTag.pincode.rawValue) == transaction.pin else {
-                throw Failure.persistenceFailed
+            if let pin {
+                // A journal from 3.9.4 or earlier: its PIN is stored as a
+                // verifier, never as itself.
+                verifier.recordOwnership(of: try Self.bindingsOpened(by: pin, keystore: keystore))
             }
+            try Self.storeVerifier(verifier, keystore: keystore, provenBy: pin)
             if transaction.finishSetup {
                 // The durable intent, not a preferences hint, grants initial setup.
                 // A retry may find an already consumed intent; it must never consume
@@ -212,6 +307,39 @@ final class WalletOwnerPIN {
 
     private static func validPIN(_ pin: String) -> Bool {
         [4, 6].contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
+    /// Writes the PIN verifier and reads it back. With `pin`, the verifier
+    /// must open with it before anything is written.
+    static func storeVerifier(_ verifier: WalletPINVerifier, keystore: KeystoreProtocol,
+                              provenBy pin: String?) throws {
+        guard verifier.isWellFormed else { throw Failure.invalidRecord }
+        if let pin { guard try verifier.matches(pin) else { throw Failure.invalidRecord } }
+        var json = try JSONEncoder().encode(verifier)
+        defer { WalletSecretWipe.wipe(&json) }
+        try keystore.saveKey(json, with: KeystoreTag.pincode.rawValue)
+        guard try WalletPINRecord.load(keystore) == .verifier(verifier) else { throw Failure.persistenceFailed }
+    }
+
+    /// Every owner binding, settled or waiting to settle, that `pin` opens.
+    /// A malformed record opens nothing; a derivation or read failure throws,
+    /// so a transient error never becomes a binding left out for good.
+    static func bindingsOpened(by pin: String, keystore: KeystoreProtocol) throws -> [Binding] {
+        var result: [Binding] = []
+        for tag in try keystore.allKeyIdentifiers().sorted() {
+            let binding: Binding?
+            if tag.hasSuffix(bindingSuffix) {
+                binding = try keystore.loadIfKeyExists(tag).flatMap { try? JSONDecoder().decode(Binding.self, from: $0) }
+            } else if tag.hasPrefix(rebindPrefix) {
+                binding = try keystore.loadIfKeyExists(tag)
+                    .flatMap { try? JSONDecoder().decode(Rebinding.self, from: $0) }?.binding
+            } else { continue }
+            guard let binding, binding.version == 1, binding.salt.count == 16, binding.verifier.count == 32 else {
+                continue
+            }
+            if try binding.matches(pin) { result.append(binding) }
+        }
+        return result
     }
 
     private func proven(_ accounts: [AccountItem]) throws -> [AccountItem] {
@@ -236,50 +364,71 @@ final class WalletOwnerPIN {
             guard try pendingSetupIntents(accounts: accounts).isEmpty, Self.validPIN(pin) else {
                 throw Failure.authenticationRequired
             }
+            // Read before the attempt is counted: a record that cannot be
+            // read now is not a wrong PIN and must not add a wait.
+            guard let record = try WalletPINRecord.load(keystore) else { throw KeystoreError.noKeyFound }
             try reserveCurrentPINAttempt()
-            var entered = Data(pin.utf8)
-            var stored = try keystore.fetchKey(for: KeystoreTag.pincode.rawValue)
-            defer { entered.resetBytes(in: 0..<entered.count); stored.resetBytes(in: 0..<stored.count) }
-            guard LegacySoraIdentityValidator.constantTimeEqual(entered, stored) else {
+            guard try record.matches(pin) else {
                 throw WalletRetainedPinGate.Failure.incorrectPin(attemptsBeforeWait: 0)
             }
             try keystore.deleteKey(for: Self.appThrottleTag)
+            let recorded: WalletPINVerifier?
+            if case let .verifier(current) = record { recorded = current } else { recorded = nil }
             // An unavailable wallet stays unbound, but does not prevent access
             // to the authenticated recovery UI. Reconciliation never guesses.
             let accounts = (try? proven(accounts)) ?? []
-            var updates: [String: Binding] = [:]
+            var unbound: [String] = []
+            var opened: [Binding] = []
             for account in accounts {
                 if let existing = try read(Binding.self, tag: account.address + Self.bindingSuffix),
-                   try existing.matches(pin) { continue }
-                updates[account.address] = try Binding(pin: pin)
+                   try recorded?.owns(existing) == true || existing.matches(pin) {
+                    opened.append(existing)
+                    continue
+                }
+                unbound.append(account.address)
             }
-            if !updates.isEmpty {
-                try save(Rotation(version: 1, pin: entered, bindings: updates, finishSetup: false),
-                         tag: Self.rotationTag)
-                try recoverRotation()
+            // Bindings to write: a PIN stored by 3.9.4 or earlier is replaced by
+            // its verifier in the same journal, with the bindings it opens
+            // recorded as its own (otherwise the launch conversion does it).
+            var verifier = recorded
+            if verifier == nil, !unbound.isEmpty {
+                var converted = try WalletPINVerifier(pin: pin)
+                converted.recordOwnership(of: try Self.bindingsOpened(by: pin, keystore: keystore))
+                verifier = converted
             }
-            return Authorization(pin: entered, addresses: Set(accounts.map(\.address)))
+            if var verifier {
+                verifier.recordOwnership(of: opened)
+                // The journal's reader rejects what it would not accept.
+                guard verifier.isWellFormed else { throw Failure.invalidRecord }
+                let updates = Dictionary(uniqueKeysWithValues: unbound.map { ($0, verifier.binding) })
+                if !updates.isEmpty || verifier != recorded {
+                    try saveRotation(Rotation(version: 2, pinVerifier: verifier, bindings: updates, finishSetup: false))
+                    try recoverRotation()
+                }
+                return Authorization(generation: WalletPINRecord.verifier(verifier).generation,
+                                     addresses: Set(accounts.map(\.address)))
+            }
+            return Authorization(generation: record.generation, addresses: Set(accounts.map(\.address)))
         }
     }
 
     private func reserveCurrentPINAttempt() throws {
-        let currentUptime = uptime(), currentBoot = boot()
+        let time = currentTime()
         var value = try read(Throttle.self, tag: Self.appThrottleTag) ?? Throttle(
-            failures: 0, wait: 0, uptime: currentUptime, boot: currentBoot)
+            failures: 0, wait: 0, uptime: time.uptime, boot: time.boot)
         guard value.failures >= 0, value.failures < Int.max, value.wait >= 0, value.wait <= 1800,
               value.uptime.isFinite, value.uptime >= 0 else { throw Failure.invalidRecord }
-        if value.wait > 0 {
-            if value.boot != currentBoot || currentUptime < value.uptime {
-                value.boot = currentBoot; value.uptime = currentUptime
-                try save(value, tag: Self.appThrottleTag)
-            }
-            let remaining = value.wait - (currentUptime - value.uptime)
-            if remaining > 0 { throw WalletRetainedPinGate.Failure.locked(until: now().addingTimeInterval(remaining)) }
-        }
+        let (remaining, restarted) = value.remaining(at: time)
+        if restarted { try save(value, tag: Self.appThrottleTag) }
+        if remaining > 0 { throw WalletRetainedPinGate.Failure.locked(until: now().addingTimeInterval(remaining)) }
         value.failures += 1
         value.wait = WalletRetainedPinGate.cooldown(afterFailures: value.failures)
-        value.uptime = currentUptime; value.boot = currentBoot
+        value.begin(at: time)
         try save(value, tag: Self.appThrottleTag)
+    }
+
+    private func currentTime() -> Throttle.Time {
+        Throttle.Time(uptime: uptime(), awake: awakeUptime(), boot: boot())
     }
 
     /// A setup claim is created only by a journaled insert with supplied-material
@@ -309,6 +458,19 @@ final class WalletOwnerPIN {
         try Self.synchronized { try !pendingSetupIntents(accounts: accounts).isEmpty }
     }
 
+    /// Read-only. Biometry never binds; a typed PIN binds every proven account
+    /// (authenticateCurrent). False while one has no binding record at all.
+    /// Any record counts: a malformed one is authenticateCurrent's to reject,
+    /// and a typed PIN cannot replace it. Unproven rows never count; Keychain
+    /// read errors are thrown.
+    func hasBindings(accounts: [AccountItem]) throws -> Bool {
+        try Self.synchronized {
+            let unbound = try accounts.filter { try !keystore.checkKey(for: $0.address + Self.bindingSuffix) }
+            guard !unbound.isEmpty else { return true }
+            return try proven(unbound).isEmpty
+        }
+    }
+
     /// Routing-only preflight. A missing app PIN does not prove ownership of
     /// retained signing rows. The writer repeats these checks under its lease.
     func validateInitialSetupEligibility(accounts: [AccountItem]) throws {
@@ -316,13 +478,47 @@ final class WalletOwnerPIN {
             guard !accounts.isEmpty else { throw Failure.authenticationRequired }
             let intents = try pendingSetupIntents(accounts: accounts)
             if !intents.isEmpty {
-                guard Set(intents.keys) == Set(accounts.map(\.address)),
-                      try proven(accounts).count == accounts.count else {
+                // Every row that can sign needs a claim. A row with no keys
+                // on this iPhone has no signing authority to claim.
+                guard try Set(intents.keys) == Set(proven(accounts).map(\.address)) else {
                     throw Failure.authenticationRequired
                 }
             } else if try !keystore.checkKey(for: KeystoreTag.pincode.rawValue) {
                 guard try proven(accounts).isEmpty else { throw Failure.authenticationRequired }
             }
+        }
+    }
+
+    /// Wallets already in this installation's database whose PIN was never
+    /// saved: App Store 3.8.6 opened PIN setup for them, and an update must do
+    /// the same instead of stopping. A reinstall cannot reach this state: it
+    /// keeps the PIN item, and its database has no rows for retained wallets.
+    /// A wallet with an owner record stays with that record: only its own PIN
+    /// may claim it, so nothing is authorized while one exists.
+    func authorizeInitialSetupWithoutPIN(accounts: [AccountItem]) throws {
+        try Self.synchronized {
+            guard try !keystore.checkKey(for: KeystoreTag.pincode.rawValue) else { return }
+            let signing = try proven(accounts)
+            guard try signing.allSatisfy({ try !keystore.checkKey(for: $0.address + Self.bindingSuffix) }) else {
+                return
+            }
+            for account in signing where try !keystore.checkKey(for: Self.setupPrefix + account.address) {
+                try prepareInitialSetup(account: account, operationID: UUID())
+            }
+        }
+    }
+
+    /// False when this wallet has an owner record that the installation's
+    /// current PIN does not open (or a record that cannot be read). The
+    /// automatic database repair then leaves that wallet to its owner PIN.
+    func currentPINMayOwn(address: String) throws -> Bool {
+        try Self.synchronized {
+            let tag = address + Self.bindingSuffix
+            guard try keystore.checkKey(for: tag) else { return true }
+            let binding: Binding?
+            do { binding = try read(Binding.self, tag: tag) } catch is DecodingError { return false }
+            guard let binding, let record = try WalletPINRecord.load(keystore) else { return false }
+            return (try? record.owns(binding)) == true
         }
     }
 
@@ -390,11 +586,10 @@ final class WalletOwnerPIN {
                 try writeRotation(pin, accounts: [], finishSetup: true)
                 return
             }
-            guard Set(intents.keys) == Set(accounts.map(\.address)) else {
+            let verified = try proven(accounts)
+            guard Set(intents.keys) == Set(verified.map(\.address)) else {
                 throw Failure.authenticationRequired
             }
-            let verified = try proven(accounts)
-            guard verified.count == accounts.count else { throw Failure.authenticationRequired }
             try writeRotation(pin, accounts: verified, finishSetup: true,
                               setupIntents: intents.mapValues(\.operationID))
         }
@@ -404,24 +599,42 @@ final class WalletOwnerPIN {
         try Self.synchronized {
             try recoverRotation()
             try WalletCredentialRepair.requireNoPendingRepair(keystore: keystore)
-            var stored = try keystore.fetchKey(for: KeystoreTag.pincode.rawValue)
-            defer { stored.resetBytes(in: 0..<stored.count) }
+            guard let stored = try WalletPINRecord.load(keystore) else { throw KeystoreError.noKeyFound }
             let accounts = try proven(accounts)
-            if authorization.consumed, stored == Data(pin.utf8),
+            if authorization.consumed, try stored.matches(pin),
                Set(accounts.map(\.address)).isSubset(of: authorization.addresses) {
                 _ = try authenticateCurrent(pin, accounts: accounts)
                 return
             }
             guard !authorization.consumed,
-                  authorization.pinDigest == Data(SHA256.hash(data: stored)),
+                  authorization.generation == stored.generation,
                   Set(accounts.map(\.address)).isSubset(of: authorization.addresses) else {
                 throw Failure.authenticationRequired
             }
             authorization.consumed = true
             do { try writeRotation(pin, accounts: accounts, finishSetup: false) }
             catch {
-                if (try? keystore.checkKey(for: Self.rotationTag)) == false { authorization.consumed = false }
-                throw error
+                let writeError = error
+                switch try? keystore.checkKey(for: Self.rotationTag) {
+                case false?:
+                    authorization.consumed = false
+                    throw writeError
+                case nil:
+                    throw writeError
+                case true?:
+                    // The saved journal is the change: the next unlock finishes
+                    // it before checking any PIN. Finish it now if possible;
+                    // otherwise say so, never that the old PIN still applies.
+                    do {
+                        try recoverRotation()
+                    } catch is DecodingError {
+                        throw writeError
+                    } catch Failure.invalidRecord {
+                        throw writeError
+                    } catch {
+                        throw Failure.newPINPending
+                    }
+                }
             }
         }
     }
@@ -429,10 +642,15 @@ final class WalletOwnerPIN {
     private func writeRotation(_ pin: String, accounts: [AccountItem], finishSetup: Bool,
                                setupIntents: [String: UUID] = [:]) throws {
         guard Self.validPIN(pin) else { throw Failure.invalidPIN }
+        var verifier = try WalletPINVerifier(pin: pin)
+        // Wallets outside this change (retained, unproven) whose binding the
+        // new PIN also opens stay this PIN's, as when the PIN itself was kept.
+        verifier.recordOwnership(of: try Self.bindingsOpened(by: pin, keystore: keystore))
+        guard verifier.isWellFormed else { throw Failure.invalidRecord }
         var bindings: [String: Binding] = [:]
-        for account in accounts { bindings[account.address] = try Binding(pin: pin) }
-        try save(Rotation(version: 1, pin: Data(pin.utf8), bindings: bindings, finishSetup: finishSetup, setupIntents: setupIntents),
-                 tag: Self.rotationTag)
+        for account in accounts { bindings[account.address] = verifier.binding }
+        try saveRotation(Rotation(version: 2, pinVerifier: verifier, bindings: bindings, finishSetup: finishSetup,
+                                  setupIntents: setupIntents))
         try recoverRotation()
     }
 
@@ -468,8 +686,7 @@ final class WalletOwnerPIN {
             try requirePreservedOwners(accounts: accounts, authorizations: authorizations)
             guard Self.validPIN(pin) else { throw Failure.invalidPIN }
             let verified = try proven(accounts)
-            if try keystore.checkKey(for: KeystoreTag.pincode.rawValue),
-               try keystore.fetchKey(for: KeystoreTag.pincode.rawValue) == Data(pin.utf8),
+            if let stored = try WalletPINRecord.load(keystore), try stored.matches(pin),
                try verified.allSatisfy({ account in
                    try read(Binding.self, tag: account.address + Self.bindingSuffix)?.matches(pin) == true
                }) { return }
@@ -493,28 +710,20 @@ final class WalletOwnerPIN {
             for address in candidates {
                 let tag = address + Self.throttleSuffix
                 guard let binding = try read(Binding.self, tag: address + Self.bindingSuffix) else { continue }
-                let currentUptime = uptime()
-                let currentBoot = boot()
+                let time = currentTime()
                 var throttle = try read(Throttle.self, tag: tag) ?? Throttle(
-                    failures: 0, wait: 0, uptime: currentUptime, boot: currentBoot)
+                    failures: 0, wait: 0, uptime: time.uptime, boot: time.boot)
                 guard throttle.failures >= 0, throttle.failures < Int.max,
                       throttle.wait >= 0, throttle.wait <= 1800,
                       throttle.uptime.isFinite, throttle.uptime >= 0 else { throw Failure.invalidRecord }
-                if throttle.wait > 0 {
-                    // A reboot (or unavailable boot ID across process restarts)
-                    // restarts the full remaining step; wall time grants no guesses.
-                    if throttle.boot != currentBoot || currentUptime < throttle.uptime {
-                        throttle.boot = currentBoot
-                        throttle.uptime = currentUptime
-                        try save(throttle, tag: tag)
-                    }
-                    let remaining = throttle.wait - (currentUptime - throttle.uptime)
-                    if remaining > 0 { waits.append(now().addingTimeInterval(remaining)); continue }
-                }
+                // A reboot (or unavailable boot ID across process restarts)
+                // restarts the full remaining step; wall time grants no guesses.
+                let (remaining, restarted) = throttle.remaining(at: time)
+                if restarted { try save(throttle, tag: tag) }
+                if remaining > 0 { waits.append(now().addingTimeInterval(remaining)); continue }
                 throttle.failures += 1
                 throttle.wait = WalletRetainedPinGate.cooldown(afterFailures: throttle.failures)
-                throttle.uptime = currentUptime
-                throttle.boot = currentBoot
+                throttle.begin(at: time)
                 try save(throttle, tag: tag)
                 if !pin.isEmpty, try binding.matches(pin) {
                     matched.insert(address)
@@ -541,16 +750,43 @@ final class WalletOwnerPIN {
             try recoverRotation()
             guard Self.validPIN(pin) else { throw Failure.invalidPIN }
             let setup = try read(SetupIntent.self, tag: Self.setupPrefix + address)
+            var binding: Binding?
             if consumeSetupIntent || setup == nil {
-                guard try keystore.fetchKey(for: KeystoreTag.pincode.rawValue) == Data(pin.utf8) else {
-                    throw Failure.authenticationRequired
-                }
+                guard let stored = try WalletPINRecord.load(keystore) else { throw KeystoreError.noKeyFound }
+                guard try stored.matches(pin) else { throw Failure.authenticationRequired }
+                if case let .verifier(verifier) = stored { binding = verifier.binding }
             }
-            let tag = Self.rebindPrefix + address
-            guard try !keystore.checkKey(for: tag) else { throw Failure.persistenceFailed }
-            try save(Rebinding(version: 1, address: address, binding: Binding(pin: pin),
-                               consumedSetupIntent: consumeSetupIntent ? setup?.operationID : nil), tag: tag)
+            try writeRebinding(address: address, binding: binding ?? Binding(pin: pin),
+                               consumedSetupIntent: consumeSetupIntent ? setup?.operationID : nil)
         }
+    }
+
+    /// The account just inserted gets the installation's current PIN, read
+    /// from its record: the PIN itself up to 3.9.4, the verifier's own
+    /// binding after. Nothing happens while no PIN is set.
+    func prepareRebindingToCurrentPIN(address: String, consumeSetupIntent: Bool) throws {
+        try Self.synchronized {
+            // A pending PIN change finishes first, so the binding is the new PIN's.
+            try recoverRotation()
+            switch try WalletPINRecord.load(keystore) {
+            case nil:
+                return
+            case let .legacy(pin)?:
+                try prepareRebinding(address: address, to: pin, consumeSetupIntent: consumeSetupIntent)
+            case let .verifier(verifier)?:
+                guard verifier.isWellFormed else { throw Failure.invalidPIN }
+                let setup = try read(SetupIntent.self, tag: Self.setupPrefix + address)
+                try writeRebinding(address: address, binding: verifier.binding,
+                                   consumedSetupIntent: consumeSetupIntent ? setup?.operationID : nil)
+            }
+        }
+    }
+
+    private func writeRebinding(address: String, binding: Binding, consumedSetupIntent: UUID?) throws {
+        let tag = Self.rebindPrefix + address
+        guard try !keystore.checkKey(for: tag) else { throw Failure.persistenceFailed }
+        try save(Rebinding(version: 1, address: address, binding: binding,
+                           consumedSetupIntent: consumedSetupIntent), tag: tag)
     }
 
     func settleRebindings(currentAddresses: Set<String>) throws {

@@ -46,6 +46,16 @@ extension Decimal {
         return value.stringWithPointSeparator == canonical ? value : nil
     }
 
+    /// Format a transaction value directly from Decimal, keeping every significant fraction digit.
+    var transactionAmountText: String {
+        formatted(.number.locale(LocalizationManager.shared.selectedLocale).precision(.fractionLength(0...38)))
+    }
+
+    /// Editable amounts use the keyboard's decimal separator and no grouping, just like parseLocalizedAmount.
+    var transactionInputText: String {
+        formatted(.number.locale(.current).grouping(.never).precision(.fractionLength(0...38)))
+    }
+
     var stringWithPointSeparator: String {
         let separator = [NSLocale.Key.decimalSeparator: "."]
         var value = self
@@ -99,13 +109,14 @@ extension Decimal {
     
     func priceText() -> String {
         guard !self.isZero else { return "$0" }
-        
-        guard let priceValueText = NumberFormatter.fiat.stringFromDecimal(self) else { return "" }
 
-        if priceValueText == "0" {
+        // Below one cent, by value: the formatter writes zero in the language's own digits ("۰" in Persian).
+        if self > 0, self < Decimal(string: "0.01")! {
             return "<$0.01"
         }
-        
+
+        guard let priceValueText = NumberFormatter.fiat.stringFromDecimal(self) else { return "" }
+
         return "$" + priceValueText
     }
     

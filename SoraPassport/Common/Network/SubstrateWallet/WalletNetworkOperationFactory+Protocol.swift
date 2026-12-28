@@ -32,6 +32,10 @@ enum WalletNetworkOperationFactoryError: Error {
     case invalidContext
     case invalidFee
     case insufficientBalance
+    /// The node's answer to a storage read left this key out: nothing is known about it.
+    case storageNotAnswered
+    /// A dry run of the signed call failed for this reason, so the call was not sent.
+    case refusedByDryRun(String)
 }
 
 extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
@@ -160,18 +164,10 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         let feeAssets = accountSettings.assets.filter {
             $0.identifier == WalletAssetId.xor.rawValue && $0.isFeeAsset
         }
-        guard feeAssets.count == 1,
-              let feeAsset = feeAssets.first,
-              let feeValue = BigUInt(rawFee),
-              feeValue > 0,
-              let exactFee = Decimal.fromSubstrateAmount(
-                  feeValue,
-                  precision: feeAsset.precision
-              ),
-              exactFee > 0 else {
+        guard feeAssets.count == 1 else {
             throw WalletNetworkOperationFactoryError.invalidFee
         }
-        return exactFee
+        return try Decimal.exactTransferFee(rawFee)
     }
 
     func prepareTransferSubmission(
@@ -186,7 +182,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         let feeAssets = accountSettings.assets.filter {
             $0.identifier == WalletAssetId.xor.rawValue && $0.isFeeAsset
         }
-        guard feeAssets.count == 1, let feeAsset = feeAssets.first else {
+        guard feeAssets.count == 1 else {
             throw WalletNetworkOperationFactoryError.invalidFee
         }
 
@@ -212,15 +208,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
 
         do {
             try Task.checkCancellation()
-            guard let feeValue = BigUInt(qualification.rawFee),
-                  feeValue > 0,
-                  let exactFee = Decimal.fromSubstrateAmount(
-                      feeValue,
-                      precision: feeAsset.precision
-                  ),
-                  exactFee > 0 else {
-                throw WalletNetworkOperationFactoryError.invalidFee
-            }
+            let exactFee = try Decimal.exactTransferFee(qualification.rawFee)
             return PreparedSora2TransferSubmission(
                 fee: exactFee,
                 rawFee: qualification.rawFee,
@@ -318,14 +306,10 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         let feeAssets = accountSettings.assets.filter {
             $0.identifier == WalletAssetId.xor.rawValue && $0.isFeeAsset
         }
-        guard feeAssets.count == 1,
-              let feeAsset = feeAssets.first,
-              let feeValue = BigUInt(rawFee),
-              let exactFee = Decimal.fromSubstrateAmount(feeValue, precision: feeAsset.precision),
-              exactFee > 0 else {
+        guard feeAssets.count == 1 else {
             throw WalletNetworkOperationFactoryError.invalidFee
         }
-        return exactFee
+        return try Decimal.exactTransferFee(rawFee)
     }
 
     func prepareLiquiditySubmission(
@@ -337,7 +321,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         let feeAssets = accountSettings.assets.filter {
             $0.identifier == WalletAssetId.xor.rawValue && $0.isFeeAsset
         }
-        guard feeAssets.count == 1, let feeAsset = feeAssets.first else {
+        guard feeAssets.count == 1 else {
             throw WalletNetworkOperationFactoryError.invalidFee
         }
 
@@ -363,15 +347,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
 
         do {
             try Task.checkCancellation()
-            guard let feeValue = BigUInt(qualification.rawFee),
-                  feeValue > 0,
-                  let exactFee = Decimal.fromSubstrateAmount(
-                    feeValue,
-                    precision: feeAsset.precision
-                  ),
-                  exactFee > 0 else {
-                throw WalletNetworkOperationFactoryError.invalidFee
-            }
+            let exactFee = try Decimal.exactTransferFee(qualification.rawFee)
             return PreparedLiquiditySubmission(
                 fee: exactFee,
                 rawFee: qualification.rawFee,
@@ -388,14 +364,26 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         info _: TransferInfo,
         preTransportValidation: @escaping () throws -> Void
     ) async throws -> Data {
+        try await submitPrepared(
+            submission.preparedExtrinsic,
+            rawFee: submission.rawFee,
+            preTransportValidation: preTransportValidation
+        )
+    }
+
+    private func submitPrepared(
+        _ prepared: PreparedExtrinsicSubmission,
+        rawFee: String,
+        preTransportValidation: @escaping () throws -> Void
+    ) async throws -> Data {
         do {
             try Task.checkCancellation()
         } catch {
-            submission.discard()
+            prepared.discard()
             throw PreparedExtrinsicTransportError.failedBeforeTransport(error)
         }
         guard let signer = accountSigner as? LifecycleSigningWrapperProtocol else {
-            submission.discard()
+            prepared.discard()
             throw PreparedExtrinsicTransportError.failedBeforeTransport(
                 ExtrinsicServiceError.lifecycleSignerRequired
             )
@@ -408,9 +396,9 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
                 try await withCheckedThrowingContinuation {
                     continuation in
                     let call = service.submitPrepared(
-                        submission.preparedExtrinsic,
+                        prepared,
                         retainingTransportWitness: false,
-                        expectedRawFee: submission.rawFee,
+                        expectedRawFee: rawFee,
                         preTransportValidation: {
                             try preTransportValidation()
                             guard
@@ -443,18 +431,41 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
         guard
             Sora2PendingSubmissionStore.normalizedHash(returnedHash) ==
                 Sora2PendingSubmissionStore.normalizedHash(
-                    submission.transactionHash
+                    prepared.hash
                 )
         else {
             throw PreparedExtrinsicTransportError.submissionUnknown(
                 localHash:
                     Sora2PendingSubmissionStore.normalizedHash(
-                        submission.transactionHash
-                    ) ?? submission.transactionHash,
+                        prepared.hash
+                    ) ?? prepared.hash,
                 error: ExtrinsicServiceError.invalidLocalHash
             )
         }
         return try Data(hexStringSSF: returnedHash)
+    }
+
+    /// Signs the call and sends it unless a dry run of its bytes fails: a call that fails on the chain
+    /// still costs its fee. Bytes the chain would not take at all cost nothing, so only a failed call
+    /// stops here, and a node that gives no dry run stops nothing.
+    private func createDryRunExtrinsicOperation(closure: @escaping ExtrinsicBuilderClosure) -> BaseOperation<Data> {
+        AwaitOperation<Data> { [self] in
+            try Task.checkCancellation()
+            let service = extrinsicService
+            let signer = accountSigner
+            let signed: PreparedExtrinsicFeeQualification = try await withCheckedThrowingContinuation { continuation in
+                service.prepareAndEstimateFee(closure, signer: signer, preSigningValidation: {}, runningIn: .main) {
+                    continuation.resume(with: $0)
+                }
+            }
+            let node = HashiBridgeSoraRPC(engine: engine, runtime: runtimeService)
+            if let hex = try? signed.prepared.hexForPreflight(),
+               case let .dispatchError(reason) = try? await node.dryRun(hex) {
+                signed.prepared.discard()
+                throw WalletNetworkOperationFactoryError.refusedByDryRun(reason)
+            }
+            return try await submitPrepared(signed.prepared, rawFee: signed.rawFee, preTransportValidation: {})
+        }
     }
 
     private func liquidityOperationWrapper(_ info: TransferInfo) -> CompoundOperationWrapper<Data> {
@@ -477,37 +488,42 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
     /// submission. Keeping parsing, rounding, and batch order here prevents a
     /// reviewed fee from describing a different extrinsic shape.
     private func exactLiquidityBuilderClosure(for info: TransferInfo) throws -> ExtrinsicBuilderClosure {
-        guard info.source != info.destination,
-              let assetA = accountSettings.assets.first(where: { $0.identifier == info.source }),
-              let assetB = accountSettings.assets.first(where: { $0.identifier == info.destination }) else {
+        let first = accountSettings.assets.filter { $0.identifier == info.source }
+        let second = accountSettings.assets.filter { $0.identifier == info.destination }
+        guard !info.source.isEmpty, !info.destination.isEmpty, info.source != info.destination,
+              first.count == 1, let assetA = first.first,
+              second.count == 1, let assetB = second.first,
+              let precisionA = WalletAssetPrecision.signing(for: assetA),
+              let precisionB = WalletAssetPrecision.signing(for: assetB) else {
             throw WalletNetworkOperationFactoryError.invalidAsset
+        }
+        guard info.asset == info.source,
+              let context = info.context,
+              context[TransactionContextKeys.sourcePrecision] == String(precisionA),
+              context[TransactionContextKeys.destinationPrecision] == String(precisionB),
+              let rawDesiredA = context[TransactionContextKeys.firstAssetAmount],
+              let rawDesiredB = context[TransactionContextKeys.secondAssetAmount],
+              let desiredA = AmountDecimal(string: rawDesiredA)?.decimalValue,
+              let desiredB = AmountDecimal(string: rawDesiredB)?.decimalValue,
+              let rawSlippage = context[TransactionContextKeys.slippage],
+              let slippage = PolkaswapSlippage(contextValue: rawSlippage),
+              let dexId = context[TransactionContextKeys.dex] else {
+            throw WalletNetworkOperationFactoryError.invalidContext
+        }
+        guard let a = LiquidityQuantity(desiredA, precision: precisionA),
+              let b = LiquidityQuantity(desiredB, precision: precisionB),
+              let amountMinA = a.minimum(slippage),
+              let amountMinB = b.minimum(slippage) else {
+            throw WalletNetworkOperationFactoryError.invalidAmount
+        }
+        guard info.amount.decimalValue == desiredA else {
+            throw WalletNetworkOperationFactoryError.invalidContext
         }
 
         switch info.type {
         case .liquidityAdd, .liquidityAddToExistingPoolFirstTime, .liquidityAddNewPool:
-            guard let context = info.context,
-                  let rawDesiredA = context[TransactionContextKeys.firstAssetAmount],
-                  let rawDesiredB = context[TransactionContextKeys.secondAssetAmount],
-                  let desiredA = AmountDecimal(string: rawDesiredA)?.decimalValue,
-                  let desiredB = AmountDecimal(string: rawDesiredB)?.decimalValue,
-                  let rawSlippage = context[TransactionContextKeys.slippage],
-                  let slippage = PolkaswapSlippage(contextValue: rawSlippage),
-                  let dexId = context[TransactionContextKeys.dex] else {
-                throw WalletNetworkOperationFactoryError.invalidContext
-            }
-
-            let minA = slippage.minimumAmount(for: desiredA)
-            let minB = slippage.minimumAmount(for: desiredB)
-            guard desiredA > 0,
-                  desiredB > 0,
-                  let amountA = desiredA.toSubstrateAmount(precision: assetA.precision),
-                  let amountB = desiredB.toSubstrateAmount(precision: assetB.precision),
-                  let amountMinA = minA.toSubstrateAmountRoundingDown(precision: assetA.precision),
-                  let amountMinB = minB.toSubstrateAmountRoundingDown(precision: assetB.precision),
-                  amountA > 0,
-                  amountB > 0,
-                  amountMinA > 0,
-                  amountMinB > 0 else {
+            guard let amountA = desiredA.exactTransferUnits(precision: precisionA),
+                  let amountB = desiredB.exactTransferUnits(precision: precisionB) else {
                 throw WalletNetworkOperationFactoryError.invalidAmount
             }
 
@@ -559,38 +575,16 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
             }
 
         case .liquidityRemoval:
-            guard let context = info.context,
-                  let dexId = context[TransactionContextKeys.dex],
-                  let rawDesiredA = context[TransactionContextKeys.firstAssetAmount],
-                  let rawDesiredB = context[TransactionContextKeys.secondAssetAmount],
-                  let desiredA = AmountDecimal(string: rawDesiredA)?.decimalValue,
-                  let desiredB = AmountDecimal(string: rawDesiredB)?.decimalValue,
-                  let rawFirstReserves = context[TransactionContextKeys.firstReserves],
+            guard let rawFirstReserves = context[TransactionContextKeys.firstReserves],
                   let firstReserves = AmountDecimal(string: rawFirstReserves)?.decimalValue,
                   let rawTotalIssuances = context[TransactionContextKeys.totalIssuances],
-                  let totalIssuances = AmountDecimal(string: rawTotalIssuances)?.decimalValue,
-                  let rawSlippage = context[TransactionContextKeys.slippage],
-                  let slippage = PolkaswapSlippage(contextValue: rawSlippage) else {
+                  let totalIssuances = AmountDecimal(string: rawTotalIssuances)?.decimalValue else {
                 throw WalletNetworkOperationFactoryError.invalidContext
             }
 
-            guard desiredA > 0,
-                  desiredB > 0,
-                  firstReserves > 0,
-                  totalIssuances > 0 else {
-                throw WalletNetworkOperationFactoryError.invalidAmount
-            }
-
-            let desiredPoolTokens = desiredA / firstReserves * totalIssuances
-            let minA = slippage.minimumAmount(for: desiredA)
-            let minB = slippage.minimumAmount(for: desiredB)
-            guard
-                  let assetDesired = desiredPoolTokens.toSubstrateAmount(precision: assetA.precision),
-                  let amountMinA = minA.toSubstrateAmountRoundingDown(precision: assetA.precision),
-                  let amountMinB = minB.toSubstrateAmountRoundingDown(precision: assetB.precision),
-                  assetDesired > 0,
-                  amountMinA > 0,
-                  amountMinB > 0 else {
+            guard let reserve = firstReserves.exactTransferUnits(precision: precisionA),
+                  let issued = totalIssuances.exactTransferUnits(precision: precisionA),
+                  let assetDesired = a.burn(reserve: reserve, issuance: issued) else {
                 throw WalletNetworkOperationFactoryError.invalidAmount
             }
 
@@ -637,34 +631,24 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
     private func exactTransferBuilderClosure(
         for info: TransferInfo
     ) throws -> ExtrinsicBuilderClosure {
-        guard !info.destination.isEmpty,
-              let asset = accountSettings.assets.first(where: {
-                  $0.identifier == info.asset
-              }) else {
-            throw WalletNetworkOperationFactoryError.invalidAsset
-        }
-        guard info.amount.decimalValue > 0,
-              let amount = info.amount.decimalValue.toSubstrateAmount(
-                  precision: asset.precision
-              ),
-              amount > 0 else {
-            throw WalletNetworkOperationFactoryError.invalidAmount
-        }
-
+        let transfer = try info.reviewedTransfer(assets: accountSettings.assets)
         return { builder in
             let transferCall = try SubstrateCallFactory().transfer(
                 to: info.destination,
-                asset: asset.identifier,
-                amount: amount
+                asset: info.asset,
+                amount: transfer.units
             )
             return try builder.adding(call: transferCall)
         }
     }
 
     private func swapOperationWrapper(_ info: TransferInfo) -> CompoundOperationWrapper<Data> {
+        // Each signed amount is scaled by the decimals of its own asset.
+        // Predefined assets use the runtime's fixed value, never one a node
+        // reported.
         guard info.asset != info.destination,
             let asset = accountSettings.assets.first(where: { $0.identifier == info.asset }),
-            accountSettings.assets.first(where: { $0.identifier == info.destination }) != nil
+            let precisions = SwapAssetPrecisions(info: info, assets: accountSettings.assets)
         else {
             let error = WalletNetworkOperationFactoryError.invalidAsset
             return createCompoundOperation(result: .failure(error))
@@ -675,7 +659,10 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
             return createCompoundOperation(result: .failure(error))
         }
 
-        guard let amountCall = info.amountCall else {
+        guard let amountCall = info.amountCall(
+            sourcePrecision: precisions.source,
+            destinationPrecision: precisions.destination
+        ) else {
             let error = WalletNetworkOperationFactoryError.invalidContext
             return createCompoundOperation(result: .failure(error))
         }
@@ -830,18 +817,7 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
             return try builder.adding(call: demeterCall)
         }
 
-        let transferOperation = createExtrinsicServiceOperation(closure: closure)
-
-        let mapOperation: ClosureOperation<Data> = ClosureOperation {
-            let hashString = try transferOperation
-                .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
-
-            return try Data(hexStringSSF: hashString)
-        }
-
-        mapOperation.addDependency(transferOperation)
-
-        return CompoundOperationWrapper(targetOperation: mapOperation, dependencies: [transferOperation])
+        return CompoundOperationWrapper(targetOperation: createDryRunExtrinsicOperation(closure: closure))
     }
 
     private func validatedDemeterContext(
@@ -857,5 +833,43 @@ extension WalletNetworkOperationFactory: WalletNetworkOperationFactoryProtocol {
             return nil
         }
         return (rewardAsset, rawIsFarm == "1")
+    }
+}
+
+extension Decimal {
+    /// A transfer must be representable in both the review and the runtime Balance.
+    func exactTransferUnits(precision: Int16) -> BigUInt? {
+        guard (0...18).contains(precision),
+              let units = exactSubstrateAmount(precision: precision),
+              units.bitWidth <= 128 else { return nil }
+        return units
+    }
+
+    /// XOR is always scaled by 18. Refuse a fee Foundation cannot reproduce exactly.
+    static func exactTransferFee(_ raw: String) throws -> Decimal {
+        guard let units = BigUInt(raw), units > 0, units.bitWidth <= 128,
+              let fee = Decimal.fromSubstrateAmount(units, precision: 18),
+              fee.exactTransferUnits(precision: 18) == units else {
+            throw WalletNetworkOperationFactoryError.invalidFee
+        }
+        return fee
+    }
+}
+
+extension TransferInfo {
+    func reviewedTransfer(assets: [WalletAsset]) throws -> (precision: Int16, units: BigUInt) {
+        let matches = assets.filter { $0.identifier == asset }
+        guard !destination.isEmpty, !asset.isEmpty, matches.count == 1,
+              let token = matches.first,
+              let precision = WalletAssetPrecision.signing(for: token) else {
+            throw WalletNetworkOperationFactoryError.invalidAsset
+        }
+        if type == .outgoing, context?[TransactionContextKeys.sourcePrecision] != String(precision) {
+            throw WalletNetworkOperationFactoryError.invalidContext
+        }
+        guard let units = amount.decimalValue.exactTransferUnits(precision: precision) else {
+            throw WalletNetworkOperationFactoryError.invalidAmount
+        }
+        return (precision, units)
     }
 }

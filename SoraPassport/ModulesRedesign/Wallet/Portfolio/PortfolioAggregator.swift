@@ -18,9 +18,13 @@ struct PortfolioSummary: Equatable {
     /// Percent change over 24 h; `nil` without an earlier value to compare with.
     let changePercent: Decimal?
     let hiddenCount: Int
+    /// The hidden holdings that the Polkaswap token blacklist hides (included in `hiddenCount`).
+    let blacklistedCount: Int
     let unpricedCount: Int
     let testnetCount: Int
     let freshness: PortfolioFreshness
+    let hasHoldings: Bool
+    let hasUnreadWallet: Bool
 
     var hasExclusions: Bool { hiddenCount + unpricedCount + testnetCount > 0 }
 }
@@ -64,6 +68,110 @@ struct PortfolioGroup: Equatable {
     var isTestnetOnly: Bool { !holdings.isEmpty && holdings.allSatisfy { $0.network.isTestnet } }
 }
 
+/// Per-wallet figures for one immutable snapshot. Build once when several rows or lenses need the same balances.
+struct PortfolioValuation {
+    private struct Counts {
+        var hasHoldings = false
+        var hasChange = false
+        var hidden = 0
+        var blacklisted = 0
+        var unpriced = 0
+        var testnet = 0
+
+        mutating func merge(_ other: Self) {
+            hasHoldings = hasHoldings || other.hasHoldings
+            hasChange = hasChange || other.hasChange
+            hidden += other.hidden
+            blacklisted += other.blacklisted
+            unpriced += other.unpriced
+            testnet += other.testnet
+        }
+    }
+
+    private struct WalletFigures {
+        var total: Decimal = 0
+        var change: Decimal = 0
+        var counts = Counts()
+        var freshness: [PortfolioFreshness] = []
+
+        mutating func add(_ holding: PortfolioHolding) {
+            counts.hasHoldings = true
+            switch PortfolioAggregator.exclusion(for: holding) {
+            case .hidden:
+                counts.hidden += 1
+                if holding.isBlacklisted { counts.blacklisted += 1 }
+            case .unpriced: counts.unpriced += 1
+            case .testnet: counts.testnet += 1
+            case .none:
+                guard let price = holding.token.priceUSD else { return }
+                let current = holding.amount * price
+                total += current
+                if let percent = holding.token.change24h {
+                    counts.hasChange = true
+                    if current > 0 {
+                        let factor = 1 + percent / 100
+                        if factor > 0 { change += current - current / factor }
+                    }
+                }
+            }
+        }
+
+        func summary() -> PortfolioSummary {
+            let previous = total - change
+            return PortfolioSummary(total: total, change24h: change,
+                                    changePercent: counts.hasChange && previous > 0 ? change / previous * 100 : nil,
+                                    hiddenCount: counts.hidden, blacklistedCount: counts.blacklisted,
+                                    unpricedCount: counts.unpriced, testnetCount: counts.testnet,
+                                    freshness: PortfolioFreshnessPolicy.combined(freshness),
+                                    hasHoldings: counts.hasHoldings, hasUnreadWallet: freshness.contains { $0.updatedAt == nil })
+        }
+    }
+
+    private var byWallet: [String: WalletFigures] = [:]
+    private let wallets: [PortfolioWallet]
+
+    init(_ snapshot: PortfolioSnapshot, scope: PortfolioScope = .allWallets) {
+        wallets = PortfolioAggregator.wallets(in: snapshot, scope: scope)
+        for wallet in wallets {
+            byWallet[wallet.id, default: WalletFigures()].freshness.append(wallet.freshness)
+        }
+        for holding in snapshot.holdings where holding.amount > 0 {
+            byWallet[holding.walletId]?.add(holding)
+        }
+    }
+
+    func total(for walletId: String) -> Decimal {
+        byWallet[walletId]?.total ?? 0
+    }
+
+    func summary(for scope: PortfolioScope) -> PortfolioSummary {
+        switch scope {
+        case let .wallet(id):
+            var figures = byWallet[id] ?? WalletFigures()
+            // Match the roster sum even if the same address appears twice.
+            if figures.freshness.count > 1 {
+                let balance = figures.total, change = figures.change
+                for _ in figures.freshness.dropFirst() {
+                    figures.total += balance
+                    figures.change += change
+                }
+            }
+            return figures.summary()
+        case .allWallets:
+            var combined = WalletFigures()
+            // Foundation Decimal has finite precision. Sum each wallet in roster order.
+            for wallet in wallets {
+                guard let figures = byWallet[wallet.id] else { continue }
+                combined.total += figures.total
+                combined.change += figures.change
+                combined.freshness.append(wallet.freshness)
+            }
+            for figures in byWallet.values { combined.counts.merge(figures.counts) }
+            return combined.summary()
+        }
+    }
+}
+
 enum PortfolioAggregator {
     /// The first rule that excludes a holding from the total, if any.
     static func exclusion(for holding: PortfolioHolding) -> PortfolioExclusion? {
@@ -80,113 +188,79 @@ enum PortfolioAggregator {
 
     /// Amount times the asset's own price; zero when the holding is not counted.
     static func value(of holding: PortfolioHolding) -> Decimal {
-        guard isCounted(holding), let price = holding.token.priceUSD else { return 0 }
-        return holding.amount * price
+        value(of: holding, amount: holding.amount)
     }
 
-    /// Fiat change over 24 h of a counted holding, from its asset's own price change.
-    static func change24h(of holding: PortfolioHolding) -> Decimal {
-        let current = value(of: holding)
-        guard current > 0, let percent = holding.token.change24h else { return 0 }
-        let factor = 1 + percent / 100
-        guard factor > 0 else { return 0 }
-        return current - current / factor
+    /// `amount` of the holding's token at its price (a part of it, such as what is transferable);
+    /// zero when the holding is not counted.
+    static func value(of holding: PortfolioHolding, amount: Decimal) -> Decimal {
+        guard isCounted(holding), let price = holding.token.priceUSD else { return 0 }
+        return amount * price
     }
 
     /// Holdings with a balance in the scope, hidden ones included.
-    static func scopedHoldings(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [PortfolioHolding] {
-        let walletIds = Set(snapshot.wallets.map(\.id))
-        return snapshot.holdings.filter {
-            $0.amount > 0 && walletIds.contains($0.walletId) && scope.contains(walletId: $0.walletId)
-        }
+    private static func scopedHoldings(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> LazyFilterSequence<[PortfolioHolding]> {
+        let walletIds = Set(wallets(in: snapshot, scope: scope).map(\.id))
+        return snapshot.holdings.lazy.filter { $0.amount > 0 && walletIds.contains($0.walletId) }
     }
 
     /// Holdings the lists show: in scope, with a balance, not hidden.
     static func visibleHoldings(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [PortfolioHolding] {
-        sortedLargestFirst(scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden })
-    }
-
-    /// One wallet's own total.
-    static func walletTotal(_ walletId: String, in snapshot: PortfolioSnapshot) -> Decimal {
-        snapshot.holdings
-            .filter { $0.walletId == walletId }
-            .reduce(Decimal(0)) { $0 + value(of: $1) }
-    }
-
-    static func walletChange(_ walletId: String, in snapshot: PortfolioSnapshot) -> Decimal {
-        snapshot.holdings
-            .filter { $0.walletId == walletId }
-            .reduce(Decimal(0)) { $0 + change24h(of: $1) }
+        sortedLargestFirst(Array(scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden }))
     }
 
     static func wallets(in snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [PortfolioWallet] {
-        snapshot.wallets.filter { scope.contains(walletId: $0.id) }
+        if scope == .allWallets { return snapshot.wallets }
+        return snapshot.wallets.filter { scope.contains(walletId: $0.id) }
+    }
+
+    /// Price-only totals for the token detail and wallet colours. Sum each wallet in input order.
+    static func walletValues(_ snapshot: PortfolioSnapshot, scope: PortfolioScope = .allWallets) -> [(wallet: PortfolioWallet, value: Decimal)] {
+        let wallets = wallets(in: snapshot, scope: scope)
+        var totals: [String: Decimal] = [:]
+        for wallet in wallets { totals[wallet.id] = 0 }
+        for holding in snapshot.holdings {
+            totals[holding.walletId]? += value(of: holding)
+        }
+        return wallets.map { ($0, totals[$0.id] ?? 0) }
     }
 
     /// Total, 24 h change, exclusions and freshness of a scope.
     /// All wallets is the sum of each wallet's own total.
     static func summary(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> PortfolioSummary {
-        let wallets = wallets(in: snapshot, scope: scope)
-        let total = wallets.reduce(Decimal(0)) { $0 + walletTotal($1.id, in: snapshot) }
-        let change = wallets.reduce(Decimal(0)) { $0 + walletChange($1.id, in: snapshot) }
-        let previous = total - change
-        let percent: Decimal? = previous > 0 ? change / previous * 100 : nil
-
-        var hidden = 0, unpriced = 0, testnet = 0
-        for holding in scopedHoldings(snapshot, scope: scope) {
-            switch exclusion(for: holding) {
-            case .hidden: hidden += 1
-            case .unpriced: unpriced += 1
-            case .testnet: testnet += 1
-            case .none: break
-            }
-        }
-
-        return PortfolioSummary(total: total,
-                                change24h: change,
-                                changePercent: percent,
-                                hiddenCount: hidden,
-                                unpricedCount: unpriced,
-                                testnetCount: testnet,
-                                freshness: PortfolioFreshnessPolicy.combined(wallets.map(\.freshness)))
+        PortfolioValuation(snapshot, scope: scope).summary(for: scope)
     }
 
     /// Rows of a lens, largest counted value first. Rows add up to the summary total.
     static func groups(_ snapshot: PortfolioSnapshot, scope: PortfolioScope, lens: PortfolioLens) -> [PortfolioGroup] {
-        let holdings = visibleHoldings(snapshot, scope: scope)
-        let total = summary(snapshot, scope: scope).total
+        let valuation = PortfolioValuation(snapshot, scope: scope)
+        return groups(snapshot, scope: scope, lens: lens, valuation: valuation, total: valuation.summary(for: scope).total)
+    }
+
+    static func groups(_ snapshot: PortfolioSnapshot, scope: PortfolioScope, lens: PortfolioLens,
+                       valuation: PortfolioValuation, total: Decimal) -> [PortfolioGroup] {
+        let holdings = scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden }
 
         func share(_ value: Decimal) -> Decimal { total > 0 ? value / total : 0 }
 
         switch lens {
         case .tokens:
-            var order: [String] = []
-            var byToken: [String: [PortfolioHolding]] = [:]
-            for holding in holdings {
-                if byToken[holding.token.id] == nil { order.append(holding.token.id) }
-                byToken[holding.token.id, default: []].append(holding)
-            }
-            let groups = order.compactMap { tokenId -> PortfolioGroup? in
-                guard let members = byToken[tokenId], !members.isEmpty else { return nil }
-                // A SORA2 member carries the asset's own metadata; Nexus members reuse its identity.
-                let token = members.first { $0.network == .sora2 }?.token ?? members[0].token
-                let value = members.reduce(Decimal(0)) { $0 + Self.value(of: $1) }
-                return PortfolioGroup(key: tokenId, kind: .token(token), value: value,
-                                      share: share(value), holdings: sortedLargestFirst(members))
-            }
+            let byToken = Dictionary(grouping: holdings, by: \.token.id)
+            let groups = byToken.values.compactMap { tokenGroup(sortedHoldings: sortedLargestFirst($0), scopeTotal: total) }
             return groups.sorted(by: groupOrder)
 
         case .networks:
+            let byNetwork = Dictionary(grouping: holdings, by: \.network)
             let walletNetworks = Set(wallets(in: snapshot, scope: scope).flatMap(\.networks))
             let groups = snapshot.networks
                 .filter { network in
-                    walletNetworks.contains(network) || holdings.contains { $0.network == network }
+                    walletNetworks.contains(network) || byNetwork[network] != nil
                 }
                 .map { network -> PortfolioGroup in
-                    let members = holdings.filter { $0.network == network }
+                    let members = sortedLargestFirst(byNetwork[network] ?? [])
                     let value = members.reduce(Decimal(0)) { $0 + Self.value(of: $1) }
                     return PortfolioGroup(key: network.rawValue, kind: .network(network), value: value,
-                                          share: share(value), holdings: sortedLargestFirst(members))
+                                          share: share(value), holdings: members)
                 }
             return groups.sorted { lhs, rhs in
                 if lhs.value != rhs.value { return lhs.value > rhs.value }
@@ -195,11 +269,12 @@ enum PortfolioAggregator {
             }
 
         case .wallets:
+            let byWallet = Dictionary(grouping: holdings, by: \.walletId)
             let groups = wallets(in: snapshot, scope: scope).map { wallet -> PortfolioGroup in
-                let members = holdings.filter { $0.walletId == wallet.id }
-                let value = walletTotal(wallet.id, in: snapshot)
+                let members = sortedLargestFirst(byWallet[wallet.id] ?? [])
+                let value = valuation.total(for: wallet.id)
                 return PortfolioGroup(key: wallet.id, kind: .wallet(wallet), value: value,
-                                      share: share(value), holdings: sortedLargestFirst(members))
+                                      share: share(value), holdings: members)
             }
             return groups.sorted { lhs, rhs in
                 if lhs.value != rhs.value { return lhs.value > rhs.value }
@@ -209,27 +284,46 @@ enum PortfolioAggregator {
         }
     }
 
+    /// Dashboard and detail share the same metadata and Decimal reduction order.
+    static func tokenGroup(sortedHoldings: [PortfolioHolding], scopeTotal: @autoclosure () -> Decimal) -> PortfolioGroup? {
+        guard let first = sortedHoldings.first else { return nil }
+        // A SORA2 member carries the asset's own metadata. Nexus members reuse its identity.
+        let token = sortedHoldings.first { $0.network == .sora2 }?.token ?? first.token
+        let value = sortedHoldings.reduce(Decimal(0)) { $0 + Self.value(of: $1) }
+        let total = value == 0 ? 0 : scopeTotal()
+        return PortfolioGroup(key: token.id, kind: .token(token), value: value,
+                              share: total > 0 ? value / total : 0, holdings: sortedHoldings)
+    }
+
     /// Holdings of one token in a scope, largest first, hidden ones left out.
     static func holdings(ofToken tokenId: String, in snapshot: PortfolioSnapshot,
                          scope: PortfolioScope) -> [PortfolioHolding] {
-        visibleHoldings(snapshot, scope: scope).filter { $0.token.id == tokenId }
+        sortedLargestFirst(Array(scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden && $0.token.id == tokenId }))
     }
 
     static func sortedLargestFirst(_ holdings: [PortfolioHolding]) -> [PortfolioHolding] {
-        holdings.sorted { lhs, rhs in
-            let left = value(of: lhs), right = value(of: rhs)
-            if left != right { return left > right }
+        guard holdings.count > 1 else { return holdings }
+        let values = holdings.map(value)
+        // Sort indices so comparisons reuse the fiat values and sorting only moves integers.
+        let indices = holdings.indices.sorted { left, right in
+            if values[left] != values[right] { return values[left] > values[right] }
+            let lhs = holdings[left], rhs = holdings[right]
             if lhs.network.isTestnet != rhs.network.isTestnet { return !lhs.network.isTestnet }
             if lhs.amount != rhs.amount { return lhs.amount > rhs.amount }
             if lhs.network != rhs.network { return lhs.network.rank() < rhs.network.rank() }
             return lhs.walletId < rhs.walletId
         }
+        return indices.map { holdings[$0] }
     }
 
     private static func groupOrder(_ lhs: PortfolioGroup, _ rhs: PortfolioGroup) -> Bool {
         if lhs.value != rhs.value { return lhs.value > rhs.value }
         if lhs.isTestnetOnly != rhs.isTestnetOnly { return !lhs.isTestnetOnly }
         guard case let .token(left) = lhs.kind, case let .token(right) = rhs.kind else { return lhs.key < rhs.key }
+        // Without prices every value ties: XOR and the app's other default tokens come first, in its order.
+        let leftRank = WalletAssetId(rawValue: left.id)?.defaultSort ?? Int.max
+        let rightRank = WalletAssetId(rawValue: right.id)?.defaultSort ?? Int.max
+        if leftRank != rightRank { return leftRank < rightRank }
         if left.symbol != right.symbol { return left.symbol < right.symbol }
         return left.id < right.id
     }

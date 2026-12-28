@@ -1,6 +1,6 @@
 /**
  * Copyright Soramitsu Co., Ltd. All Rights Reserved.
- * SPDX-License-Identifier: GPL-3.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 import Foundation
@@ -15,7 +15,7 @@ public struct KeystoreSystemError: Error {
     }
 }
 
-public class Keychain: KeystoreProtocol {
+public class Keychain: KeystoreProtocol, KeystoreStoredValueAccess {
     /// Production wallet items have always used this non-migrating protection
     /// class. Keep it as the single typed source used by both the Security
     /// query and upgrade-safety tests; unsigned simulator test hosts cannot
@@ -25,7 +25,17 @@ public class Keychain: KeystoreProtocol {
 
     public init() {}
 
+    /// Writes `key`, sealed when the installed seal covers `identifier`.
     public func addKey(_ key: Data, with identifier: String) throws {
+        try KeychainValueSeal.withWriteLock {
+            try addStoredValue(
+                KeychainValueSeal.store(key, identifier: identifier, sealing: KeychainValueSeal.installed),
+                with: identifier
+            )
+        }
+    }
+
+    private func addStoredValue(_ key: Data, with identifier: String) throws {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -43,7 +53,45 @@ public class Keychain: KeystoreProtocol {
         guard optionalError == nil else { throw optionalError! }
     }
 
+    /// Replaces the value, sealed when the installed seal covers `identifier`.
+    /// A covered item's envelope is replaced only when it opens, and never by
+    /// a value that cannot be sealed now (`KeychainValueSeal.checkUpdate`).
     public func updateKey(_ key: Data, with identifier: String) throws {
+        try KeychainValueSeal.withWriteLock {
+            let sealing = KeychainValueSeal.installed
+            let stored = try KeychainValueSeal.store(key, identifier: identifier, sealing: sealing)
+            try KeychainValueSeal.checkUpdate(stored, identifier: identifier, sealing: sealing) {
+                try fetchStoredValue(for: identifier)
+            }
+            try updateStoredValue(stored, for: identifier)
+        }
+    }
+
+    /// Replaces the stored bytes exactly as given. One Security update, so a
+    /// reader sees either the old bytes or the new ones.
+    public func replaceStoredValue(_ key: Data, for identifier: String) throws {
+        try KeychainValueSeal.withWriteLock {
+            try KeychainValueSeal.checkReplacement(key, identifier: identifier, sealing: KeychainValueSeal.installed)
+            try updateStoredValue(key, for: identifier)
+        }
+    }
+
+    /// Undoes this process's own `replaceStoredValue(replaced, ...)`: puts
+    /// back the exact `original` bytes (which may be a value stored unsealed
+    /// by an earlier version) only while `replaced` is what is stored.
+    public func restoreStoredValue(_ original: Data, replacing replaced: Data, for identifier: String) throws -> Bool {
+        try KeychainValueSeal.withWriteLock {
+            var stored = try fetchStoredValue(for: identifier)
+            defer { KeychainSealWipe.wipe(&stored) }
+            guard stored == replaced else { return false }
+            try updateStoredValue(original, for: identifier)
+            var after = try fetchStoredValue(for: identifier)
+            defer { KeychainSealWipe.wipe(&after) }
+            return after == original
+        }
+    }
+
+    private func updateStoredValue(_ key: Data, for identifier: String) throws {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -63,7 +111,17 @@ public class Keychain: KeystoreProtocol {
         guard optionalError == nil else { throw optionalError! }
     }
 
+    /// The value, opened when it is stored sealed.
     public func fetchKey(for identifier: String) throws -> Data {
+        try KeychainValueSeal.load(
+            fetchStoredValue(for: identifier),
+            identifier: identifier,
+            sealing: KeychainValueSeal.installed
+        )
+    }
+
+    /// The stored bytes as they are, sealed or not.
+    public func fetchStoredValue(for identifier: String) throws -> Data {
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }
@@ -80,9 +138,13 @@ public class Keychain: KeystoreProtocol {
         let optionalError = keystoreError(for: status)
         guard optionalError == nil else { throw optionalError! }
 
-        guard let key = item as? Data else { throw KeystoreError.unexpectedFail }
+        guard let object = item as? NSData else { throw KeystoreError.unexpectedFail }
 
-        return key
+        // The same bytes, in a buffer Swift owns. A `Data` bridged from the
+        // returned object copies itself on any change, so a caller's wipe of
+        // a key read here would zero only that copy, never these bytes.
+        guard object.length > 0 else { return Data() }
+        return Data(bytes: object.bytes, count: object.length)
     }
 
     public func checkKey(for identifier: String) throws -> Bool {
@@ -154,10 +216,18 @@ public class Keychain: KeystoreProtocol {
             }
             return nil
         }
-        return Array(Set(identifiers)).sorted()
+        // One entry per stored tag. Tags are compared by their UTF-8 bytes,
+        // as the Keychain compares them: two canonically equivalent spellings
+        // are two items, and `Set<String>` would keep only one of them.
+        var seen = Set<Data>()
+        return identifiers
+            .filter { seen.insert(Data($0.utf8)).inserted }
+            .sorted { Data($0.utf8).lexicographicallyPrecedes(Data($1.utf8)) }
     }
 
     public func deleteKey(for identifier: String) throws {
+        KeychainValueSeal.writeLock.lock()
+        defer { KeychainValueSeal.writeLock.unlock() }
         guard let applicationTag = identifier.data(using: String.Encoding.utf8) else {
             throw KeystoreError.invalidIdentifierFormat
         }

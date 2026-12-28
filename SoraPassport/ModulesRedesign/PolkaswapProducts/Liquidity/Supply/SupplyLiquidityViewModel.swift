@@ -183,6 +183,11 @@ final class SupplyLiquidityViewModel {
         }
     }
     
+    /// The share of a balance picked last (Max is all of it) and the amount it gave. The network prices a
+    /// supply only once it has an amount, so a share of the asset that pays the fee is entered before the fee
+    /// is known, and again without the fee when it is.
+    private var chosenShare: (field: FocusedField, assetId: String, share: Decimal, amount: Decimal)?
+
     private var isPairEnabled = false
     private var isPairPresented = false
     private var isPairStateValid = false
@@ -201,6 +206,8 @@ final class SupplyLiquidityViewModel {
     private weak var assetsProvider: AssetProviderProtocol?
     private var marketCapService: MarketCapServiceProtocol
     
+    /// The base assets of the chain's DEXes, by DEX id.
+    private let dexBaseAssetIds: () -> [String]
     private var warningViewModelFactory: WarningViewModelFactory
     private var warningViewModel: WarningViewModel? {
         didSet {
@@ -236,9 +243,7 @@ final class SupplyLiquidityViewModel {
         if secondAssetId == WalletAssetId.xor.rawValue {
             return secondAssetBalance.balance.decimalValue >= inputedSecondAmount + fee
         }
-        guard let xorBalance = assetsProvider?.getBalances(
-            with: [WalletAssetId.xor.rawValue]
-        ).first(where: { $0.identifier == WalletAssetId.xor.rawValue }) else {
+        guard let xorBalance = assetsProvider?.liquidityBalance(for: WalletAssetId.xor.rawValue) else {
             return false
         }
         return xorBalance.balance.decimalValue >= fee
@@ -255,7 +260,8 @@ final class SupplyLiquidityViewModel {
         operationFactory: WalletNetworkOperationFactoryProtocol,
         assetsProvider: AssetProviderProtocol?,
         warningViewModelFactory: WarningViewModelFactory = WarningViewModelFactory(),
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        dexBaseAssetIds: @escaping () -> [String] = { DexInfoService.shared.knownDexes.map(\.baseAssetId) }
     ) {
         self.poolInfo = poolInfo
         self.fiatService = fiatService
@@ -268,6 +274,7 @@ final class SupplyLiquidityViewModel {
         self.assetsProvider = assetsProvider
         self.warningViewModelFactory = warningViewModelFactory
         self.marketCapService = marketCapService
+        self.dexBaseAssetIds = dexBaseAssetIds
     }
 
     deinit {
@@ -277,26 +284,58 @@ final class SupplyLiquidityViewModel {
 }
 
 extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
+    func canUseWholeBalance(of field: FocusedField) -> Bool {
+        let balance = field == .one ? firstAssetBalance : secondAssetBalance
+        return !balance.isUnavailable && balance.balance.decimalValue > 0
+    }
+
+    // Presets and pool ratios may produce a fraction of a token's smallest unit.
+    // Keep the calculated amount identical to the editable amount.
+    private func wholeUnits(_ amount: Decimal, for assetId: String) -> Decimal {
+        guard let asset = assetManager?.assetInfo(for: assetId) else { return .zero }
+        return amount.rounded(with: Int(asset.precision), mode: .down)
+    }
+
     func didSelect(variant: Decimal) {
-        if focusedField == .one {
-            guard firstAssetBalance.balance.decimalValue > 0 else { return }
-            let isFeeAsset = assetManager?.assetInfo(for: firstAssetId)?.isFeeAsset ?? false
-            let value = firstAssetBalance.balance.decimalValue * variant
-            inputedFirstAmount = isFeeAsset ? max(.zero, value - fee) : value
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
-        }
-        
-        if focusedField == .two {
-            guard secondAssetBalance.balance.decimalValue > 0 else { return }
-            let isFeeAsset = assetManager?.assetInfo(for: secondAssetId)?.isFeeAsset ?? false
-            let value = secondAssetBalance.balance.decimalValue * variant
-            inputedSecondAmount = isFeeAsset ? max(.zero, value - fee) : value
-            let formatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
+        let field = focusedField
+        let assetId = field == .one ? firstAssetId : secondAssetId
+        let balance = (field == .one ? firstAssetBalance : secondAssetBalance).balance.decimalValue
+        guard balance > 0 else { return }
+        enter(share: variant, of: balance, assetId: assetId, in: field)
+    }
+
+    private func enter(share: Decimal, of balance: Decimal, assetId: String, in field: FocusedField) {
+        let amount = shareAmount(share, of: balance, assetId: assetId)
+        chosenShare = (field, assetId, share, amount)
+        if field == .one {
+            inputedFirstAmount = amount
+            view?.set(firstAmountText: amount.transactionInputText)
+        } else {
+            inputedSecondAmount = amount
+            view?.set(secondAmountText: amount.transactionInputText)
         }
 
-        recalculate(field: focusedField)
+        recalculate(field: field)
+    }
+
+    private func shareAmount(_ share: Decimal, of balance: Decimal, assetId: String) -> Decimal {
+        guard let asset = assetManager?.assetInfo(for: assetId) else { return .zero }
+        return BalanceShare.amount(balance: balance, share: share, fee: asset.isFeeAsset ? fee : .zero,
+                                   precision: Int(asset.precision))
+    }
+
+    /// The fee just arrived: a share still in its field that leaves too little for it is entered again without
+    /// it. A share too small to pay the fee at all stays, with the "not enough balance" it already shows.
+    private func settleChosenShare() -> Bool {
+        guard let chosenShare, chosenShare.field == focusedField else { return false }
+        let isFirst = chosenShare.field == .one
+        let balance = (isFirst ? firstAssetBalance : secondAssetBalance).balance.decimalValue
+        guard chosenShare.assetId == (isFirst ? firstAssetId : secondAssetId),
+              chosenShare.amount == (isFirst ? inputedFirstAmount : inputedSecondAmount) else { return false }
+        let settled = shareAmount(chosenShare.share, of: balance, assetId: chosenShare.assetId)
+        guard settled > 0, settled < chosenShare.amount else { return false }
+        enter(share: chosenShare.share, of: balance, assetId: chosenShare.assetId, in: chosenShare.field)
+        return true
     }
     
     func viewDidLoad() {
@@ -316,7 +355,7 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
         
         updateBalanceData()
         
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             self?.fiatData = await self?.fiatService?.getFiat() ?? []
         }
 
@@ -342,22 +381,15 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
     }
     
     func choiсeBaseAssetButtonTapped() {
-        // Pools are created on the XOR and XSTUSD DEXes. KXOR is not the base asset of
-        // any DEX on chain, so a supply with it fails after the fee is charged (as in
-        // App Store 3.8.6, it is not offered).
         guard let assetManager = assetManager,
-              let fiatService = fiatService,
-              let xorAsset = assetManager.assetInfo(for: WalletAssetId.xor.rawValue)
-        else { return }
+              let fiatService = fiatService else { return }
 
-        var acceptableAssets = [xorAsset]
-
-        if secondAssetId != WalletAssetId.xst.rawValue,
-           let xstUsdAsset = assetManager.assetInfo(for: WalletAssetId.xstusd.rawValue) {
-            acceptableAssets.append(xstUsdAsset)
-        }
-        
-        let assets = acceptableAssets.filter { $0.identifier != secondAssetId }
+        // A pool is created on the DEX of its base asset. A supply with any other base (KXOR has
+        // no DEX) fails after the fee is charged, so only these are offered.
+        let assets = dexBaseAssetIds().compactMap { assetManager.assetInfo(for: $0) }
+            .filter { $0.identifier != secondAssetId }
+            .filter { $0.identifier != WalletAssetId.xstusd.rawValue || secondAssetId != WalletAssetId.xst.rawValue }
+        guard !assets.isEmpty else { return }
         
         let factory = AssetViewModelFactory(walletAssets: assetManager.getAssetList() ?? [],
                                             assetManager: assetManager,
@@ -453,22 +485,20 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
         if focusedField == .one {
             if let poolInfo = poolInfo, let baseAssetPooled = poolInfo.baseAssetPooledTotal, baseAssetPooled > 0 {
                 let targetAssetPooled = poolInfo.targetAssetPooledTotal ?? 0
-                let scale = targetAssetPooled / baseAssetPooled
-                inputedSecondAmount = inputedFirstAmount * scale
+                inputedSecondAmount = wholeUnits(inputedFirstAmount * targetAssetPooled / baseAssetPooled,
+                                                 for: secondAssetId)
             }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
+            view?.set(secondAmountText: inputedSecondAmount.transactionInputText)
             
         } else {
             if let poolInfo = poolInfo, let targetAssetPooled = poolInfo.targetAssetPooledTotal, targetAssetPooled > 0 {
                 let baseAssetPooled = poolInfo.baseAssetPooledTotal ?? 0
-                let scale =  baseAssetPooled / targetAssetPooled
-                inputedFirstAmount = inputedSecondAmount * scale
+                inputedFirstAmount = wholeUnits(inputedSecondAmount * baseAssetPooled / targetAssetPooled,
+                                                for: firstAssetId)
             }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
+            view?.set(firstAmountText: inputedFirstAmount.transactionInputText)
         }
         
         debouncer.perform { [weak self] in
@@ -481,6 +511,10 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
 
 extension SupplyLiquidityViewModel: AssetProviderObserverProtocol {
     func processBalance(data: [BalanceData]) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.updateBalanceData() }
+            return
+        }
         updateBalanceData()
     }
 }
@@ -489,38 +523,24 @@ extension SupplyLiquidityViewModel {
     
     func updateBalanceData() {
         if !firstAssetId.isEmpty {
-            firstAssetBalance = assetsProvider?.getBalances(
-                with: [firstAssetId]
-            ).first(where: { $0.identifier == firstAssetId })
-                ?? BalanceData(
-                    identifier: firstAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            firstAssetBalance = assetsProvider?.liquidityBalance(for: firstAssetId)
+                ?? .unavailable(identifier: firstAssetId)
         }
         
         if !secondAssetId.isEmpty {
-            secondAssetBalance = assetsProvider?.getBalances(
-                with: [secondAssetId]
-            ).first(where: { $0.identifier == secondAssetId })
-                ?? BalanceData(
-                    identifier: secondAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            secondAssetBalance = assetsProvider?.liquidityBalance(for: secondAssetId)
+                ?? .unavailable(identifier: secondAssetId)
         }
         updateButtonState()
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
+        if balanceData.isUnavailable {
+            complention(assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable"))
+            return
         }
-        
-        let balanceText = fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
-        complention(balanceText)
+        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
@@ -720,7 +740,6 @@ extension SupplyLiquidityViewModel {
                     self.inputedFirstAmount == firstAmount &&
                     self.inputedSecondAmount == secondAmount &&
                     self.transactionType == requestedType &&
-                    self.focusedField == focusedField &&
                     self.slippageTolerance == slippageTolerance &&
                     self.poolInfo?.baseAssetReserves == poolSnapshot?.baseAssetReserves &&
                     self.poolInfo?.targetAssetReserves == poolSnapshot?.targetAssetReserves &&
@@ -738,6 +757,10 @@ extension SupplyLiquidityViewModel {
                     self.apyPair = pair
                 }
                 self.fee = exactFee
+                guard !self.settleChosenShare() else {
+                    completion?()
+                    return
+                }
                 self.warningViewModel?.isHidden = self.isEnoughtFeeAssetLiquidity
 
                 let basedAmount = focusedField == .one ? firstAmount : secondAmount

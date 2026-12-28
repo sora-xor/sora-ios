@@ -3,6 +3,7 @@
 
 import CryptoKit
 import Foundation
+import NexusTransferCodec
 import SSFUtils
 
 enum IrohaConnectError: LocalizedError, Equatable {
@@ -12,6 +13,7 @@ enum IrohaConnectError: LocalizedError, Equatable {
     case expired
     case authenticationFailed
     case walletUnavailable
+    case requiresEd25519
     case connectionFailed
 
     var errorDescription: String? {
@@ -26,6 +28,8 @@ enum IrohaConnectError: LocalizedError, Equatable {
             return "This IrohaConnect request expired. Scan a new code."
         case .authenticationFailed:
             return "Wallet authentication was not completed."
+        case .requiresEd25519:
+            return WalletUX.text("Iroha Connect requires Ed25519. Open Taira, choose Signing key, then switch to Ed25519 before connecting.")
         case .walletUnavailable:
             return "A verified SORA 3 signing account is not available."
         case .connectionFailed:
@@ -94,8 +98,8 @@ struct IrohaConnectNetworkLiteral: Equatable {
 }
 
 struct IrohaConnectLaunch: Equatable {
-    static let tairaNetworkId =
-        "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+    /// The genesis the transfer codec signs for: a copy kept here went stale at a testnet reset.
+    static let tairaNetworkId = TairaClient.networkLiteral
 
     let originalURL: URL
     let sid: Data
@@ -350,11 +354,24 @@ enum IrohaConnectSigningRequest: Equatable {
 struct IrohaConnectSigningReview {
     let request: IrohaConnectSigningRequest
     static let maximumMessageBytes = 4096
+    /// Iroha signs every transaction and query over its 32-byte `HashOf`
+    /// digest. A raw message of exactly that length could be such a digest
+    /// that happens to read as text, and its signature would approve the
+    /// transaction. Raw messages are signed with the account key until the
+    /// network supports a separate signing key, so that length is refused.
+    static let transactionDigestBytes = 32
+
+    var isTransactionDigestLength: Bool {
+        guard case let .raw(_, bytes) = request else { return false }
+        return bytes.count == Self.transactionDigestBytes
+    }
 
     var readableMessage: String? {
         guard case let .raw(_, bytes) = request,
               !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
-              let text = String(data: bytes, encoding: .utf8),
+              !isTransactionDigestLength,
+              // Decoding drops a leading byte-order mark: what is shown must be exactly what is signed.
+              let text = String(data: bytes, encoding: .utf8), Data(text.utf8) == bytes,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !text.unicodeScalars.contains(where: { scalar in
                   scalar.properties.generalCategory == .format ||
@@ -368,6 +385,8 @@ struct IrohaConnectSigningReview {
         switch request {
         case .transaction:
             return "This wallet cannot yet explain this transaction's actions, recipients, amounts, or permissions. It cannot be signed here. Return to the app and use a supported transfer flow."
+        case .raw where isTransactionDigestLength:
+            return "This message is exactly as long as a transaction fingerprint, so it cannot be signed here. Ask the app for a longer message."
         case .raw:
             return "This message cannot be shown completely as readable text. It cannot be signed here. Ask the app for a readable message."
         }

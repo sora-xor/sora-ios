@@ -30,8 +30,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
         let view = SoramitsuStackView()
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
-        view.sora.backgroundColor = .bgSurface
-        view.sora.shadow = .small
+        view.sora.material = .glass
         view.layoutMargins = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         view.isLayoutMarginsRelativeArrangement = true
         return view
@@ -52,7 +51,7 @@ final class ChoiceMarketViewController: SoramitsuViewController {
         super.viewDidLoad()
         
         navigationItem.backButtonTitle = ""
-        navigationItem.title = R.string.localizable.polkaswapMarketTitle(preferredLanguages: .currentLocale)
+        navigationItem.title = R.string.localizable.polkaswapMarket(preferredLanguages: .currentLocale)
         setupView()
         setupConstraints()
         viewModel.viewDidLoad()
@@ -71,8 +70,8 @@ final class ChoiceMarketViewController: SoramitsuViewController {
     private func setupConstraints() {
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            stackView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stackView.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: view.litColumnGuide.trailingAnchor),
         ])
     }
     
@@ -101,7 +100,7 @@ extension ChoiceMarketViewController: ChoiceMarketViewProtocol {
                 self?.viewModel.selectedMarket = market
             }
             marketView.infoButton.sora.addHandler(for: .touchUpInside) { [weak self] in
-                self?.showAlert(title: market.titleForLocale(.current), message: market.descriptionText ?? "")
+                self?.showAlert(title: market.displayTitle, message: market.descriptionText ?? "")
             }
             stackView.addArrangedSubview(marketView)
         }

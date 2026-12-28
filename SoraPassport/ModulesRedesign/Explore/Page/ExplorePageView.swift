@@ -49,16 +49,12 @@ final class ExplorePageView: SoramitsuView {
         }
     }
     
+    private var loadingDeadline: DispatchWorkItem?
     private var cancellables: Set<AnyCancellable> = []
     
     private lazy var dataSource: ExplorePageDataSource = {
         ExplorePageDataSource(tableView: tableView) { tableView, indexPath, item in
             switch item {
-            case .header(let item):
-                let cell: HeaderCell? = tableView.dequeueReusableCell(withIdentifier: "HeaderCell",
-                                                                            for: indexPath) as? HeaderCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
             case .asset(let item):
                 let cell: ExploreAssetCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreAssetCell",
                                                                             for: indexPath) as? ExploreAssetCell
@@ -86,7 +82,6 @@ final class ExplorePageView: SoramitsuView {
         tableView.keyboardDismissMode = .onDrag
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
-        tableView.register(HeaderCell.self, forCellReuseIdentifier: "HeaderCell")
         tableView.register(ExploreAssetCell.self, forCellReuseIdentifier: "ExploreAssetCell")
         tableView.register(ExplorePoolCell.self, forCellReuseIdentifier: "ExplorePoolCell")
         tableView.register(ExploreFarmCell.self, forCellReuseIdentifier: "ExploreFarmCell")
@@ -102,6 +97,15 @@ final class ExplorePageView: SoramitsuView {
         return tableView
     }()
     
+    private let emptyIcon: UIImageView = {
+        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .light)))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.tintColor = Lit.lacquerText
+        icon.isHidden = true
+        icon.isAccessibilityElement = false
+        return icon
+    }()
+
     let emptyListLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.numberOfLines = 0
@@ -120,16 +124,21 @@ final class ExplorePageView: SoramitsuView {
 
     private func setupSubviews() {
         addSubview(tableView)
+        addSubview(emptyIcon)
         addSubview(emptyListLabel)
         
         NSLayoutConstraint.activate([
-            tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            // The list is a card in the content column: 16 points from the sides on a phone, the readable
+            // width in a wider window (on an iPad it ran from edge to edge, its rows in the middle of it).
+            // A page is as wide as its screen, so its own column guide is the screen's.
+            tableView.leadingAnchor.constraint(equalTo: litColumnGuide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: litColumnGuide.trailingAnchor),
             tableView.topAnchor.constraint(equalTo: topAnchor),
             tableView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            tableView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            tableView.heightAnchor.constraint(equalTo: heightAnchor),
             
-            emptyListLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            emptyIcon.centerXAnchor.constraint(equalTo: emptyListLabel.centerXAnchor),
+            emptyIcon.bottomAnchor.constraint(equalTo: emptyListLabel.topAnchor, constant: -12),
+            emptyListLabel.leadingAnchor.constraint(equalTo: litColumnGuide.leadingAnchor),
             emptyListLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             emptyListLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -140,10 +149,36 @@ final class ExplorePageView: SoramitsuView {
         viewModel?.snapshotPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] snapshot in
-                UIView.performWithoutAnimation {
-                    self?.emptyListLabel.isHidden = snapshot.numberOfSections != 0
-                    self?.dataSource.apply(snapshot, animatingDifferences: false)
+                guard let self else { return }
+                self.loadingDeadline?.cancel()
+                self.emptyListLabel.sora.text = R.string.localizable.commonNothingFound(preferredLanguages: .currentLocale)
+                self.emptyListLabel.isHidden = snapshot.numberOfItems != 0
+                self.emptyIcon.isHidden = self.emptyListLabel.isHidden
+                let pending = snapshot.numberOfItems > 0 && snapshot.itemIdentifiers.allSatisfy { item in
+                    switch item {
+                    case .asset(let row): return row.assetViewModel.assetId == nil
+                    case .pool(let row): return row.poolViewModel.poolId == nil
+                    case .farm(let row): return row.farmViewModel.farmId == nil
+                    }
                 }
+                var visible = snapshot
+                if pending {
+                    visible.deleteItems(Array(snapshot.itemIdentifiers.dropFirst(3)))
+                    if !LitMotion.allowed {
+                        visible = ExplorePageSnapshot()
+                        self.emptyListLabel.sora.text = R.string.localizable.loading(preferredLanguages: .currentLocale)
+                        self.emptyListLabel.isHidden = false
+                    }
+                }
+                self.dataSource.apply(visible, animatingDifferences: false)
+                guard pending else { return }
+                let deadline = DispatchWorkItem { [weak self] in
+                    self?.dataSource.apply(ExplorePageSnapshot(), animatingDifferences: false)
+                    self?.emptyListLabel.sora.text = R.string.localizable.commonErrorNotFoundTitle(preferredLanguages: .currentLocale)
+                    self?.emptyListLabel.isHidden = false
+                }
+                self.loadingDeadline = deadline
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
             }
             .store(in: &cancellables)
     }
@@ -165,7 +200,6 @@ extension ExplorePageView: UITableViewDelegate {
         case .asset: type = .assets
         case .pool: type = .pools
         case .farm: type = .farms
-        case .header: return nil
         }
         let title = type.title
         let cell = tableView.dequeueReusableHeaderFooterView(withIdentifier: ExploreSectionHeader.reuseIdentifier) as? ExploreSectionHeader

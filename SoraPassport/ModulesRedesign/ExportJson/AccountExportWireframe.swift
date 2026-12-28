@@ -24,9 +24,14 @@ import SoraUIKit
 final class AccountExportWireframe: AccountExportWireframeProtocol, AuthorizationPresentable {
 
     private(set) var localizationManager: LocalizationManagerProtocol
+    private let fileStore: AccountExportFileStore
+    /// The share sheet handed the file on: only now is there a backup of the accounts in it.
+    var onShared: (() -> Void)?
 
-    init(localizationManager: LocalizationManagerProtocol) {
+    init(localizationManager: LocalizationManagerProtocol,
+         fileStore: AccountExportFileStore = AccountExportFileStore()) {
         self.localizationManager = localizationManager
+        self.fileStore = fileStore
     }
 
     @MainActor
@@ -34,7 +39,7 @@ final class AccountExportWireframe: AccountExportWireframeProtocol, Authorizatio
         let warning = AccountWarningViewController(warningType: .json)
         warning.localizationManager = self.localizationManager
         warning.completion = { [weak self] in
-            self?.authorize(animated: true, cancellable: true, inView: nil) { [weak self] (isAuthorized) in
+            self?.authorizeWithPin(animated: true, cancellable: true, inView: nil) { [weak self] (isAuthorized) in
                 if isAuthorized {
                     guard let accountExportView = self?.createAccountExportView(accounts) else {
                         return
@@ -61,9 +66,10 @@ final class AccountExportWireframe: AccountExportWireframeProtocol, Authorizatio
         let interactor = AccountExportInteractor(
             keystore: Keychain(),
             settings: SettingsManager.shared,
-            accounts: accounts
+            accounts: accounts,
+            fileStore: fileStore
         )
-        let wireframe = AccountExportWireframe(localizationManager: self.localizationManager)
+        let wireframe = AccountExportWireframe(localizationManager: self.localizationManager, fileStore: fileStore)
 
         view.presenter = presenter
         presenter.view = view
@@ -77,15 +83,30 @@ final class AccountExportWireframe: AccountExportWireframeProtocol, Authorizatio
         return view
     }
 
+    /// A clipboard copy is gone with the next copy, so it is no backup.
+    static func leavesACopy(completed: Bool, activity: UIActivity.ActivityType?) -> Bool {
+        completed && activity != .copyToPasteboard
+    }
+
     func showShareFile(url: NSURL, in viewController: AccountExportViewProtocol?) {
+        let fileURL = url as URL
+        let fileStore = self.fileStore
+        let onShared = self.onShared
+        guard let controller = viewController?.controller else {
+            fileStore.remove(fileURL)
+            return
+        }
         let activityViewController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
 
-        activityViewController.completionWithItemsHandler = { (_, completed: Bool, _, _) in
+        activityViewController.completionWithItemsHandler = { (activity, completed: Bool, _, _) in
+            // Shared or cancelled, the share sheet is done with the encrypted file.
+            fileStore.remove(fileURL)
+            if Self.leavesACopy(completed: completed, activity: activity) { onShared?() }
             if completed {
                 viewController?.controller.navigationController?.popViewController(animated: true)
             }
         }
 
-        viewController?.controller.present(activityViewController, animated: true)
+        controller.present(activityViewController, animated: true)
     }
 }

@@ -114,6 +114,18 @@ final class ScannerLifecycleTests: XCTestCase {
         XCTAssertEqual(network.queries, ["first"])
         XCTAssertEqual(network.calls.first?.cancellations, 0)
     }
+    func testQueuedCameraMatchKeepsTheRecipientOfItsOwnFrame() async {
+        create(local: ScannerLocal())
+        await activate()
+        // The camera may have decoded another frame before the first callback reaches the main queue.
+        XCTAssertEqual(capture.matcher?.match(code: "first"), true)
+        XCTAssertEqual(capture.matcher?.match(code: "second"), true)
+        capture.delegate?.qrCapture(service: capture, didMatch: "first")
+        capture.delegate?.qrCapture(service: capture, didMatch: "second")
+        await settle()
+        XCTAssertEqual(results.compactMap { $0.receiverInfo?.accountId }, ["first"])
+        XCTAssertEqual(screen.dismissals, 1)
+    }
     func testNewScanCancelsThePreviousLookup() async {
         await activate(); await scan("first"); await scan("second")
         XCTAssertEqual(network.queries, ["first", "second"])
@@ -163,6 +175,61 @@ final class ScannerLifecycleTests: XCTestCase {
         XCTAssertEqual(screen.alerts.count, 1); XCTAssertTrue(results.isEmpty)
         guard case .active = model.scanState else { return XCTFail("Empty result left scanner processing") }
     }
+    func testFallbackLookupUsesTheScannedAccountEvenWhenANameMatchesFirst() async {
+        await activate(); await scan("abc")
+        let peer = SearchData(accountId: "def", firstName: "other", lastName: "abc")
+        let exact = SearchData(accountId: "abc", firstName: "intended", lastName: "")
+        network.completions[0](.success([peer, exact]))
+        await settle()
+        XCTAssertEqual(results.map(\.firstName), ["intended"])
+        XCTAssertEqual(results.first?.receiverInfo?.accountId, "abc")
+    }
+    func testScanningOwnDecodedAccountIdStopsBeforeContactLookup() async {
+        SelectedWalletSettings.shared.commitInternalValue(
+            AccountItem(address: "own", cryptoType: .sr25519, networkType: 69, username: "Current",
+                        publicKeyData: Data(repeating: 0xab, count: 32),
+                        settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true))
+        await activate()
+        await scan(String(repeating: "ab", count: 32))
+        await scan("0x" + String(repeating: "AB", count: 32))
+        XCTAssertEqual(screen.alerts.count, 2)
+        XCTAssertTrue(network.queries.isEmpty)
+        XCTAssertTrue(results.isEmpty)
+        await scan("next")
+        XCTAssertEqual(network.queries, ["next"])
+    }
+    func testLocalLookupCannotReplaceTheScannedRecipientWithAnotherAccount() async {
+        create(local: UnrelatedScannerContact())
+        await activate()
+        await scan("scanned")
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(network.queries, ["scanned"])
+        network.completions.first?(.success([found("scanned")]))
+        await settle()
+        XCTAssertEqual(results.map(\.firstName), ["scanned"])
+    }
+    func testScanningOwnAddressStopsThePreviousLookupBeforeReportingTheError() async {
+        SelectedWalletSettings.shared.commitInternalValue(
+            AccountItem(address: "own", cryptoType: .sr25519, networkType: 69, username: "Current",
+                        publicKeyData: Data(repeating: 3, count: 32),
+                        settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true))
+        await activate(); await scan("previous"); await scan("own")
+        XCTAssertEqual(network.calls.first?.cancellations, 1)
+        XCTAssertEqual(screen.alerts.count, 1)
+        network.completions[0](.success([found("previous")]))
+        await settle()
+        XCTAssertTrue(results.isEmpty)
+        guard case .active = model.scanState else { return XCTFail("Scanner should be ready to retry") }
+    }
+    func testPartialFallbackMatchNeverSelectsARecipientAndAllowsAnotherScan() async {
+        await activate(); await scan("abc")
+        network.completions[0](.success([found("abc-extra")]))
+        await settle()
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(screen.alerts.count, 1)
+        await scan("next")
+        XCTAssertEqual(network.queries, ["abc", "next"])
+    }
     func testSearchFailureEndsProcessingAndAllowsRetry() async {
         await activate(); await scan("first")
         network.completions[0](.failure(NSError(domain: "fixture", code: 1)))
@@ -211,6 +278,10 @@ final class ScannerLifecycleTests: XCTestCase {
 }
 private final class ScannerView: UIViewController, ScanQRViewProtocol {
     var controller: UIViewController { self }
+    var cameraUnavailable = false
+    var photoAccess: Bool?
+    func showCameraUnavailable() { cameraUnavailable = true }
+    func showPhotoAccess(_ available: Bool) { photoAccess = available }
     var completeDismissal = true
     var sessions = 0; var alerts: [String] = []; var settingsPrompts = 0; var dismissals = 0
     func didReceive(session: AVCaptureSession) { sessions += 1 }
@@ -234,6 +305,11 @@ private final class ScannerCoder: WalletQRCoderFactoryProtocol, WalletQRDecoderP
     func createDecoder() -> WalletQRDecoderProtocol { self }
     func encode(receiverInfo: ReceiveInfo) throws -> Data { Data(receiverInfo.accountId.utf8) }
     func decode(data: Data) throws -> ReceiveInfo { ReceiveInfo(accountId: String(decoding: data, as: UTF8.self), assetId: nil, amount: nil, details: nil) }
+}
+private struct UnrelatedScannerContact: InvoiceLocalSearchEngineProtocol {
+    func searchByAccountId(_ accountId: String) -> SearchData? {
+        SearchData(accountId: "another", firstName: "another", lastName: "")
+    }
 }
 private struct ScannerLocal: InvoiceLocalSearchEngineProtocol {
     func searchByAccountId(_ accountId: String) -> SearchData? { SearchData(accountId: accountId, firstName: "Local recipient", lastName: "") }
@@ -269,4 +345,93 @@ private final class ScannerScreenEvents: ScanQRViewModelProtocol {
     func prepareDismiss() { calls.append("prepareDismiss") }
     func handleDismiss() { calls.append("handleDismiss") }
     func activateImport() { calls.append("import") }
+}
+
+extension ScannerLifecycleTests {
+    private func selectImage(_ extractor: ScannerImageExtraction) {
+        model.qrExtractionService = extractor
+        model.imagePickerController(UIImagePickerController(), didFinishPickingMediaWithInfo: [.originalImage: UIImage()])
+    }
+    func testImageSelectionExtractsAnInvoiceAndUsesTheSameRecipientLookup() async {
+        await activate(); let extraction = ScannerImageExtraction(); selectImage(extraction)
+        XCTAssertEqual(extraction.images, 1); extraction.finish(.success("photo-recipient")); await settle()
+        XCTAssertEqual(network.queries, ["photo-recipient"])
+        network.completions[0](.success([found("photo-recipient")])); await settle()
+        XCTAssertEqual(results.first?.receiverInfo?.accountId, "photo-recipient")
+    }
+    func testImageSelectionUsesLocalContactsWithoutANetworkRequest() async {
+        create(local: ScannerLocal()); await activate(); let extraction = ScannerImageExtraction(); selectImage(extraction)
+        extraction.finish(.success("local-photo")); await settle()
+        XCTAssertTrue(network.queries.isEmpty); XCTAssertEqual(results.first?.firstName, "Local recipient")
+    }
+    func testImageWithoutAMatchedInvoiceShowsExtractionErrorInsteadOfLookingUpRawText() async {
+        await activate(); let extraction = ScannerImageExtraction(); extraction.runMatcher = false; selectImage(extraction)
+        extraction.finish(.success("not-an-invoice")); await settle()
+        XCTAssertEqual(screen.alerts.count, 1); XCTAssertTrue(network.queries.isEmpty)
+    }
+    func testImageExtractionFailuresShowOneActionableErrorAndKeepTheScannerUsable() async {
+        await activate()
+        for error in [WalletQRExtractionServiceError.invalidImage, .detectorUnavailable, .noFeatures] {
+            let extraction = ScannerImageExtraction(); selectImage(extraction); extraction.finish(.failure(error)); await settle()
+        }
+        XCTAssertEqual(screen.alerts.count, 3); XCTAssertTrue(network.queries.isEmpty)
+        guard case .active = model.scanState else { return XCTFail("Extraction failure stopped scanning") }
+    }
+    func testImagePickerCancellationAndMissingImageDoNotStartExtraction() async {
+        await activate(); let extraction = ScannerImageExtraction(); model.qrExtractionService = extraction
+        model.imagePickerControllerDidCancel(UIImagePickerController())
+        model.imagePickerController(UIImagePickerController(), didFinishPickingMediaWithInfo: [:])
+        XCTAssertEqual(extraction.images, 0); XCTAssertTrue(network.queries.isEmpty); XCTAssertTrue(screen.alerts.isEmpty)
+    }
+    func testPhotoExtractionAfterDismissalCannotStartARecipientLookup() async {
+        await activate(); let extraction = ScannerImageExtraction(); selectImage(extraction)
+        model.prepareDismiss(); extraction.finish(.success("late-photo")); await settle()
+        XCTAssertTrue(network.queries.isEmpty); XCTAssertTrue(results.isEmpty)
+    }
+    func testMissingExtractionServiceDoesNotAskForPhotoAccess() {
+        model.qrExtractionService = nil; model.activateImport()
+        XCTAssertEqual(screen.settingsPrompts, 0); XCTAssertTrue(screen.alerts.isEmpty)
+    }
+    func testGalleryPreviouslyDeniedOffersSettingsButOtherPermissionStatesDoNot() async {
+        for error in [ImageGalleryError.accessRestricted, .accessDeniedNow, .unknownAuthorizationStatus, .accessDeniedPreviously] {
+            capture.delegate?.qrCapture(service: capture, didReceive: error)
+        }
+        await settle(); XCTAssertEqual(screen.settingsPrompts, 1); XCTAssertTrue(screen.alerts.isEmpty)
+        XCTAssertEqual(screen.photoAccess, false)
+    }
+    func testUnknownCaptureErrorDoesNotInventACameraPermissionFailure() async {
+        capture.delegate?.qrCapture(service: capture, didReceive: NSError(domain: "fixture", code: 1))
+        await settle(); XCTAssertEqual(screen.settingsPrompts, 0); XCTAssertTrue(screen.alerts.isEmpty)
+    }
+    func testRestrictedCameraMarksThePermissionAttemptWithoutOfferingSettings() async {
+        capture.delegate?.qrCapture(service: capture, didReceive: WalletQRCaptureServiceError.deviceAccessRestricted)
+        await settle(); XCTAssertEqual(screen.settingsPrompts, 0)
+        XCTAssertTrue(screen.cameraUnavailable)
+        guard case .initializing(let asked) = model.scanState else { return XCTFail("Unexpected camera state") }; XCTAssertTrue(asked)
+    }
+    func testShowMyQrDismissesTheScannerWhenItsReceiveScreenIsAlreadyUnderneath() {
+        model.showMyQrCode(); XCTAssertEqual(screen.dismissals, 1); XCTAssertTrue(results.isEmpty)
+    }
+    func testConnectCodeStopsCaptureAndIgnoresAnotherCodeDuringDismissal() async throws {
+        await activate()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene); let previous = scene.windows.first { $0.isKeyWindow }
+        window.rootViewController = screen; screen.loadViewIfNeeded(); window.isHidden = false; screen.completeDismissal = false
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        XCTAssertTrue(capture.matcher?.match(code: "iroha://connect") == true)
+        capture.delegate?.qrCapture(service: capture, didMatch: "iroha://connect"); await settle()
+        XCTAssertEqual(screen.dismissals, 1); XCTAssertEqual(capture.stops, 1); XCTAssertTrue(network.queries.isEmpty)
+        capture.delegate?.qrCapture(service: capture, didMatch: "iroha://connect"); await settle(); XCTAssertEqual(screen.dismissals, 1)
+    }
+}
+private final class ScannerImageExtraction: WalletQRExtractionServiceProtocol {
+    var images = 0, runMatcher = true
+    private var matcher: WalletQRMatcherProtocol?, queue: DispatchQueue?, completion: ((Result<String, Error>) -> Void)?
+    func extract(from image: UIImage, using matcher: WalletQRMatcherProtocol, dispatchCompletionIn queue: DispatchQueue?, completionBlock: @escaping (Result<String, Error>) -> Void) {
+        images += 1; self.matcher = matcher; self.queue = queue; completion = completionBlock
+    }
+    func finish(_ result: Result<String, Error>) {
+        if case let .success(code) = result, runMatcher { _ = matcher?.match(code: code) }
+        let callback = completion; (queue ?? .main).async { callback?(result) }
+    }
 }

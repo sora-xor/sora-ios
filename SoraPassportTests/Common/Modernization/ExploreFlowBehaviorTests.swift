@@ -30,43 +30,46 @@ final class ExploreFlowBehaviorTests: XCTestCase {
     private func views<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
-    private func screen() -> (ExploreViewController, [ExploreFlowPage], ExploreFlowPage, ExploreFlowRoute) {
-        let pages = (0..<3).map { _ in ExploreFlowPage() }
+    private func screen() -> (ExploreViewController, ExploreFlowHome, ExploreFlowPage, ExploreFlowRoute) {
+        let home = ExploreFlowHome()
         let search = ExploreFlowPage()
         let route = ExploreFlowRoute()
-        let screen = ExploreViewController(viewModels: pages, searchViewModel: search)
+        let screen = ExploreViewController(home: home, searchViewModel: search)
         screen.wireframe = route
         screen.loadViewIfNeeded()
         screen.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         screen.view.layoutIfNeeded()
-        return (screen, pages, search, route)
+        return (screen, home, search, route)
     }
-    private func trigger(_ button: UIBarButtonItem?) throws {
-        let button = try XCTUnwrap(button)
-        XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(button.action), to: button.target, from: button, for: nil))
-    }
-    func testExploreBuildsThreeIndependentPagesAndSearch() {
-        let (screen, pages, search, _) = screen()
-        XCTAssertEqual(pages.map(\.setups), [1, 1, 1])
+    func testExploreBuildsItsPageAndSearchOnce() {
+        let (screen, home, search, _) = screen()
+        XCTAssertEqual(home.setups, 1)
         XCTAssertEqual(search.setups, 1)
-        XCTAssertEqual(views(ExplorePageView.self, in: screen.view).count, 4)
-        XCTAssertEqual(views(ExplorePageView.self, in: screen.view).filter(\.isHidden).count, 1)
+        XCTAssertFalse(screen.homeView.isHidden)
+        XCTAssertEqual(views(ExplorePageView.self, in: screen.view).map(\.isHidden), [true])
         screen.applyLocalization()
         XCTAssertNotNil(screen.navigationItem.title)
         XCTAssertNotNil(screen.navigationItem.searchController?.searchBar.placeholder)
     }
-    func testSearchPresentationRestoresTheCatalogWhenDismissed() throws {
+    /// The flower means Swap everywhere, and a bare chart said nothing: both buttons are words on the page now.
+    func testTheBarHasNoUnlabelledButtons() {
+        SettingsManager.shared.polkamarktEnabled = true
+        let (screen, _, _, _) = screen()
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        XCTAssertNil(screen.navigationItem.leftBarButtonItem)
+        XCTAssertNil(screen.navigationItem.rightBarButtonItem)
+    }
+    func testSearchPresentationRestoresThePageWhenDismissed() throws {
         let (screen, _, _, _) = screen()
         let search = try XCTUnwrap(screen.navigationItem.searchController)
-        let pages = views(ExplorePageView.self, in: screen.view)
-        let searchPage = try XCTUnwrap(pages.first { $0.isHidden })
-        let segment = try XCTUnwrap(views(TitleSegmentControl.self, in: screen.view).first)
+        let results = try XCTUnwrap(views(ExplorePageView.self, in: screen.view).first)
         screen.willPresentSearchController(search)
-        XCTAssertFalse(searchPage.isHidden)
-        XCTAssertTrue(segment.isHidden)
+        XCTAssertFalse(results.isHidden)
+        XCTAssertTrue(screen.homeView.isHidden)
         screen.willDismissSearchController(search)
-        XCTAssertTrue(searchPage.isHidden)
-        XCTAssertFalse(segment.isHidden)
+        XCTAssertTrue(results.isHidden)
+        XCTAssertFalse(screen.homeView.isHidden)
     }
     func testSearchDebouncesToTheLatestText() async throws {
         let (screen, _, model, _) = screen()
@@ -78,58 +81,42 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         for _ in 0..<150 where model.queries.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(model.queries, ["xor"])
     }
-    func testCreatePoolButtonRoutesFromTheCurrentScreen() throws {
+    func testCreatePoolRoutesFromTheCurrentScreen() {
         let (screen, _, _, route) = screen()
-        try trigger(screen.navigationItem.rightBarButtonItem)
+        let button = screen.homeView.createPoolButton
+        XCTAssertEqual(button.sora.attributedText?.attributedString.string,
+                       R.string.localizable.exploreCreatePool(preferredLanguages: .currentLocale))
+        button.sendActions(for: .touchUpInside)
         XCTAssertTrue(route.liquidityController === screen)
     }
-    func testPredictionMarketActionRechecksFeatureAdmission() throws {
+    func testPredictionMarketsRechecksFeatureAdmission() {
         SettingsManager.shared.polkamarktEnabled = true
         let (screen, _, _, _) = screen()
         var opened = 0
         screen.showPredictionMarkets = { opened += 1 }
-        let retained = try XCTUnwrap(screen.navigationItem.leftBarButtonItem)
-        try trigger(retained)
+        let row = screen.homeView.marketsRow
+        XCTAssertFalse(row.isHidden)
+        XCTAssertEqual(row.content.titleLabel.sora.text, WalletUX.text("Prediction markets"))
+        XCTAssertTrue(row.accessibilityLabel?.hasPrefix(WalletUX.text("Prediction markets")) ?? false)
+        row.sendActions(for: .touchUpInside)
         XCTAssertEqual(opened, 1)
         SettingsManager.shared.polkamarktEnabled = false
-        try trigger(retained)
+        row.sendActions(for: .touchUpInside)
         XCTAssertEqual(opened, 1)
         screen.beginAppearanceTransition(true, animated: false)
         screen.endAppearanceTransition()
-        XCTAssertNil(screen.navigationItem.leftBarButtonItem)
+        XCTAssertTrue(row.isHidden)
     }
-    func testSegmentSelectionAndScrollingKeepExactlyOneSelectedTab() throws {
-        let model = TitleSegmentControlViewModel()
-        let delegate = ExploreFlowSegmentDelegate()
-        model.delegate = delegate
-        model.setup()
-        func selected() -> [ExploreTabs] {
-            model.snapshot.itemIdentifiers.compactMap { if case let .segment(item) = $0, item.isSelected { return item.tab }; return nil }
-        }
-        XCTAssertEqual(selected(), [.assets])
-        model.didSelect(number: 2)
-        XCTAssertEqual(selected(), [.farms])
-        XCTAssertEqual(delegate.pages, [2])
-        model.changeCurrentPage(to: 1)
-        XCTAssertEqual(selected(), [.pools])
-        XCTAssertEqual(delegate.pages, [2])
-        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
-        let bridge = ExploreScrollViewDelegate(); bridge.delegate = model
-        scroll.contentOffset.x = 780
-        bridge.scrollViewDidScroll(scroll)
-        XCTAssertEqual(selected(), [.farms])
-        scroll.frame.size.width = 0
-        bridge.scrollViewDidScroll(scroll)
-        XCTAssertEqual(selected(), [.farms])
-    }
-    func testBouncingPastTheLastPageKeepsAValidSelectedTab() {
-        let model = TitleSegmentControlViewModel(); model.setup(); model.didSelect(number: 2)
-        let bridge = ExploreScrollViewDelegate(); bridge.delegate = model
-        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 500))
-        scroll.contentOffset.x = 275
-        bridge.scrollViewDidScroll(scroll)
-        let selected = model.snapshot.itemIdentifiers.compactMap { if case let .segment(item) = $0, item.isSelected { return item.tab }; return nil }
-        XCTAssertEqual(selected, [.farms])
+    func testRowsOpenWhatTheyShow() async throws {
+        let (screen, home, _, _) = screen()
+        home.content = ExploreHomeContent(
+            tokens: .loaded([ExploreAssetViewModel(assetId: "xor", title: "SORA"), ExploreAssetViewModel(assetId: "val", title: "Validator")]),
+            pools: .loaded([ExplorePoolViewModel(poolId: "xor-val", title: "XOR-VAL", serialNumber: "")]))
+        for _ in 0..<100 where screen.homeView.tokensCard.rows.count != 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try XCTUnwrap(screen.homeView.tokensCard.rows.last).sendActions(for: .touchUpInside)
+        try XCTUnwrap(screen.homeView.poolsCard.rows.first).sendActions(for: .touchUpInside)
+        XCTAssertEqual(home.tokens, ["val"])
+        XCTAssertEqual(home.pools, ["xor-val"])
     }
     func testFallbackAssetsPublishTheSameRowsReturnedToThePage() async {
         let manager = ExploreFlowAssets()
@@ -158,6 +145,18 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         XCTAssertEqual(rows.last?.price, "")
         XCTAssertNil(rows.last?.marketCap.value)
     }
+    func testPricesFromAnEarlierDayAreNotShownAsTodays() async throws {
+        let manager = ExploreFlowAssets()
+        let prices = ExploreFlowPrices()
+        prices.value = PriceInfo(fiatData: [PIExactFiatData(id: "val", priceUsd: try PIQuantity("3"))],
+            marketCapInfo: [MarketCapInfo(assetId: "val", hourDelta: 1, liquidity: 100)],
+            pricesAsOf: Date(timeIntervalSinceNow: -86_400))
+        let service = ExploreAssetViewModelService(marketCapService: ExploreFlowMarket(), fiatService: nil,
+            itemFactory: ExploreItemFactory(assetManager: manager), assetInfos: manager.assets, priceInfoService: prices)
+        let rows = await service.setup()
+        XCTAssertFalse(rows.arePriced)
+        XCTAssertTrue(rows.allSatisfy { $0.price == "" && $0.marketCap.value == nil && $0.deltaPrice.value == nil })
+    }
     func testFarmListSortsByValueAndPreservesUnknownPricing() async throws {
         let source = ExploreFlowFarms()
         let manager = ExploreFlowAssets()
@@ -175,6 +174,19 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         XCTAssertEqual(service.viewModels.first?.apr, "25% APR")
         XCTAssertEqual(service.getFarm(with: "known")?.name, "Known")
     }
+    func testExploreLeavesOutFarmsThatHaveEnded() async throws {
+        let source = ExploreFlowFarms()
+        let manager = ExploreFlowAssets()
+        source.farms = [true, false].map { ended in
+            Farm(id: ended ? "ended" : "open", name: "XOR-VAL", baseAsset: manager.assets[0], poolAsset: manager.assets[1],
+                 rewardAsset: manager.assets[0], tvl: 100, apr: 0, depositFee: 0, isRemoved: ended)
+        }
+        let service = ExploreFarmsViewModelService(demeterFarmingService: source)
+        service.setup()
+        for _ in 0..<100 where service.viewModels.first?.farmId == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(service.viewModels.map(\.farmId), ["open"])
+        XCTAssertEqual(service.viewModels.map(\.serialNumber), ["1"])
+    }
     func testFarmLoadingFailureEndsPlaceholders() async throws {
         let source = ExploreFlowFarms(); source.fails = true
         let service = ExploreFarmsViewModelService(demeterFarmingService: source)
@@ -184,6 +196,16 @@ final class ExploreFlowBehaviorTests: XCTestCase {
     }
 }
 
+private final class ExploreFlowHome: ExploreHomeViewModelProtocol {
+    @Published var content = ExploreHomeContent()
+    var contentPublisher: AnyPublisher<ExploreHomeContent, Never> { $content.eraseToAnyPublisher() }
+    var setups = 0
+    var tokens: [String] = []
+    var pools: [String] = []
+    func setup() { setups += 1 }
+    func select(token: ExploreAssetViewModel) { tokens.append(token.assetId ?? "") }
+    func select(pool: ExplorePoolViewModel) { pools.append(pool.poolId ?? "") }
+}
 private final class ExploreFlowPage: ExplorePageViewModelProtocol {
     @Published var snapshot = ExplorePageSnapshot()
     var snapshotPublisher: Published<ExplorePageSnapshot>.Publisher { $snapshot }
@@ -200,10 +222,6 @@ private final class ExploreFlowRoute: ExploreWireframeProtocol {
     func showAccountPoolDetails(on viewController: UIViewController?, poolInfo: PoolInfo) {}
     func showLiquidity(on controller: UIViewController?) { liquidityController = controller }
     func showFarmDetails(on viewController: UIViewController?, farm: Farm) {}
-}
-private final class ExploreFlowSegmentDelegate: TitleSegmentControlViewModelDelegate {
-    var pages: [Int] = []
-    func changeCurrentPage(to number: Int) { pages.append(number) }
 }
 private final class ExploreFlowAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []

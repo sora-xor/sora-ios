@@ -66,6 +66,21 @@ final class AmountDecodingTests: XCTestCase {
         }
     }
 
+    func testLongAmountsRequireEverySignificantDigitToSurviveParsing() throws {
+        let padded = "1." + String(repeating: "0", count: 40)
+        XCTAssertEqual(Amount(string: padded)?.decimalValue, 1)
+        XCTAssertEqual(AmountDecimal(string: "-" + padded + "e-1")?.decimalValue, -0.1)
+        let exact = "123456789012345678901.123456789012345678"
+        XCTAssertEqual(AmountDecimal(string: exact)?.stringValue, exact)
+        for raw in [padded + "1", "-" + padded + "1e+1", String(repeating: "9", count: 39)] {
+            XCTAssertNil(Amount(string: raw))
+            XCTAssertNil(AmountDecimal(string: raw))
+            let data = try JSONEncoder().encode(raw)
+            XCTAssertThrowsError(try JSONDecoder().decode(Amount.self, from: data))
+            XCTAssertThrowsError(try JSONDecoder().decode(AmountDecimal.self, from: data))
+        }
+    }
+
     func testDecodersRequireStringAmounts() {
         for raw in ["1.25", "true", "null", "{}", "[]"] {
             let data = Data(raw.utf8)

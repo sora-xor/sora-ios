@@ -25,11 +25,17 @@ enum DetailsType: Hashable {
 }
 
 final class DetailViewModel {
+    /// Rates and the route can be expanded independently of the always-visible fee and limit.
+    enum SwapRole { case limit, rate, route }
+    let swapRole: SwapRole?
+    var isSecondaryQuoteDetail: Bool { swapRole == .rate || swapRole == .route }
 
     let title: String
     var infoHandler: (() -> Void)?
     let rewardAssetImage: UIImage?
     let statusAssetImage: UIImage?
+    /// A transaction's status drawn as a seal beside the value, in place of the status image.
+    let seal: SacredSealView.State?
     let assetAmountText: SoramitsuTextItem
     let fiatAmountText: SoramitsuTextItem?
     let type: DetailsType
@@ -37,12 +43,16 @@ final class DetailViewModel {
     init(title: String,
          rewardAssetImage: UIImage? = nil,
          statusAssetImage: UIImage? = nil,
+         seal: SacredSealView.State? = nil,
          assetAmountText: SoramitsuTextItem,
          fiatAmountText: SoramitsuTextItem? = nil,
-         type: DetailsType = .casual) {
+         type: DetailsType = .casual,
+         swapRole: SwapRole? = nil) {
+        self.swapRole = swapRole
         self.title = title
         self.rewardAssetImage = rewardAssetImage
         self.statusAssetImage = statusAssetImage
+        self.seal = seal
         self.assetAmountText = assetAmountText
         self.fiatAmountText = fiatAmountText
         self.type = type
@@ -51,19 +61,21 @@ final class DetailViewModel {
 
 extension DetailViewModel: Hashable {
     static func == (lhs: DetailViewModel, rhs: DetailViewModel) -> Bool {
-        lhs.title == rhs.title && lhs.assetAmountText.text == rhs.assetAmountText.text &&
+        lhs.title == rhs.title && lhs.swapRole == rhs.swapRole && lhs.assetAmountText.text == rhs.assetAmountText.text &&
             lhs.fiatAmountText?.text == rhs.fiatAmountText?.text && lhs.type == rhs.type &&
             lhs.rewardAssetImage == rhs.rewardAssetImage && lhs.statusAssetImage == rhs.statusAssetImage &&
-            (lhs.infoHandler != nil) == (rhs.infoHandler != nil)
+            lhs.seal == rhs.seal && (lhs.infoHandler != nil) == (rhs.infoHandler != nil)
     }
     
     public func hash(into hasher: inout Hasher) {
         hasher.combine(assetAmountText.text)
         hasher.combine(title)
+        hasher.combine(swapRole)
         hasher.combine(fiatAmountText?.text)
         hasher.combine(type)
         hasher.combine(rewardAssetImage)
         hasher.combine(statusAssetImage)
+        hasher.combine(seal)
         hasher.combine(infoHandler != nil)
     }
 }

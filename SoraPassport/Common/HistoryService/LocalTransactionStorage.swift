@@ -29,6 +29,10 @@ final class LocalTransactionStorage: LocalTransactionStorageProtocol {
     static let shared = LocalTransactionStorage()
     private let lock = NSLock()
     private var stored: [String: [Transaction]] = [:]
+    // Block delivery can win the race with the send completion. Keep a
+    // bounded set of unmatched outcomes, without creating any wallet rows.
+    private var earlyConfirmations: [(key: String, status: TransactionBase.Status)] = []
+    private static let confirmationLimit = 128
     var transactions: [String: [Transaction]] {
         get {
             lock.lock()
@@ -38,6 +42,7 @@ final class LocalTransactionStorage: LocalTransactionStorageProtocol {
         set {
             lock.lock()
             stored = newValue
+            earlyConfirmations.removeAll()
             lock.unlock()
         }
     }
@@ -57,28 +62,54 @@ final class LocalTransactionStorage: LocalTransactionStorageProtocol {
 extension LocalTransactionStorage: EventVisitorProtocol {
     func processNewTransactionCreated(event: NewTransactionCreatedEvent) {
         guard let address = event.accountAddress else { return }
-        update(address) { $0.append(event.item) }
+        update(address) { list in
+            let key = event.item.base.hashKey
+            if !key.isEmpty, let existing = list.firstIndex(where: { $0.base.hashKey == key }) {
+                if list[existing].base.status == .pending && event.item.base.status != .pending {
+                    list[existing] = event.item
+                }
+                return
+            }
+            var item = event.item
+            if let index = earlyConfirmations.lastIndex(where: { $0.key == key }) {
+                let confirmation = earlyConfirmations.remove(at: index)
+                if item.base.status == .pending { item.base.status = confirmation.status }
+            }
+            list.append(item)
+        }
     }
     
     func processNewTransaction(event: WalletNewTransactionInserted) {
         guard !event.items.isEmpty else { return }
         var statuses: [String: TransactionBase.Status] = [:]
         for transaction in event.items {
-            statuses[transaction.extrinsicHash.toHex(includePrefix: true)] =
+            statuses[TransactionBase.hashKey(transaction.extrinsicHash.toHex(includePrefix: true))] =
                 transaction.processingResult.isSuccess ? .success : .failed
         }
         // Confirmation may arrive after the user switched wallets. The signed
         // transaction hash identifies the stored row independently of selection.
         lock.lock()
         defer { lock.unlock() }
+        var matched = Set<String>()
         for address in Array(stored.keys) {
             guard var list = stored[address] else { continue }
             for index in list.indices {
-                if let status = statuses[list[index].base.txHash] {
+                let key = list[index].base.hashKey
+                if let status = statuses[key] {
+                    matched.insert(key)
                     list[index].base.status = status
                 }
             }
             stored[address] = list
+        }
+        earlyConfirmations.removeAll { statuses[$0.key] != nil }
+        for transaction in event.items.suffix(Self.confirmationLimit) {
+            guard let key = Sora2PendingSubmissionStore.normalizedHash(transaction.extrinsicHash.toHex(includePrefix: true)),
+                  !matched.contains(key), let status = statuses.removeValue(forKey: key) else { continue }
+            earlyConfirmations.append((key, status))
+        }
+        if earlyConfirmations.count > Self.confirmationLimit {
+            earlyConfirmations.removeFirst(earlyConfirmations.count - Self.confirmationLimit)
         }
     }
 }

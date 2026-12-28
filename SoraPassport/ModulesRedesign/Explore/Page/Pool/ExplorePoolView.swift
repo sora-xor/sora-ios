@@ -37,7 +37,10 @@ public final class ExplorePoolView: SoramitsuView {
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
         label.sora.alignment = localizationManager.isRightToLeft ? .right : .left
-        label.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        let width = label.widthAnchor.constraint(equalToConstant: 30)
+        // The stack gives a hidden view no width at all.
+        width.priority = .required - 1
+        width.isActive = true
         return label
     }()
     
@@ -85,6 +88,9 @@ public final class ExplorePoolView: SoramitsuView {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textM
         label.sora.textColor = .fgPrimary
+        // Beside a rate on a 375-point phone a pair of long symbols gets a little smaller before it is cut.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
         label.sora.isUserInteractionEnabled = false
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
@@ -104,7 +110,7 @@ public final class ExplorePoolView: SoramitsuView {
     
     let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldM
+        label.sora.font = FontType.textBoldS
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .center
         label.sora.backgroundColor = .bgSurfaceVariant
@@ -121,6 +127,18 @@ public final class ExplorePoolView: SoramitsuView {
     }()
 
     private let localizationManager = LocalizationManager.shared
+
+    private lazy var rateFollowsNames = amountUpLabel.leadingAnchor.constraint(equalTo: stackView.trailingAnchor, constant: 8)
+    private lazy var namesFillRow = stackView.trailingAnchor.constraint(equalTo: trailingAnchor)
+
+    private var showsRate = true {
+        didSet {
+            guard showsRate != oldValue else { return }
+            amountUpLabel.isHidden = !showsRate
+            NSLayoutConstraint.deactivate([showsRate ? namesFillRow : rateFollowsNames])
+            NSLayoutConstraint.activate([showsRate ? rateFollowsNames : namesFillRow])
+        }
+    }
     
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
@@ -130,6 +148,37 @@ public final class ExplorePoolView: SoramitsuView {
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The place in the list. Without one its column goes too.
+    func setRank(_ rank: String) {
+        serialNumber.sora.text = rank
+        serialNumber.isHidden = rank.isEmpty
+    }
+}
+
+extension ExplorePoolView {
+    func configure(with viewModel: ExplorePoolViewModel, rank: String) {
+        setRank(rank)
+        let placeholder: SoramitsuLoadingPlaceholderType = viewModel.poolId == nil && LitMotion.allowed ? .shimmer : .none
+        firstCurrencyImageView.sora.picture = viewModel.baseAssetIcon.map { .logo(image: $0) }
+        firstCurrencyImageView.sora.loadingPlaceholder.type = placeholder
+        secondCurrencyImageView.sora.picture = viewModel.targetAssetIcon.map { .logo(image: $0) }
+        secondCurrencyImageView.sora.loadingPlaceholder.type = placeholder
+        titleLabel.sora.text = viewModel.title
+        titleLabel.sora.loadingPlaceholder.type = placeholder
+        subtitleLabel.sora.text = viewModel.tvl
+        subtitleLabel.sora.loadingPlaceholder.type = placeholder
+        amountUpLabel.sora.text = viewModel.apy
+        amountUpLabel.sora.loadingPlaceholder.type = placeholder
+        // Few pools pay a bonus: without a rate there is no pill, and the names have the whole row.
+        showsRate = viewModel.poolId == nil || !(viewModel.apy ?? "").isEmpty
+    }
+}
+
+extension ExplorePoolView: ExploreRowDescribing {
+    var spokenTexts: [String?] {
+        [serialNumber.sora.text, titleLabel.sora.text, subtitleLabel.sora.text, amountUpLabel.sora.text]
     }
 }
 
@@ -158,7 +207,7 @@ private extension ExplorePoolView {
             stackView.centerYAnchor.constraint(equalTo: centerYAnchor),
             stackView.heightAnchor.constraint(equalToConstant: 40),
             
-            amountUpLabel.leadingAnchor.constraint(equalTo: stackView.trailingAnchor, constant: 8),
+            rateFollowsNames,
             amountUpLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             amountUpLabel.centerYAnchor.constraint(equalTo: stackView.centerYAnchor),
             

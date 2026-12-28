@@ -29,6 +29,10 @@ extension AccountExportPresenter: AccountExportPresenterProtocol {
 
     func exportWith(password: String) {
         guard let url = interactor.exportToFileWith(password: password) else {
+            view?.present(message: WalletAccountCapability.State.unavailable.reason,
+                          title: R.string.localizable.operationErrorTitle(preferredLanguages: .currentLocale),
+                          closeAction: R.string.localizable.commonOk(preferredLanguages: .currentLocale),
+                          from: view)
             return
         }
         wireframe.showShareFile(url: url, in: view)

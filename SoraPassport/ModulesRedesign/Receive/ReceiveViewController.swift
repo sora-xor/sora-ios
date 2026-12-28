@@ -19,7 +19,13 @@ import Foundation
 import UIKit
 import SoraUIKit
 
-protocol ReceiveViewProtocol: ControllerBackedProtocol {}
+protocol ReceiveViewProtocol: ControllerBackedProtocol {
+    func didCopyAddress(_ address: String)
+}
+
+extension ReceiveViewProtocol {
+    func didCopyAddress(_ address: String) {}
+}
 
 final class ReceiveViewController: SoramitsuViewController {
 
@@ -29,7 +35,7 @@ final class ReceiveViewController: SoramitsuViewController {
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
         tableView.sora.context = SoramitsuTableViewContext(scrollView: tableView, viewController: self)
         tableView.sectionHeaderHeight = .zero
-        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)
+        tableView.contentInset = UIEdgeInsets(top: 12, left: 0, bottom: 30, right: 0)
         return tableView
     }()
 
@@ -50,12 +56,15 @@ final class ReceiveViewController: SoramitsuViewController {
         setupView()
         setupConstraints()
 
-        navigationItem.title = R.string.localizable.receiveTokens(preferredLanguages: .currentLocale)
+        navigationItem.title = R.string.localizable.commonReceive(preferredLanguages: .currentLocale)
         
         addCloseButton()
 
         viewModel.setupItems = { [weak self] items in
             DispatchQueue.main.async {
+                let request = (items.first as? ReceiveItem)?.sendAssetViewModel != nil
+                self?.navigationItem.title = request ? WalletUX.text("Payment request")
+                    : R.string.localizable.commonReceive(preferredLanguages: .currentLocale)
                 self?.tableView.sora.sections = [ SoramitsuTableViewSection(rows: items) ]
             }
         }
@@ -82,6 +91,24 @@ final class ReceiveViewController: SoramitsuViewController {
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
+
+    override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+        // Both SORA and Nexus present their native share sheet through this screen.
+        if let activity = controller as? UIActivityViewController, let popover = activity.popoverPresentationController {
+            let anchor = visibleCard?.shareButton ?? view
+            popover.sourceView = anchor
+            popover.sourceRect = anchor?.bounds ?? .zero
+        }
+        super.present(controller, animated: animated, completion: completion)
+    }
 }
 
-extension ReceiveViewController: ReceiveViewProtocol {}
+extension ReceiveViewController: ReceiveViewProtocol {
+    private var visibleCard: ReceiveQRView? {
+        (tableView.visibleCells.first as? ReceiveCell)?.card
+    }
+
+    func didCopyAddress(_ address: String) {
+        visibleCard?.addressCopied(address)
+    }
+}

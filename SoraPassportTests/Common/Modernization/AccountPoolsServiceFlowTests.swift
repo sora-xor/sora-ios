@@ -196,6 +196,144 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
         f.provider.details = [latest]; await load(f); gate.signal(); await settle()
         equal(f.service.getAccountPools().map(\.targetAssetId), [f.pswap]); equal(try saved(f).map(\.targetAssetId), [f.pswap])
     }
+    private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<150 { if condition() { return }; try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(condition(), file: file, line: line)
+    }
+    func testSetupReadsKnownBasesAtOnceThenFollowsEveryDEXOfTheChain() async throws {
+        let f = try PoolServiceFixture(); f.dexes.answers = [f.allBases]
+        f.service.setup(); await until { f.engine.subscriptionKeys.count == 4 }
+        equal(f.engine.subscriptionKeys, try f.allBases.map { [try f.accountKey($0)] }); await until { f.provider.reads == 1 }
+        equal(f.provider.requestedBases, [[f.xor, f.xstusd]])
+    }
+    func testKnownDEXListIsReadInOnePass() async throws {
+        let f = try PoolServiceFixture(); f.dexes.known = f.allBases; f.dexes.answers = [f.allBases]
+        f.provider.details = [f.details(), f.details(base: f.kusd, target: f.pswap), f.details(base: f.vxor, target: f.kusd)]
+        f.service.setup(); await until { f.output.values.count == 1 }; await settle()
+        equal(f.provider.requestedBases, [f.allBases]); equal(f.service.getAccountPools().map(\.baseAssetId), [f.xor, f.kusd, f.vxor])
+        let kusd = try XCTUnwrap(f.service.getAccountPools().first { $0.baseAssetId == f.kusd })
+        equal(kusd.targetAssetId, f.pswap); equal(kusd.yourPoolShare, 25); equal(kusd.baseAssetPooledByAccount, 50); equal(kusd.targetAssetPooledByAccount, 100)
+        equal(f.service.loadTargetPools(for: f.kusd).map(\.targetAssetId), [f.pswap]); equal(f.service.loadPools(currentAsset: f.asset(f.kusd)).map(\.baseAssetId), [f.kusd, f.vxor])
+    }
+    func testPoolOnADEXNamedAfterTheFirstReadIsListedAndSaved() async throws {
+        let f = try PoolServiceFixture(runtime: PoolServiceRuntime()); f.dexes.answers = [f.allBases]
+        f.provider.details = [f.details(), f.details(base: f.kusd)]
+        f.service.setup(); await until { f.output.values.count == 1 && f.engine.subscriptionKeys.count == 4 }
+        equal(f.service.getAccountPools().map(\.baseAssetId), [f.xor])
+        let first = f.service.getAccountPools().map(\.poolId)
+        try f.engine.send([f.val], to: f.accountKey(f.kusd)); await until { f.output.values.count == 2 }
+        equal(f.provider.requestedBases, [[f.xor, f.xstusd], f.allBases])
+        equal(f.service.getAccountPools().map(\.baseAssetId), [f.xor, f.kusd]); equal(Array(f.service.getAccountPools().map(\.poolId).prefix(1)), first)
+        equal(Set(try saved(f).map(\.baseAssetId)), [f.xor, f.kusd])
+        XCTAssertTrue(f.engine.subscriptionKeys.contains([try f.reservesKey(f.kusd, f.val)]))
+        // The same list again: the base was read, so the pools are not read once more.
+        try f.engine.send([f.val], to: f.accountKey(f.kusd)); await settle(); equal(f.provider.reads, 2)
+    }
+    func testAccountWithoutPoolsOnTheOtherDEXesIsReadOnce() async throws {
+        let f = try PoolServiceFixture(runtime: PoolServiceRuntime()); f.dexes.answers = [f.allBases]
+        f.service.setup(); await until { f.output.values.count == 1 && f.engine.subscriptionKeys.count == 4 }
+        for base in f.allBases { try f.engine.send(nil, to: f.accountKey(base)) }
+        try f.engine.send([], to: f.accountKey(f.vxor)); await settle(); await settle()
+        equal(f.provider.reads, 1)
+    }
+    func testFailedDEXReadKeepsAndRefreshesTheSavedPoolsOfEveryBase() async throws {
+        let f = try PoolServiceFixture(); f.dexes.known = f.allBases
+        f.provider.details = [f.details(), f.details(base: f.xstusd), f.details(base: f.kusd)]; await load(f)
+        var pools = f.service.getAccountPools(); pools.reverse(); pools[0].isFavorite = false
+        f.service.updatePools(pools); await settle()
+        let order = f.service.getAccountPools().map(\.baseAssetId), hidden = pools[0].baseAssetId
+        // The next launch cannot read the chain's DEX list.
+        f.restart(); f.dexes.known = [f.xor, f.xstusd]; f.provider.requestedBases = []; f.output.values = []
+        f.service.setup(); await until { f.output.values.count == 1 }
+        equal(f.provider.requestedBases, [[f.xor, f.xstusd, f.kusd]])
+        equal(f.service.getAccountPools().map(\.baseAssetId), order); equal(f.service.getAccountPools().filter { !$0.isFavorite }.map(\.baseAssetId), [hidden])
+        equal(Set(try saved(f).map(\.baseAssetId)), [f.xor, f.xstusd, f.kusd]); XCTAssertTrue(f.engine.subscriptionKeys.contains([try f.accountKey(f.kusd)]))
+    }
+    func testFailedDEXReadStillListsXorAndXstusdPools() async throws {
+        let f = try PoolServiceFixture(); f.provider.details = [f.details(), f.details(base: f.xstusd)]
+        f.service.setup(); await until { f.output.values.count == 1 }
+        equal(f.provider.requestedBases, [[f.xor, f.xstusd]]); equal(f.service.getAccountPools().map(\.baseAssetId), [f.xor, f.xstusd])
+        equal(f.engine.subscriptionKeys, try [f.xor, f.xstusd].map { [try f.accountKey($0)] })
+    }
+    func testWaitingDEXReadDoesNotHoldXorPoolsBack() async throws {
+        let f = try PoolServiceFixture(); f.dexes.holds = true; f.provider.details = [f.details()]
+        f.service.setup(); await until { f.output.values.count == 1 }
+        equal(f.service.getAccountPools().map(\.baseAssetId), [f.xor]); f.dexes.release()
+    }
+    func testFailedDEXReadIsRepeatedUntilTheListIsKnown() async throws {
+        let f = try PoolServiceFixture(); f.dexes.delay = 0.02; f.dexes.answers = [nil, nil, f.allBases]
+        f.service.setup(); await until { f.engine.subscriptionKeys.count == 4 }; await settle()
+        equal(f.dexes.reads, 3); equal(f.dexes.failures, [0, 1])
+    }
+    func testReleasedServiceStopsAskingForTheDEXList() async throws {
+        let f = try PoolServiceFixture(); f.dexes.delay = 0.1
+        f.service.setup(); await until { f.dexes.failures == [0] }
+        f.service = nil; try? await Task.sleep(nanoseconds: 250_000_000); equal(f.dexes.reads, 1)
+    }
+    func testSavedPoolsOfAnotherWalletDoNotAddABase() async throws {
+        let f = try PoolServiceFixture(); f.service.updatePools([f.pool("other", base: f.kusd, account: "another-wallet")]); await settle()
+        await load(f); equal(f.provider.requestedBases, [[f.xor, f.xstusd]])
+    }
+    private let otherWallet = WalletAccountSettings(accountId: "another-wallet", assets: [])
+    func testAnotherWalletsReadKeepsThisWalletsSavedPoolsAndFavorites() async throws {
+        let f = try PoolServiceFixture(); f.provider.details = [f.details(), f.details(target: f.pswap)]; await load(f)
+        var pools = f.service.getAccountPools(); pools.reverse(); pools[1].isFavorite = false; f.service.updatePools(pools); await settle()
+        let order = f.service.getAccountPools().map(\.targetAssetId), hidden = pools[1].targetAssetId, own = f.provider.accountSettings
+        // Another wallet with a pool of its own, and one with none.
+        for (wallet, details) in [("another-wallet", [f.details()]), ("empty-wallet", [])] {
+            f.provider.accountSettings = WalletAccountSettings(accountId: wallet, assets: []); f.provider.details = details; f.restart(); await load(f)
+            equal(f.service.getAccountPools().count, details.count)
+        }
+        equal(try saved(f).filter { $0.accountId == own.accountId }.count, 2)
+        f.provider.accountSettings = own; f.provider.details = [f.details(), f.details(target: f.pswap)]; f.restart(); await load(f)
+        equal(f.service.getAccountPools().map(\.targetAssetId), order)
+        equal(f.service.getAccountPools().filter { !$0.isFavorite }.map(\.targetAssetId), [hidden])
+    }
+    func testReorderingInAnotherWalletKeepsThisWalletsPoolsAndOrder() async throws {
+        let f = try PoolServiceFixture(); let both = [f.details(), f.details(target: f.pswap)]; f.provider.details = both; await load(f)
+        f.service.updatePools(f.service.getAccountPools().reversed()); await settle()
+        let order = f.service.getAccountPools().map(\.targetAssetId), own = f.provider.accountSettings
+        f.provider.accountSettings = otherWallet; f.restart(); await load(f)
+        f.service.updatePools(f.service.getAccountPools().reversed()); await settle(); let otherOrder = f.service.getAccountPools().map(\.targetAssetId)
+        equal(try saved(f).count, 4)
+        f.provider.accountSettings = own; f.restart(); await load(f); equal(f.service.getAccountPools().map(\.targetAssetId), order)
+        f.provider.accountSettings = otherWallet; f.restart(); await load(f); equal(f.service.getAccountPools().map(\.targetAssetId), otherOrder)
+    }
+    func testNewWalletKeepsTheOrderOfItsFirstReadBesideAnotherWalletsOrder() async throws {
+        let targets = [WalletAssetId.val.rawValue, WalletAssetId.pswap.rawValue, WalletAssetId.kusd.rawValue, WalletAssetId.xst.rawValue]
+        for targets in [targets, targets.reversed()] {
+            let f = try PoolServiceFixture(); f.provider.details = [f.details()]; await load(f)
+            f.provider.accountSettings = otherWallet; f.provider.details = targets.map { f.details(target: $0) }; f.restart(); await load(f)
+            equal(f.service.getAccountPools().map(\.targetAssetId), targets)
+        }
+    }
+    func testUpdatingPoolsRemovesOnlyTheWalletsOwnMissingRow() async throws {
+        let f = try PoolServiceFixture(); f.provider.details = [f.details(), f.details(target: f.pswap)]; await load(f)
+        let kept = f.service.getAccountPools()[0]; f.service.updatePools([kept]); await settle()
+        equal(try saved(f).map(\.poolId), [kept.poolId]); equal(f.service.getAccountPools().map(\.poolId), [kept.poolId])
+    }
+    func testRemovedWalletLeavesNoSavedPoolsAndTheOthersKeepTheirs() async throws {
+        let f = try PoolServiceFixture(), removed = f.provider.accountSettings.accountId; f.provider.details = [f.details(), f.details(target: f.pswap)]; await load(f)
+        f.provider.accountSettings = otherWallet; f.restart(); await load(f); let kept = Set(f.service.getAccountPools().map(\.poolId))
+        for _ in 0..<2 {
+            AccountPoolsService.forgetSavedPools(accountId: removed, repository: AnyDataProviderRepository(f.repository), operationManager: f.manager, preferences: UserDefaults(suiteName: f.suite)!); await settle()
+            equal(Set(try saved(f).map(\.poolId)), kept); equal(Set(f.service.currentOrder), kept)
+        }
+    }
+    /// The whole way of an account whose only pools are on the DEXes added later: first launch, a DEX list that
+    /// cannot be read at first, and the next launch without it.
+    func testAccountWithOnlyKusdAndVxorPoolsRecoversFromAFailedDEXRead() async throws {
+        let f = try PoolServiceFixture(runtime: PoolServiceRuntime()); f.dexes.delay = 0.02; f.dexes.answers = [nil, f.allBases]
+        f.provider.details = [f.details(base: f.kusd), f.details(base: f.vxor, target: f.kusd)]
+        f.service.setup(); await until { f.engine.subscriptionKeys.count == 4 && f.output.values.count == 1 }
+        equal(f.service.getAccountPools().count, 0)
+        try f.engine.send([f.val], to: f.accountKey(f.kusd)); try f.engine.send([f.kusd], to: f.accountKey(f.vxor))
+        await until { f.service.getAccountPools().count == 2 }; await settle()
+        equal(f.service.getAccountPools().map(\.baseAssetId), [f.kusd, f.vxor]); equal(try saved(f).count, 2)
+        f.restart(); f.dexes.known = [f.xor, f.xstusd]; f.dexes.delay = 60; f.output.values = []; f.provider.requestedBases = []
+        f.service.setup(); await until { f.output.values.count == 1 }
+        equal(Set(f.provider.requestedBases.flatMap { $0 }), Set(f.allBases)); equal(f.service.getAccountPools().map(\.baseAssetId), [f.kusd, f.vxor])
+    }
     func testPairStateCombinesExistingReservesAndEnabledDEX() async throws {
         let f = try PoolServiceFixture(); f.engine.hasReserves = true; f.engine.enabled = true
         let result = try await f.service.loadPairState(baseAssetId: f.xor, targetAssetId: f.val)
@@ -221,28 +359,58 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
 private enum PoolServiceFailure: Swift.Error { case offline }
 @MainActor private final class PoolServiceFixture {
     let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue, pswap = WalletAssetId.pswap.rawValue
+    let xstusd = WalletAssetId.xstusd.rawValue, kusd = WalletAssetId.kusd.rawValue, vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+    var allBases: [String] { [xor, xstusd, kusd, vxor] }
     let repository = InMemoryDataProviderRepository<PoolInfo>(), provider = PoolServiceProvider(), engine = PoolServiceEngine(), manager = PoolServiceManager(), output = PoolServiceOutput()
     let suite = "pool-service-tests-" + UUID().uuidString
+    let dexes = PoolServiceDexes(), runtime: PoolServiceRuntime?
     var service: AccountPoolsService!
-    init() throws {
-        let preferences = UserDefaults(suiteName: suite)!; let factory = PolkaswapNetworkOperationFactory(engine: engine)
-        service = AccountPoolsService(operationManager: manager, networkFacade: nil, polkaswapNetworkFacade: factory, config: ApplicationConfig.shared, poolRepository: AnyDataProviderRepository(repository), detailsProvider: provider, runtimeService: nil, polkaswapOperationFactory: factory, preferences: preferences, prefetchDex: {}, dexIdProvider: { _ in 0 }, startAutomatically: false)
+    init(runtime: PoolServiceRuntime? = nil) throws {
+        self.runtime = runtime; restart()
+    }
+    /// The same saved pools and order, read by a new service.
+    func restart() {
+        let preferences = UserDefaults(suiteName: suite)!, dexes = dexes; let factory = PolkaswapNetworkOperationFactory(engine: engine)
+        service = AccountPoolsService(operationManager: manager, networkFacade: nil, polkaswapNetworkFacade: factory, config: ApplicationConfig.shared, poolRepository: AnyDataProviderRepository(repository), detailsProvider: provider, runtimeService: runtime, polkaswapOperationFactory: factory, preferences: preferences, knownBaseAssetIds: { dexes.known }, chainBaseAssetIds: { await dexes.read() }, dexRetryDelay: { dexes.failures.append($0); return dexes.delay }, dexIdProvider: { _ in 0 }, startAutomatically: false)
         service.appendDelegate(delegate: output)
     }
     deinit { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     func asset(_ id: String) -> AssetInfo { AssetInfo(id: id, symbol: "TEST", chainId: "", precision: 18, icon: nil, displayName: "Fixture", visible: true) }
-    func pool(_ id: String, favorite: Bool = false, base: String? = nil, target: String? = nil) -> PoolInfo {
-        PoolInfo(baseAssetId: base ?? xor, targetAssetId: target ?? val, poolId: id, isFavorite: favorite, accountId: "public-fixture", yourPoolShare: 25, baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 200, targetAssetPooledTotal: 400, totalIssuances: 20, baseAssetReserves: 200, targetAssetReserves: 400, accountPoolBalance: 5)
+    func accountKey(_ base: String) throws -> String { try StorageKeyFactory().accountPoolsKeyForId(XCTUnwrap(provider.address.accountId), baseAssetId: Data(hexStringSSF: base)).toHex(includePrefix: true) }
+    func reservesKey(_ base: String, _ target: String) throws -> String { try StorageKeyFactory().poolReservesKey(baseAssetId: Data(hexStringSSF: base), targetAssetId: Data(hexStringSSF: target)).toHex(includePrefix: true) }
+    func pool(_ id: String, favorite: Bool = false, base: String? = nil, target: String? = nil, account: String = "public-fixture") -> PoolInfo {
+        PoolInfo(baseAssetId: base ?? xor, targetAssetId: target ?? val, poolId: id, isFavorite: favorite, accountId: account, yourPoolShare: 25, baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 200, targetAssetPooledTotal: 400, totalIssuances: 20, baseAssetReserves: 200, targetAssetReserves: 400, accountPoolBalance: 5)
     }
-    func details() -> PoolDetails { PoolDetails(baseAsset: xor, targetAsset: val, yourPoolShare: 25, baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 200, targetAssetPooledTotal: 400, totalIssuances: 20, baseAssetReserves: 200, targetAssetReserves: 400, accountPoolBalance: 5, farms: []) }
+    func details(base: String? = nil, target: String? = nil) -> PoolDetails { PoolDetails(baseAsset: base ?? xor, targetAsset: target ?? val, yourPoolShare: 25, baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 200, targetAssetPooledTotal: 400, totalIssuances: 20, baseAssetReserves: 200, targetAssetReserves: 400, accountPoolBalance: 5, farms: []) }
+}
+/// The DEX list as `DexInfoService` gives it: what is known now, and the chain's own list.
+@MainActor private final class PoolServiceDexes {
+    var known = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
+    /// One answer for each read; a failed read once they are used up.
+    var answers = [[String]?](), reads = 0, failures = [Int](), delay: TimeInterval = 60, holds = false
+    private var waiting = [CheckedContinuation<Void, Never>]()
+    func read() async -> [String]? {
+        reads += 1; if holds { await withCheckedContinuation { waiting.append($0) } }
+        let answer = answers.isEmpty ? nil : answers.removeFirst(); if let answer { known = answer }; return answer
+    }
+    func release() { holds = false; waiting.forEach { $0.resume() }; waiting = [] }
+}
+private final class PoolServiceRuntime: SoraPassport.RuntimeCodingServiceProtocol {
+    private static let coder: Result<RuntimeCoderFactory, Error> = Result {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let metadata = try Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale"))
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: metadata, resolver: nil), ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        return RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
+    }
+    func fetchCoderFactoryOperation(with timeout: TimeInterval, closure: SoraPassport.RuntimeMetadataClosure?) -> BaseOperation<RuntimeCoderFactoryProtocol> { ClosureOperation { try Self.coder.get() } }
 }
 private final class PoolServiceProvider: AccountPoolDetailsProviding {
     var address: String { try! SS58AddressFactory().addressFromAccountId(data: Data(repeating: 3, count: 32), type: SoraPassport.Chain.sora.addressType()) }
     var accountSettings: WalletAccountSettingsProtocol = WalletAccountSettings(accountId: "public-fixture", assets: [])
-    var details = [PoolDetails](), failure: Swift.Error?, reads = 0, singleRequests = [(String, String)]()
+    var details = [PoolDetails](), failure: Swift.Error?, reads = 0, requestedBases = [[String]](), singleRequests = [(String, String)]()
     var gate: DispatchSemaphore?, onStart: (() -> Void)?
-    func getAccountPoolsDetails() throws -> CompoundOperationWrapper<[PoolDetails]> {
-        reads += 1; let failure = failure, details = details, gate = gate, onStart = onStart; self.gate = nil
+    func getAccountPoolsDetails(baseAssetIds: [String]) throws -> CompoundOperationWrapper<[PoolDetails]> {
+        reads += 1; requestedBases.append(baseAssetIds); let failure = failure, details = details.filter { baseAssetIds.contains($0.baseAsset) }, gate = gate, onStart = onStart; self.gate = nil
         return .init(targetOperation: ClosureOperation { onStart?(); if let gate { _ = gate.wait(timeout: .now() + 3) }; if let failure { throw failure }; return details })
     }
     func getPoolDetails(baseAsset: String, targetAsset: String) async throws -> PoolDetails { singleRequests.append((baseAsset, targetAsset)); if let failure { throw failure }; return try XCTUnwrap(details.first) }
@@ -270,6 +438,13 @@ private final class PoolServiceEngine: JSONRPCEngine {
         if failSubscribe { throw PoolServiceFailure.offline }
         let keys = try JSONDecoder().decode([[String]].self, from: JSONEncoder().encode(params)); subscriptionKeys.append(keys[0])
         callbacks.append { updateClosure(try JSONDecoder().decode(T.self, from: $0)) }; return UInt16(callbacks.count)
+    }
+    /// An `AccountPools` entry as the node sends it to its subscriber.
+    func send(_ targets: [String]?, to key: String) throws {
+        let value: Any = targets.map { "0x" + String(format: "%02x", $0.count << 2) + $0.map { String($0.dropFirst(2)) }.joined() } ?? NSNull()
+        let body: [String: Any] = ["jsonrpc": "2.0", "method": "state_storage", "params": ["subscription": "1", "result": ["block": "0x01", "changes": [[key, value]]]]]
+        let data = try JSONSerialization.data(withJSONObject: body)
+        for (index, keys) in subscriptionKeys.enumerated() where keys == [key] { try callbacks[index](data) }
     }
     func update(block: String) throws { let body: [String: Any] = ["jsonrpc": "2.0", "method": "state_storage", "params": ["subscription": "1", "result": ["block": block, "changes": []]]]; try callbacks.first?(JSONSerialization.data(withJSONObject: body)) }
     func cancelForIdentifier(_ identifier: UInt16) { cancelled.append(identifier) }; func generateRequestId() -> UInt16 { 1 }; func addSubscription(_ subscription: JSONRPCSubscribing) {}; func connectIfNeeded() {}; func disconnectIfNeeded() {}; func unsubsribe(_ identifier: UInt16) throws {}

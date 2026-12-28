@@ -59,6 +59,9 @@ final class PriceCell: SoramitsuTableViewCell {
         let label = SoramitsuLabel()
         label.sora.textColor = .fgPrimary
         label.sora.font = FontType.headline1
+        // A long name ("100x SORA TBC Dollar") takes a second line on a 375-point phone, centred.
+        label.sora.numberOfLines = 2
+        label.sora.alignment = .center
         return label
     }()
     
@@ -82,6 +85,9 @@ final class PriceCell: SoramitsuTableViewCell {
         let label = SoramitsuLabel()
         return label
     }()
+
+    private var statsView: TokenStatsView?
+    private var item: PriceItem?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -128,9 +134,79 @@ extension PriceCell: SoramitsuTableViewCellProtocol {
         }
         symbolLabel.sora.text = item.tokenSymbol
         ecosystemLabel.sora.text = item.tokenName
+        self.item?.stats?.onChange = nil
+        if self.item?.tokenSymbol != item.tokenSymbol {
+            statsView?.removeFromSuperview()
+            statsView = nil
+        }
+        self.item = item
+        showPrice()
+        guard let feed = item.stats else {
+            statsView?.isHidden = true
+            return
+        }
+        feed.onChange = { [weak self, weak context, weak item] model in
+            guard let self, let item, self.item === item else { return }
+            let oldHeight = self.statsView.flatMap { $0.isHidden ? nil : $0.bounds.height }
+            self.showStats(model, symbol: item.tokenSymbol, animated: true)
+            guard let table = context?.scrollView as? UITableView, let view = self.statsView else { return }
+            // Day metrics may arrive in a different request from the line.
+            let height = view.isHidden ? 0 : view.systemLayoutSizeFitting(
+                CGSize(width: max(self.stackView.bounds.width - 48, 1), height: 0),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+            guard abs((oldHeight ?? 0) - height) > 0.5 else { return }
+            UIView.performWithoutAnimation {
+                table.beginUpdates()
+                table.endUpdates()
+            }
+        }
+        showStats(feed.model, symbol: item.tokenSymbol, animated: false)
+    }
+
+    /// The price and what it did in 24 hours, or over the range of the line.
+    private func showPrice(at point: ValueSeries.Point? = nil, range: StatsRange? = nil) {
+        guard let item else { return }
+        priceTrendLabel.sora.isHidden = false
+        if let point, let range {
+            priceLabel.sora.text = TokenStatsView.priceText(point.value)
+            priceTrendLabel.sora.attributedText = SoramitsuTextItem(text: StatsFormat.moment(point.time, range: range),
+                                                                    fontData: FontType.textBoldXS, textColor: .fgSecondary)
+            return
+        }
         priceLabel.sora.text = item.priceText
+        if let line = item.stats?.model.chart, line.range != .day, let relative = line.series.relativeChange {
+            let isFlat = PortfolioFormat.isFlat(Decimal(relative * 100))
+            priceTrendLabel.sora.attributedText = SoramitsuTextItem(
+                text: StatsFormat.percent(relative) + " · " + line.range.title(), fontData: FontType.textBoldXS,
+                textColor: isFlat ? .fgPrimary : relative < 0 ? .statusError : .statusSuccess
+            )
+            return
+        }
         priceTrendLabel.sora.isHidden = item.deltaPriceText == nil
         priceTrendLabel.sora.attributedText = item.deltaPriceText
+    }
+
+    private func showStats(_ model: TokenStatsFeed.Model, symbol: String, animated: Bool) {
+        guard model.isShown else {
+            statsView?.isHidden = true
+            return showPrice()
+        }
+        let view = statsView ?? makeStatsView(symbol: symbol)
+        view.isHidden = false
+        view.show(model, animated: animated)
+        showPrice()
+    }
+
+    private func makeStatsView(symbol: String) -> TokenStatsView {
+        let view = TokenStatsView(symbol: symbol, bleed: 24)
+        view.onRange = { [weak self] range in self?.item?.stats?.select(range) }
+        view.onScrub = { [weak self] point, range in self?.showPrice(at: point, range: range) }
+        stackView.addArrangedSubview(view)
+        stackView.setCustomSpacing(14, after: priceContainerView)
+        view.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -48).isActive = true
+        statsView = view
+        return view
     }
 }
 

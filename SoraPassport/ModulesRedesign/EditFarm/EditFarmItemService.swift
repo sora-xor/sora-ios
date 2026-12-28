@@ -55,6 +55,32 @@ struct FarmShareSelection: Equatable, Hashable, Sendable {
         self.init(basisPoints: rawValue)
     }
 
+    /// The share the editor opens with: the stake's part of the account's pool tokens, rounded to a basis
+    /// point. Only no stake reads as 0% and only everything as 100%, so those two always mean a change for
+    /// any other stake, however small.
+    static func opening(stake: Decimal, balance: Decimal) -> FarmShareSelection {
+        guard balance > 0, stake > 0, let rounded = FarmShareSelection(percent: stake / balance * 100) else {
+            return .zero
+        }
+        if rounded == .zero { return FarmShareSelection(uncheckedBasisPoints: 1) }
+        if rounded == .maximum, stake < balance {
+            return FarmShareSelection(uncheckedBasisPoints: maximumBasisPoints - 1)
+        }
+        return rounded
+    }
+
+    /// The pool tokens the farm holds once this share is confirmed. The share the editor opened with is the
+    /// stake itself, 0% is nothing and 100% is the whole balance; the rest is rounded down to a whole unit.
+    func target(opening: FarmShareSelection, stake: Decimal, balance: Decimal) -> Decimal {
+        if self == opening { return stake }
+        if self == .zero { return 0 }
+        if self == .maximum { return balance }
+        var exact = balance * fraction
+        var units = Decimal()
+        NSDecimalRound(&units, &exact, 18, .down)
+        return units
+    }
+
     var percent: Decimal {
         Decimal(Int(basisPoints)) / 100
     }
@@ -90,6 +116,14 @@ enum FarmTransaction {
             return TransactionType.demeterWithdraw
         }
     }
+
+    /// What turns `stake` into `target` pool tokens in a farm; nil when there is nothing to sign.
+    /// An ended farm lets a stake out and never takes one: the chain refuses a deposit there.
+    static func change(isRemoved: Bool, stake: Decimal, target: Decimal) -> FarmTransaction? {
+        if target < stake { return .withdraw }
+        if target > stake, !isRemoved { return .deposit }
+        return nil
+    }
 }
 
 final class EditFarmItemService: EditFarmItemServiceProtocol {
@@ -119,6 +153,7 @@ final class EditFarmItemService: EditFarmItemServiceProtocol {
     private let userFarm: UserFarm
     private let currentSelection: FarmShareSelection
     private let feePercentage: Decimal
+    private let isRemoved: Bool
 
     private let feeProvider: FeeProviderProtocol
     private let userBalance: Decimal
@@ -133,12 +168,14 @@ final class EditFarmItemService: EditFarmItemServiceProtocol {
         feeProvider: FeeProviderProtocol,
         currentSelection: FarmShareSelection,
         feePercentage: Decimal,
+        isRemoved: Bool = false,
         userBalance: Decimal
     ) {
         self.userFarm = userFarm
         self.feeProvider = feeProvider
         self.currentSelection = currentSelection
         self.feePercentage = feePercentage
+        self.isRemoved = isRemoved
         self.poolInfo = poolInfo
         self.userBalance = userBalance
     }
@@ -162,9 +199,13 @@ private extension EditFarmItemService {
     func apply(selection: FarmShareSelection) {
         selectedSelection = selection
 
-        let isDeposit = selection.basisPoints > currentSelection.basisPoints
+        let accountPoolBalance = poolInfo.accountPoolBalance ?? Decimal(0)
+        let pooledTokens = userFarm.pooledTokens ?? Decimal(0)
+        let target = selection.target(opening: currentSelection, stake: pooledTokens, balance: accountPoolBalance)
+        let change = FarmTransaction.change(isRemoved: isRemoved, stake: pooledTokens, target: target)
+        let isDeposit = change == .deposit
         farmTransaction = isDeposit ? .deposit : .withdraw
-        isMaxButtonHidden = selection.basisPoints == FarmShareSelection.maximumBasisPoints
+        isMaxButtonHidden = isRemoved || selection == .maximum
 
         let percent = NumberFormatter.percent.string(from: selection.percent as NSNumber) ?? ""
         percentageText = percent + "%"
@@ -182,13 +223,11 @@ private extension EditFarmItemService {
             networkFeeText = feeText + " XOR"
         }
 
-        let accountPoolBalance = poolInfo.accountPoolBalance ?? Decimal(0)
-        let pooledTokens = userFarm.pooledTokens ?? Decimal(0)
         let poolStateIsValid = accountPoolBalance > 0
             && pooledTokens >= 0
             && pooledTokens <= accountPoolBalance
 
-        amount = abs((accountPoolBalance * selection.fraction) - pooledTokens)
+        amount = abs(target - pooledTokens)
         let feeAmount = isDeposit ? amount * appliedFeePercentage / 100 : 0
         let stakingAmountWithoutFee = amount - feeAmount
 
@@ -206,8 +245,7 @@ private extension EditFarmItemService {
             && poolStateIsValid
             && networkFeeAmount > 0
             && userBalance >= networkFeeAmount
-            && selection != currentSelection
-            && amount > 0
+            && change != nil
             && adjustedPoolBalance > 0
 
         let shareWillBePercent = NumberFormatter.percent.stringFromDecimal(shareWillBe) ?? ""

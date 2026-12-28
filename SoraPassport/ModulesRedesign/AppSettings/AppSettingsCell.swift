@@ -23,10 +23,8 @@ class AppSettingsCell: SoramitsuTableViewCell {
 
     let menuItem: MenuItem = {
         let view = MenuItem(frame: .zero)
-        view.sora.shadow = .default
+        view.sora.material = .glass
         view.sora.cornerRadius = .max
-        view.sora.clipsToBounds = true
-        view.sora.backgroundColor = .custom(uiColor: .clear)
         return view
     }()
     

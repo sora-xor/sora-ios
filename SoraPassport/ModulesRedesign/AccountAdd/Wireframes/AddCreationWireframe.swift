@@ -61,6 +61,7 @@ final class AddCreationWireframe: AccountCreateWireframeProtocol {
         let view = PinViewFactory.createRedesignPinSetupView()
         
         let containerView = BlurViewController()
+        containerView.isClosable = false
         containerView.modalPresentationStyle = .overFullScreen
         containerView.add(view?.controller)
         

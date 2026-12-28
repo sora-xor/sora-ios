@@ -38,6 +38,8 @@ protocol ActivityViewModelProtocol: SoramitsuTableViewPaginationHandlerProtocol 
     var setupEmptyLabel: (() -> Void)? { get set }
     var setupErrorContent: (() -> Void)? { get set }
     var hideErrorContent: (() -> Void)? { get set }
+    /// What the list adds up to, or nil while there is nothing to say.
+    var showStatistics: ((ActivityStatistics?) -> Void)? { get set }
     func viewDidLoad()
     /// The screen is about to be shown, for the first time or again.
     func viewWillAppear()

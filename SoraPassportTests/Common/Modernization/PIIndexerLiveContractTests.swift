@@ -2236,8 +2236,10 @@ private final class PriceTestPriceInfo: PriceInfoServiceProtocol {
     }
 }
 
-private final class PriceTestSendingViewModel: ConfirmSendingViewModelProtocol {
+private final class PriceTestSendingViewModel: ConfirmSendingViewModelProtocol, DetailViewModelDelegate {
     func networkFeeInfoButtonTapped() {}
+    func swapFeeInfoButtonTapped() {}
+    func minMaxReceivedInfoButtonTapped() {}
 }
 
 private final class PriceTestExplorePools: ExplorePoolsServiceInputProtocol {
@@ -2400,6 +2402,24 @@ final class PIPriceDisplayTests: XCTestCase {
             ).first
         )
         XCTAssertEqual(known.fiatAmountText?.attributedString.string, "$0.7")
+    }
+
+    func testSubcentFeesAndSwapLimitRetainTheirValueInReview() throws {
+        let tokens = assets()
+        let factory = DetailViewModelFactory(assetManager: PriceTestAssetManager(assets: tokens))
+        let model = PriceTestSendingViewModel()
+        let prices = try tokens.map { PIExactFiatData(id: $0.assetId, priceUsd: try PIQuantity("1")) }
+        let fee = try XCTUnwrap(Decimal(string: "0.0007"))
+        let send = factory.createSendingAssetViewModels(fee: fee, fiatData: prices, viewModel: model)
+        XCTAssertEqual(send.first?.fiatAmountText?.attributedString.string, "<$0.01")
+        XCTAssertEqual(send.first?.assetAmountText.attributedString.string, "0.0007 XOR")
+
+        let quote = SwapQuoteAmounts(fromAmount: 1, toAmount: fee, sourcePrecision: 18, destinationPrecision: 18)
+        let swap = factory.createSwapViewModels(
+            fromAsset: tokens[0], toAsset: tokens[1], slippage: .defaultValue, amount: 1, quote: quote,
+            direction: .desiredInput, fiatData: prices, swapFee: fee, route: "XOR → VAL", viewModel: model)
+        XCTAssertEqual(swap.first?.fiatAmountText?.attributedString.string, "<$0.01")
+        XCTAssertEqual(swap.last?.fiatAmountText?.attributedString.string, "<$0.01")
     }
 
     /// Explore, currencies: without any price every row shows no price;
@@ -2585,6 +2605,30 @@ final class PIMarketCapFromCatalogTests: XCTestCase {
         )
     }
 
+    func testMissingPriceDoesNotDiscardOtherTokensOrAdmitDuplicates() throws {
+        struct Payload: Decodable { let assets: PIConnection<PIAsset> }
+        let catalog = try PIIndexerClient.decodeResponse(
+            Payload.self, from: PIIndexerFixture.data("assets-page")
+        ).assets.values
+        let token = try XCTUnwrap(catalog.first)
+        func read(_ assets: [PIAsset]) -> SubqueryMarketCapInfoOperation<[AssetsInfo]> {
+            let operation = SubqueryMarketCapInfoOperation<[AssetsInfo]>(
+                baseUrl: PIIndexerClient.endpoint,
+                assetIds: [token.id, "unpriced"],
+                catalog: { assets }
+            )
+            OperationQueue().addOperations([operation], waitUntilFinished: true)
+            return operation
+        }
+        guard case let .success(matched) = read([token]).result else {
+            return XCTFail("The token with a price must still appear")
+        }
+        XCTAssertEqual(matched.map(\.tokenId), [token.id])
+        guard case .failure = read([token, token]).result else {
+            return XCTFail("Duplicate market data was accepted")
+        }
+    }
+
     func testMarketCapOperationRefusesAnotherEndpoint() throws {
         var reads = 0
         let operation = SubqueryMarketCapInfoOperation<[AssetsInfo]>(
@@ -2604,156 +2648,34 @@ final class PIMarketCapFromCatalogTests: XCTestCase {
     }
 }
 
-// MARK: - Remote feature flags in App Store builds
+// MARK: - Remote feature flags
 
-final class PIRemoteFlagMaskingTests: XCTestCase {
-    private func liveConfig() throws -> PIMobileConfig {
-        struct Payload: Decodable { let mobileConfig: PIMobileConfig }
-        return try PIIndexerClient.decodeResponse(
-            Payload.self,
-            from: PIIndexerFixture.data("mobile-config")
-        ).mobileConfig
-    }
-
-    func testAppStoreBuildMasksEveryOptionalFlagThePISends() throws {
-        let live = try liveConfig()
-
-        let admitted = ProductSurfacePolicy.admitted(
-            live,
-            isAppStoreBuild: true
-        )
-
-        XCTAssertFalse(admitted.nexusAvailable)
-        XCTAssertFalse(admitted.nexusSendsAvailable)
-        XCTAssertFalse(admitted.polkamarktVisible)
-        XCTAssertFalse(admitted.polkamarktMutationsAvailable)
-        XCTAssertFalse(admitted.tairaDefaultVisible)
-        // Nodes, the explorer and the type registry are not feature flags.
-        XCTAssertEqual(admitted.nodes, live.nodes)
-        XCTAssertEqual(admitted.blockExplorerUrl, live.blockExplorerUrl)
-        XCTAssertEqual(admitted.substrateTypesUrl, live.substrateTypesUrl)
-
-        // A tester build still follows PI.
-        XCTAssertEqual(
-            ProductSurfacePolicy.admitted(live, isAppStoreBuild: false),
-            live
-        )
-    }
-
-    func testAppStoreBuildStoresTheLiveFlagsAsOff() throws {
-        let everythingOn = PIMobileConfig(
-            blockExplorerUrl: try liveConfig().blockExplorerUrl,
-            substrateTypesUrl: nil,
-            nodes: try liveConfig().nodes,
-            nexusAvailable: true,
-            nexusSendsAvailable: true,
-            polkamarktVisible: true,
-            polkamarktMutationsAvailable: true,
-            tairaDefaultVisible: true
-        )
-        for config in [try liveConfig(), everythingOn] {
-            let settings = InMemorySettingsManager()
-            let session = ProductionRemoteCapabilitySession.shared
-            defer { session.invalidate() }
-
-            XCTAssertTrue(
-                settings.applyPIMobileConfig(
-                    config,
-                    refreshToken: session.beginLiveRefresh(),
-                    isAppStoreBuild: true
-                )
-            )
-
-            // The stored values themselves, not only what the getters say.
-            XCTAssertEqual(
-                settings.bool(for: SettingsKey.nexusEnabled.rawValue),
-                false
-            )
-            XCTAssertEqual(
-                settings.bool(for: SettingsKey.polkamarktEnabled.rawValue),
-                false
-            )
-            XCTAssertEqual(
-                settings.bool(for: SettingsKey.tairaRemoteDefault.rawValue),
-                false
-            )
-            XCTAssertEqual(
-                settings.bool(for: SettingsKey.nexusSendsEnabled.rawValue),
-                false
-            )
-            XCTAssertEqual(
-                settings.bool(
-                    for: SettingsKey.polkamarktMutationsEnabled.rawValue
-                ),
-                false
-            )
-            XCTAssertFalse(settings.nexusEnabled)
-            XCTAssertFalse(settings.polkamarktEnabled)
-            XCTAssertFalse(settings.isTairaEnabled)
-            // No mutation authority is published either.
-            XCTAssertFalse(
-                session.permitsMutation(
-                    localQualification: true,
-                    capability: .nexusSends
-                )
-            )
-            XCTAssertFalse(
-                session.permitsMutation(
-                    localQualification: true,
-                    capability: .polkamarktMutations
-                )
-            )
-        }
-    }
-
-    /// Values an earlier (tester or pre-fix) build stored as on are read as
-    /// off by a build that does not ship the surface, and are not erased.
-    func testStoredFlagsAreReadThroughTheBuildsSurfacePolicy() {
+final class PIRemoteFlagStorageTests: XCTestCase {
+    /// Values PI (or the user) stored are read as stored: there is no build
+    /// line that hides the optional surfaces any more (2026-11-18).
+    func testStoredFlagsAreReadAsStored() {
         let settings = InMemorySettingsManager()
         settings.set(value: true, for: SettingsKey.nexusEnabled.rawValue)
         settings.set(value: true, for: SettingsKey.polkamarktEnabled.rawValue)
         settings.set(value: true, for: SettingsKey.tairaRemoteDefault.rawValue)
+        XCTAssertTrue(settings.nexusEnabled)
+        XCTAssertTrue(settings.polkamarktEnabled)
+        XCTAssertTrue(settings.isTairaEnabled)
 
-        XCTAssertEqual(
-            settings.nexusEnabled,
-            ProductSurfacePolicy.showsNexusPortfolio
-        )
-        XCTAssertEqual(
-            settings.polkamarktEnabled,
-            ProductSurfacePolicy.showsPolkamarkt
-        )
-        XCTAssertEqual(
-            settings.isTairaEnabled,
-            ProductSurfacePolicy.showsTairaSettings
-        )
+        let off = InMemorySettingsManager()
+        off.set(value: false, for: SettingsKey.nexusEnabled.rawValue)
+        off.set(value: false, for: SettingsKey.polkamarktEnabled.rawValue)
+        off.set(value: false, for: SettingsKey.tairaRemoteDefault.rawValue)
+        XCTAssertFalse(off.nexusEnabled)
+        XCTAssertFalse(off.polkamarktEnabled)
+        XCTAssertFalse(off.isTairaEnabled)
 
         let explicit = InMemorySettingsManager()
         explicit.isTairaEnabled = true
-        XCTAssertEqual(
-            explicit.isTairaEnabled,
-            ProductSurfacePolicy.showsTairaSettings
-        )
+        XCTAssertTrue(explicit.isTairaEnabled)
         XCTAssertEqual(
             explicit.string(for: SettingsKey.tairaExplicitPreference.rawValue),
             "enabled"
-        )
-    }
-
-    func testSurfacePolicyMatchesTheBuildConfiguration() {
-        // The Nexus line ships the optional surfaces in Release too
-        // (`shipsOptionalSurfacesInRelease`); only a line that does not
-        // is an App Store build in this sense.
-        let isAppStoreConfiguration =
-            Bundle.main.object(forInfoDictionaryKey: "AppConfigName")
-                as? String == "Release" &&
-                !ProductSurfacePolicy.shipsOptionalSurfacesInRelease
-        XCTAssertEqual(
-            ProductSurfacePolicy.isAppStoreBuild,
-            isAppStoreConfiguration
-        )
-        XCTAssertEqual(
-            ProductSurfacePolicy.isAppStoreBuild,
-            !ProductSurfacePolicy.showsNexusPortfolio
         )
     }
 }
@@ -2966,15 +2888,6 @@ final class PIIndexerLiveTests: XCTestCase {
                 "polkamarktVisible \(config.value.polkamarktVisible), " +
                 "tairaDefaultVisible \(config.value.tairaDefaultVisible)"
         )
-        // Whatever PI sends, an App Store build stores them as off.
-        let admitted = ProductSurfacePolicy.admitted(
-            config.value,
-            isAppStoreBuild: true
-        )
-        XCTAssertFalse(admitted.nexusAvailable)
-        XCTAssertFalse(admitted.polkamarktVisible)
-        XCTAssertFalse(admitted.tairaDefaultVisible)
-
         // Accounts with public on-chain activity on 11 October 2026.
         let rewards = try await client.allReferrerRewards(
             address: "cnXFF4GNDVnynZsCYD95p3Nj3G52LkiPyPikSz1JAxcV5xu8c"
@@ -3374,8 +3287,8 @@ extension PIIndexerAdvancingReadTests {
 
 // MARK: - Review round 3: the Explore pool list is scanned once
 
-/// A node that answers `state_getStorage` for pool reserves and counts the
-/// requests.
+/// A node with a pool of VAL and one of PSWAP for every base token. It counts
+/// how many times a base token's pools were asked for.
 private final class ReserveNode: JSONRPCEngine {
     var url: URL? = URL(string: "wss://node.invalid")
     var pendingEngineRequests: [JSONRPCRequest] { [] }
@@ -3417,26 +3330,48 @@ private final class ReserveNode: JSONRPCEngine {
             .joined()
     }()
 
+    /// The later pool in the wallet's list comes first, as hashed keys have
+    /// an order of their own.
+    private static func answer(_ method: String, asked: [Any]) -> Any {
+        if method == "state_getKeysPaged" {
+            guard let prefix = asked.first as? String else { return [String]() }
+            let hash = String(repeating: "0", count: 32)
+            let rest = String(repeating: "0", count: 58)
+            return ["08", "00"].flatMap { base in
+                ["05", "04"].map { token in
+                    prefix + hash + "0200" + base + rest + hash + "0200" + token + rest
+                }
+            }
+        }
+        let keys = asked.first as? [String] ?? []
+        return [[
+            "block": "0x" + String(repeating: "0", count: 64),
+            "changes": keys.map { [$0, tenTokens] },
+        ]]
+    }
+
     func callMethod<P: Codable, T: Decodable>(
         _ method: String,
-        params _: P?,
+        params: P?,
         options _: JSONRPCOptions,
         completion closure: ((Result<T, Swift.Error>) -> Void)?
     ) throws -> UInt16 {
         lock.lock()
-        if method == "state_getStorage" {
+        if method == "state_getKeysPaged" {
             count += 1
         }
         requestId += 1
         let id = requestId
         let answers = ready
         lock.unlock()
+        let asked = params.flatMap { try? JSONEncoder().encode($0) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
 
         DispatchQueue.global().async {
             guard
                 answers,
                 let data = try? JSONSerialization.data(
-                    withJSONObject: Self.tenTokens,
+                    withJSONObject: Self.answer(method, asked: asked),
                     options: [.fragmentsAllowed]
                 ),
                 let value = try? JSONDecoder().decode(T.self, from: data)
@@ -3478,7 +3413,7 @@ final class ExplorePoolScanTests: XCTestCase {
     }
 
     /// XOR and XSTUSD are the base assets; VAL and PSWAP make two pools
-    /// with each: four pairs, four storage reads per scan.
+    /// with each: four pairs, read with one list.
     private func assets() -> [AssetInfo] {
         [
             asset(priceTestXor, "XOR"),
@@ -3489,19 +3424,16 @@ final class ExplorePoolScanTests: XCTestCase {
     }
 
     private let pairs = 4
+    private let lists = 1
 
     private func service(
         _ node: ReserveNode
-    ) -> (ExplorePoolsService, PolkaswapNetworkOperationFactory) {
-        // The service holds the factory weakly, as in the app.
-        let factory = PolkaswapNetworkOperationFactory(engine: node)
-        let service = ExplorePoolsService(
+    ) -> ExplorePoolsService {
+        ExplorePoolsService(
             assetInfos: assets(),
-            fiatService: nil,
-            polkaswapOperationFactory: factory,
+            reserves: PoolReservesReader(engine: node),
             networkFacade: nil
         )
-        return (service, factory)
     }
 
     private func wait(
@@ -3518,17 +3450,17 @@ final class ExplorePoolScanTests: XCTestCase {
     /// with or without prices, reads nothing.
     func testReservesAreScannedOnceWhateverThePrices() async throws {
         let node = ReserveNode()
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let withoutPrices = try await service.getPools(with: [])
         XCTAssertEqual(withoutPrices.count, pairs)
         XCTAssertTrue(withoutPrices.allSatisfy { !$0.tvlIsKnown })
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
 
         // Still no prices: the list is kept all the same.
         let again = try await service.getPools(with: [])
         XCTAssertEqual(again.map(\.id), withoutPrices.map(\.id))
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
 
         // Prices arrive: the same reserves are valued, nothing is read.
         let prices = [
@@ -3536,7 +3468,7 @@ final class ExplorePoolScanTests: XCTestCase {
             PIExactFiatData(id: xstusd, priceUsd: try PIQuantity("1")),
         ]
         let valued = try await service.getPools(with: prices)
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         XCTAssertEqual(valued.count, pairs)
         XCTAssertTrue(valued.allSatisfy(\.tvlIsKnown))
         // 10 tokens of the base asset on each side: 2 x 10 x price.
@@ -3558,14 +3490,13 @@ final class ExplorePoolScanTests: XCTestCase {
         let lost = try await service.getPools(with: [])
         XCTAssertEqual(lost.count, pairs)
         XCTAssertTrue(lost.allSatisfy { !$0.tvlIsKnown })
-        XCTAssertEqual(node.storageReads, pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, lists)
     }
 
     /// Callers that arrive while the scan runs join it.
     func testConcurrentCallersShareOneScan() async throws {
         let node = ReserveNode()
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let results = await withTaskGroup(
             of: Int.self
@@ -3583,8 +3514,7 @@ final class ExplorePoolScanTests: XCTestCase {
         }
 
         XCTAssertEqual(results, Array(repeating: pairs, count: 8))
-        XCTAssertEqual(node.storageReads, pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, lists)
     }
 
     /// A scan the node did not answer is not kept: the next call scans
@@ -3592,20 +3522,19 @@ final class ExplorePoolScanTests: XCTestCase {
     func testAScanThatFoundNothingIsNotKept() async throws {
         let node = ReserveNode()
         node.isReady = false
-        let (service, factory) = service(node)
+        let service = service(node)
 
         let nothing = try await service.getPools(with: [])
         XCTAssertTrue(nothing.isEmpty)
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, 1)
 
         node.isReady = true
         let found = try await service.getPools(with: [])
         XCTAssertEqual(found.count, pairs)
-        XCTAssertEqual(node.storageReads, 2 * pairs)
+        XCTAssertEqual(node.storageReads, 1 + lists)
 
         _ = try await service.getPools(with: [])
-        XCTAssertEqual(node.storageReads, 2 * pairs)
-        withExtendedLifetime(factory) {}
+        XCTAssertEqual(node.storageReads, 1 + lists)
     }
 
     /// The reviewer's case through the screen's own service: PI gives no
@@ -3616,7 +3545,7 @@ final class ExplorePoolScanTests: XCTestCase {
         async throws
     {
         let node = ReserveNode()
-        let (pools, factory) = service(node)
+        let pools = service(node)
         let manager = PriceTestAssetManager(assets: assets())
         let service = ExplorePoolsViewModelService(
             itemFactory: ExploreItemFactory(assetManager: manager),
@@ -3637,7 +3566,7 @@ final class ExplorePoolScanTests: XCTestCase {
             shown.last.count == self.pairs &&
                 shown.last.allSatisfy { $0.apy != nil }
         }
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         XCTAssertTrue(shown.last.allSatisfy { $0.tvl == "" })
         let listsBefore = shown.count
 
@@ -3651,7 +3580,7 @@ final class ExplorePoolScanTests: XCTestCase {
             try await Task.sleep(nanoseconds: 300_000_000)
         }
 
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         // Whatever was put on screen after the first full list was a full
         // list again: no row went back to its loading placeholder.
         for list in shown.all.dropFirst(listsBefore) {
@@ -3659,14 +3588,13 @@ final class ExplorePoolScanTests: XCTestCase {
             XCTAssertTrue(list.allSatisfy { $0.apy != nil })
         }
         subscription.cancel()
-        withExtendedLifetime(factory) {}
     }
 
     /// Prices that arrive later value the list that is on screen, without
     /// another scan.
     func testPricesThatArriveLaterValueTheListOnScreen() async throws {
         let node = ReserveNode()
-        let (pools, factory) = service(node)
+        let pools = service(node)
         let manager = PriceTestAssetManager(assets: assets())
         let prices = SwitchablePrices()
         let service = ExplorePoolsViewModelService(
@@ -3704,7 +3632,7 @@ final class ExplorePoolScanTests: XCTestCase {
             shown.last.contains { $0.tvl == "$" + Decimal(40).formatNumber() }
         }
 
-        XCTAssertEqual(node.storageReads, pairs)
+        XCTAssertEqual(node.storageReads, lists)
         // The XOR pools have a value and come first; the XSTUSD pools,
         // whose base asset has no price, show none.
         XCTAssertEqual(
@@ -3717,7 +3645,6 @@ final class ExplorePoolScanTests: XCTestCase {
             ]
         )
         subscription.cancel()
-        withExtendedLifetime(factory) {}
     }
 }
 
@@ -3956,9 +3883,9 @@ final class PIActionsDoNotWaitForPricesTests: XCTestCase {
         }
 
         viewModel.viewDidLoad()
-        await wait("the code, without prices") { !shown.all.isEmpty }
+        await wait("the code, without prices") { shown.all.contains { $0.qrImage != nil } }
 
-        let first = try XCTUnwrap(shown.all.first)
+        let first = try XCTUnwrap(shown.all.first(where: { $0.qrImage != nil }))
         XCTAssertNotNil(first.qrImage)
         XCTAssertEqual(first.sendAssetViewModel?.amount, "2")
         XCTAssertEqual(first.sendAssetViewModel?.fiat, "")
@@ -3998,9 +3925,9 @@ final class PIActionsDoNotWaitForPricesTests: XCTestCase {
         }
 
         viewModel.viewDidLoad()
-        await wait("the code") { !shown.all.isEmpty }
+        await wait("the code") { shown.all.last?.qrImage != nil }
 
-        XCTAssertNotNil(shown.all.first?.qrImage)
+        XCTAssertNotNil(shown.all.last?.qrImage)
         XCTAssertNil(shown.all.first?.sendAssetViewModel)
         try await Task.sleep(nanoseconds: 100_000_000)
         let calls = await fiat.calls
@@ -5153,7 +5080,7 @@ final class PIRound4PriceTests: XCTestCase {
     private static let eth =
         "0x0200070000000000000000000000000000000000000000000000000000000000"
 
-    private func wait(
+    @MainActor private func wait(
         _ what: String,
         until condition: @escaping () -> Bool
     ) async {
@@ -5522,6 +5449,7 @@ final class PIRound4PriceTests: XCTestCase {
     }
 
     /// The same for "request an amount".
+    @MainActor
     func testRequestAmountFollowsThePricesWhenTheLiveCatalogArrives()
         async throws
     {
@@ -5543,6 +5471,13 @@ final class PIRound4PriceTests: XCTestCase {
             marketCapService: PriceTestMarketCap()
         )
 
+        let offMain = Counter()
+        let balanceObservation = viewModel.$balanceFiatText.dropFirst().sink { _ in
+            if !Thread.isMainThread { offMain.increment() }
+        }
+        let amountObservation = viewModel.$inputedFiatAmountText.dropFirst().sink { _ in
+            if !Thread.isMainThread { offMain.increment() }
+        }
         viewModel.viewDidLoad()
         viewModel.inputedAmount = 2
         await wait("the value at the first price") {
@@ -5562,7 +5497,18 @@ final class PIRound4PriceTests: XCTestCase {
         XCTAssertEqual(viewModel.balanceFiatText, "100 ($300)")
         let calls = await fiat.calls
         XCTAssertEqual(calls, 2)
-        withExtendedLifetime((fiat, manager, provider)) {}
+
+        // Provider notifications arrive on background queues. Both published
+        // values must still change together on the UI thread.
+        let refreshed = try xor(at: "4")
+        DispatchQueue.global().async { viewModel.processFiat(data: refreshed) }
+        await wait("the callback price") { viewModel.inputedFiatAmountText == "$8" }
+        XCTAssertEqual(viewModel.balanceFiatText, "100 ($400)")
+        provider.balances = [BalanceData(identifier: priceTestXor, balance: AmountDecimal(value: 50))]
+        DispatchQueue.global().async { viewModel.processBalance(data: []) }
+        await wait("the callback balance") { viewModel.balanceFiatText == "50 ($200)" }
+        XCTAssertEqual(offMain.value, 0)
+        withExtendedLifetime((fiat, manager, provider, balanceObservation, amountObservation)) {}
     }
 
     /// The observation ends with the screen that holds it.
@@ -6844,6 +6790,7 @@ final class PIActivityRefreshTests: XCTestCase {
 
         var gate = history.hold()
         viewModel.resetPagination()
+        await wait("the first load is in flight") { history.requests == [1] }
         viewModel.resetPagination()
         await wait("both asked") { history.requests == [1, 1] }
         gate.open()
@@ -6854,11 +6801,11 @@ final class PIActivityRefreshTests: XCTestCase {
         XCTAssertEqual(ActivityTestList.rows(viewModel), ["a1", "a2"])
         XCTAssertEqual(viewModel.pageNumber, 1)
 
-        // The end of the list is shown twice before page 2 arrives.
+        // Repeated last-row notifications share the outstanding request.
         gate = history.hold()
         viewModel.updateContent()
         viewModel.updateContent()
-        await wait("both asked") { history.requests == [1, 1, 2, 2] }
+        await wait("page 2 requested") { history.requests.contains(2) }
         gate.open()
         await wait("page 2") {
             ActivityTestList.drawnRows(viewModel) == ["a1", "a2", "b1"]
@@ -6866,6 +6813,7 @@ final class PIActivityRefreshTests: XCTestCase {
         await settle()
         XCTAssertEqual(ActivityTestList.rows(viewModel), ["a1", "a2", "b1"])
         XCTAssertEqual(viewModel.pageNumber, 2)
+        XCTAssertEqual(history.requests, [1, 1, 2])
     }
 
     // MARK: The end of the list
@@ -7231,10 +7179,10 @@ final class PIActivityRefreshTests: XCTestCase {
                 .first { $0.superview === controller.view }
         )
         await wait("the error") { !errorView.isHidden }
-        let spinner = try XCTUnwrap(
-            descendants(of: table, as: UIActivityIndicatorView.self).first
-        )
-        await wait("the spinner stopped") { !spinner.isAnimating }
+        // Nothing under the error keeps spinning (the list may hold no spinner at all once its rows are gone).
+        for spinner in descendants(of: table, as: UIActivityIndicatorView.self) {
+            await wait("the spinner stopped") { !spinner.isAnimating }
+        }
         XCTAssertTrue(viewModel.isBehind)
         XCTAssertEqual(
             texts(in: errorView),

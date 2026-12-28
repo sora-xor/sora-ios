@@ -28,7 +28,24 @@ extension TransferInfo {
         return TransactionType.outgoing
     }
 
-    var amountCall: [SwapVariant: SwapAmount]? {
+    /// The amounts a swap signs, in the chain units of each asset.
+    ///
+    /// `amount` is in the source asset, the estimated amount in the
+    /// destination asset. Each is scaled by the decimals of its own asset:
+    /// the fixed side exactly, the slippage limit to whole units as master
+    /// rounds it (minimum received down, maximum sold up). The decimals come
+    /// from the caller, which takes them from the account's assets, never
+    /// from an assumed 18.
+    func amountCall(
+        sourcePrecision: Int16,
+        destinationPrecision: Int16
+    ) -> [SwapVariant: SwapAmount]? {
+        guard sourcePrecision >= 0,
+              destinationPrecision >= 0,
+              WalletAssetPrecision.isPossible(UInt32(sourcePrecision)),
+              WalletAssetPrecision.isPossible(UInt32(destinationPrecision)) else {
+            return nil
+        }
         if type == .swap,
            let context = self.context,
            let raw = context[TransactionContextKeys.desire],
@@ -39,38 +56,16 @@ extension TransferInfo {
            let minMaxAmount = AmountDecimal(string: minMax),
            let rawSlippage = context[TransactionContextKeys.slippage],
            let slippage = PolkaswapSlippage(contextValue: rawSlippage) {
-            let desired: BigUInt
-            let slip: BigUInt
-            switch desire {
-            case .desiredInput:
-                let expectedMinimum = slippage.minimumAmount(for: estimatedAmount.decimalValue)
-                guard self.amount.decimalValue > 0,
-                      minMaxAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue == expectedMinimum,
-                      let desiredValue = self.amount.decimalValue.toSubstrateAmount(precision: 18),
-                      let slipValue = expectedMinimum.toSubstrateAmountRoundingDown(precision: 18),
-                      desiredValue > 0,
-                      slipValue > 0 else {
-                    return nil
-                }
-                desired = desiredValue
-                slip = slipValue
-            case .desiredOutput:
-                let expectedMaximum = slippage.maximumAmount(for: self.amount.decimalValue)
-                guard estimatedAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue > 0,
-                      minMaxAmount.decimalValue == expectedMaximum,
-                      let desiredValue = estimatedAmount.decimalValue.toSubstrateAmount(precision: 18),
-                      let slipValue = expectedMaximum.toSubstrateAmountRoundingUp(precision: 18),
-                      desiredValue > 0,
-                      slipValue > 0 else {
-                    return nil
-                }
-                desired = desiredValue
-                slip = slipValue
-            }
-
-            return [desire: SwapAmount(type: desire, desired: desired, slip: slip)]
+            let fixedInput = desire == .desiredInput
+            let fixed = fixedInput ? amount.decimalValue : estimatedAmount.decimalValue
+            let quote = fixedInput ? estimatedAmount.decimalValue : amount.decimalValue
+            let fixedPrecision = fixedInput ? sourcePrecision : destinationPrecision
+            let quotePrecision = fixedInput ? destinationPrecision : sourcePrecision
+            guard let desired = fixed.exactSubstrateAmount(precision: fixedPrecision),
+                  desired.bitWidth <= 128,
+                  let limit = slippage.swapLimit(for: quote, precision: quotePrecision, direction: desire),
+                  limit.matches(minMaxAmount.decimalValue) else { return nil }
+            return [desire: SwapAmount(type: desire, desired: desired, slip: limit.units)]
         }
         return nil
     }

@@ -36,6 +36,17 @@ final class ActivityViewController: SoramitsuViewController {
         return emptyLabel
     }()
     
+    private let emptyIcon: UIImageView = {
+        let icon = UIImageView(image: UIImage(systemName: "clock.arrow.circlepath", withConfiguration: UIImage.SymbolConfiguration(pointSize: 36, weight: .light)))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.tintColor = Lit.lacquerText
+        icon.isHidden = true
+        icon.isAccessibilityElement = false
+        return icon
+    }()
+
+    private var loadingDeadline: DispatchWorkItem?
+
     private lazy var errorView: ErrorView = {
         let view = ErrorView()
         view.button.sora.associate(states: .pressed) { [weak self] _ in
@@ -66,6 +77,16 @@ final class ActivityViewController: SoramitsuViewController {
         return tableView
     }()
     
+    private let statsCard = ActivityStatsCard()
+    /// The card and the page showing under it.
+    private lazy var statsHeader: UIView = {
+        let view = UIView()
+        view.addSubview(statsCard)
+        statsCard.layer.cornerRadius = 24
+        statsCard.layer.cornerCurve = .continuous
+        return view
+    }()
+
     private lazy var activityIndicator: UIActivityIndicatorView = {
         let view = UIActivityIndicatorView(style: .large)
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -142,10 +163,10 @@ final class ActivityViewController: SoramitsuViewController {
         setupConstraints()
         applyLocalization()
 
-        viewModel.viewDidLoad()
-
         viewModel.setupEmptyLabel = { [weak self] in
             DispatchQueue.main.async {
+                self?.emptyLabel.sora.text = R.string.localizable.activityEmptyContentTitle(preferredLanguages: .currentLocale)
+                self?.emptyIcon.isHidden = false
                 self?.emptyLabel.sora.isHidden = false
                 self?.errorView.sora.isHidden = true
             }
@@ -154,6 +175,7 @@ final class ActivityViewController: SoramitsuViewController {
         viewModel.setupErrorContent = { [weak self] in
             DispatchQueue.main.async {
                 self?.errorView.sora.isHidden = false
+                self?.emptyIcon.isHidden = true
                 self?.emptyLabel.sora.isHidden = true
             }
         }
@@ -161,11 +183,71 @@ final class ActivityViewController: SoramitsuViewController {
         viewModel.hideErrorContent = { [weak self] in
             DispatchQueue.main.async {
                 self?.errorView.sora.isHidden = true
+                self?.emptyIcon.isHidden = true
                 self?.emptyLabel.sora.isHidden = true
             }
         }
+        viewModel.showStatistics = { [weak self] statistics in self?.showStatistics(statistics) }
+        if !LitMotion.allowed {
+            emptyLabel.sora.text = R.string.localizable.loading(preferredLanguages: .currentLocale)
+            emptyLabel.sora.isHidden = false
+            tableView.isHidden = true
+        }
+        scheduleLoadingDeadline()
+        viewModel.viewDidLoad()
     }
-    
+
+    // MARK: What the list adds up to
+
+    private func showStatistics(_ statistics: ActivityStatistics?) {
+        guard let statistics else {
+            tableView.tableHeaderView = nil
+            return
+        }
+        let isNew = tableView.tableHeaderView == nil
+        statsCard.show(statistics, animated: true)
+        layoutStatsHeader()
+        if isNew { LitMotion.rise(statsCard) }
+    }
+
+    /// A table does not measure its header by itself.
+    private func layoutStatsHeader() {
+        let width = tableView.bounds.width
+        guard width > 0, statsCard.statistics != nil else { return }
+        statsCard.applyTheme()
+        let height = statsCard.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                                       verticalFittingPriority: .fittingSizeLevel).height.rounded(.up)
+        let size = CGSize(width: width, height: height + 16)
+        guard tableView.tableHeaderView !== statsHeader || statsHeader.frame.size != size else { return }
+        statsCard.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        statsHeader.frame = CGRect(origin: .zero, size: size)
+        tableView.tableHeaderView = statsHeader
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if tableView.tableHeaderView === statsHeader { layoutStatsHeader() }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if tableView.tableHeaderView === statsHeader { layoutStatsHeader() }
+    }
+
+    private func scheduleLoadingDeadline() {
+        loadingDeadline?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.tableView.isHidden = true
+            self.activityIndicator.stopAnimating()
+            self.emptyIcon.isHidden = true
+            self.emptyLabel.isHidden = true
+            self.errorView.sora.isHidden = false
+        }
+        loadingDeadline = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationItem.title = viewModel.title
@@ -183,11 +265,12 @@ final class ActivityViewController: SoramitsuViewController {
                                      target: self,
                                      action: #selector(close))
 
+        closeButton.accessibilityLabel = R.string.localizable.commonClose(preferredLanguages: .currentLocale)
         navigationItem.rightBarButtonItem = viewModel.isNeedCloseButton ? closeButton : nil
 
         soramitsuView.sora.backgroundColor = backgroundColor
-        view.addSubviews(tableView, emptyLabel, errorView)
-        tableView.addSubview(activityIndicator)
+        view.addSubviews(tableView, emptyIcon, emptyLabel, errorView)
+        view.addSubview(activityIndicator)
     }
 
     private func setupConstraints() {
@@ -196,15 +279,18 @@ final class ActivityViewController: SoramitsuViewController {
             activityIndicator.centerYAnchor.constraint(equalTo: errorView.centerYAnchor),
 
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            // The list is a card in the content column; the empty and failed states keep to it too.
+            tableView.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.litColumnGuide.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            emptyLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
+            emptyIcon.centerXAnchor.constraint(equalTo: emptyLabel.centerXAnchor),
+            emptyIcon.bottomAnchor.constraint(equalTo: emptyLabel.topAnchor, constant: -12),
+            emptyLabel.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor, constant: 16),
             emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            errorView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
+            errorView.leadingAnchor.constraint(equalTo: view.litColumnGuide.leadingAnchor, constant: 16),
             errorView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             errorView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
@@ -251,11 +337,17 @@ final class ActivityViewController: SoramitsuViewController {
 extension ActivityViewController: ActivityViewProtocol {
     func stopAnimating() {
         DispatchQueue.main.async {
+            self.loadingDeadline?.cancel()
+            self.tableView.isHidden = false
             self.activityIndicator.stopAnimating()
         }
     }
 
     func resetPagination() {
+        scheduleLoadingDeadline()
+        errorView.sora.isHidden = true
+        emptyIcon.isHidden = true
+        emptyLabel.isHidden = true
         activityIndicator.startAnimating()
         viewModel.resetPagination()
     }
@@ -285,7 +377,7 @@ extension ActivityViewController: Localizable {
         errorView.titleLabel.sora.text = R.string.localizable.activityErrorTitle(preferredLanguages: languages)
         errorView.button.sora.attributedText = SoramitsuTextItem(text: R.string.localizable.commonRefresh(preferredLanguages: languages),
                                                                  fontData: FontType.textBoldS,
-                                                                 textColor: .fgSecondary,
+                                                                 textColor: .fgInverted,
                                                                  alignment: .center)
     }
 }

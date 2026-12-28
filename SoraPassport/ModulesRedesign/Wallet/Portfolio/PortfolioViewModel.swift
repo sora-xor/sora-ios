@@ -8,6 +8,7 @@ final class PortfolioPreferences: PortfolioSlotStoring {
     static let scopeKey = "portfolio.scope.v1"
     static let lensKey = "portfolio.lens.v1"
     static let slotsKey = "portfolio.slots.v1"
+    static let chartRangeKey = "portfolio.chartRange.v1"
 
     private let defaults: UserDefaults
 
@@ -23,6 +24,12 @@ final class PortfolioPreferences: PortfolioSlotStoring {
     var lens: PortfolioLens {
         get { defaults.string(forKey: Self.lensKey).flatMap(PortfolioLens.init(rawValue:)) ?? .tokens }
         set { defaults.set(newValue.rawValue, forKey: Self.lensKey) }
+    }
+
+    /// How far back the hero card's line looks.
+    var chartRange: StatsRange {
+        get { defaults.string(forKey: Self.chartRangeKey).flatMap(StatsRange.init(rawValue:)) ?? .day }
+        set { defaults.set(newValue.rawValue, forKey: Self.chartRangeKey) }
     }
 
     private var allSlots: [String: [String: Int]] {
@@ -43,6 +50,39 @@ final class PortfolioPreferences: PortfolioSlotStoring {
         all[Self.key(scope: scope, lens: lens)] = slots
         allSlots = all
     }
+
+    /// Reconcile persisted addresses only after the account repository supplies its full inventory.
+    func retainWallets(_ ids: Set<String>) {
+        if case let .wallet(id) = scope, !ids.contains(id) { scope = nil }
+        guard !ids.isEmpty else {
+            defaults.removeObject(forKey: Self.slotsKey)
+            return
+        }
+
+        guard let saved = defaults.dictionary(forKey: Self.slotsKey) else { return }
+        var retained = saved.filter { key, _ in
+            guard let separator = key.lastIndex(of: "|"),
+                  case let .wallet(id) = PortfolioScope(storageKey: String(key[..<separator])) else { return true }
+            return ids.contains(id)
+        }
+        // The all-wallets chart also reserves colours by wallet address inside its slot map.
+        let walletChart = Self.key(scope: .allWallets, lens: .wallets)
+        var changed = retained.count != saved.count
+        if let slots = retained[walletChart] as? [String: Any] {
+            let active = slots.filter { ids.contains($0.key) }
+            if active.count != slots.count {
+                retained[walletChart] = active
+                changed = true
+            }
+        }
+        if changed {
+            if retained.isEmpty {
+                defaults.removeObject(forKey: Self.slotsKey)
+            } else {
+                defaults.set(retained, forKey: Self.slotsKey)
+            }
+        }
+    }
 }
 
 /// The source of the dashboard's numbers: the live wallets, or the debug sample.
@@ -62,10 +102,18 @@ protocol PortfolioDataSource: AnyObject {
     func asset(_ id: String) -> (symbol: String, icon: String?)?
 }
 
+/// What VoiceOver offers on a token's row besides showing where it is held.
+enum PortfolioRowAction: Equatable {
+    /// To another of the owner's own wallets.
+    case move
+    case swap
+}
+
 enum PortfolioQuickAction: Equatable {
     case send
     case receive
-    case move
+    /// Between SORA and Ethereum. (Between the owner's wallets is Move, on a token's own page.)
+    case bridge
     case swap
 }
 
@@ -82,6 +130,7 @@ enum PortfolioRoute: Equatable {
 @MainActor
 final class PortfolioViewModel {
     var onRender: ((PortfolioRender) -> Void)?
+    var onDetailChange: (() -> Void)?
     var onRoute: ((PortfolioRoute) -> Void)?
 
     private(set) var render: PortfolioRender?
@@ -100,7 +149,9 @@ final class PortfolioViewModel {
         self.dataSource = dataSource
         self.preferences = preferences
         self.now = now
-        state = PortfolioPresentationState(scope: .allWallets, lens: preferences.lens)
+        // Tokens, whatever an earlier build stored: the home has no lens switch to leave
+        // Networks or Wallets again.
+        state = PortfolioPresentationState(scope: .allWallets, lens: .tokens)
         state.scope = resolvedScope(preferences.scope, snapshot: dataSource.snapshot)
         dataSource.onChange = { [weak self] _ in self?.snapshotDidChange() }
     }
@@ -147,9 +198,12 @@ final class PortfolioViewModel {
     }
 
     private func snapshotDidChange() {
-        let scope = resolvedScope(state.scope, snapshot: dataSource.snapshot)
+        // From the saved choice, so a second wallet opens All wallets unless the user chose one.
+        let scope = resolvedScope(preferences.scope, snapshot: dataSource.snapshot)
         if scope != state.scope { state.scope = scope }
         update()
+        // A locked balance can change while every dashboard row still looks the same.
+        onDetailChange?()
     }
 
     func update() {
@@ -170,6 +224,7 @@ final class PortfolioViewModel {
         state.highlighted = nil
         preferences.scope = resolved
         update()
+        onDetailChange?()
     }
 
     func selectLens(_ lens: PortfolioLens) {
@@ -190,23 +245,17 @@ final class PortfolioViewModel {
         update()
     }
 
-    /// A legend chip or a ray: the first tap highlights the group; a second tap on a token opens
-    /// Where it lives, on any other group it clears the highlight.
+    /// A legend chip or a piece of the rings: the first tap highlights the group or the network; a second
+    /// tap on a token opens Where it lives, on anything else it clears the highlight.
     func tapGroup(_ key: String) {
         if state.highlighted == key {
-            if state.lens == .tokens, key != PortfolioAllocation.otherKey {
+            if state.lens == .tokens, key != PortfolioAllocation.otherKey, PortfolioNetwork(rawValue: key) == nil {
                 onRoute?(.tokenDetail(tokenId: key, holdingId: nil))
             }
             state.highlighted = nil
         } else {
             state.highlighted = key
         }
-        update()
-    }
-
-    func clearHighlight() {
-        guard state.highlighted != nil else { return }
-        state.highlighted = nil
         update()
     }
 
@@ -240,7 +289,7 @@ final class PortfolioViewModel {
     }
 
     func tapScope() {
-        guard dataSource.snapshot.wallets.count >= 2 else { return }
+        guard !dataSource.snapshot.wallets.isEmpty else { return }
         onRoute?(.walletsSheet)
     }
 
@@ -264,13 +313,14 @@ final class PortfolioViewModel {
 
     // MARK: Queries for the coordinator
 
-    var walletSlots: [String: PortfolioSlot] {
-        PortfolioPresenter.walletSlots(dataSource.snapshot, store: preferences)
-    }
-
     func detailModel(tokenId: String, holdingId: String?) -> PortfolioDetailModel? {
-        PortfolioDetailPresenter.model(tokenId: tokenId, selectedHoldingId: holdingId, snapshot: dataSource.snapshot,
-                                       scope: state.scope, walletSlots: walletSlots)
+        let snapshot = dataSource.snapshot
+        let scope = state.scope
+        let values = PortfolioAggregator.walletValues(snapshot)
+        let slots = PortfolioPresenter.walletSlots(values, store: preferences)
+        let total = values.lazy.filter { scope.contains(walletId: $0.wallet.id) }.reduce(Decimal(0)) { $0 + $1.value }
+        return PortfolioDetailPresenter.model(tokenId: tokenId, selectedHoldingId: holdingId, snapshot: snapshot,
+                                              scope: scope, walletSlots: slots, scopeTotal: total)
     }
 
     func holding(_ id: String) -> PortfolioHolding? {
@@ -284,15 +334,6 @@ final class PortfolioViewModel {
                 if lhs.isSelected != rhs.isSelected { return lhs.isSelected }
                 return lhs.order < rhs.order
             }
-    }
-
-    /// Holdings that Move can start from: transferable, on a live network, with another wallet there.
-    var movableHoldings: [PortfolioHolding] {
-        let snapshot = dataSource.snapshot
-        return PortfolioAggregator.visibleHoldings(snapshot, scope: state.scope).filter { holding in
-            holding.transferable > 0 && snapshot.liveNetworks.contains(holding.network) &&
-                snapshot.wallets.contains { $0.id != holding.walletId && $0.networks.contains(holding.network) }
-        }
     }
 
     /// Holdings that can be swapped now.

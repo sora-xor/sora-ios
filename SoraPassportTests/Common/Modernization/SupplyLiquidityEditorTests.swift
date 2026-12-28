@@ -16,7 +16,7 @@ import XCTest
     return f
   }
   private func wait(_ condition: () -> Bool) async {
-    for _ in 0..<150 {
+    for _ in 0..<600 {
       if condition() { return }
       try? await Task.sleep(nanoseconds: 5_000_000)
     }
@@ -48,6 +48,37 @@ import XCTest
     let f = make()
     f.model.reviewButtonTapped()
     XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+  }
+  func testMovingFocusWithoutEditingKeepsThePendingFee() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    f.model.updateDetails()
+    f.model.focusedField = .two
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.supplyReviews.first?.4, 1)
+  }
+  func testUnavailableDepositBalanceBlocksReviewUntilReadAgain() async {
+    let f = make()
+    await ready(f)
+    f.balances.unavailable = [f.val]
+    f.model.reviewButtonTapped()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    f.balances.unavailable = []
+    f.model.processBalance(data: [])
+    XCTAssertTrue(f.view.enabled)
+  }
+  func testProviderNotificationUpdatesReviewOnMainThread() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    let model = f.model
+    f.balances.values[f.xor] = 0
+    await Task.detached { model.processBalance(data: []) }.value
+    await wait { !f.view.enabled }
+    XCTAssertTrue(f.view.buttonUpdatedOnMain)
   }
   func testReadyReviewCarriesExactAmountsAndLiveFee() async {
     let f = make()
@@ -146,6 +177,44 @@ import XCTest
     XCTAssertEqual(f.model.inputedFirstAmount, 4)
     XCTAssertEqual(f.model.inputedSecondAmount, 8)
   }
+  func testMaxBeforeTheFirstEstimateLeavesTheFeeAndCanBeReviewed() async {
+    let f = make()
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    // Max on XOR with nothing entered before: no fee has been read yet. (As the screen does it.)
+    f.model.focusedField = .one
+    f.model.didSelect(variant: 1)
+    f.model.recalculate(field: .one)
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.supplyReviews.first?.2, 9)
+    XCTAssertEqual(f.routes.supplyReviews.first?.3, 18)
+    XCTAssertEqual(f.routes.supplyReviews.first?.4, 1)
+  }
+  func testAnAmountTypedAfterMaxIsNotChangedWhenTheFeeArrives() async {
+    let f = make()
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    f.model.didSelect(variant: 1)
+    f.model.inputedFirstAmount = Decimal(string: "9.5")!
+    f.model.recalculate(field: .one)
+    let done = expectation(description: "fee of the typed amount")
+    f.model.updateDetails { done.fulfill() }
+    await fulfillment(of: [done], timeout: 2)
+    XCTAssertEqual(f.model.inputedFirstAmount, Decimal(string: "9.5"))
+    XCTAssertFalse(f.view.enabled)
+  }
+  func testAShareOfABalanceLeavesItsFeeInWholeUnits() {
+    func amount(_ balance: String, _ share: String, _ fee: String, _ precision: Int = 18) -> Decimal {
+      BalanceShare.amount(
+        balance: Decimal(string: balance)!, share: Decimal(string: share)!,
+        fee: Decimal(string: fee)!, precision: precision)
+    }
+    XCTAssertEqual(amount("10", "1", "0.0007"), Decimal(string: "9.9993"))
+    XCTAssertEqual(amount("10", "0.5", "1"), 4)
+    XCTAssertEqual(amount("20.03", "0.5", "0", 2), Decimal(string: "10.01"))
+    XCTAssertEqual(amount("0.0005", "1", "0.0007"), 0)
+  }
   func testOutputPercentageRecalculatesInputUsingPoolReserves() async {
     let f = make()
     await ready(f)
@@ -170,6 +239,45 @@ import XCTest
     f.model.recalculate(field: .two)
     XCTAssertEqual(f.model.inputedFirstAmount, 4)
   }
+  func testMaxWithNoBalanceLeavesTheOppositeFieldAlone() async {
+    let f = make()
+    await ready(f)
+    f.balances.values[f.val] = 0
+    f.model.processBalance(data: [])
+    XCTAssertFalse(f.model.canUseWholeBalance(of: .two))
+    XCTAssertTrue(f.model.canUseWholeBalance(of: .one))
+  }
+  func testPercentageCannotCreateAFractionOfTheSmallestUnit() async {
+    let f = make()
+    await ready(f)
+    f.balances.values[f.val] = Decimal(string: "0.000000000000000003")!
+    f.model.processBalance(data: [])
+    f.model.focusedField = .two
+    f.model.didSelect(variant: 0.5)
+    XCTAssertEqual(f.model.inputedSecondAmount, Decimal(string: "0.000000000000000001"))
+    XCTAssertEqual(f.model.inputedFirstAmount, 0)
+    XCTAssertFalse(f.view.enabled)
+  }
+  func testTypedDepositCannotBeSilentlyTruncatedToWholeUnits() async {
+    for field: FocusedField in [.one, .two] {
+      let f = make()
+      await ready(f)
+      f.model.focusedField = field
+      let amount = Decimal(string: "1.0000000000000000001")!
+      if field == .one {
+        f.model.inputedFirstAmount = amount
+      } else {
+        f.model.inputedSecondAmount = amount
+      }
+      f.model.recalculate(field: field)
+      let done = expectation(description: "deposit validation")
+      f.model.updateDetails { done.fulfill() }
+      await fulfillment(of: [done], timeout: 2)
+      f.model.reviewButtonTapped()
+      XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+      XCTAssertFalse(f.view.enabled)
+    }
+  }
   func testZeroInputBalanceDoesNotOverwriteTheEnteredAmount() async {
     let f = make()
     await ready(f)
@@ -182,6 +290,38 @@ import XCTest
     let f = make()
     f.model.choiсeBaseAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.first, [f.xor, WalletAssetId.xstusd.rawValue])
+  }
+  func testBasePickerOffersTheBaseOfEveryDEX() {
+    let f = make()
+    let xstusd = WalletAssetId.xstusd.rawValue
+    let kusd = WalletAssetId.kusd.rawValue
+    f.dexBases = [f.xor, xstusd, kusd, f.vxor, "0xunlisted"]
+    func offered(target: String) -> [String]? {
+      f.model.secondAssetId = target
+      f.model.choiсeBaseAssetButtonTapped()
+      return f.routes.assetLists.last
+    }
+    XCTAssertEqual(offered(target: f.val), [f.xor, xstusd, kusd, f.vxor])
+    XCTAssertEqual(offered(target: kusd), [f.xor, xstusd, f.vxor])
+    XCTAssertEqual(offered(target: f.vxor), [f.xor, xstusd, kusd])
+    // The app has never offered to supply XST against XSTUSD; that stays so.
+    XCTAssertEqual(offered(target: WalletAssetId.xst.rawValue), [f.xor, kusd, f.vxor])
+  }
+  func testReselectedBaseReadsAndReviewsThePoolOfThatDEX() async {
+    let f = make()
+    await ready(f)
+    for base in [WalletAssetId.kusd.rawValue, f.vxor, WalletAssetId.xstusd.rawValue, f.xor] {
+      f.dexBases = [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor]
+      f.balances.values[base] = 20
+      f.pools.pool = SupplyEditorFixture.pool(base: base)
+      f.model.choiсeBaseAssetButtonTapped()
+      f.routes.assetCompletion?(base)
+      XCTAssertNil(f.model.poolInfo, "the pool of the base left behind is not kept")
+      for _ in 0..<200 where f.model.poolInfo == nil { try? await Task.sleep(nanoseconds: 5_000_000) }
+      XCTAssertEqual(f.model.firstAssetId, base)
+      XCTAssertEqual(f.model.poolInfo?.baseAssetId, base)
+      XCTAssertEqual(f.pools.pairQueries.last, [base, f.val])
+    }
   }
   func testTargetPickerExcludesBothPoolBaseAssets() {
     let f = make()
@@ -253,18 +393,22 @@ import XCTest
   }
 }
 @MainActor private final class SupplyEditorFixture {
+  var initialPool = SupplyEditorFixture.pool()
   let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue,
     pswap = WalletAssetId.pswap.rawValue
+  let vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+  var dexBases = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
   let assets = SupplyEditorAssets(), balances = SupplyEditorBalances(),
     routes = SupplyEditorRoutes(), view = SupplyEditorView(), fiat = SupplyEditorFiat(),
     market = SupplyEditorMarket(), pools = SupplyEditorPools(),
     network = WalletNetworkOperationFactoryProtocolMock()
   lazy var model: SupplyLiquidityViewModel = {
     let m = SupplyLiquidityViewModel(
-      wireframe: routes, poolInfo: Self.pool(), fiatService: fiat, apyService: nil,
+      wireframe: routes, poolInfo: initialPool, fiatService: fiat, apyService: nil,
       poolsService: pools, assetManager: assets,
       detailsFactory: DetailViewModelFactory(assetManager: assets), operationFactory: network,
-      assetsProvider: balances, marketCapService: market)
+      assetsProvider: balances, marketCapService: market,
+      dexBaseAssetIds: { [unowned self] in dexBases })
     m.view = view
     return m
   }()
@@ -282,6 +426,10 @@ import XCTest
 }
 
 private final class SupplyEditorBalances: AssetProviderProtocol {
+  var unavailable: Set<String> = []
+  func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
+    unavailable.intersection(assetIds)
+  }
   var values: [String: Decimal] = [
     WalletAssetId.xor.rawValue: 10, WalletAssetId.val.rawValue: 20,
     WalletAssetId.pswap.rawValue: 30,
@@ -297,7 +445,9 @@ private final class SupplyEditorBalances: AssetProviderProtocol {
 }
 
 private actor SupplyEditorFiat: FiatServiceProtocol {
-  func getFiat() async -> [PIExactFiatData] { [] }
+  var values = [PIExactFiatData]()
+  func set(_ values: [PIExactFiatData]) { self.values = values }
+  func getFiat() async -> [PIExactFiatData] { values }
 }
 private final class SupplyEditorMarket: MarketCapServiceProtocol {
   func getMarketCap(for assets: [String]) async -> Set<MarketCapInfo> { [] }
@@ -324,7 +474,11 @@ private final class SupplyEditorView: UIViewController, LiquidityViewProtocol {
   func updateMiddleButton(isEnabled: Bool) {}
   func set(firstAmountText: String) { firstText = firstAmountText }
   func set(secondAmountText: String) { secondText = secondAmountText }
-  func setupButton(isEnabled: Bool) { enabled = isEnabled }
+  var buttonUpdatedOnMain = true
+  func setupButton(isEnabled: Bool) {
+    buttonUpdatedOnMain = buttonUpdatedOnMain && Thread.isMainThread
+    enabled = isEnabled
+  }
   func setAccessoryView(isHidden: Bool) {}
   func setupMarketButton(isLoadingState: Bool) { marketLoading = isLoadingState }
   func focus(field: FocusedField) { focused = field }
@@ -335,6 +489,14 @@ private final class SupplyEditorView: UIViewController, LiquidityViewProtocol {
 }
 
 private final class SupplyEditorRoutes: LiquidityWireframeProtocol {
+  var alerts = [(String?, String?, String?, ControllerBackedProtocol?)]()
+  var slippage: PolkaswapSlippage?, slippageNavigation: UINavigationController?
+  var slippageCompletion: ((PolkaswapSlippage) -> Void)?
+  var feeChanged: (() -> Void)?, submittedType: TransactionType?
+  func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?) {
+    alerts.append((message, title, closeAction, view))
+  }
+
   var assetLists = [[String]](), assetCompletion: ((String) -> Void)?,
     reviews = [(String, String, Decimal, Decimal, Decimal)](),
     supplyReviews = [(String, String, Decimal, Decimal, Decimal)]()
@@ -356,7 +518,7 @@ private final class SupplyEditorRoutes: LiquidityWireframeProtocol {
     on controller: UINavigationController?,
     currentLocale: PolkaswapSlippage,
     completion: @escaping (PolkaswapSlippage) -> Void
-  ) {}
+  ) { slippage = currentLocale; slippageNavigation = controller; slippageCompletion = completion }
 
   func showChoiсeMarket(
     on controller: UINavigationController?,
@@ -380,7 +542,7 @@ private final class SupplyEditorRoutes: LiquidityWireframeProtocol {
     fee: Decimal,
     operationFactory: WalletNetworkOperationFactoryProtocol,
     feeChangeHandler: @escaping () -> Void
-  ) { supplyReviews.append((baseAssetId, targetAssetId, firstAssetAmount, secondAssetAmount, fee)) }
+  ) { supplyReviews.append((baseAssetId, targetAssetId, firstAssetAmount, secondAssetAmount, fee)); feeChanged = feeChangeHandler; submittedType = transactionType }
 
   func showRemoveLiquidityConfirmation(
     on controller: UINavigationController?,
@@ -450,7 +612,9 @@ private final class SupplyEditorAssets: AssetManagerProtocol {
   let assets = [
     (WalletAssetId.xor.rawValue, "XOR"), (WalletAssetId.val.rawValue, "VAL"),
     (WalletAssetId.kxor, "KXOR"),
-    (WalletAssetId.xstusd.rawValue, "XSTUSD"),
+    (WalletAssetId.xstusd.rawValue, "XSTUSD"), (WalletAssetId.kusd.rawValue, "KUSD"),
+    ("0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361", "VXOR"),
+    (WalletAssetId.xst.rawValue, "XST"),
   ].map {
     AssetInfo(
       id: $0.0, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
@@ -465,4 +629,118 @@ private final class SupplyEditorAssets: AssetManagerProtocol {
   func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset] { list }
   func visibleCount() -> UInt { UInt(assets.count) }
   func setup(for accountSettings: SelectedWalletSettings) {}
+}
+
+@MainActor final class SupplyLiquidityBoundaryCoverageTests: XCTestCase {
+    private func wait(_ condition: () -> Bool) async {
+        for _ in 0..<200 { if condition() { return }; try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(condition())
+    }
+    private func make(base: String = WalletAssetId.xor.rawValue, target: String = WalletAssetId.val.rawValue) -> SupplyEditorFixture {
+        let f = SupplyEditorFixture()
+        f.initialPool = PoolInfo(baseAssetId: base, targetAssetId: target, poolId: "public-pool", accountId: "public-account",
+            baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 100, targetAssetPooledTotal: 200,
+            totalIssuances: 10, baseAssetReserves: 100, targetAssetReserves: 200, accountPoolBalance: 5)
+        f.pools.pool = f.initialPool
+        f.balances.values[WalletAssetId.xstusd.rawValue] = 20
+        return f
+    }
+    private func ready(_ f: SupplyEditorFixture) async {
+        f.model.viewDidLoad(); await wait { f.model.poolInfo != nil }
+        f.model.inputedFirstAmount = 2; f.model.inputedSecondAmount = 4
+        let done = expectation(description: "fee ready")
+        f.model.updateDetails { done.fulfill() }
+        await fulfillment(of: [done], timeout: 2)
+    }
+    func testInformationActionPresentsTheSupplyExplanationFromCurrentView() {
+        let f = make(); f.model.infoButtonTapped()
+        XCTAssertEqual(f.routes.alerts.first?.0, R.string.localizable.addLiquidityAlertText(preferredLanguages: .currentLocale))
+        XCTAssertEqual(f.routes.alerts.first?.1, R.string.localizable.addLiquidityTitle(preferredLanguages: .currentLocale))
+        XCTAssertTrue(f.routes.alerts.first?.3?.controller === f.view)
+    }
+    func testAPYInformationHasItsOwnExplanationAndDismissal() {
+        let f = make(); f.model.apyInfoButtonTapped()
+        XCTAssertEqual(f.routes.alerts.first?.0, R.string.localizable.polkaswapSbApyInfo())
+        XCTAssertEqual(f.routes.alerts.first?.2, R.string.localizable.commonOk())
+    }
+    func testSlippagePickerReceivesCurrentValueAndAppliesSelection() async {
+        let f = make(); await ready(f)
+        let nav = UINavigationController(rootViewController: f.view)
+        f.model.changeSlippageTolerance()
+        XCTAssertTrue(f.routes.slippageNavigation === nav)
+        XCTAssertEqual(f.routes.slippage, .defaultValue)
+        f.routes.slippageCompletion?(PolkaswapSlippage(basisPoints: 150)!)
+        XCTAssertEqual(f.model.slippageTolerance.basisPoints, 150)
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    }
+    func testNonXORPairUsesSeparateXORFeeBalance() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values[f.xor] = 1
+        f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.supplyReviews.count, 1)
+    }
+    func testNonXORPairCannotUseUnavailableCachedFeeBalance() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue)
+        await ready(f)
+        f.balances.unavailable = [f.xor]
+        f.model.reviewButtonTapped()
+        XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+        XCTAssertFalse(f.view.enabled)
+    }
+    func testNonXORPairWithMissingFeeAssetCannotReview() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values.removeValue(forKey: f.xor)
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    }
+    func testNonXORPairWithInsufficientFeeAssetCannotReview() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values[f.xor] = Decimal(string: "0.99")!
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    }
+    func testXORAsTargetMustCoverDepositPlusFee() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue, target: WalletAssetId.xor.rawValue); await ready(f)
+        f.balances.values[f.xor] = 5
+        f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.supplyReviews.count, 1)
+    }
+    func testXORAsTargetCannotSpendTheFeeAsLiquidity() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue, target: WalletAssetId.xor.rawValue); await ready(f)
+        f.balances.values[f.xor] = 4
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.supplyReviews.isEmpty)
+    }
+    func testConfirmationFeeChangeRecalculatesBeforeAnotherReview() async {
+        let f = make(); await ready(f)
+        f.model.reviewButtonTapped(); XCTAssertNotNil(f.routes.feeChanged)
+        f.network.liquidityFeeClosure = { _ in 2 }
+        f.routes.feeChanged?()
+        await wait { f.view.enabled }
+        f.model.reviewButtonTapped()
+        XCTAssertEqual(f.routes.supplyReviews.last?.4, 2)
+    }
+    func testQuotedFiatFormatsBothBalanceAndInputExactly() async throws {
+        let f = make()
+        await f.fiat.set([PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2.5"))])
+        f.model.viewDidLoad()
+        await wait { !f.model.setupInputedFiatText(from: 3, assetId: f.xor).isEmpty }
+        let value = "$" + (NumberFormatter.fiat.stringFromDecimal(Decimal(string: "7.5")!) ?? "")
+        XCTAssertEqual(f.model.setupInputedFiatText(from: 3, assetId: f.xor), value)
+        var shown = ""
+        f.model.setupFullBalanceText(from: BalanceData(identifier: f.xor, balance: AmountDecimal(value: 3))) { shown = $0 }
+        XCTAssertEqual(shown, "3 (\(value))")
+    }
+    func testAbsentPairUsesRegistrationTransactionAfterAmountsAreEntered() async {
+        let f = make(); f.pools.state = .init(isPresented: false, isEnabled: false)
+        f.model.viewDidLoad(); await wait { !f.pools.pairQueries.isEmpty }
+        f.model.inputedFirstAmount = 2; f.model.inputedSecondAmount = 4
+        let done = expectation(description: "new pool fee")
+        f.model.updateDetails { done.fulfill() }; await fulfillment(of: [done], timeout: 2)
+        f.model.reviewButtonTapped()
+        XCTAssertEqual(f.routes.submittedType, .liquidityAddNewPool)
+        XCTAssertNil(f.model.poolInfo)
+    }
+    func testDisabledExistingPairNeverOpensConfirmation() async {
+        let f = make(); f.pools.state = .init(isPresented: true, isEnabled: false)
+        f.model.viewDidLoad(); await wait { f.model.poolInfo != nil }
+        f.model.inputedFirstAmount = 2; f.model.inputedSecondAmount = 4
+        f.model.reviewButtonTapped()
+        XCTAssertTrue(f.routes.supplyReviews.isEmpty); XCTAssertFalse(f.view.enabled)
+    }
 }

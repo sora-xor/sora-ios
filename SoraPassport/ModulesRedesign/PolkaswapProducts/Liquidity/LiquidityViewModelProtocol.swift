@@ -18,6 +18,13 @@
 import SoraUIKit
 import UIKit
 
+extension AssetProviderProtocol {
+    func liquidityBalance(for assetId: String) -> BalanceData {
+        guard !isAwaitingFirstRead else { return .unavailable(identifier: assetId, notRead: true) }
+        return availableBalance(for: assetId, missingAsZero: true) ?? .unavailable(identifier: assetId)
+    }
+}
+
 protocol LiquidityViewModelProtocol: InputAccessoryViewDelegate {
     var title: String? { get }
     var imageName: String? { get }
@@ -44,6 +51,8 @@ protocol LiquidityViewModelProtocol: InputAccessoryViewDelegate {
     func reviewButtonTapped()
     func recalculate(field: FocusedField)
     func viewWillAppear()
+    /// Whether "Max" beside this field's balance has anything to enter.
+    func canUseWholeBalance(of field: FocusedField) -> Bool
 }
 
 extension LiquidityViewModelProtocol {
@@ -56,4 +65,14 @@ extension LiquidityViewModelProtocol {
     var firstFieldEmptyStateFullFiatText: String? { "" }
     var secondFieldEmptyStateFullFiatText: String? { "" }
     func viewWillAppear() {}
+    func canUseWholeBalance(of field: FocusedField) -> Bool { true }
+}
+
+/// "Max" and the percentages beside a balance.
+enum BalanceShare {
+    /// The amount a share of a balance enters: what is left of the share after the fee the same asset pays,
+    /// cut down to a whole unit of the asset, and never less than nothing.
+    static func amount(balance: Decimal, share: Decimal, fee: Decimal, precision: Int) -> Decimal {
+        max(.zero, balance * share - fee).rounded(with: precision, mode: .down)
+    }
 }

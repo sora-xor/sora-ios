@@ -16,8 +16,39 @@
 // limitations under the License.
 
 import Foundation
-import SSFUtils
 
 struct NominateCall: Codable {
-    let targets: [MultiAddress]
+    let targets: [Data]
+
+    private enum CodingKeys: String, CodingKey {
+        case targets
+    }
+
+    init(targets: [Data]) {
+        self.targets = targets
+    }
+
+    // The runtime expects Vec<AccountId32>. Check each boundary before SSF
+    // concatenates the fixed arrays, even when their total length looks right.
+    private var validTargets: Bool {
+        UInt32(exactly: targets.count) != nil && targets.allSatisfy { $0.count == 32 }
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try fields.decode([Data].self, forKey: .targets)
+        guard validTargets else {
+            throw DecodingError.dataCorruptedError(forKey: .targets, in: fields,
+                                                    debugDescription: "Expected a vector of AccountId32")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        guard validTargets else {
+            throw EncodingError.invalidValue(targets, .init(codingPath: encoder.codingPath,
+                                                             debugDescription: "Expected a vector of AccountId32"))
+        }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(targets, forKey: .targets)
+    }
 }

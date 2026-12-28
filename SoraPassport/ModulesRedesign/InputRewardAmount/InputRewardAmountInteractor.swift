@@ -28,6 +28,8 @@ protocol InputRewardAmountInteractorInputProtocol: AnyObject {
 
 protocol InputRewardAmountInteractorOutputProtocol: AnyObject {
     func received(_ balance: Decimal)
+    /// The balance could not be read. It is not known, so it is not zero either.
+    func balanceUnavailable()
     func referralBalanceOperationReceived(with result: Result<String, Error>)
 }
 
@@ -36,44 +38,49 @@ final class InputRewardAmountInteractor {
 
     private var networkFacade: WalletNetworkOperationFactoryProtocol?
     private let operationFactory: ReferralsOperationFactoryProtocol
-    private var feeAsset: AssetInfo
+    private let feeAsset: AssetInfo
+    private let isSelected: () -> Bool
 
     init(networkFacade: WalletNetworkOperationFactoryProtocol,
          operationFactory: ReferralsOperationFactoryProtocol,
-         feeAsset: AssetInfo) {
+         feeAsset: AssetInfo,
+         isSelected: @escaping () -> Bool = { true }) {
         self.networkFacade = networkFacade
         self.operationFactory = operationFactory
         self.feeAsset = feeAsset
+        self.isSelected = isSelected
     }
 }
 
 extension InputRewardAmountInteractor: InputRewardAmountInteractorInputProtocol {
     func getBalance() {
-        if let operation = networkFacade?.fetchBalanceOperation([feeAsset.identifier]) {
-            operation.targetOperation.completionBlock = { [weak self] in
-                if let balance = try? operation.targetOperation.extractResultData(), let balance = balance?.first {
-                    self?.presenter?.received(balance.balance.decimalValue)
-                }
-            }
-            OperationManagerFacade.sharedManager.enqueue(operations: operation.allOperations, in: .transient)
+        guard let operation = networkFacade?.fetchBalanceOperation([feeAsset.identifier]) else {
+            presenter?.balanceUnavailable()
+            return
         }
+        operation.targetOperation.completionBlock = { [weak self] in
+            let balances = try? operation.targetOperation.extractResultData()
+            if let balance = (balances ?? nil)?.first, !balance.isUnavailable {
+                self?.presenter?.received(balance.balance.decimalValue)
+            } else {
+                self?.presenter?.balanceUnavailable()
+            }
+        }
+        OperationManagerFacade.sharedManager.enqueue(operations: operation.allOperations, in: .transient)
     }
 
     func sendReferralBalanceRequest(with type: InputRewardAmountType, decimalBalance: Decimal) {
-        guard decimalBalance > 0,
-              let balance = decimalBalance.toSubstrateAmount(precision: 18),
-              balance > 0 else {
+        guard isSelected(), feeAsset.precision == 18,
+              let balance = decimalBalance.exactTransferUnits(precision: 18) else {
             presenter?.referralBalanceOperationReceived(
                 with: .failure(WalletNetworkOperationFactoryError.invalidAmount)
             )
             return
         }
 
-        var operation = operationFactory.createExtrinsicReserveReferralBalanceOperation(with: balance)
-
-        if type == .unbond {
-            operation = operationFactory.createExtrinsicUnreserveReferralBalanceOperation(with: balance)
-        }
+        let operation = type == .unbond
+            ? operationFactory.createExtrinsicUnreserveReferralBalanceOperation(with: balance)
+            : operationFactory.createExtrinsicReserveReferralBalanceOperation(with: balance)
 
         operation.completionBlock = { [weak self] in
             guard let result = operation.result else {

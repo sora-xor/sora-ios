@@ -45,6 +45,8 @@ final class ConfirmSwapViewModel {
     var swapVariant: SwapVariant
     var minMaxValue: Decimal
     private var dexId: UInt32
+    /// The route of the quote on screen; empty until the review's first quote.
+    private var quoteRoute: [String] = []
     private let interactor: PolkaswapMainInteractorInputProtocol
     private var quoteParams: PolkaswapMainInteractorQuoteParams
     private weak var assetsProvider: AssetProviderProtocol?
@@ -53,42 +55,63 @@ final class ConfirmSwapViewModel {
             setupItems?(items)
         }
     }
+    private let quoteExpansion = SwapQuoteExpansion()
     private var isQuoteAvailable = true
-    private var isEnoughtBalance: Bool = true {
-        didSet {
-            guard oldValue != isEnoughtBalance, let firstAsset = assetManager.assetInfo(for: firstAssetId) else { return }
-            let insufficientBalanceText = R.string.localizable.polkaswapInsufficientBalance(firstAsset.symbol, preferredLanguages: .currentLocale)
-            let buttonText = isEnoughtBalance ? R.string.localizable.commonConfirm(preferredLanguages: .currentLocale) : insufficientBalanceText
-            let disableColor = SoramitsuUI.shared.theme.palette.color(.fgPrimary).withAlphaComponent(0.04)
-            let textColor: SoramitsuColor = isEnoughtBalance ? .bgSurface : .custom(uiColor: disableColor)
-            let buttonAttributedText = SoramitsuTextItem(text: buttonText,
-                                                         fontData: FontType.buttonM,
-                                                         textColor: textColor,
-                                                         alignment: .center)
-            items.compactMap { $0 as? SoramitsuButtonItem }.first?.title = buttonAttributedText
-            items.compactMap { $0 as? SoramitsuButtonItem }.first?.isEnable = isEnoughtBalance
-            reloadItems?(items)
+    private enum ReviewState: Equatable {
+        case ready, priceUnavailable, feeUnavailable, balanceUnavailable, insufficient(String)
+        case submitting(UUID), submitted, failed
+
+        var isLocked: Bool {
+            switch self {
+            case .submitting, .submitted, .failed: return true
+            default: return false
+            }
+        }
+
+        var shortfall: String? {
+            if case let .insufficient(message) = self { return message }
+            return nil
         }
     }
-    
-    private var firstAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
+
+    private var reviewState: ReviewState = .balanceUnavailable {
         didSet {
-            updateBalanceAvailability()
+            guard oldValue != reviewState,
+                  let button = items.compactMap({ $0 as? SoramitsuButtonItem }).first else { return }
+            button.title = confirmationTitle
+            button.isEnable = reviewState == .ready
+            if oldValue.shortfall != reviewState.shortfall {
+                var rows = items.filter { !($0 is WalletInlineNoticeItem) }
+                if let message = reviewState.shortfall {
+                    rows.insert(WalletInlineNoticeItem(message), at: rows.count - 1)
+                }
+                items = rows
+            } else {
+                reloadItems?(items)
+            }
         }
     }
-    
-    private var secondAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
-        didSet {
-            updateBalanceAvailability()
+
+    private var confirmationTitle: SoramitsuTextItem {
+        let text: String
+        switch reviewState {
+        case .ready: text = WalletUX.text("Confirm swap")
+        case .priceUnavailable: text = WalletUX.text("Price unavailable")
+        case .feeUnavailable: text = WalletUX.text("Network fee unavailable")
+        case .balanceUnavailable: text = WalletUX.text("Balance unavailable")
+        case .insufficient: text = R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+        case .submitting: text = WalletUX.text("Submitting swap…")
+        case .submitted: text = WalletUX.text("Swap submitted")
+        case .failed: text = WalletUX.text("Swap failed")
         }
+        return SoramitsuTextItem(text: text, fontData: FontType.buttonM,
+                                  textColor: reviewState == .ready ? .fgInverted : .fgSecondary, alignment: .center)
     }
-    private var feeAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
-        didSet {
-            updateBalanceAvailability()
-        }
-    }
+
     private lazy var detailsFactory = DetailViewModelFactory(assetManager: assetManager)
     private let fiatData: [PIExactFiatData]
+    var keepsConfirmInReach: Bool { true }
+
     var title: String? {
         return nil
     }
@@ -142,67 +165,57 @@ final class ConfirmSwapViewModel {
         self.eventCenter.add(observer: self)
     }
     
-    private func updateBalanceData() {
-        firstAssetBalance = assetsProvider?.getBalances(with: [firstAssetId]).first
-            ?? .unavailable(identifier: firstAssetId)
-        secondAssetBalance = assetsProvider?.getBalances(with: [secondAssetId]).first
-            ?? .unavailable(identifier: secondAssetId)
-        let feeAssetId = assetManager.getAssetList()?.first(where: { $0.isFeeAsset })?.assetId ?? WalletAssetId.xor.rawValue
-        feeAssetBalance = assetsProvider?.getBalances(with: [feeAssetId]).first
-            ?? .unavailable(identifier: feeAssetId)
+    /// Only require balances that fund this swap. A missing fee balance must not be read as zero.
+    private func currentReviewState() -> ReviewState {
+        reviewState.isLocked ? reviewState : validateReview()
     }
 
-    private func updateBalanceAvailability() {
-        let maximumSpend = swapVariant == .desiredOutput
-            ? minMaxValue
-            : firstAssetAmount
+    private func validateReview() -> ReviewState {
         guard isQuoteAvailable,
-              fee > 0,
-              !firstAssetBalance.isUnavailable,
-              !firstAssetId.isEmpty,
-              !secondAssetId.isEmpty,
-              firstAssetId != secondAssetId,
-              maximumSpend > 0,
-              maximumSpend <= firstAssetBalance.balance.decimalValue,
+              !firstAssetId.isEmpty, !secondAssetId.isEmpty, firstAssetId != secondAssetId,
               let fromAsset = assetManager.assetInfo(for: firstAssetId),
-              let toAsset = assetManager.assetInfo(for: secondAssetId),
-              let feeAsset = assetManager.getAssetList()?.first(where: { $0.isFeeAsset }) else {
-            isEnoughtBalance = false
-            return
+              let toAsset = assetManager.assetInfo(for: secondAssetId) else { return .priceUnavailable }
+        guard fee > 0, let feeAsset = assetManager.getAssetList()?.first(where: { $0.isFeeAsset }) else {
+            return .feeUnavailable
         }
-
+        func available(_ assetId: String) -> Decimal? {
+            guard let assetsProvider, !assetsProvider.isAwaitingFirstRead else { return nil }
+            return assetsProvider.availableBalance(for: assetId)?.balance.decimalValue
+        }
+        let maximumSpend = swapVariant == .desiredOutput ? minMaxValue : firstAssetAmount
+        guard maximumSpend > 0 else { return .priceUnavailable }
+        guard let spendable = available(firstAssetId) else { return .balanceUnavailable }
         if fromAsset.isFeeAsset {
-            guard fromAsset.assetId == feeAsset.assetId,
-                  maximumSpend + fee <= firstAssetBalance.balance.decimalValue else {
-                isEnoughtBalance = false
-                return
-            }
-            isEnoughtBalance = true
-            return
+            guard fromAsset.assetId == feeAsset.assetId else { return .feeUnavailable }
+            let needed = maximumSpend + fee
+            guard !needed.isNaN else { return .priceUnavailable }
+            guard needed > spendable else { return .ready }
+            return .insufficient(WalletUX.format("You need %@ more %@ for the swap and fee.",
+                                                (needed - spendable).transactionAmountText, feeAsset.symbol))
         }
 
+        guard let feeBalance = available(feeAsset.assetId) else { return .balanceUnavailable }
+        var feeFunds = feeBalance
         if toAsset.isFeeAsset {
-            let guaranteedReceive = swapVariant == .desiredInput
-                ? minMaxValue
-                : secondAssetAmount
-            guard toAsset.assetId == feeAsset.assetId,
-                  !secondAssetBalance.isUnavailable,
-                  guaranteedReceive > 0,
-                  secondAssetBalance.balance.decimalValue + guaranteedReceive >= fee else {
-                isEnoughtBalance = false
-                return
+            guard toAsset.assetId == feeAsset.assetId else { return .feeUnavailable }
+            let guaranteedReceive = swapVariant == .desiredInput ? minMaxValue : secondAssetAmount
+            guard guaranteedReceive > 0 else { return .priceUnavailable }
+            feeFunds += guaranteedReceive
+            guard !feeFunds.isNaN else { return .balanceUnavailable }
+        }
+        if maximumSpend > spendable {
+            let missing = (maximumSpend - spendable).transactionAmountText
+            if fee > feeFunds {
+                return .insufficient(WalletUX.format("You need %@ more %@ to swap and %@ more %@ for the fee.",
+                                                    missing, fromAsset.symbol, (fee - feeFunds).transactionAmountText, feeAsset.symbol))
             }
-            isEnoughtBalance = true
-            return
+            return .insufficient(WalletUX.format("You need %@ more %@ to swap.", missing, fromAsset.symbol))
         }
-
-        guard feeAssetBalance.identifier == feeAsset.assetId,
-              !feeAssetBalance.isUnavailable,
-              feeAssetBalance.balance.decimalValue >= fee else {
-            isEnoughtBalance = false
-            return
+        if fee > feeFunds {
+            return .insufficient(WalletUX.format("You need %@ more %@ for the fee.",
+                                                (fee - feeFunds).transactionAmountText, feeAsset.symbol))
         }
-        isEnoughtBalance = true
+        return .ready
     }
 
     private func hasCurrentExactQuote() -> Bool {
@@ -216,15 +229,44 @@ final class ConfirmSwapViewModel {
               amounts.toAmount > 0 else {
             return false
         }
-        let expectedLimit = swapVariant == .desiredInput
-            ? slippageTolerance.minimumAmount(for: amounts.toAmount)
-            : slippageTolerance.maximumAmount(for: amounts.toAmount)
+        let expectedLimit = slippageLimit(for: amounts)
         let amountsMatch = swapVariant == .desiredInput
             ? firstAssetAmount == amounts.fromAmount
                 && secondAssetAmount == amounts.toAmount
             : firstAssetAmount == amounts.toAmount
                 && secondAssetAmount == amounts.fromAmount
-        return amountsMatch && minMaxValue == expectedLimit
+        // The signer needs the decimals the quote was decoded with, and a
+        // limit of less than one unit of its asset cannot be signed.
+        return amountsMatch
+            && amounts.sourcePrecision != nil && amounts.destinationPrecision != nil
+            && minMaxValue > 0 && minMaxValue == expectedLimit
+    }
+
+    /// The slippage limit of a quote as it is signed: the least received in
+    /// whole units of the destination asset, or the most sold in whole units
+    /// of the source asset. The review shows, checks balances against and
+    /// submits this value.
+    private func slippageLimit(for amounts: SwapQuoteAmounts) -> Decimal {
+        amounts.slippageLimit(slippageTolerance,
+                              direction: swapVariant,
+                              fromAsset: assetManager.assetInfo(for: firstAssetId),
+                              toAsset: assetManager.assetInfo(for: secondAssetId))
+    }
+
+    /// What a Confirm button was drawn with. A newer quote changes the model
+    /// before the screen is redrawn; the button still on screen belongs to
+    /// the quote it shows and does not submit another.
+    private struct ShownQuote: Equatable {
+        let firstAssetAmount: Decimal
+        let secondAssetAmount: Decimal
+        let limit: Decimal
+        let dexId: UInt32
+        let route: [String]
+    }
+
+    private var shownQuote: ShownQuote {
+        ShownQuote(firstAssetAmount: firstAssetAmount, secondAssetAmount: secondAssetAmount, limit: minMaxValue,
+                   dexId: dexId, route: quoteRoute)
     }
 }
  
@@ -236,7 +278,7 @@ extension ConfirmSwapViewModel: EventVisitorProtocol {
 
 extension ConfirmSwapViewModel: ConfirmViewModelProtocol {
     func viewDidLoad() {
-        updateBalanceData()
+        reviewState = currentReviewState()
         setupContent()
         assetsProvider?.add(observer: self)
     }
@@ -245,9 +287,12 @@ extension ConfirmSwapViewModel: ConfirmViewModelProtocol {
 extension ConfirmSwapViewModel: AssetProviderObserverProtocol {
     func processBalance(data: [BalanceData]) {
         if Thread.isMainThread {
-            updateBalanceData()
+            reviewState = currentReviewState()
         } else {
-            DispatchQueue.main.async { [weak self] in self?.updateBalanceData() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.reviewState = self.currentReviewState()
+            }
         }
     }
 }
@@ -263,17 +308,16 @@ extension ConfirmSwapViewModel {
 
     func setupContent() {
         guard let firstAsset = assetManager.assetInfo(for: firstAssetId) else { return }
-        let firstAssetFormatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: firstAsset.precision)
-        
         let secondAsset = assetManager.assetInfo(for: secondAssetId)
-        let secondAssetFormatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: secondAsset?.precision ?? 18)
-        
-        let firstAssetImageModel = ConfirmAssetViewModel(imageViewModel: WalletSvgImageViewModel(svgString: firstAsset.icon ?? ""),
-                                                         amountText: firstAssetFormatter.stringFromDecimal(firstAssetAmount) ?? "",
+        // A token list refresh must not change the decimals of the quote under review.
+        let paidPrecision = amounts.sourcePrecision.map(Int.init) ?? Int(firstAsset.precision)
+        let receivedPrecision = amounts.destinationPrecision.map(Int.init) ?? Int(secondAsset?.precision ?? 18)
+        let firstAssetImageModel = ConfirmAssetViewModel(imageViewModel: WalletSvgImageViewModel(reviewing: firstAsset, id: firstAssetId),
+                                                         amountText: SwapAmountText.string(firstAssetAmount, precision: paidPrecision, roundingUp: true),
                                                          symbol: firstAsset.symbol)
         
-        let secondAssetImageModel = ConfirmAssetViewModel(imageViewModel: WalletSvgImageViewModel(svgString: secondAsset?.icon ?? ""),
-                                                          amountText: secondAssetFormatter.stringFromDecimal(secondAssetAmount) ?? "",
+        let secondAssetImageModel = ConfirmAssetViewModel(imageViewModel: WalletSvgImageViewModel(reviewing: secondAsset, id: secondAssetId),
+                                                          amountText: SwapAmountText.string(secondAssetAmount, precision: receivedPrecision, roundingUp: false),
                                                           symbol: secondAsset?.symbol ?? "")
         
         let confirmAssetsItem = ConfirmAssetsItem(firstAssetImageModel: firstAssetImageModel,
@@ -281,13 +325,10 @@ extension ConfirmSwapViewModel {
                                                   operationImageName: "Wallet/swapArrow")
         
         let symbol = swapVariant == .desiredInput ? "\(secondAsset?.symbol ?? "")" : "\(firstAsset.symbol)"
-        let amount = swapVariant == .desiredInput
-            ? slippageTolerance.minimumAmount(for: amounts.toAmount)
-            : slippageTolerance.maximumAmount(for: amounts.toAmount)
+        let amount = slippageLimit(for: amounts)
         
-        let amountText = NumberFormatter.cryptoAssets.stringFromDecimal(amount) ?? ""
-        let minMaxAmountText =  "\(amountText) \(symbol)"
-        
+        let minMaxAmountText = "\(amount.transactionAmountText) \(symbol)"
+
         let minReward = R.string.localizable.polkaswapOutputEstimated(minMaxAmountText,
                                                                       preferredLanguages: .currentLocale)
         let maxSold = R.string.localizable.polkaswapInputEstimated(minMaxAmountText,
@@ -301,34 +342,34 @@ extension ConfirmSwapViewModel {
         
         let minimalRewardTextItem = SoraTextItem(text: minimalRewardAttributedText)
         
-        let detailItem = ConfirmDetailsItem(detailViewModels: details)
+        let detailItem = ConfirmDetailsItem(detailViewModels: details, quoteExpansion: quoteExpansion)
         
         let slipageItem = ConfirmOptionsItem(toleranceText: slippageTolerance.displayValue, market: market)
         
-        let buttonText = SoramitsuTextItem(text: R.string.localizable.commonConfirm(preferredLanguages: .currentLocale),
-                                           fontData: FontType.buttonM,
-                                           textColor: .bgSurface,
-                                           alignment: .center)
-        let buttonItem = SoramitsuButtonItem(title: buttonText,
+        let shown = shownQuote
+        let buttonItem = SoramitsuButtonItem(title: confirmationTitle,
                                              buttonBackgroudColor: .additionalPolkaswap,
-                                             isEnable: isEnoughtBalance) { [weak self] in
-            self?.submit()
+                                             isEnable: reviewState == .ready) { [weak self] in
+            guard let self, self.shownQuote == shown else { return }
+            self.submit()
         }
-        items = [confirmAssetsItem,
-                 SoramitsuTableViewSpacerItem(space: 24, color: .custom(uiColor: .clear)),
-                 minimalRewardTextItem,
-                 SoramitsuTableViewSpacerItem(space: 24, color: .custom(uiColor: .clear)),
-                 detailItem,
-                 SoramitsuTableViewSpacerItem(space: 24, color: .custom(uiColor: .clear)),
-                 slipageItem,
-                 SoramitsuTableViewSpacerItem(space: 24, color: .custom(uiColor: .clear)),
-                 buttonItem]
+        let gap = { SoramitsuTableViewSpacerItem(space: 12, color: .custom(uiColor: .clear)) }
+        var rows: [SoramitsuTableViewItemProtocol] = [confirmAssetsItem, gap()]
+        if !details.contains(where: { $0.swapRole == .limit && $0.assetAmountText.attributedString.string == minMaxAmountText }) {
+            rows += [minimalRewardTextItem, gap()]
+        }
+        if !details.isEmpty { rows += [detailItem, gap()] }
+        rows += [slipageItem, gap()]
+        if let message = reviewState.shortfall { rows.append(WalletInlineNoticeItem(message)) }
+        rows.append(buttonItem)
+        items = rows
     }
-    
+
     func submit() {
-        updateBalanceData()
-        guard isEnoughtBalance, hasCurrentExactQuote() else {
-            isEnoughtBalance = false
+        reviewState = currentReviewState()
+        guard reviewState == .ready else { return }
+        guard hasCurrentExactQuote() else {
+            reviewState = .priceUnavailable
             return
         }
 
@@ -347,39 +388,58 @@ extension ConfirmSwapViewModel {
         let estimatedAmount = AmountDecimal(value: secondAssetAmount)
         let destinationAsset = secondAssetId
         
+        var context = [TransactionContextKeys.transactionType: TransactionType.swap.rawValue,
+                       TransactionContextKeys.estimatedAmount: estimatedAmount.stringValue,
+                       TransactionContextKeys.marketType: market.rawValue,
+                       TransactionContextKeys.slippage: slippageTolerance.contextValue,
+                       TransactionContextKeys.desire: swapVariant.rawValue,
+                       TransactionContextKeys.minMaxValue: AmountDecimal(value: minMaxValue).stringValue,
+                       TransactionContextKeys.dex: "\(dexId)"]
+        // The decimals the reviewed amounts were scaled by. The signer scales
+        // by its own and refuses when they differ.
+        if let sourcePrecision = amounts.sourcePrecision, let destinationPrecision = amounts.destinationPrecision {
+            context[TransactionContextKeys.sourcePrecision] = String(sourcePrecision)
+            context[TransactionContextKeys.destinationPrecision] = String(destinationPrecision)
+        }
         let transferInfo = TransferInfo(source: "",
                                         destination: destinationAsset,
                                         amount: amount,
                                         asset: sourceAsset,
                                         details: "",
                                         fees: [networkFee],
-                                        context: [TransactionContextKeys.transactionType: TransactionType.swap.rawValue,
-                                                  TransactionContextKeys.estimatedAmount: estimatedAmount.stringValue,
-                                                  TransactionContextKeys.marketType: market.rawValue,
-                                                  TransactionContextKeys.slippage: slippageTolerance.contextValue,
-                                                  TransactionContextKeys.desire: swapVariant.rawValue,
-                                                  TransactionContextKeys.minMaxValue: AmountDecimal(value: minMaxValue).stringValue,
-                                                  TransactionContextKeys.dex: "\(dexId)"
-                                        ])
-        
+                                        context: context)
+
+        // A newer quote can arrive while the swap is being sent. The activity
+        // record is made from the amounts that were submitted.
+        let submitted = (first: firstAssetAmount, second: secondAssetAmount)
+        let attempt = UUID()
+        reviewState = .submitting(attempt)
         wireframe?.showActivityIndicator()
         walletService.transfer(info: transferInfo, runCompletionIn: .main) { [weak self] (optionalResult) in
-            self?.wireframe?.hideActivityIndicator()
-
-            if let result = optionalResult {
-                self?.handleTransfer(result: result)
+            guard let self, reviewState == .submitting(attempt) else { return }
+            wireframe?.hideActivityIndicator()
+            guard let result = optionalResult else {
+                // A cancelled approval returns to the latest quote and balances.
+                reviewState = validateReview()
+                setupContent()
+                return
             }
+            handleTransfer(result: result, firstAssetAmount: submitted.first, secondAssetAmount: submitted.second)
         }
     }
     
-    private func handleTransfer(result: Result<Data, Swift.Error>) {
-        var status: TransactionBase.Status = .pending
-        var txHash = ""
-        if case let .failure = result {
-            status = .failed
-        }
-        if case let .success(hex) = result {
+    private func handleTransfer(result: Result<Data, Swift.Error>, firstAssetAmount: Decimal, secondAssetAmount: Decimal) {
+        let status: TransactionBase.Status
+        let txHash: String
+        switch result {
+        case let .success(hex):
+            status = .pending
             txHash = hex.toHex(includePrefix: true)
+            reviewState = .submitted
+        case .failure:
+            status = .failed
+            txHash = ""
+            reviewState = .failed
         }
         let base = TransactionBase(txHash: txHash,
                                    blockHash: "", 
@@ -415,19 +475,18 @@ extension ConfirmSwapViewModel {
                 fromAsset: fromAsset, toAsset: toAsset, params: quoteParams, quote: quote),
               amounts.fromAmount > 0, amounts.toAmount > 0 else {
             isQuoteAvailable = false
-            updateBalanceAvailability()
+            reviewState = currentReviewState()
             completion?()
             return
         }
         isQuoteAvailable = true
         self.amounts = amounts
         self.dexId = dexId
+        self.quoteRoute = quote.route
         
         let route = quote.route.compactMap({ self.assetManager.assetInfo(for: $0)?.symbol }).joined(separator: " → ")
         
-        minMaxValue = swapVariant == .desiredInput
-            ? slippageTolerance.minimumAmount(for: amounts.toAmount)
-            : slippageTolerance.maximumAmount(for: amounts.toAmount)
+        minMaxValue = slippageLimit(for: amounts)
         details = detailsFactory.createSwapViewModels(fromAsset: fromAsset,
                                                       toAsset: toAsset,
                                                       slippage: slippageTolerance,
@@ -446,8 +505,9 @@ extension ConfirmSwapViewModel {
             firstAssetAmount = amounts.toAmount
             secondAssetAmount = amounts.fromAmount
         }
-        updateBalanceData()
-        setupContent()
+        reviewState = currentReviewState()
+        // A live quote must not replace the amounts under an active submission.
+        if !reviewState.isLocked { setupContent() }
         completion?()
     }
 }

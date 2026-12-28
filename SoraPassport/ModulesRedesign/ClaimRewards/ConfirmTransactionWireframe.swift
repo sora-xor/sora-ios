@@ -63,7 +63,6 @@ final class ConfirmTransactionWireframe: ConfirmTransactionWireframeProtocol {
         viewModel.view = assetDetailsController
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.completionHandler = completion
         containerView.add(assetDetailsController)
         

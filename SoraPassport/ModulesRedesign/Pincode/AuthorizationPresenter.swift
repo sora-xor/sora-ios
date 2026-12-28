@@ -16,6 +16,7 @@
 // limitations under the License.
 
 import Foundation
+import UIKit
 
 final class AuthorizationPresenter {
     weak var view: PinSetupViewProtocol?
@@ -24,14 +25,23 @@ final class AuthorizationPresenter {
     private var verificationPinLength: Int?
     private var isCheckingPin = false
     private var isLoadingPinLength = false
+    private var isOwnerPinRequired = false
+    private var enrollmentDecision = UUID()
+    private weak var enrollmentAlert: UIAlertController?
     
     var inputedPinCode: String = "" {
         didSet {
-            view?.setupTitleLabel(text: R.string.localizable.pincodeEnterPinCode(preferredLanguages: .currentLocale).capitalized)
+            view?.setupTitleLabel(text: verifyTitle)
             view?.resetTitleColor()
             view?.updateInputedCircles(with: inputedPinCode.count)
             view?.setupDeleteButton(isHidden: inputedPinCode.isEmpty)
         }
+    }
+
+    /// Says why Face ID or Touch ID did not start this time.
+    private var verifyTitle: String {
+        isOwnerPinRequired ? LocalAuthInteractor.ownerPinEntryTitle
+            : R.string.localizable.pincodeEnterPinCode(preferredLanguages: .currentLocale).capitalized
     }
     private func requestPinLength() {
         isLoadingPinLength = true
@@ -71,7 +81,7 @@ extension AuthorizationPresenter: PinSetupPresenterProtocol {
     }
     
     func deleteButtonTapped() {
-        guard !inputedPinCode.isEmpty else { return }
+        guard !isCheckingPin, !inputedPinCode.isEmpty else { return }
         inputedPinCode = String(inputedPinCode.dropLast())
     }
 
@@ -103,6 +113,10 @@ extension AuthorizationPresenter: LocalAuthInteractorOutputProtocol {
     }
     func blockUserInputUntil(date: Date) {
         DispatchQueue.main.async { [weak self] in
+            // The typed PIN was not checked, or was wrong; once the wait ends
+            // the keypad takes a new one.
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
             self?.view?.blockUserInputUntil(date: date)
         }
     }
@@ -123,9 +137,33 @@ extension AuthorizationPresenter: LocalAuthInteractorOutputProtocol {
             view?.setupTitleLabel(text: "PIN unavailable. Unlock your iPhone, then tap a number to retry.")
             return
         }
-        view?.setupTitleLabel(text: R.string.localizable.pincodeEnterPinCode(preferredLanguages: .currentLocale).capitalized)
+        view?.setupTitleLabel(text: verifyTitle)
         verificationPinLength = count
         view?.updatePinCodeSymbolsCount(with: count)
+    }
+
+    func didRequireOwnerPinEntry() {
+        isOwnerPinRequired = true
+        view?.didChangeAccessoryState(enabled: false)
+        guard verificationPinLength != nil, !isCheckingPin else { return }
+        view?.setupTitleLabel(text: verifyTitle)
+    }
+
+    func didRequireEnrollmentDecision(type: AvailableBiometryType, completion: @escaping (Bool) -> Void) {
+        let decision = UUID()
+        enrollmentDecision = decision
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.enrollmentDecision == decision else { return }
+            self.enrollmentAlert = self.view?.askToKeepChangedBiometry(type: type, completion: completion)
+        }
+    }
+
+    func didInvalidatePendingPin() {
+        enrollmentDecision = UUID()
+        enrollmentAlert?.dismiss(animated: false)
+        enrollmentAlert = nil
+        inputedPinCode = ""
+        isCheckingPin = false
     }
 
     func didChangeState(from state: LocalAuthInteractor.LocalAuthState) {}
@@ -136,8 +174,13 @@ extension AuthorizationPresenter: LocalAuthInteractorOutputProtocol {
         }
     }
 
+    /// Not every caller closes the screen on a refusal, so the keypad works
+    /// again before it is told.
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
+            self?.isLoadingPinLength = false
             self?.wireframe.showAuthorizationCompletion(with: false)
         }
     }

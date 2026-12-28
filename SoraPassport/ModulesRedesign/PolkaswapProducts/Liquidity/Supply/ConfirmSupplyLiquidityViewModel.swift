@@ -15,6 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import BigInt
 import UIKit
 import SoraUIKit
 
@@ -26,11 +27,14 @@ protocol ConfirmViewModelProtocol {
     var imageName: String? { get }
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
     var reloadItems: (([SoramitsuTableViewItemProtocol]) -> Void)? { get set }
+    /// The last row is the button that sends, and it stays in reach below the others.
+    var keepsConfirmInReach: Bool { get }
     func viewDidLoad()
     func viewWillDisappear()
 }
 
 extension ConfirmViewModelProtocol {
+    var keepsConfirmInReach: Bool { false }
     func viewWillDisappear() {}
 }
 
@@ -57,6 +61,7 @@ final class ConfirmSupplyLiquidityViewModel {
     let operationFactory: WalletNetworkOperationFactoryProtocol
     let feeChangeHandler: () -> Void
     let walletService: WalletServiceProtocol
+    private let reviewedPrecisions: LiquidityPrecisions?
     private let reviewedAccount: AccountItem?
     private var isSubmitting = false
     private var feeReviewInvalidated = false
@@ -90,6 +95,9 @@ final class ConfirmSupplyLiquidityViewModel {
         self.baseAssetId = baseAssetId
         self.targetAssetId = targetAssetId
         reviewedAccount = SelectedWalletSettings.shared.currentAccount
+        reviewedPrecisions = LiquidityPrecisions(
+            base: baseAssetId, target: targetAssetId, assets: assetManager
+        )
         self.wireframe = wireframe
         self.poolsService = poolsService
         self.assetManager = assetManager
@@ -193,7 +201,8 @@ extension ConfirmSupplyLiquidityViewModel {
             return
         }
 
-        guard let reviewInfo = try? makeTransferInfo(fee: .zero) else {
+        guard let reviewInfo = try? makeTransferInfo(fee: .zero),
+              reviewedPrecisions?.matches(reviewInfo) == true else {
             presentPreflightError(.unavailable)
             return
         }
@@ -220,7 +229,9 @@ extension ConfirmSupplyLiquidityViewModel {
                 poolBaseAssetId: poolBaseAssetId
             )
 
-            let balances = try await fetchLiveBalances()
+            let balances = try await walletService.liveLiquidityBalances(for: [
+                baseAssetId, targetAssetId, WalletAssetId.xor.rawValue
+            ])
             try requireReviewedContext(reviewInfo)
             try Task.checkCancellation()
             try signingAuthorization.requireAuthorized()
@@ -243,6 +254,10 @@ extension ConfirmSupplyLiquidityViewModel {
 
             try validateLiveBalances(balances, fee: freshFee)
             let submissionInfo = try makeTransferInfo(fee: freshFee)
+            guard submissionInfo.context == reviewInfo.context,
+                  reviewedPrecisions?.matches(submissionInfo) == true else {
+                throw LiquidityConfirmationPreflightError.unavailable
+            }
             try Task.checkCancellation()
             try signingAuthorization.requireAuthorized()
             guard isConfirmationActive else {
@@ -306,22 +321,18 @@ extension ConfirmSupplyLiquidityViewModel {
                 throw LiquidityConfirmationPreflightError.unavailable
             }
 
-            let minimumBase = slippageTolerance.minimumAmount(for: firstAssetAmount)
-            let minimumTarget = slippageTolerance.minimumAmount(for: secondAssetAmount)
-            let targetForAllBase = firstAssetAmount * targetReserves / baseReserves
-            let actualBase: Decimal
-            let actualTarget: Decimal
-
-            if targetForAllBase <= secondAssetAmount {
-                actualBase = firstAssetAmount
-                actualTarget = targetForAllBase
-            } else {
-                actualBase = secondAssetAmount * baseReserves / targetReserves
-                actualTarget = secondAssetAmount
+            guard let scales = reviewedPrecisions,
+                  let base = firstAssetAmount.exactTransferUnits(precision: scales.first),
+                  let target = secondAssetAmount.exactTransferUnits(precision: scales.second),
+                  let reserveA = baseReserves.exactTransferUnits(precision: scales.first),
+                  let reserveB = targetReserves.exactTransferUnits(precision: scales.second) else {
+                throw LiquidityConfirmationPreflightError.unavailable
             }
-
-            guard actualBase >= minimumBase,
-                  actualTarget >= minimumTarget else {
+            // Compare both sides of the pool ratio without Decimal division.
+            let left = base * reserveB
+            let right = target * reserveA
+            let factor = BigUInt(10_000 - Int(slippageTolerance.basisPoints))
+            guard left * factor <= right * 10_000, right * factor <= left * 10_000 else {
                 throw LiquidityConfirmationPreflightError.insufficientLiquidity
             }
 
@@ -340,57 +351,24 @@ extension ConfirmSupplyLiquidityViewModel {
         }
     }
 
-    @MainActor
-    private func fetchLiveBalances() async throws -> [BalanceData] {
-        let assetIds = Array(Set([
-            baseAssetId,
-            targetAssetId,
-            WalletAssetId.xor.rawValue
-        ])).sorted()
-
-        return try await withCheckedThrowingContinuation { continuation in
-            walletService.fetchBalance(for: assetIds, runCompletionIn: .main) { result in
-                guard let result else {
-                    continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                    return
-                }
-
-                switch result {
-                case let .success(balances):
-                    guard let balances else {
-                        continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                        return
-                    }
-                    continuation.resume(returning: balances)
-                case .failure:
-                    continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                }
-            }
-        }
-    }
-
-    private func validateLiveBalances(_ balances: [BalanceData], fee freshFee: Decimal) throws {
-        let identifiers = balances.map(\.identifier)
-        guard Set(identifiers).count == identifiers.count,
-              balances.allSatisfy({ $0.balance.decimalValue >= 0 }) else {
-            throw LiquidityConfirmationPreflightError.unavailable
-        }
-
-        var requiredByAsset: [String: Decimal] = [:]
-        requiredByAsset[baseAssetId, default: .zero] += firstAssetAmount
-        requiredByAsset[targetAssetId, default: .zero] += secondAssetAmount
-        requiredByAsset[WalletAssetId.xor.rawValue, default: .zero] += freshFee
-
-        let balancesByAsset = Dictionary(uniqueKeysWithValues: balances.map {
-            ($0.identifier, $0.balance.decimalValue)
-        })
-        for assetId in requiredByAsset.keys.sorted() {
-            guard let required = requiredByAsset[assetId],
-                  required > 0,
-                  let available = balancesByAsset[assetId] else {
+    private func validateLiveBalances(_ balancesByAsset: [String: Decimal], fee freshFee: Decimal) throws {
+        let xor = WalletAssetId.xor.rawValue
+        guard baseAssetId != targetAssetId else { throw LiquidityConfirmationPreflightError.unavailable }
+        let deposits = [baseAssetId: firstAssetAmount, targetAssetId: secondAssetAmount]
+        for assetId in Set([baseAssetId, targetAssetId, xor]).sorted() {
+            guard let available = balancesByAsset[assetId] else {
                 throw LiquidityConfirmationPreflightError.unavailable
             }
-            guard available >= required else {
+            let required = deposits[assetId] ?? .zero
+            if assetId == xor {
+                // A Decimal sum at the u128 boundary can drop a small fee.
+                guard let feeUnits = freshFee.exactTransferUnits(precision: 18),
+                      let balance = available.exactTransferUnits(precision: 18),
+                      let amount = required == 0 ? 0 : required.exactTransferUnits(precision: 18),
+                      balance >= amount + feeUnits else {
+                    throw LiquidityConfirmationPreflightError.insufficientBalance(assetId: assetId)
+                }
+            } else if required <= 0 || available < required {
                 throw LiquidityConfirmationPreflightError.insufficientBalance(assetId: assetId)
             }
         }

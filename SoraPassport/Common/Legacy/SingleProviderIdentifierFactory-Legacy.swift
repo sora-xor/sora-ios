@@ -22,7 +22,7 @@ public protocol SingleProviderIdentifierFactoryProtocol {
 
 public extension SingleProviderIdentifierFactoryProtocol {
     func balanceIdentifierForAccountId(_ accountId: String) -> String {
-        "\(accountId)#_balance"
+        "\(accountId)#_balance_v2"
     }
 
     func historyIdentifierForAccountId(_ accountId: String, assets: [String]) -> String {

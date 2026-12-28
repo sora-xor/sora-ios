@@ -45,32 +45,6 @@ final class ExplorePoolCell: SoramitsuTableViewCell {
             poolView.topAnchor.constraint(equalTo: contentView.topAnchor),
         ])
     }
-    
-    private func updateContent(with viewModel: ExplorePoolViewModel) {
-        if let baseAssetIcon = viewModel.baseAssetIcon {
-            poolView.firstCurrencyImageView.sora.picture = .logo(image: baseAssetIcon)
-            poolView.firstCurrencyImageView.sora.loadingPlaceholder.type = .none
-        }
-
-        if let targetAssetIcon = viewModel.targetAssetIcon {
-            poolView.secondCurrencyImageView.sora.picture = .logo(image: targetAssetIcon)
-            poolView.secondCurrencyImageView.sora.loadingPlaceholder.type = .none
-        }
-        
-        // Cells are reused: a value that is still loading (`nil`) clears
-        // what the previous pool left behind and shows the placeholder.
-        poolView.titleLabel.sora.text = viewModel.title ?? ""
-        poolView.titleLabel.sora.loadingPlaceholder.type = viewModel.title == nil ? .shimmer : .none
-
-        poolView.subtitleLabel.sora.text = viewModel.tvl ?? ""
-        poolView.subtitleLabel.sora.loadingPlaceholder.type = viewModel.tvl == nil ? .shimmer : .none
-
-        poolView.amountUpLabel.sora.text = viewModel.apy ?? ""
-        poolView.amountUpLabel.sora.loadingPlaceholder.type = viewModel.apy == nil ? .shimmer : .none
-        // An empty rate means the APY read finished with nothing to show:
-        // no empty pill. The label keeps its place in the layout.
-        poolView.amountUpLabel.alpha = viewModel.apy?.isEmpty == true ? 0 : 1
-    }
 }
 
 extension ExplorePoolCell: CellProtocol {
@@ -79,8 +53,6 @@ extension ExplorePoolCell: CellProtocol {
             assertionFailure("Incorect type of item")
             return
         }
-        
-        poolView.serialNumber.sora.text = item.serialNumber
-        updateContent(with: item.poolViewModel)
+        poolView.configure(with: item.poolViewModel, rank: item.serialNumber)
     }
 }

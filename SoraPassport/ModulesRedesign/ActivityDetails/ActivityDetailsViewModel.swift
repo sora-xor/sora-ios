@@ -38,10 +38,11 @@ final class ActivityDetailsViewModel {
     var completion: (() -> Void)?
     private var appEventService = AppEventService()
     private let lpServiceFee: LPFeeServiceProtocol
-    /// What the app's journal of sent transactions says became of a
-    /// transaction of the selected account, or nil while it has no final
-    /// result. Reads a file: called off the main thread.
+    private let accountAddress: String
+    /// A saved journal result or a block result already received by this
+    /// account. Reads a file and must be called off the main thread.
     private let journalOutcome: (String) -> SubmittedTransaction.Outcome?
+    private var hasCheckedJournal = false
     
     init(model: Transaction,
          wireframe: ActivityDetailsWireframeProtocol?,
@@ -49,26 +50,52 @@ final class ActivityDetailsViewModel {
          detailsFactory: ActivityDetailsViewModelFactoryProtocol,
          historyService: HistoryServiceProtocol,
          lpServiceFee: LPFeeServiceProtocol,
-         journalOutcome: @escaping (String) -> SubmittedTransaction.Outcome? = ActivityDetailsViewModel.journalOutcome) {
+         journalOutcome: ((String) -> SubmittedTransaction.Outcome?)? = nil) {
         self.model = model
         self.wireframe = wireframe
         self.assetManager = assetManager
         self.detailsFactory = detailsFactory
         self.historyService = historyService
         self.lpServiceFee = lpServiceFee
-        self.journalOutcome = journalOutcome
-        EventCenter.shared.add(observer: self)
+        // The receipt stays with the account that opened it, even if another
+        // wallet is selected before a refresh or background journal read.
+        let address = SelectedWalletSettings.shared.currentAccount?.address
+        self.accountAddress = address ?? ""
+        self.journalOutcome = journalOutcome ?? Self.journalReader(for: address)
+        EventCenter.shared.add(observer: self, dispatchIn: .main)
+        // A result may already have been recorded before this receipt opened.
+        // Let an immediate resolution notification satisfy this first read.
+        if model.base.status == .pending, !model.base.txHash.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.hasCheckedJournal else { return }
+                self.checkJournal()
+            }
+        }
     }
 
-    static func journalOutcome(transactionHash: String) -> SubmittedTransaction.Outcome? {
-        guard let address = SelectedWalletSettings.shared.currentAccount?.address else {
-            return nil
+    static func journalReader(
+        for address: String? = SelectedWalletSettings.shared.currentAccount?.address
+    ) -> (String) -> SubmittedTransaction.Outcome? {
+        { hash in
+            guard let address, !address.isEmpty,
+                  let key = Sora2PendingSubmissionStore.normalizedHash(hash) else { return nil }
+            if let outcome = SentTransactionJournalOverlay.finalOutcome(
+                transactionHash: hash,
+                address: address,
+                journal: HistoryService.sentTransactionJournal()
+            ) {
+                return outcome
+            }
+            // The live confirmation can precede both this observer and
+            // the reconciler's next pass over the journal.
+            let rows = LocalTransactionStorage.shared.transactions[address]
+            guard let row = rows?.first(where: { $0.base.hashKey == key }) else { return nil }
+            switch row.base.status {
+            case .success: return .succeeded
+            case .failed: return .failed
+            case .pending: return nil
+            }
         }
-        return SentTransactionJournalOverlay.finalOutcome(
-            transactionHash: transactionHash,
-            address: address,
-            journal: HistoryService.sentTransactionJournal()
-        )
     }
     
     func networkFeeInfoButtonTapped() {
@@ -132,17 +159,11 @@ extension ActivityDetailsViewModel: ActivityDetailsViewModelProtocol {
 extension ActivityDetailsViewModel: EventVisitorProtocol {
     
     func processNewTransaction(event: WalletNewTransactionInserted) {
-        if let transaction = event.items.first(where: { self.model.base.txHash.caseInsensitiveCompare($0.extrinsicHash.toHex(includePrefix: true)) == .orderedSame }) {
-            
-            var updatedModel = model
-            updatedModel.base.status = transaction.processingResult.isSuccess ? .success : .failed
-            model = updatedModel
-            if let headerItem = createHeaderActivityDetailsViewModel(with: updatedModel) {
-                (self.items.first as? HeaderActivityDetailsItem)?.details = headerItem.details
-            }
-            
-            self.view?.update(items: self.items)
-        }
+        let key = model.base.hashKey
+        guard !key.isEmpty, let transaction = event.items.first(where: {
+            TransactionBase.hashKey($0.extrinsicHash.toHex(includePrefix: true)) == key
+        }) else { return }
+        show(transaction.processingResult.isSuccess ? .succeeded : .failed)
     }
 
     /// A pass over the sent transactions gave some of them their final
@@ -150,13 +171,20 @@ extension ActivityDetailsViewModel: EventVisitorProtocol {
     /// the status the journal now has for it: succeeded, failed, or not
     /// included.
     func processPendingSubmissionsResolved(event _: Sora2PendingSubmissionsResolved) {
+        checkJournal()
+    }
+
+    private func checkJournal() {
         let hash = model.base.txHash
         guard model.base.status == .pending, !hash.isEmpty else { return }
+        hasCheckedJournal = true
         let journalOutcome = self.journalOutcome
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let outcome = journalOutcome(hash) else { return }
+            guard let outcome = journalOutcome(hash), outcome != .pending else { return }
             DispatchQueue.main.async {
-                self?.show(outcome)
+                // A live confirmation may have arrived while the file was being read.
+                guard let self, self.model.base.status == .pending, self.model.base.txHash == hash else { return }
+                self.show(outcome)
             }
         }
     }
@@ -334,7 +362,7 @@ extension ActivityDetailsViewModel {
             })
         
         return HeaderActivityDetailsItem(typeText: R.string.localizable.polkaswapSwapped(preferredLanguages: .currentLocale),
-                                         typeTransactionImage: R.image.wallet.swap(),
+                                         typeTransactionImage: PortfolioGlyphs.polkaswapMark,
                                          actionTransactionImage: R.image.wallet.arrow(),
                                          firstAssetImageViewModel: RemoteSerializer.shared.image(with: fromAssetInfo?.icon ?? ""),
                                          secondAssetImageViewModel: RemoteSerializer.shared.image(with: toAssetInfo?.icon ?? ""),
@@ -477,12 +505,12 @@ extension ActivityDetailsViewModel {
             details.append(blockHash)
         }
         
-        let receiptValue = transfer.transferType == .incoming ? SelectedWalletSettings.shared.currentAccount?.address ?? "" : transfer.peer
+        let receiptValue = transfer.transferType == .incoming ? accountAddress : transfer.peer
         let receipt = ActivityDetailViewModel(title: R.string.localizable.commonRecipient(preferredLanguages: .currentLocale),
                                               value: receiptValue)
         details.append(receipt)
         
-        let senderValue = transfer.transferType == .incoming ? transfer.peer : SelectedWalletSettings.shared.currentAccount?.address ?? ""
+        let senderValue = transfer.transferType == .incoming ? transfer.peer : accountAddress
         let sender = ActivityDetailViewModel(title: R.string.localizable.commonSender(preferredLanguages: .currentLocale),
                                              value: senderValue)
         details.append(sender)
@@ -556,7 +584,7 @@ extension ActivityDetailsViewModel {
             details.append(referrer)
             
             let referral = ActivityDetailViewModel(title: R.string.localizable.commonSender(preferredLanguages: .currentLocale),
-                                                   value: SelectedWalletSettings.shared.currentAccount?.address ?? "")
+                                                   value: accountAddress)
             details.append(referral)
         } else {
             let referral = ActivityDetailViewModel(title: R.string.localizable.commonSender(preferredLanguages: .currentLocale),
@@ -582,9 +610,8 @@ extension ActivityDetailsViewModel {
             details.append(blockHash)
         }
         
-        let senderValue = SelectedWalletSettings.shared.currentAccount?.address ?? ""
         let sender = ActivityDetailViewModel(title: R.string.localizable.commonSender(preferredLanguages: .currentLocale),
-                                             value: senderValue)
+                                             value: accountAddress)
         details.append(sender)
         
         return ActivityDetailsItem(detailViewModels: details)

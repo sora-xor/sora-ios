@@ -65,7 +65,8 @@ protocol PoolsServiceOutput: AnyObject {
 protocol AccountPoolDetailsProviding: AnyObject {
     var address: String { get }
     var accountSettings: WalletAccountSettingsProtocol { get }
-    func getAccountPoolsDetails() throws -> CompoundOperationWrapper<[PoolDetails]>
+    /// The account's pools quoted in these assets, one base asset after the other.
+    func getAccountPoolsDetails(baseAssetIds: [String]) throws -> CompoundOperationWrapper<[PoolDetails]>
     func getPoolDetails(baseAsset: String, targetAsset: String) async throws -> PoolDetails
 }
 
@@ -97,17 +98,24 @@ final class AccountPoolsService {
     private let detailsProvider: AccountPoolDetailsProviding?
     private let runtimeService: RuntimeCodingServiceProtocol?
     private let preferences: UserDefaults
-    private let prefetchDex: () -> Void
+    private let knownBaseAssetIds: () -> [String]
+    private let chainBaseAssetIds: () async -> [String]?
+    private let dexRetryDelay: (Int) -> TimeInterval
+    private var dexTask: Task<Void, Never>?
+    /// The base assets the latest read of the account's pools asked for.
+    private var readBaseAssetIds = Set<String>()
     private let dexIdProvider: (String) async -> UInt32?
     
+    /// The pools of every wallet, each wallet's in the order chosen for them. A pool's id belongs to one wallet.
     var currentOrder: [String] {
         get {
-            return preferences.array(forKey: "poolsOrder") as? [String] ?? []
+            return preferences.array(forKey: Self.orderKey) as? [String] ?? []
         }
         set {
-            preferences.set(newValue, forKey: "poolsOrder")
+            preferences.set(newValue, forKey: Self.orderKey)
         }
     }
+    private static let orderKey = "poolsOrder"
     
     init(
         operationManager: OperationManagerProtocol,
@@ -119,7 +127,11 @@ final class AccountPoolsService {
         runtimeService: RuntimeCodingServiceProtocol? = ChainRegistryFacade.sharedRegistry.getRuntimeProvider(for: Chain.sora.genesisHash()),
         polkaswapOperationFactory: PolkaswapNetworkOperationFactoryProtocol? = nil,
         preferences: UserDefaults = .standard,
-        prefetchDex: @escaping () -> Void = { DexInfoService.shared.prefetch() },
+        knownBaseAssetIds: @escaping () -> [String] = { DexInfoService.shared.knownDexes.map(\.baseAssetId) },
+        chainBaseAssetIds: @escaping () async -> [String]? = { await DexInfoService.shared.chainBaseAssetIds() },
+        dexRetryDelay: @escaping (Int) -> TimeInterval = {
+            max(DexInfoService.retryInterval, WalletUX.priceRetryDelay(afterFailures: $0))
+        },
         dexIdProvider: @escaping (String) async -> UInt32? = { await DexInfoService.shared.dexId(forBaseAssetId: $0) },
         startAutomatically: Bool = true
     ) {
@@ -131,7 +143,9 @@ final class AccountPoolsService {
         self.detailsProvider = detailsProvider ?? (networkFacade as? AccountPoolDetailsProviding)
         self.runtimeService = runtimeService
         self.preferences = preferences
-        self.prefetchDex = prefetchDex
+        self.knownBaseAssetIds = knownBaseAssetIds
+        self.chainBaseAssetIds = chainBaseAssetIds
+        self.dexRetryDelay = dexRetryDelay
         self.dexIdProvider = dexIdProvider
         self.polkaswapOperationFactory = polkaswapOperationFactory ?? polkaswapNetworkFacade ?? PolkaswapNetworkOperationFactory(engine: ChainRegistryFacade.sharedRegistry.getConnection(for: Chain.sora.genesisHash())!)
         
@@ -141,18 +155,36 @@ final class AccountPoolsService {
     }
     
     deinit {
+        dexTask?.cancel()
         loadOperations.forEach { $0.cancel() }
         unsubscribePoolsReserves()
     }
 
     func setup() {
-        // Read the chain's DEX ids early, so liquidity screens for KUSD or VXOR
-        // based pools find them without waiting.
-        prefetchDex()
         unsubscribePoolsReserves()
-        subscribeAccountPool(baseAssetId: WalletAssetId.xor.rawValue)
-        subscribeAccountPool(baseAssetId: WalletAssetId.xstusd.rawValue)
+        knownBaseAssetIds().forEach { subscribeAccountPool(baseAssetId: $0) }
         loadAccountPools()
+        followChainDexes()
+    }
+
+    /// Follows the account's pools on every DEX of the chain (KUSD and VXOR beside XOR and
+    /// XSTUSD). XOR and XSTUSD pools do not wait for the chain's DEX list, and a failed read
+    /// of it changes nothing for them; it is repeated until the list is known. Reading it
+    /// early also lets the liquidity screens find these DEXes without waiting.
+    private func followChainDexes() {
+        dexTask?.cancel()
+        dexTask = Task { @MainActor [weak self, chainBaseAssetIds, dexRetryDelay] in
+            var baseAssetIds = await chainBaseAssetIds()
+            var failures = 0
+            while baseAssetIds == nil {
+                try? await Task.sleep(nanoseconds: UInt64(dexRetryDelay(failures) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                failures += 1
+                baseAssetIds = await chainBaseAssetIds()
+            }
+            guard !Task.isCancelled, let self else { return }
+            baseAssetIds?.forEach { self.subscribeAccountPool(baseAssetId: $0) }
+        }
     }
     
     func subscribeAccountPool(baseAssetId: String) {
@@ -174,6 +206,10 @@ final class AccountPoolsService {
                           self.subscriptionGeneration == generation else { return }
                     assetIds.forEach { targetAssetId in
                         self.subscribePoolReserves(baseAsset: baseAssetId, targetAsset: targetAssetId)
+                    }
+                    // Pools on a DEX that was not known when the pools were read.
+                    if !assetIds.isEmpty, !self.readBaseAssetIds.contains(baseAssetId) {
+                        self.loadAccountPools()
                     }
                 }
             }
@@ -344,12 +380,25 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
             let generation = UUID()
             loadGeneration = generation
             loadOperations.forEach { $0.cancel() }
-            guard let fetchRemotePoolsOperation = try? detailsProvider?.getAccountPoolsDetails() else { return }
+            var baseAssetIds = knownBaseAssetIds()
+            readBaseAssetIds = Set(baseAssetIds)
             let fetchOperation = poolRepository.fetchAllOperation(with: RepositoryFetchOptions())
+            loadOperations = [fetchOperation]
+            guard let localPools = try? await result(of: fetchOperation), loadGeneration == generation else { return }
+
+            // A pool missing from this read is removed below, so every base asset of a saved
+            // pool is read as well, also while the chain's DEX list is not known.
+            for pool in localPools where pool.accountId == detailsProvider?.accountSettings.accountId
+                && !baseAssetIds.contains(pool.baseAssetId) {
+                baseAssetIds.append(pool.baseAssetId)
+                subscribeAccountPool(baseAssetId: pool.baseAssetId)
+            }
+            readBaseAssetIds = Set(baseAssetIds)
+            guard let fetchRemotePoolsOperation = try? detailsProvider?.getAccountPoolsDetails(baseAssetIds: baseAssetIds) else { return }
+            let savedPools = localPools.filter { $0.accountId == detailsProvider?.accountSettings.accountId }
             
             let processingOperation: BaseOperation<PoolsChanges> = ClosureOperation { [weak self] in
                 guard let self = self else { return PoolsChanges(newOrUpdatedItems: [], removedItems: []) }
-                let localPools = try fetchOperation.extractNoCancellableResultData()
                 let remotePoolDetails = try fetchRemotePoolsOperation.targetOperation.extractNoCancellableResultData()
                 let accountId = self.detailsProvider?.accountSettings.accountId ?? ""
 
@@ -357,8 +406,7 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 let remotePoolInfo = try remotePoolDetails.map { poolDetail -> PoolInfo in
                     let identity = [accountId, poolDetail.baseAsset, poolDetail.targetAsset].joined(separator: "\0")
                     let poolId = try Data(identity.utf8).blake2b32().toHex()
-                    let previous = localPools.first {
-                        $0.accountId == accountId &&
+                    let previous = savedPools.first {
                         $0.baseAssetId == poolDetail.baseAsset &&
                         $0.targetAssetId == poolDetail.targetAsset
                     }
@@ -382,7 +430,8 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 }.sorted { $0.isFavorite && !$1.isFavorite }
                 
                 let newOrUpdatedItems = remotePoolInfo
-                let removedItems = localPools.filter { !remotePoolInfo.contains($0) }
+                // The saved pools of the other wallets are not part of this read, and stay.
+                let removedItems = savedPools.filter { !remotePoolInfo.contains($0) }
                 
                 return PoolsChanges(newOrUpdatedItems: newOrUpdatedItems, removedItems: removedItems, replacedIds: replacedIds)
             }
@@ -395,7 +444,6 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 return changes.removedItems.map(\.poolId)
             })
             
-            processingOperation.addDependency(fetchOperation)
             fetchRemotePoolsOperation.allOperations.forEach { operation in
                 processingOperation.addDependency(operation)
             }
@@ -406,15 +454,17 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.loadGeneration == generation else { return }
                     let remotePools = changes.newOrUpdatedItems
-                    self.currentOrder = self.currentOrder.map { changes.replacedIds[$0] ?? $0 }
-                    if self.currentOrder.isEmpty { self.currentOrder = remotePools.map(\.poolId) }
+                    let poolIds = remotePools.map(\.poolId)
+                    var order = self.currentOrder.map { changes.replacedIds[$0] ?? $0 }
+                    if Set(order).isDisjoint(with: poolIds) { order += poolIds }
+                    self.currentOrder = order
                     let sortedPools = remotePools.sorted(by: self.orderSort)
                     self.currentPools = sortedPools
                     self.outputs.forEach { ($0.target as? PoolsServiceOutput)?.loaded(pools: sortedPools) }
                 }
             }
 
-            loadOperations = fetchRemotePoolsOperation.allOperations + [fetchOperation, processingOperation, localSaveOperation]
+            loadOperations = fetchRemotePoolsOperation.allOperations + [processingOperation, localSaveOperation]
             operationManager.enqueue(
                 operations: loadOperations,
                 in: .transient
@@ -425,12 +475,13 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
     func updatePools(_ pools: [PoolInfo]) {
         loadGeneration = UUID()
         loadOperations.forEach { $0.cancel() }
-        currentOrder = pools.sorted { $0.isFavorite && !$1.isFavorite }.map { $0.poolId }
+        // The other wallets' pools are saved, and ordered, beside this wallet's.
+        let poolIds = pools.sorted { $0.isFavorite && !$1.isFavorite }.map { $0.poolId }
+        let removedIds = Set(currentPools.map(\.poolId)).subtracting(poolIds)
+        currentOrder = poolIds + currentOrder.filter { !poolIds.contains($0) && !removedIds.contains($0) }
         
         let pools = pools.map { $0.replacingVisible($0) }
-        let localSaveOperation = poolRepository.replaceOperation({
-            pools
-        })
+        let localSaveOperation = poolRepository.saveOperation({ pools }, { Array(removedIds) })
 
         currentPools = pools
         operationManager.enqueue(operations: [localSaveOperation], in: .transient)
@@ -438,6 +489,41 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
 }
 
 extension AccountPoolsService {
+    /// Deletes the pools saved for a wallet that was removed, and their order.
+    static func forgetSavedPools(
+        accountId: String,
+        repository: AnyDataProviderRepository<PoolInfo> = AnyDataProviderRepository(PoolRepositoryFactory().createRepository()),
+        operationManager: OperationManagerProtocol = OperationManagerFacade.sharedManager,
+        preferences: UserDefaults = .standard
+    ) {
+        let saved = repository.fetchAllOperation(with: RepositoryFetchOptions())
+        let removal = repository.saveOperation({ [] }, {
+            let poolIds = try saved.extractNoCancellableResultData().filter { $0.accountId == accountId }.map(\.poolId)
+            let order = preferences.array(forKey: orderKey) as? [String] ?? []
+            if !Set(order).isDisjoint(with: poolIds) {
+                preferences.set(order.filter { !poolIds.contains($0) }, forKey: orderKey)
+            }
+            return poolIds
+        })
+        removal.addDependency(saved)
+        operationManager.enqueue(operations: [saved, removal], in: .transient)
+    }
+
+    private func result<T>(of operation: BaseOperation<T>) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            operation.completionBlock = {
+                do {
+                    continuation.resume(returning: try operation.extractResultData(
+                        throwing: BaseOperationError.parentOperationCancelled
+                    ))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            operationManager.enqueue(operations: [operation], in: .transient)
+        }
+    }
+
     private func loadPairPresence(baseAssetId: String, targetAssetId: String) async throws -> Bool {
         let operation = try polkaswapOperationFactory.poolReserves(
             baseAsset: baseAssetId,
@@ -467,19 +553,7 @@ extension AccountPoolsService {
             assetId: baseAssetId,
             tokenAddress: targetAssetId
         )
-
-        return try await withCheckedThrowingContinuation { continuation in
-            operation.completionBlock = {
-                do {
-                    continuation.resume(returning: try operation.extractResultData(
-                        throwing: BaseOperationError.parentOperationCancelled
-                    ))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            operationManager.enqueue(operations: [operation], in: .transient)
-        }
+        return try await result(of: operation)
     }
 
     private func orderSort(_ asset0: PoolInfo, _ asset1: PoolInfo) -> Bool {

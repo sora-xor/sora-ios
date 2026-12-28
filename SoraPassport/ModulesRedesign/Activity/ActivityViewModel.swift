@@ -27,6 +27,7 @@ final class ActivityViewModel {
     var setupEmptyLabel: (() -> Void)?
     var setupErrorContent: (() -> Void)?
     var hideErrorContent: (() -> Void)?
+    var showStatistics: ((ActivityStatistics?) -> Void)?
 
     weak var view: ActivityViewProtocol?
     var sections: [ActivitySection] = []
@@ -39,7 +40,10 @@ final class ActivityViewModel {
     var title: String = ""
     var isNeedCloseButton: Bool = false
     var pageNumber = 0
-    private var task: Task<Void, Swift.Error>?
+    private var pageTask: Task<Void, Never>?
+    /// The transactions of the pages on screen, each once.
+    private var listed: [String: Transaction] = [:]
+    private var activityLocations: [String: (section: ActivitySection, row: ActivityItem)] = [:]
 
     /// Where the pages on screen came from.
     enum ShownPages: Equatable {
@@ -138,6 +142,7 @@ final class ActivityViewModel {
     }
 
     deinit {
+        pageTask?.cancel()
         refreshTask?.cancel()
         if let foregroundObserver {
             notificationCenter.removeObserver(foregroundObserver)
@@ -149,21 +154,29 @@ extension ActivityViewModel: ActivityViewModelProtocol {
     func viewDidLoad() {
         guard sections.isEmpty else { return }
 
-        sections = viewModelFactory.createActivityShimmerModels()
+        let loadingItems = viewModelFactory.createActivityShimmerModels().flatMap(\.items).filter(\.isActivity)
+        sections = contentSection(with: Array(loadingItems.prefix(3)))
         snapshot = createSnapshot()
-        Task { [weak self] in
-            await self?.loadContent()
-        }
+        requestPage()
     }
 
     func updateContent() {
         // Page 1 is loaded by `viewDidLoad` and `resetPagination`, and
         // nothing comes after a list that ended: no spinner for either.
-        guard pageNumber > 0, !endReached else { return }
+        guard pageNumber > 0, !endReached, pageTask == nil else { return }
 
         view?.startPaginationLoader()
-        Task { [weak self] in
-            await self?.loadContent()
+        requestPage()
+    }
+
+    /// Reserve the page before returning to the table. Several last-row
+    /// notifications can arrive before the first task starts.
+    private func requestPage() {
+        let list = listNumber
+        pageTask = Task { @MainActor [weak self] in
+            guard let self, self.listNumber == list else { return }
+            await self.loadContent()
+            if self.listNumber == list { self.pageTask = nil }
         }
     }
 
@@ -260,11 +273,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
             // The indexer could not be read: this is the list as it was
             // last loaded. Say when, as the wallet total does, and offer
             // to load it again. The list also asks again by itself.
-            let refreshItem = ActivityErrorItem(title: WalletUX.activityAsOfText(cachedAt))
-            refreshItem.handler = { [weak self] in
-                self?.view?.resetPagination()
-            }
-            noticeItems.append(.error(refreshItem))
+            noticeItems.append(refreshItem(title: WalletUX.activityAsOfText(cachedAt)))
         }
         // The indexer could list only operations this account signed.
         // Say so calmly, so a missing incoming transfer is not taken for
@@ -282,24 +291,21 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         if isFirstPage && page.errorMessage != nil && page.transactions.isEmpty {
             sections = []
             snapshot = createSnapshot()
+            view?.stopPaginationLoader()
             setupErrorContent?()
             return false
         }
 
         hideErrorContent?()
 
+        let list = listNumber
         var sections: [ActivitySection] = self.viewModelFactory.createActivityViewModels(with: page.transactions) { [weak self] model in
-            guard let self = self, let view = self.view else { return }
+            guard let self, self.listNumber == list, let view = self.view else { return }
             self.wireframe.showActivityDetails(on: view.controller, model: model, assetManager: self.assetManager)
         }
 
         if page.errorMessage != nil {
-            let errorItem = ActivityErrorItem()
-            errorItem.handler = { [weak self] in
-                self?.view?.resetPagination()
-            }
-
-            sections.insert(contentsOf: contentSection(with: [.error(errorItem)]), at: 0)
+            sections.insert(contentsOf: contentSection(with: [refreshItem()]), at: 0)
 
             let activityItemCount = self.sections.reduce(0) { partialResult, section in
                 partialResult + section.items.filter { $0.isActivity }.count
@@ -315,7 +321,8 @@ extension ActivityViewModel: ActivityViewModelProtocol {
 
         sections.insert(contentsOf: notice, at: 0)
 
-        updateSections(with: sections)
+        let addedRows = updateSections(with: sections)
+        count(page.transactions)
 
         // Count each accepted page, even when it merged into an existing
         // day or the asset filter left no rows. Advancing before another
@@ -326,7 +333,25 @@ extension ActivityViewModel: ActivityViewModelProtocol {
            !self.sections.contains(where: { $0.items.contains(where: \.isActivity) }) {
             setupEmptyLabel?()
         }
-        return page.transactions.isEmpty && page.errorMessage == nil && !endReached
+        // A page containing only duplicates or unsupported transactions
+        // gives the table no new last row to trigger another load.
+        return !addedRows && page.errorMessage == nil && !endReached
+    }
+
+    /// Adds a page to what the card above the list says. A list of one token has no card.
+    @MainActor
+    private func count(_ transactions: [Transaction]) {
+        guard assetId == nil else { return }
+        for transaction in transactions {
+            let key = transaction.base.hashKey
+            if let known = listed[key], known.base.status != .pending { continue }
+            listed[key] = transaction
+        }
+        // A saved copy knows nothing of the days since it was saved.
+        var end = Date()
+        if case let .saved(date) = shownPages { end = min(date, end) }
+        let isComplete = endReached && pageNumber + 1 < PIIndexerClient.maximumHistoryPages
+        showStatistics?(ActivityStatistics(Array(listed.values), isComplete: isComplete, now: end))
     }
 
     /// Page 1 could not be loaded and there is no saved copy to show: the
@@ -337,6 +362,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         sections = []
         retryRow = nil
         shownPages = .none
+        showStatistics?(nil)
         snapshot = createSnapshot()
         view?.stopAnimating()
         view?.stopPaginationLoader()
@@ -344,16 +370,24 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         firstPageDidEnd(behind: true)
     }
 
+    /// A previous snapshot can still be visible while a reload is underway.
+    private func refreshItem(title: String? = nil, roundsTop: Bool = true) -> ActivitySectionItem {
+        let item = ActivityErrorItem(title: title, roundsTop: roundsTop)
+        let list = listNumber
+        item.handler = { [weak self, weak item] in
+            guard let self, self.listNumber == list, let item,
+                  self.snapshot.indexOfItem(.error(item)) != nil else { return }
+            self.view?.resetPagination()
+        }
+        return .error(item)
+    }
+
     /// One row at the end of the list: "Some data is not up to date" with
     /// a Refresh button, which loads the list again from its start.
     private func showRetryRow() {
         view?.stopPaginationLoader()
         guard retryRow == nil else { return }
-        let errorItem = ActivityErrorItem(roundsTop: false)
-        errorItem.handler = { [weak self] in
-            self?.view?.resetPagination()
-        }
-        let row = ActivitySection(items: [.error(errorItem)])
+        let row = ActivitySection(items: [refreshItem(roundsTop: false)])
         retryRow = row
         sections.append(row)
         snapshot = createSnapshot()
@@ -420,21 +454,15 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         isRefreshing = true
         let list = listNumber
         let page = try? await historyService.getPageHistory(count: 50, page: 1, assetId: assetId)
+        // A manual reload owns its new refresh timer and first-page timestamp.
+        guard list == listNumber, !Task.isCancelled else { return }
         isRefreshing = false
         refreshTask = nil
         firstPageEndedAt = uptime()
-        // Loaded again by the user, or by a new transaction, meanwhile:
-        // that load decides what is shown.
         guard isBehind else { return }
-        guard list == listNumber else {
-            scheduleRefresh()
-            return
-        }
         if let page, page.cachedAt == nil, page.errorMessage == nil {
             startList()
-            if show(page) {
-                await loadContent()
-            }
+            if show(page) { requestPage() }
             return
         }
         refreshFailures += 1
@@ -442,9 +470,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
             // Nothing is on screen but the "could not load" text, and a
             // saved copy can be read now: show it, and keep asking.
             startList()
-            if show(page) {
-                await loadContent()
-            }
+            if show(page) { requestPage() }
             return
         }
         scheduleRefresh()
@@ -452,7 +478,11 @@ extension ActivityViewModel: ActivityViewModelProtocol {
 
     /// Forgets the list on screen: the next page shown is page 1.
     private func startList() {
+        pageTask?.cancel()
+        pageTask = nil
         listNumber += 1
+        activityLocations.removeAll()
+        listed.removeAll()
         viewModelFactory.currentDate = nil
         pageNumber = 0
         sections = []
@@ -461,20 +491,40 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         shownPages = .none
     }
 
-    private func updateSections(with sections: [ActivitySection]) {
-        sections.forEach { [weak self] section in
-            guard let date = section.date else {
-                self?.sections.append(section)
-                return
+    /// Adjacent pages can overlap as new transfers arrive. A final result
+    /// replaces the pending row together with its tap handler.
+    private func updateSections(with incoming: [ActivitySection]) -> Bool {
+        var addedRows = false
+        for group in incoming {
+            let existing = group.date.flatMap { date in sections.first { $0.date == date } }
+            let destination = existing ?? ActivitySection(date: group.date, items: [])
+            for item in group.items {
+                if case let .activity(row) = item {
+                    let key = TransactionBase.hashKey(row.model.txHash)
+                    if let old = activityLocations[key] {
+                        guard old.row.model.status == .pending, row.model.status != .pending,
+                              let index = old.section.items.firstIndex(of: .activity(old.row)) else { continue }
+                        old.row.handler = nil
+                        activityLocations[key] = (destination, row)
+                        if old.section === destination {
+                            destination.items[index] = item
+                            continue
+                        }
+                        // The indexed timestamp can be on a different day.
+                        // Moving an existing row does not count as a new row
+                        // for automatic pagination.
+                        old.section.items.remove(at: index)
+                    } else {
+                        if !key.isEmpty { activityLocations[key] = (destination, row) }
+                        addedRows = true
+                    }
+                }
+                destination.items.append(item)
             }
-
-            if let index = self?.sections.firstIndex(where: { $0.date == date }) {
-                self?.sections[index].items.append(contentsOf: section.items)
-                return
-            }
-
-            self?.sections.append(section)
+            if existing == nil, !destination.items.isEmpty { sections.append(destination) }
         }
+        sections.removeAll { $0.items.isEmpty }
+        return addedRows
     }
 
     func didSelect(with item: ActivitySectionItem) {
@@ -506,10 +556,8 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         refreshTask?.cancel()
         refreshTask = nil
 
-        task?.cancel()
-        task = Task { [weak self] in
-            await self?.loadContent()
-        }
+        isRefreshing = false
+        requestPage()
     }
 
     func viewWillAppear() {

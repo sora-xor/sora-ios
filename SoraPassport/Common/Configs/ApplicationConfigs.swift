@@ -85,14 +85,98 @@ private struct InternalConfig: Codable {
     var ethereumExplorerTemplate: String
 }
 
-enum ConfigError: Error {
-    case ethConfigFailed
+/// A Google account that completed a Drive backup operation for one wallet.
+struct WalletGoogleBackupAccount: Codable, Equatable {
+    let walletAddress: String
+    /// Google's stable identifier of the account.
+    let googleUserID: String
+    let googleEmail: String?
+    let verifiedAt: Date
 }
 
-extension ConfigError: ErrorContentConvertible {
-    func toErrorContent(for locale: Locale?) -> ErrorContent {
-        return ErrorContent(title: R.string.localizable.connectionErrorTitle(),
-                            message: R.string.localizable.ethereumConfigUnavailable())
+/// Which Google accounts are known to hold a wallet's Drive backup.
+///
+/// An entry is written only after an operation for that exact wallet address
+/// completed with that Google account: its backup was saved and read back,
+/// read for a restore, or restored. Being signed in to Google alone records
+/// nothing. The entry for an account goes when the backup is deleted from it,
+/// and all of a wallet's entries go when the wallet is removed.
+///
+/// The record tells the owner where a backup is. It authorizes nothing: every
+/// read, save, restore and deletion still proves the wallet and the Google
+/// account itself. It holds no key material, only the wallet address and the
+/// Google account's ID and email, beside the backed-up address list.
+final class WalletGoogleBackupAccountStore {
+    static let shared = WalletGoogleBackupAccountStore()
+
+    static let defaultStorageKey = "walletGoogleBackupAccounts.v1"
+    /// Entries kept per wallet; the oldest go first.
+    static let maximumAccountsPerWallet = 8
+
+    private let userDefaults: UserDefaults
+    private let storageKey: String
+    private let lock = NSLock()
+
+    init(userDefaults: UserDefaults = .standard, storageKey: String = WalletGoogleBackupAccountStore.defaultStorageKey) {
+        self.userDefaults = userDefaults
+        self.storageKey = storageKey
+    }
+
+    /// The accounts recorded for a wallet, the most recently verified first.
+    func accounts(for walletAddress: String) -> [WalletGoogleBackupAccount] {
+        lock.lock(); defer { lock.unlock() }
+        return stored()
+            .filter { $0.walletAddress == walletAddress }
+            .sorted { $0.verifiedAt > $1.verifiedAt }
+    }
+
+    @discardableResult
+    func record(googleUserID: String, googleEmail: String?, for walletAddress: String,
+                verifiedAt: Date = Date()) -> Bool {
+        let userID = googleUserID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = googleEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !walletAddress.isEmpty, !userID.isEmpty else { return false }
+
+        lock.lock(); defer { lock.unlock() }
+        var values = stored()
+        values.removeAll { $0.walletAddress == walletAddress && $0.googleUserID == userID }
+        values.append(WalletGoogleBackupAccount(
+            walletAddress: walletAddress,
+            googleUserID: userID,
+            googleEmail: (email ?? "").isEmpty ? nil : email,
+            verifiedAt: verifiedAt
+        ))
+        let kept = values.filter { $0.walletAddress == walletAddress }
+            .sorted { $0.verifiedAt > $1.verifiedAt }
+            .prefix(Self.maximumAccountsPerWallet)
+        values = values.filter { $0.walletAddress != walletAddress } + kept
+        return persist(values)
+    }
+
+    /// Removes one Google account's entry for a wallet, or all of the
+    /// wallet's entries when no account is named.
+    func remove(for walletAddress: String, googleUserID: String? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        var values = stored()
+        let count = values.count
+        values.removeAll {
+            $0.walletAddress == walletAddress && (googleUserID == nil || $0.googleUserID == googleUserID)
+        }
+        if values.count != count { _ = persist(values) }
+    }
+
+    private func stored() -> [WalletGoogleBackupAccount] {
+        guard let data = userDefaults.data(forKey: storageKey),
+              let values = try? JSONDecoder().decode([WalletGoogleBackupAccount].self, from: data) else {
+            return []
+        }
+        return values
+    }
+
+    private func persist(_ values: [WalletGoogleBackupAccount]) -> Bool {
+        guard let data = try? JSONEncoder().encode(values) else { return false }
+        userDefaults.set(data, forKey: storageKey)
+        return true
     }
 }
 
@@ -108,6 +192,7 @@ final class ApplicationConfig {
         static let enabledCards = "enabledCardIdentifiers"
         static let backupedAddresses = "backupedAccountAddresses"
         static let savedAddresses = "savedAddresses"
+        static let shortPhraseWarnedAddresses = "shortPhraseWarnedAddresses"
     }
 
     private var config: InternalConfig
@@ -304,6 +389,11 @@ extension ApplicationConfig: ApplicationConfigProtocol {
         return URL(string: "https://whitelist.polkaswap2.io/whitelist.json")!
     }
 
+    /// Asset ids the lists hide (`AssetBlacklist`); published next to the whitelist.
+    var assetBlacklistURL: URL? {
+        return URL(string: "https://whitelist.polkaswap2.io/blacklist.json")!
+    }
+
     var caseName: String {
     #if F_RELEASE
     return "0"
@@ -333,18 +423,37 @@ extension ApplicationConfig: ApplicationConfigProtocol {
             return UserDefaults.standard.array(forKey: Constants.backupedAddresses) as? [String] ?? []
         }
         set {
+            let changed = newValue != backupedAccountAddresses
             UserDefaults.standard.set(newValue, forKey: Constants.backupedAddresses)
+            // The Wallet home shows its backup reminder from this list.
+            if changed { EventCenter.shared.notify(with: AccountBackuped()) }
+        }
+    }
+
+    /// Wallets whose 3-, 6- or 9-word phrase warning was closed (`WalletShortPhraseWarning`).
+    var shortPhraseWarnedAddresses: [String] {
+        get {
+            return UserDefaults.standard.array(forKey: Constants.shortPhraseWarnedAddresses) as? [String] ?? []
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Constants.shortPhraseWarnedAddresses)
         }
     }
     
+    /// The cards the Wallet home shows for the selected account. A card that
+    /// cannot be turned off (Assets) is always included: the 3.9 portfolio
+    /// builds had no Assets card and stored lists without it, which would
+    /// otherwise hide it for good, as Edit view cannot turn it back on.
     func getAvailableApplicationSections() -> [Int] {
         let defaultIdentifiers = Cards.allCases.filter { $0.defaultState != .disabled }.map { $0.id }
-        
+        let lockedIdentifiers = Cards.allCases.filter { $0.defaultState == .unselected }.map { $0.id }
+
         if let address = SelectedWalletSettings.shared.currentAccount?.address,
-           let allAccountConfig = UserDefaults.standard.object(forKey: Constants.enabledCards) as? [String : [Int]] {
-            return allAccountConfig[address] ?? defaultIdentifiers
+           let allAccountConfig = UserDefaults.standard.object(forKey: Constants.enabledCards) as? [String : [Int]],
+           let stored = allAccountConfig[address] {
+            return stored + lockedIdentifiers.filter { !stored.contains($0) }
         }
-        
+
         return defaultIdentifiers
     }
     
@@ -356,22 +465,35 @@ extension ApplicationConfig: ApplicationConfigProtocol {
     }
     
     func getAvailableBackupedAccounts() -> [String] {
-        let savedAccounts = Set((UserDefaults.standard.array(forKey: Constants.savedAddresses)) as? [String] ?? [])
-        let backupedAccounts = Set((UserDefaults.standard.array(forKey: Constants.backupedAddresses)) as? [String] ?? [])
-        let allAccounts = Array(savedAccounts.union(backupedAccounts))
-        return allAccounts
+        let shown = UserDefaults.standard.array(forKey: Constants.savedAddresses) as? [String] ?? []
+        return Array(WalletBackupRecord.backedUp(shown: shown, drive: backupedAccountAddresses))
     }
     
+    /// Called once the owner has the copy: the phrase or seed was uncovered on screen, or the JSON
+    /// file was shared. Opening one of those screens is not enough.
     func updateAvailableBackupedAccounts(account: AccountItem) {
-        let address = account.address
-        var allAccountConfig = (UserDefaults.standard.array(forKey: Constants.savedAddresses)) as? [String] ?? []
-        if !allAccountConfig.contains(address) {
-            allAccountConfig.append(address)
-            UserDefaults.standard.set(allAccountConfig, forKey: Constants.savedAddresses)
+        let shown = UserDefaults.standard.array(forKey: Constants.savedAddresses) as? [String] ?? []
+        let marked = WalletBackupRecord.adding(account.address, to: shown)
+        if marked != shown {
+            UserDefaults.standard.set(marked, forKey: Constants.savedAddresses)
             EventCenter.shared.notify(with: AccountBackuped())
         }
     }
     
+    /// The settings kept by address for a removed account. The other accounts' stay.
+    func forget(address: String) {
+        let defaults = UserDefaults.standard
+        backupedAccountAddresses = WalletBackupRecord.removing(address, from: backupedAccountAddresses)
+        for key in [Constants.savedAddresses, Constants.shortPhraseWarnedAddresses] {
+            guard let marks = defaults.array(forKey: key) as? [String], marks.contains(address) else { continue }
+            defaults.set(WalletBackupRecord.removing(address, from: marks), forKey: key)
+        }
+        if var cards = defaults.object(forKey: Constants.enabledCards) as? [String: [Int]],
+           cards.removeValue(forKey: address) != nil {
+            defaults.set(cards, forKey: Constants.enabledCards)
+        }
+    }
+
     var commonConfigUrl: String {
         #if F_RELEASE
         return "https://config.polkaswap2.io/prod/common.json"
@@ -417,5 +539,21 @@ private enum GitHubUrl {
 
     static func url(suffix: String, branch: String = defaultBranch) -> URL? {
         baseUrl?.appendingPathComponent(branch).appendingPathComponent(suffix)
+    }
+}
+
+/// The accounts whose backup reminder the Wallet home no longer shows.
+enum WalletBackupRecord {
+    /// `shown`: a phrase or seed uncovered, or a JSON file shared. `drive`: a Google Drive backup.
+    static func backedUp(shown: [String], drive: [String]) -> Set<String> {
+        Set(shown).union(drive)
+    }
+
+    static func adding(_ address: String, to marks: [String]) -> [String] {
+        marks.contains(address) ? marks : marks + [address]
+    }
+
+    static func removing(_ address: String, from marks: [String]) -> [String] {
+        marks.filter { $0 != address }
     }
 }

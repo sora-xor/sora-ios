@@ -297,11 +297,16 @@ actor PIValidatedHistoryCache {
     private static let maximumEntryBytes = 4 * 1_024 * 1_024
     private static let maximumTotalBytes = 32 * 1_024 * 1_024
     private static let maximumEntries = 64
+    /// A read that was already running when its account was removed answers within this time.
+    private static let lateAnswer: TimeInterval = 120
+    private static let counts = 1 ... 100
+    private static let pages = 1 ... 20
 
     private let fileManager: FileManager
     private let directory: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private var removedAt: [String: Date] = [:]
 
     init(
         baseURL: URL? = nil,
@@ -341,6 +346,9 @@ actor PIValidatedHistoryCache {
         savedAt: Date = Date()
     ) {
         guard isUsableDirectory() else {
+            return
+        }
+        if let removal = removedAt[address], savedAt.timeIntervalSince(removal) < Self.lateAnswer {
             return
         }
         let entry = Entry(
@@ -438,6 +446,24 @@ actor PIValidatedHistoryCache {
         return envelope.entry
     }
 
+    /// Deletes every page saved for a removed account. The names hide the address, so each name the
+    /// cache can have for it is made and looked up.
+    func remove(address: String, now: Date = Date()) {
+        removedAt[address] = now
+        guard isUsableDirectory(),
+              let names = try? fileManager.contentsOfDirectory(atPath: directory.path), !names.isEmpty else {
+            return
+        }
+        let saved = Set(names)
+        for count in Self.counts {
+            for page in Self.pages {
+                let file = url(address: address, count: count, page: page)
+                if saved.contains(file.lastPathComponent) { try? fileManager.removeItem(at: file) }
+            }
+        }
+        prune()
+    }
+
     private func url(
         address: String,
         count: Int,
@@ -520,7 +546,10 @@ actor PIValidatedHistoryCache {
                 partial.addingReportingOverflow(file.size)
             return overflow ? Int.max : sum
         }
+        // `load` refuses an entry past its age, so it is only a trace.
+        let expired = Date(timeIntervalSinceNow: -Self.maximumAge)
         for file in files where
+            file.modifiedAt < expired ||
             remainingCount > Self.maximumEntries ||
             remainingBytes > Self.maximumTotalBytes
         {
@@ -550,8 +579,8 @@ actor PIValidatedHistoryCache {
             entry.address == address,
             entry.count == count,
             entry.page == page,
-            (1 ... 100).contains(count),
-            (1 ... 20).contains(page),
+            counts.contains(count),
+            pages.contains(page),
             entry.finalizedCheckpoint > 0,
             age >= 0,
             age <= maximumAge,
@@ -663,8 +692,9 @@ public final class SubqueryHistoryOperation<ResultType>:
     private let count: Int
     private let page: Int
     private let client: PIIndexerClient
-    private let filter: ((TxHistoryItem) -> KotlinBoolean)?
+    private let filter: ((TxHistoryItem) -> Bool)?
     private let canonicalBlockHash: PIHistoryBlockHashResolver
+    private let validatedHistoryCache: PIValidatedHistoryCache
     private let coverageLock = NSLock()
     private var resultCoverage: PIHistoryCoverage = .allRoles
 
@@ -705,7 +735,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         address: String,
         count: Int,
         page: Int,
-        filter: ((TxHistoryItem) -> KotlinBoolean)? = nil
+        filter: ((TxHistoryItem) -> Bool)? = nil
     ) {
         self.init(
             address: address,
@@ -722,9 +752,10 @@ public final class SubqueryHistoryOperation<ResultType>:
         address: String,
         count: Int,
         page: Int,
-        filter: ((TxHistoryItem) -> KotlinBoolean)?,
+        filter: ((TxHistoryItem) -> Bool)?,
         client: PIIndexerClient,
-        canonicalBlockHash: @escaping PIHistoryBlockHashResolver
+        canonicalBlockHash: @escaping PIHistoryBlockHashResolver,
+        validatedHistoryCache: PIValidatedHistoryCache = .shared
     ) {
         self.address = address
         self.count = count
@@ -732,6 +763,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         self.filter = filter
         self.client = client
         self.canonicalBlockHash = canonicalBlockHash
+        self.validatedHistoryCache = validatedHistoryCache
 
         super.init()
     }
@@ -777,7 +809,7 @@ public final class SubqueryHistoryOperation<ResultType>:
                 canonicalBlockHash: canonicalBlockHash
             )
             try Task.checkCancellation()
-            await PIValidatedHistoryCache.shared.save(
+            await validatedHistoryCache.save(
                 address: address,
                 count: count,
                 page: page,
@@ -799,7 +831,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         } catch {
             guard
                 Self.allowsValidatedOfflineFallback(error),
-                let cached = await PIValidatedHistoryCache.shared.load(
+                let cached = await validatedHistoryCache.load(
                     address: address,
                     count: count,
                     page: page
@@ -826,7 +858,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         let mapped = try values
             .map(Self.makeLegacyItem)
             .filter { item in
-                filter?(item).boolValue ?? true
+                filter?(item) ?? true
             }
         let legacy = TxHistoryResult<TxHistoryItem>(
             endCursor: endCursor,

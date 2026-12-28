@@ -42,11 +42,13 @@ final class FriendsWireframe: FriendsWireframeProtocol {
 
     func showInputRewardAmountViewController(from controller: UIViewController,
                                              fee: Decimal,
+                                             invitationPrice: Decimal,
                                              bondedAmount: Decimal,
                                              type: InputRewardAmountType,
                                              delegate: InputRewardAmountPresenterOutput) {
 
         guard let viewController = ReferralViewFactory.createInputRewardAmountView(with: fee,
+                                                                                   invitationPrice: invitationPrice,
                                                                                    bondedAmount: bondedAmount,
                                                                                    type: type,
                                                                                    walletContext: walletContext,
@@ -81,7 +83,6 @@ final class FriendsWireframe: FriendsWireframeProtocol {
             return
         }
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.completionHandler = completion
         containerView.add(activityDetailsController)
         

@@ -108,6 +108,9 @@ struct Farm {
     var tvlIsKnown = true
     /// False when the TVL or the price of the reward asset was not known.
     var aprIsKnown = true
+    /// The farm has ended on the chain: it takes no new stake and pays no new reward, but a stake
+    /// already in it can still be withdrawn and its rewards claimed.
+    var isRemoved = false
 
     /// "$1.2M", or no text when the value is not known. Never "$0" for
     /// want of a price.
@@ -118,5 +121,25 @@ struct Farm {
     /// "12.3% APR", or no text when the rate is not known.
     func aprText(suffix: String) -> String {
         aprIsKnown ? "\(NumberFormatter.percent.stringFromDecimal(apr * 100) ?? "")" + suffix : ""
+    }
+}
+
+extension Farm {
+    /// The farm of a stake the catalog does not list (it could not be read, or no longer has it).
+    /// Whether it still takes stakes is not known, so it only lets the stake out.
+    init(of stake: UserFarm, assetManager: AssetManagerProtocol) {
+        let baseAsset = assetManager.assetInfo(for: stake.baseAssetId)
+        let poolAsset = assetManager.assetInfo(for: stake.poolAssetId)
+        self.init(id: stake.id,
+                  name: "\(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")",
+                  baseAsset: baseAsset,
+                  poolAsset: poolAsset,
+                  rewardAsset: assetManager.assetInfo(for: stake.rewardAssetId),
+                  tvl: 0,
+                  apr: 0,
+                  depositFee: 0,
+                  tvlIsKnown: false,
+                  aprIsKnown: false,
+                  isRemoved: true)
     }
 }

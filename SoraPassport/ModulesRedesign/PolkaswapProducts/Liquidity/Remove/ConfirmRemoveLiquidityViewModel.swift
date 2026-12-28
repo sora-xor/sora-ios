@@ -41,6 +41,7 @@ final class ConfirmRemoveLiquidityViewModel {
     let operationFactory: WalletNetworkOperationFactoryProtocol
     let feeChangeHandler: () -> Void
     let walletService: WalletServiceProtocol
+    private let reviewedPrecisions: LiquidityPrecisions?
     private let reviewedAccount: AccountItem?
     private var isSubmitting = false
     private var feeReviewInvalidated = false
@@ -71,6 +72,9 @@ final class ConfirmRemoveLiquidityViewModel {
     ) {
         self.poolInfo = poolInfo
         reviewedAccount = SelectedWalletSettings.shared.currentAccount
+        reviewedPrecisions = LiquidityPrecisions(
+            base: poolInfo.baseAssetId, target: poolInfo.targetAssetId, assets: assetManager
+        )
         self.wireframe = wireframe
         self.poolsService = poolsService
         self.assetManager = assetManager
@@ -164,7 +168,8 @@ extension ConfirmRemoveLiquidityViewModel {
             return
         }
 
-        guard let reviewInfo = try? makeTransferInfo(fee: .zero) else {
+        guard let reviewInfo = try? makeTransferInfo(fee: .zero),
+              reviewedPrecisions?.matches(reviewInfo) == true else {
             presentPreflightError(.unavailable)
             return
         }
@@ -192,7 +197,9 @@ extension ConfirmRemoveLiquidityViewModel {
             }
 
             try validateLivePool(freshPool)
-            let xorBalance = try await fetchLiveXORBalance()
+            let xor = WalletAssetId.xor.rawValue
+            let balances = try await walletService.liveLiquidityBalances(for: [xor])
+            guard let xorBalance = balances[xor] else { throw LiquidityConfirmationPreflightError.unavailable }
             try requireReviewedContext(reviewInfo)
             try Task.checkCancellation()
             try signingAuthorization.requireAuthorized()
@@ -220,6 +227,10 @@ extension ConfirmRemoveLiquidityViewModel {
             }
 
             let submissionInfo = try makeTransferInfo(fee: freshFee)
+            guard submissionInfo.context == reviewInfo.context,
+                  reviewedPrecisions?.matches(submissionInfo) == true else {
+                throw LiquidityConfirmationPreflightError.unavailable
+            }
             try Task.checkCancellation()
             try signingAuthorization.requireAuthorized()
             guard isConfirmationActive else {
@@ -272,63 +283,34 @@ extension ConfirmRemoveLiquidityViewModel {
               freshTargetReserves > 0,
               let freshTotalIssuances = freshPool.totalIssuances,
               freshTotalIssuances > 0,
-              let freshAccountPoolBalance = freshPool.accountPoolBalance,
-              freshAccountPoolBalance >= 0 else {
+              let availablePoolTokens = freshPool.withdrawablePoolTokens else {
             throw LiquidityConfirmationPreflightError.unavailable
         }
 
-        let desiredPoolTokens = firstAssetAmount / originalBaseReserves * originalTotalIssuances
-        let stakedPoolTokens = freshPool.farms.compactMap(\.pooledTokens)
-        guard desiredPoolTokens > 0,
-              stakedPoolTokens.count == freshPool.farms.count,
-              stakedPoolTokens.allSatisfy({ $0 >= 0 }) else {
+        guard let scales = reviewedPrecisions,
+              let a = LiquidityQuantity(firstAssetAmount, precision: scales.first),
+              let b = LiquidityQuantity(secondAssetAmount, precision: scales.second),
+              let reserve = originalBaseReserves.exactTransferUnits(precision: scales.first),
+              let issued = originalTotalIssuances.exactTransferUnits(precision: scales.first),
+              let freshA = freshBaseReserves.exactTransferUnits(precision: scales.first),
+              let freshB = freshTargetReserves.exactTransferUnits(precision: scales.second),
+              let freshSupply = freshTotalIssuances.exactTransferUnits(precision: scales.first) else {
             throw LiquidityConfirmationPreflightError.unavailable
         }
 
-        let availablePoolTokens = freshAccountPoolBalance - (stakedPoolTokens.max() ?? .zero)
-        guard availablePoolTokens >= desiredPoolTokens else {
+        // Check the exact reviewed share and what the whole LP units in
+        // the withdrawal can buy after rounding the burn down.
+        let numerator = a.numerator * issued
+        let denominator = a.denominator * reserve
+        guard let free = availablePoolTokens.exactTransferUnits(precision: scales.first),
+              numerator <= free * denominator,
+              let burn = a.burn(reserve: reserve, issuance: issued),
+              burn <= freshSupply,
+              a.permits(shareNumerator: numerator, shareDenominator: denominator, burn: burn,
+                        reserve: freshA, issuance: freshSupply, slippage: slippageTolerance),
+              b.permits(shareNumerator: numerator, shareDenominator: denominator, burn: burn,
+                        reserve: freshB, issuance: freshSupply, slippage: slippageTolerance) else {
             throw LiquidityConfirmationPreflightError.insufficientLiquidity
-        }
-
-        let freshBaseOutput = desiredPoolTokens / freshTotalIssuances * freshBaseReserves
-        let freshTargetOutput = desiredPoolTokens / freshTotalIssuances * freshTargetReserves
-        let minimumBaseOutput = slippageTolerance.minimumAmount(for: firstAssetAmount)
-        let minimumTargetOutput = slippageTolerance.minimumAmount(for: secondAssetAmount)
-
-        guard freshBaseOutput >= minimumBaseOutput,
-              freshTargetOutput >= minimumTargetOutput else {
-            throw LiquidityConfirmationPreflightError.insufficientLiquidity
-        }
-    }
-
-    @MainActor
-    private func fetchLiveXORBalance() async throws -> Decimal {
-        try await withCheckedThrowingContinuation { continuation in
-            walletService.fetchBalance(
-                for: [WalletAssetId.xor.rawValue],
-                runCompletionIn: .main
-            ) { result in
-                guard let result else {
-                    continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                    return
-                }
-
-                switch result {
-                case let .success(balances):
-                    guard let balances,
-                          balances.filter({ $0.identifier == WalletAssetId.xor.rawValue }).count == 1,
-                          let xorBalance = balances.first(where: {
-                            $0.identifier == WalletAssetId.xor.rawValue
-                          })?.balance.decimalValue,
-                          xorBalance >= 0 else {
-                        continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                        return
-                    }
-                    continuation.resume(returning: xorBalance)
-                case .failure:
-                    continuation.resume(throwing: LiquidityConfirmationPreflightError.unavailable)
-                }
-            }
         }
     }
 

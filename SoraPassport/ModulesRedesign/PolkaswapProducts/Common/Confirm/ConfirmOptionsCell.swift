@@ -21,9 +21,9 @@ final class ConfirmOptionsCell: SoramitsuTableViewCell {
     
     private lazy var optionsView: OptionsView = {
         let view = OptionsView()
-        view.setContentHuggingPriority(.required, for: .horizontal)
-        view.marketLabel.sora.isHidden = true
-        view.marketButton.sora.isHidden = true
+        // The settings of the swap being confirmed, shown, not changed here.
+        view.isEditable = false
+        view.showsMarket = false
         return view
     }()
     
@@ -40,12 +40,19 @@ final class ConfirmOptionsCell: SoramitsuTableViewCell {
         contentView.addSubview(optionsView)
     }
 
+    override func willMeasure(forWidth width: CGFloat) {
+        optionsView.prepare(forWidth: width - 32)
+    }
+
     private func setupConstraints() {
+        // The card of rows is as wide as the column and as tall as its rows.
+        let bottom = optionsView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+        bottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            optionsView.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 16),
-            optionsView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            optionsView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            optionsView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            optionsView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             optionsView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            bottom
         ])
     }
 }
@@ -58,9 +65,9 @@ extension ConfirmOptionsCell: SoramitsuTableViewCellProtocol {
         }
         
         optionsView.slipageButton.sora.title = item.toleranceText
-        optionsView.marketButton.sora.title = item.market?.titleForLocale(.current)
-        optionsView.marketLabel.sora.isHidden = item.market == nil
-        optionsView.marketButton.sora.isHidden = item.market == nil
+        optionsView.marketButton.sora.title = item.market?.displayTitle
+        optionsView.showsMarket = item.market != nil
+        willMeasure(forWidth: bounds.width)
     }
 }
 

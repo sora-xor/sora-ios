@@ -33,11 +33,25 @@ final class WalletSvgImageViewModel: WalletImageViewModelProtocol {
         self.svgString = svgString
     }
 
+    convenience init(reviewing asset: AssetInfo?, id: String) {
+        self.init(svgString: asset?.icon ?? "")
+        image = WalletUX.fallbackIcon(for: id)
+    }
+
     func loadImage(with completionBlock: @escaping (UIImage?, Error?) -> Void) {
+        if svgString.isEmpty, let image {
+            completionBlock(image, nil)
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let icon = RemoteSerializer.shared.image(with: self.svgString)
             DispatchQueue.main.async {
-                completionBlock(icon, nil)
+                // An undecodable SVG can return an empty UIImage.
+                if let fallback = self.image, icon?.size.width ?? 0 == 0 {
+                    completionBlock(fallback, nil)
+                } else {
+                    completionBlock(icon, nil)
+                }
             }
         }
     }

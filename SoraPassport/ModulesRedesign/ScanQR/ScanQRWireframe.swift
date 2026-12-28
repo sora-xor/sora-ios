@@ -79,7 +79,6 @@ final class ScanQRWireframe: ScanQRWireframeProtocol {
         navigationController.addCustomTransitioning()
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         containerView.add(navigationController)
         
         controller?.present(containerView, animated: true)

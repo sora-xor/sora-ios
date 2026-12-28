@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import BigInt
 import Foundation
+import sorawallet
 import IrohaCrypto
 import RobinHood
 import SoraFoundation
@@ -93,6 +94,26 @@ final class WalletFacadeFlowTests: XCTestCase {
         let f = try FacadeFixture(); f.prices.values = [.init(price: "-1", usdDayChange: 0)]
         await expectFailure { try await run(f.facade.fetchPriceOperation(.xor, tokenId: "sora")) }
     }
+    /// The saved swap holds each amount in the units of its own asset, as the
+    /// node factory signs it: 2 decimals for the source, 4 for the destination.
+    func testSwapHistoryIsSavedWithTheDecimalsOfEachOfItsAssets() async throws {
+        let source = "0x" + String(repeating: "0a", count: 32), destination = "0x" + String(repeating: "0b", count: 32)
+        func asset(_ id: String, _ precision: Int16) -> WalletAsset { WalletAsset(identifier: id, name: LocalizableResource { _ in id }, symbol: id, precision: precision) }
+        let f = try FacadeFixture(walletAssets: [asset(WalletAssetId.xor.rawValue, 18), asset(source, 2), asset(destination, 4)])
+        f.node.transferClosure = { _ in .init(targetOperation: ClosureOperation { Data(repeating: 9, count: 32) }) }
+        let info = TransferInfo(source: "", destination: destination, amount: AmountDecimal(string: "10.01")!, asset: source, details: "", fees: [], context: [
+            TransactionContextKeys.transactionType: TransactionType.swap.rawValue, TransactionContextKeys.estimatedAmount: "2.5",
+            TransactionContextKeys.marketType: LiquiditySourceType.smart.rawValue, TransactionContextKeys.slippage: "0.5",
+            TransactionContextKeys.desire: SwapVariant.desiredOutput.rawValue, TransactionContextKeys.minMaxValue: "10.07",
+            TransactionContextKeys.sourcePrecision: "2", TransactionContextKeys.destinationPrecision: "4",
+            TransactionContextKeys.dex: "0"])
+        equal(try await run(f.facade.transferOperation(info)), Data(repeating: 9, count: 32))
+        var saved = [TransactionHistoryItem]()
+        for _ in 0..<150 where saved.isEmpty { saved = try await rows(f); if saved.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) } }
+        let call = try JSONDecoder.scaleCompatible(snakeCase: true).decode(RuntimeCall<SwapCall>.self, from: XCTUnwrap(saved.first?.call)).args
+        equal(call.inputAssetId.value, source); equal(call.outputAssetId.value, destination)
+        equal(call.amount[.desiredOutput]?.desired, 25000); equal(call.amount[.desiredOutput]?.slip, 1007)
+    }
     func testLegacyOrdinaryTransferDoesNotReachNodeOrWriteHistory() async throws {
         let f = try FacadeFixture(); var called = false
         f.node.transferClosure = { _ in called = true; return .init(targetOperation: ClosureOperation { Data() }) }
@@ -100,7 +121,7 @@ final class WalletFacadeFlowTests: XCTestCase {
         falsehood(called); truth(try await rows(f).isEmpty)
     }
     func testPreparedTransferPersistsBeforeTransportAndReturnsExactHash() async throws {
-        let f = try FacadeFixture(); let prepared = f.prepared()
+        let f = try FacadeFixture(); let prepared = try f.prepared()
         var validationCalls = 0
         f.node.submitPreparedTransferClosure = { [self] _, _, validate in
             let pending = try await rows(f); equal(pending.count, 1)
@@ -110,6 +131,66 @@ final class WalletFacadeFlowTests: XCTestCase {
         let hash = try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: { validationCalls += 1 })
         equal(hash, Data(repeating: 8, count: 32)); equal(validationCalls, 1)
         equal(try await rows(f).count, 1)
+    }
+    func testMissingOrContradictoryTransferCallsAreDiscardedBeforeHistoryAndTransport() async throws {
+        let f = try FacadeFixture()
+        var reached = false
+        f.node.submitPreparedTransferClosure = { _, _, _ in reached = true; return Data() }
+        let rejected = try [
+            f.prepared(includeCall: false), f.prepared(asset: f.xor), f.prepared(units: 1),
+            f.prepared(receiver: String(repeating: "44", count: 32))
+        ]
+        for prepared in rejected {
+            await expectFailure { try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: {}) }
+            falsehood(reached)
+            truth(try await rows(f).isEmpty)
+            XCTAssertThrowsError(try prepared.preparedExtrinsic.consumeForTransport())
+        }
+    }
+    func testPreparedTransferRejectsDisagreementBetweenReviewedPreparedAndRawFees() async throws {
+        let f = try FacadeFixture()
+        var reached = false
+        f.node.submitPreparedTransferClosure = { _, _, _ in reached = true; return Data() }
+        let rejected = try [f.prepared(rawFee: "7"), f.prepared(fee: 2, rawFee: "2000000000000000000")]
+        for prepared in rejected {
+            do {
+                _ = try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: {})
+                XCTFail("Expected a fee mismatch")
+            } catch WalletNetworkOperationFactoryError.invalidFee {}
+            falsehood(reached)
+            truth(try await rows(f).isEmpty)
+            XCTAssertThrowsError(try prepared.preparedExtrinsic.consumeForTransport())
+        }
+    }
+    func testPreparedTransferRequiresTheAssetInTheFacadeSnapshot() async throws {
+        let xor = WalletAsset(identifier: WalletAssetId.xor.rawValue, name: LocalizableResource { _ in "XOR" }, symbol: "XOR", precision: 18)
+        let f = try FacadeFixture(walletAssets: [xor])
+        let prepared = try f.prepared()
+        var reached = false
+        f.node.submitPreparedTransferClosure = { _, _, _ in reached = true; return Data() }
+        await expectFailure { try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: {}) }
+        falsehood(reached)
+        truth(try await rows(f).isEmpty)
+        XCTAssertThrowsError(try prepared.preparedExtrinsic.consumeForTransport())
+    }
+    func testPreparedTransferPersistsTheSignedTokenUnitsAndRawXorFee() async throws {
+        let token = "0x0003b1dbee890acfb1b3bc12d1bb3b4295f52755423f84d1751b2545cebf000b"
+        let f = try FacadeFixture(walletAssets: [
+            WalletAsset(identifier: WalletAssetId.xor.rawValue, name: LocalizableResource { _ in "XOR" }, symbol: "XOR", precision: 18),
+            WalletAsset(identifier: token, name: LocalizableResource { _ in "Token" }, symbol: "T", precision: 6)
+        ])
+        let info = f.transfer(asset: token, precision: 6, amount: Decimal(string: "1.25")!)
+        let prepared = try f.prepared(asset: token, units: 1_250_000)
+        f.node.submitPreparedTransferClosure = { _, _, validate in try validate(); return Data(repeating: 8, count: 32) }
+        _ = try await f.facade.submitPreparedTransfer(prepared, info: info, preTransportValidation: {})
+        let saved = try await rows(f)
+        equal(saved.count, 1)
+        let row = try XCTUnwrap(saved.first)
+        let call = try JSONDecoder.scaleCompatible().decode(RuntimeCall<SoraTransferCall>.self, from: row.call)
+        equal(call.args.assetId.value, token)
+        equal(call.args.amount, 1_250_000)
+        equal(call.args.receiver.toHex(), info.destination)
+        equal(row.fee, prepared.rawFee)
     }
     func testDefinitivePreTransportFailureRemovesPendingHistory() async throws {
         let f = try FacadeFixture(); f.node.submitPreparedTransferClosure = { _, _, _ in throw PreparedExtrinsicTransportError.failedBeforeTransport(FacadeFailure.offline) }
@@ -122,7 +203,7 @@ final class WalletFacadeFlowTests: XCTestCase {
         equal(try await rows(f).count, 1)
     }
     func testUnclassifiedTransportFailureIsWrappedWithExactLocalHash() async throws {
-        let f = try FacadeFixture(); let prepared = f.prepared()
+        let f = try FacadeFixture(); let prepared = try f.prepared()
         f.node.submitPreparedTransferClosure = { _, _, _ in throw FacadeFailure.offline }
         do { _ = try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: {}); XCTFail("Expected ambiguous failure") }
         catch let error as PreparedExtrinsicTransportError {
@@ -132,7 +213,7 @@ final class WalletFacadeFlowTests: XCTestCase {
         equal(try await rows(f).count, 1)
     }
     func testInvalidPreparedHashIsDiscardedBeforeNodeOrHistory() async throws {
-        let f = try FacadeFixture(); let prepared = f.prepared(hash: "invalid")
+        let f = try FacadeFixture(); let prepared = try f.prepared(hash: "invalid")
         var reached = false; f.node.submitPreparedTransferClosure = { _, _, _ in reached = true; return Data() }
         await expectFailure { try await f.facade.submitPreparedTransfer(prepared, info: f.transfer(), preTransportValidation: {}) }
         falsehood(reached); truth(try await rows(f).isEmpty)
@@ -150,13 +231,13 @@ final class WalletFacadeFlowTests: XCTestCase {
         equal(try await f.facade.estimateLiquidityFee(for: f.transfer()), 2)
     }
     func testTransferPreparationForwardsPreSigningValidation() async throws {
-        let f = try FacadeFixture(); let prepared = f.prepared(); var checked = 0
+        let f = try FacadeFixture(); let prepared = try f.prepared(); var checked = 0
         f.node.prepareTransferClosure = { _, validate in try validate(); return prepared }
         let result = try await f.facade.prepareTransferSubmission(for: f.transfer(), preSigningValidation: { checked += 1 })
         truth(result === prepared); equal(checked, 1)
     }
     func testTransferPreparationPreservesValidationFailure() async throws {
-        let f = try FacadeFixture(); f.node.prepareTransferClosure = { _, validate in try validate(); return f.prepared() }
+        let f = try FacadeFixture(); f.node.prepareTransferClosure = { _, validate in try validate(); return try f.prepared() }
         await expectFailure { try await f.facade.prepareTransferSubmission(for: f.transfer(), preSigningValidation: { throw FacadeFailure.offline }) }
     }
     func testLiquidityPreparationForwardsPreSigningValidation() async throws {
@@ -254,18 +335,57 @@ final class WalletFacadeFlowTests: XCTestCase {
     }
     func testAccountPoolListReadFailurePropagatesInsteadOfEmptyPortfolio() async throws {
         let f = try FacadeFixture(); f.engine.failAll = true
-        await expectFailure { try await run(f.facade.getAccountPoolsDetails()) }
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)) }
     }
     func testEmptyAccountPoolListReturnsEmptyPortfolio() async throws {
         let f = try FacadeFixture()
-        truth(try await run(f.facade.getAccountPoolsDetails()).isEmpty)
+        truth(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)).isEmpty)
     }
     func testAccountPoolListLoadsEveryPairAndSortsByBase() async throws {
         let f = try FacadeFixture(); try f.pool()
         let key = try StorageKeyFactory().accountPoolsKeyForId(f.publicKey, baseAssetId: Data(hexStringSSF: f.xor)).toHex(includePrefix: true)
         f.engine.values[key] = "0x04" + String(f.val.dropFirst(2))
-        let result = try await run(f.facade.getAccountPoolsDetails())
+        let result = try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases))
         equal(result.map(\.targetAsset), [f.val]); equal(result.map(\.baseAsset), [f.xor])
+    }
+    func testAccountPoolListReadsEachRequestedBaseWithItsOwnShareAndAmounts() async throws {
+        let f = try FacadeFixture(); f.assets.add(f.kusd, "KUSD"); f.assets.add(f.vxor, "VXOR"); f.assets.items[1].precision = 6
+        try f.pool(); try f.pool(base: f.kusd, account: 0x61, provider: 30, issuance: 40, baseRaw: 80, targetRaw: 4_000_000); try f.pool(base: f.vxor, target: f.kusd, account: 0x62, provider: 1, issuance: 10)
+        try f.list([f.val], base: f.xor); try f.list([f.val], base: f.kusd); try f.list([f.kusd], base: f.vxor)
+        let result = try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.xstusd, f.kusd, f.vxor]))
+        equal(result.map(\.baseAsset), [f.xor, f.kusd, f.vxor]); equal(result.map(\.targetAsset), [f.val, f.val, f.kusd]); equal(result.map(\.yourPoolShare), [25, 75, 10])
+        guard result.count == 3 else { return }
+        equal(result[1].accountPoolBalance, 30); equal(result[1].baseAssetPooledByAccount, 60); equal(result[1].targetAssetPooledByAccount, 3); equal(result[1].baseAssetReserves, 80); equal(result[1].targetAssetReserves, 4)
+        equal(result[2].baseAssetPooledByAccount, 20); equal(result[2].targetAssetPooledByAccount, 40)
+        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)).map(\.baseAsset), [f.xor])
+    }
+    func testFailedReadOfOneBaseFailsTheListInsteadOfShorteningIt() async throws {
+        let f = try FacadeFixture(); try f.pool(); try f.list([f.val], base: f.xor); f.engine.failures.insert(try f.listKey(f.kusd))
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd])) }
+    }
+    func testReadFailsInsteadOfDroppingPoolsWhileTheAssetListIsEmpty() async throws {
+        let f = try FacadeFixture(); f.assets.items = []; try f.list([f.val], base: f.kusd)
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.kusd])) }
+    }
+    func testUnlistedTokenDoesNotTakeTheOtherPoolsOffTheListOnAnyDEX() async throws {
+        let f = try FacadeFixture(), unlisted = "0x" + String(repeating: "77", count: 32), all = [f.xor, f.xstusd, f.kusd, f.vxor]
+        f.assets.add(f.xstusd, "XSTUSD"); f.assets.add(f.kusd, "KUSD"); f.assets.add(f.vxor, "VXOR")
+        for (index, base) in all.enumerated() { try f.pool(base: base, account: 0x61 + UInt8(index), provider: 5, issuance: 20) }
+        for base in all {
+            for other in all { try f.list(other == base ? [unlisted, f.val] : [f.val], base: other) }
+            equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: all)).map { [$0.baseAsset, $0.targetAsset] }, all.map { [$0, f.val] })
+        }
+        // Nothing but a pool that cannot be shown.
+        for base in all { try f.list(base == f.xor ? [unlisted] : [], base: base) }
+        truth(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: all)).isEmpty)
+    }
+    func testPoolsOfADEXWithAnUnlistedBaseAreLeftOut() async throws {
+        let f = try FacadeFixture(); try f.pool(); try f.list([f.val], base: f.xor); try f.list([f.val], base: f.vxor)
+        equal(try await run(f.facade.getAccountPoolsDetails(baseAssetIds: [f.xor, f.vxor])).map(\.baseAsset), [f.xor])
+    }
+    func testReadOfAListedPoolStillFailsBesideAnUnlistedOne() async throws {
+        let f = try FacadeFixture(); try f.list([f.val, "0x" + String(repeating: "77", count: 32)], base: f.xor)
+        await expectFailure { try await run(f.facade.getAccountPoolsDetails(baseAssetIds: f.bases)) }
     }
     private func historyData(_ id: String, asset: String = WalletAssetId.xor.rawValue) -> AssetTransactionData {
         AssetTransactionData(transactionId: id, status: .commited, assetId: asset, peerId: "peer", peerFirstName: nil, peerLastName: nil, peerName: nil, details: "", amount: AmountDecimal(value: 1), fees: [], timestamp: 100, type: TransactionType.incoming.rawValue, reason: nil, context: nil)
@@ -369,6 +489,8 @@ final class WalletFacadeFlowTests: XCTestCase {
 private enum FacadeFailure: Swift.Error { case offline }
 private final class FacadeFixture {
     let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+    let xstusd = WalletAssetId.xstusd.rawValue, kusd = WalletAssetId.kusd.rawValue, vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+    var bases: [String] { [xor, xstusd] }
     let publicKey = Data(repeating: 0x42, count: 32)
     let reserveAccount = Data(repeating: 0x51, count: 32)
     let node = WalletNetworkOperationFactoryProtocolMock(), prices = FacadePrices(), contacts = FacadeContacts()
@@ -378,9 +500,12 @@ private final class FacadeFixture {
     let assets = FacadeAssets(), farms = FacadeFarms(), engine = FacadeEngine()
     let address: String
     var facade: WalletNetworkFacade!
-    init() throws {
+    init(walletAssets: [WalletAsset]? = nil) throws {
         address = try SS58AddressFactory().addressFromAccountId(data: publicKey, type: SoraPassport.Chain.sora.addressType())
-        facade = WalletNetworkFacade(accountSettings: WalletAccountSettings(accountId: publicKey.toHex(), assets: [WalletAsset(identifier: WalletAssetId.xor.rawValue, name: LocalizableResource { _ in "XOR" }, symbol: "XOR", precision: 18)]),
+        facade = WalletNetworkFacade(accountSettings: WalletAccountSettings(accountId: publicKey.toHex(), assets: walletAssets ?? [
+            WalletAsset(identifier: WalletAssetId.xor.rawValue, name: LocalizableResource { _ in "XOR" }, symbol: "XOR", precision: 18),
+            WalletAsset(identifier: WalletAssetId.val.rawValue, name: LocalizableResource { _ in "VAL" }, symbol: "VAL", precision: 18)
+        ]),
           nodeOperationFactory: node, coingeckoOperationFactory: prices,
           polkaswapNetworkOperationFactory: PolkaswapNetworkOperationFactory(engine: engine),
           chainStorage: AnyDataProviderRepository(chain), localStorageIdFactory: try ChainStorageIdFactory(chain: .sora),
@@ -397,12 +522,24 @@ private final class FacadeFixture {
     func contact(_ value: UInt8, name: String? = nil) throws -> ContactItem {
         ContactItem(peerAddress: try account(value).address, peerName: name, targetAddress: address, updatedAt: 0)
     }
-    func transfer() -> TransferInfo {
-        TransferInfo(source: address, destination: String(repeating: "43", count: 32), amount: AmountDecimal(value: 1), asset: val, details: "", fees: [], context: [TransactionContextKeys.transactionType: TransactionType.outgoing.rawValue])
+    func transfer(asset: String? = nil, precision: Int16 = 18, amount: Decimal = 1) -> TransferInfo {
+        let fee = Fee(value: AmountDecimal(value: 1),
+                      feeDescription: FeeDescription(identifier: xor, assetId: xor, type: "fee", parameters: []))
+        return TransferInfo(source: publicKey.toHex(), destination: String(repeating: "43", count: 32),
+                     amount: AmountDecimal(value: amount), asset: asset ?? val, details: "", fees: [fee],
+                     context: [TransactionContextKeys.transactionType: TransactionType.outgoing.rawValue,
+                               TransactionContextKeys.sourcePrecision: String(precision)])
     }
-    func prepared(hash: String? = nil) -> PreparedSora2TransferSubmission {
+    func prepared(hash: String? = nil, includeCall: Bool = true, asset: String? = nil,
+                  units: BigUInt = BigUInt(10).power(18), receiver: String? = nil,
+                  fee: Decimal = 1, rawFee: String = "1000000000000000000") throws -> PreparedSora2TransferSubmission {
         let bytes = Data([1, 2, 3, 4])
-        return PreparedSora2TransferSubmission(fee: 1, rawFee: "1000000000000000000", preparedExtrinsic: PreparedExtrinsicSubmission(data: bytes, hash: hash ?? (try! bytes.blake2b32().toHex(includePrefix: true))))
+        let call = try SubstrateCallFactory().transfer(to: receiver ?? transfer().destination, asset: asset ?? val, amount: units)
+        let encoded = try JSONEncoder.scaleCompatible().encode(SoraPassport.EncodingContainer(value: call))
+        let json = try JSONDecoder.scaleCompatible(snakeCase: false).decode(SoraPassport.JsonContainer.self, from: encoded).value
+        let payload = PreparedExtrinsicSubmission(data: bytes, hash: try hash ?? bytes.blake2b32().toHex(includePrefix: true),
+                                                  call: includeCall ? json : nil)
+        return PreparedSora2TransferSubmission(fee: fee, rawFee: rawFee, preparedExtrinsic: payload)
     }
     func liquidity() -> TransferInfo {
         TransferInfo(source: xor, destination: val, amount: AmountDecimal(value: 1), asset: xor, details: "", fees: [], context: [TransactionContextKeys.transactionType: TransactionType.liquidityAdd.rawValue])
@@ -423,6 +560,19 @@ private final class FacadeFixture {
         engine.values[try providerKey()] = Self.u128(5 * unit).toHex(includePrefix: true)
         engine.values[try issuanceKey()] = Self.u128(issuance * unit).toHex(includePrefix: true)
         engine.values[try reservesKey()] = (Self.u128(200 * unit) + Self.u128(targetRaw ?? 400 * unit)).toHex(includePrefix: true)
+    }
+    /// A pool of any pair, with its own reserves account; whole units, `targetRaw` in the smallest ones.
+    func pool(base: String, target: String? = nil, account: UInt8, provider: BigUInt, issuance: BigUInt, baseRaw: BigUInt = 200, targetRaw: BigUInt? = nil) throws {
+        let unit = BigUInt(10).power(18), keys = StorageKeyFactory(), reserves = Data(repeating: account, count: 32)
+        let first = try Data(hexStringSSF: base), second = try Data(hexStringSSF: target ?? val)
+        engine.values[try keys.poolPropertiesKey(baseAssetId: first, targetAssetId: second).toHex(includePrefix: true)] = (reserves + reserves).toHex(includePrefix: true)
+        engine.values[try keys.poolProvidersKey(reservesAccountId: reserves, accountId: publicKey).toHex(includePrefix: true)] = Self.u128(provider * unit).toHex(includePrefix: true)
+        engine.values[try keys.accountPoolTotalIssuancesKeyForId(reserves).toHex(includePrefix: true)] = Self.u128(issuance * unit).toHex(includePrefix: true)
+        engine.values[try keys.poolReservesKey(baseAssetId: first, targetAssetId: second).toHex(includePrefix: true)] = (Self.u128(baseRaw * unit) + Self.u128(targetRaw ?? 400 * unit)).toHex(includePrefix: true)
+    }
+    func listKey(_ base: String) throws -> String { try StorageKeyFactory().accountPoolsKeyForId(publicKey, baseAssetId: Data(hexStringSSF: base)).toHex(includePrefix: true) }
+    func list(_ targets: [String], base: String) throws {
+        engine.values[try listKey(base)] = "0x" + String(format: "%02x", targets.count << 2) + targets.map { String($0.dropFirst(2)) }.joined()
     }
     private static func u128(_ value: BigUInt) -> Data {
         let bytes = Array(value.serialize().reversed())
@@ -446,6 +596,7 @@ private final class FacadeContacts: WalletContactOperationFactoryProtocol {
 private final class FacadeAssets: AssetManagerProtocol {
     static var networkAssets = [AssetInfo]()
     var items = [(WalletAssetId.xor, "XOR"), (.val, "VAL")].map { AssetInfo(id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1, visible: true) }
+    func add(_ id: String, _ symbol: String) { items.append(AssetInfo(id: id, symbol: symbol, chainId: "", precision: 18, icon: nil, displayName: symbol, visible: true)) }
     func assetInfo(for identifier: String) -> AssetInfo? { items.first { $0.identifier == identifier } }
     func getAssetList() -> [AssetInfo]? { items }
     func updateAssetList(_ list: [AssetInfo]) { items = list }
@@ -471,9 +622,18 @@ private final class FacadeRuntime: SoraPassport.RuntimeCodingServiceProtocol {
 private final class FacadeEngine: JSONRPCEngine {
     var url: URL?; var pendingEngineRequests: [JSONRPCRequest] { [] }
     var values = [String: String](), failures = Set<String>(), failAll = false
+    var pairEnabled = false, pairFailure = false, pairRequests = 0
     private let lock = NSLock(); private var records = [[String]]()
     var queries: [[String]] { lock.lock(); defer { lock.unlock() }; return records }
     func callMethod<P: Codable, T: Decodable>(_ method: String, params: P?, options: JSONRPCOptions, completion closure: ((Result<T, Swift.Error>) -> Void)?) throws -> UInt16 {
+        if method == SoraPassport.RPCMethod.isPairEnabled {
+            lock.lock(); pairRequests += 1; lock.unlock()
+            let result = Result<T, Swift.Error> {
+                if pairFailure { throw FacadeFailure.offline }
+                return try JSONDecoder().decode(T.self, from: Data((pairEnabled ? "true" : "false").utf8))
+            }
+            DispatchQueue.global().async { closure?(result) }; return 1
+        }
         let parameters = try JSONDecoder().decode([String].self, from: JSONEncoder().encode(params))
         lock.lock(); records.append(parameters); lock.unlock()
         let result = Result<T, Swift.Error> {
@@ -498,4 +658,309 @@ private struct FacadeRemoteHistory: WalletRemoteHistoryItemProtocol {
     var identifier: String { id }; var itemBlockNumber: UInt64 { 1 }; var itemExtrinsicIndex: UInt16 { 0 }
     var extrinsicHash: String? { id }; var itemTimestamp: Int64 { 100 }; var label: WalletRemoteHistorySourceLabel { .extrinsics }
     func createTransactionForAddress(_ address: String, networkType: SNAddressType, asset: WalletAsset, addressFactory: SS58AddressFactoryProtocol) -> AssetTransactionData? { transaction }
+}
+
+final class HistoryFilterBoundaryTests: XCTestCase {
+    private let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+    private func row(_ path: KmmCallCodingPath, _ values: [String: String] = [:]) -> TxHistoryItem {
+        TxHistoryItem(id: "0x" + String(repeating: "11", count: 32), blockHash: "0x" + String(repeating: "22", count: 32), module: path.moduleName,
+            method: path.callName, timestamp: "100", networkFee: "7", success: true,
+            data: values.map { TxHistoryItemParam(paramName: $0.key, paramValue: $0.value) }, nestedData: nil)
+    }
+    private func requestedFilter(asset: String?) throws -> HistoryService.HistoryFilter? {
+        var captured: HistoryService.HistoryFilter?
+        var received = false
+        let done = expectation(description: "remote history request carries its asset predicate")
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: BoundaryHistoryStorage(), readRemote: { _, _, _, filter in
+                captured = filter; received = true
+                return .init(items: [], endReached: true)
+            }, readJournal: { [] })
+        service.getHistory(count: 10, assetId: asset) { result in
+            switch result { case .success(let rows): XCTAssertTrue(rows.isEmpty); case .failure(let error): XCTFail("Unexpected fixture read failure: \(error)") }; done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertTrue(received)
+        return captured
+    }
+    private func matches(_ asset: String, _ row: TxHistoryItem) throws -> Bool {
+        try XCTUnwrap(requestedFilter(asset: asset))(row)
+    }
+    func testUnfilteredHistoryDoesNotInstallAnAssetPredicate() throws { XCTAssertNil(try requestedFilter(asset: nil)) }
+    private func transferRow(success: Bool = true) -> TxHistoryItem {
+        let tx = row(.transfer, ["assetId": val, "from": "fixture", "to": "peer", "amount": "1"])
+        return TxHistoryItem(id: "0x" + String(repeating: "ab", count: 32), blockHash: tx.blockHash,
+            module: tx.module, method: tx.method, timestamp: tx.timestamp, networkFee: tx.networkFee,
+            success: success, data: tx.data, nestedData: nil)
+    }
+    private func pendingTransfer(hash: String) -> TransferTransaction {
+        TransferTransaction(base: TransactionBase(txHash: hash, blockHash: "", fee: .init(value: 0),
+            status: .pending, timestamp: "99"), amount: .init(value: 1), peer: "peer", transferType: .outcoming, tokenId: val)
+    }
+    func testRecentHistoryAdvancesPastAnOmittedTransferWithoutRememberingIt() async throws {
+        let omitted = row(.adarTransfer, ["assetId": val, "from": "sender", "to": "other", "amount": "3"])
+        let payment = transferRow()
+        for asset: String? in [nil, val] {
+            var requested = [Int]()
+            let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+                localStorage: BoundaryHistoryStorage(), readRemote: { _, _, page, filter in
+                    requested.append(page)
+                    let tx = page == 1 ? omitted : payment
+                    return .init(items: filter?(tx) == false ? [] : [tx], endReached: page >= 2)
+                }, readJournal: { [] })
+            let rows = try await service.getHistory(count: 1, assetId: asset)
+            XCTAssertEqual(requested, [1, 2])
+            XCTAssertEqual(rows.map { $0.base.txHash }, [payment.id])
+            XCTAssertNil(service.getTransaction(by: omitted.id))
+            XCTAssertEqual(service.getTransaction(by: payment.id)?.base.status, .success)
+        }
+    }
+    func testRememberedReceiptForAnotherTokenIsExcludedButStillAvailableByHash() async throws {
+        let receipt = row(.transfer, ["assetId": xor, "from": "fixture", "to": "peer", "amount": "1"])
+        let payment = transferRow()
+        let store = BoundaryHistoryStorage()
+        store.transactions["fixture"] = [pendingTransfer(hash: receipt.id)]
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, page, filter in
+                let tx = page == 1 ? payment : receipt
+                return .init(items: filter?(tx) == false ? [] : [tx], endReached: page == 2)
+            }, readJournal: { [] })
+        _ = try await service.getPageHistory(count: 1, page: 2, assetId: xor)
+        let first = try await service.getPageHistory(count: 1, page: 1, assetId: val)
+        XCTAssertEqual(first.transactions.map { $0.base.txHash }, [payment.id])
+        XCTAssertFalse(first.endReached)
+        let cached = try XCTUnwrap(service.getTransaction(by: receipt.id) as? TransferTransaction)
+        XCTAssertEqual(cached.tokenId, xor)
+        XCTAssertEqual(cached.base.status, .success)
+    }
+    func testRememberedReceiptIsSortedByItsFinalTimestamp() async throws {
+        let receipt = transferRow()
+        let other = pendingTransfer(hash: "0x" + String(repeating: "12", count: 32))
+        var older = pendingTransfer(hash: receipt.id)
+        older.base = TransactionBase(txHash: receipt.id, blockHash: "", fee: .init(value: 0),
+            status: .pending, timestamp: "98")
+        let store = BoundaryHistoryStorage()
+        store.transactions["fixture"] = [older, other]
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, page, _ in
+                .init(items: page == 2 ? [receipt] : [], endReached: page == 2)
+            }, readJournal: { [] })
+        _ = try await service.getPageHistory(count: 1, page: 2, assetId: val)
+        let first = try await service.getPageHistory(count: 1, page: 1, assetId: val)
+        XCTAssertEqual(first.transactions.map { $0.base.txHash }, [receipt.id, other.base.txHash])
+        XCTAssertEqual(first.transactions.map { $0.base.timestamp }, ["100", "99"])
+    }
+    func testRecentTokenHistoryContinuesPastEmptyFilteredPages() async throws {
+        let tx = transferRow()
+        var requested = [Int]()
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: BoundaryHistoryStorage(), readRemote: { _, _, page, filter in
+                requested.append(page)
+                return .init(items: page == 3 && filter?(tx) == true ? [tx] : [], endReached: page >= 3)
+            }, readJournal: { [] })
+        let rows = try await service.getHistory(count: 100, assetId: val)
+        XCTAssertEqual(requested, [1, 2, 3])
+        XCTAssertEqual(rows.map { $0.base.txHash }, [tx.id])
+        XCTAssertEqual(service.getTransaction(by: tx.id)?.base.status, .success)
+    }
+    func testRecentTokenHistoryStopsAtThePageLimitWhenThereIsNoMatch() async throws {
+        var requested = [Int]()
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: BoundaryHistoryStorage(), readRemote: { _, _, page, _ in
+                requested.append(page)
+                return .init(items: [], endReached: page >= PIIndexerClient.maximumHistoryPages + 1)
+            }, readJournal: { [] })
+        do {
+            _ = try await service.getHistory(count: 100, assetId: val)
+            XCTFail("Older pages were not read: that there is no activity is not known")
+        } catch { XCTAssertEqual(error as? RecentActivityGap, .older) }
+        // Page N is a walk over pages 1...N, so a refresh may not go far.
+        XCTAssertEqual(requested, Array(1...HistoryService.recentActivityPages))
+        XCTAssertLessThanOrEqual(HistoryService.recentActivityPages, 3)
+    }
+    func testRecentTokenHistoryTellsAFailedReadFromNoActivity() async throws {
+        func history(_ page: HistoryService.RemotePage, _ store: BoundaryHistoryStorage = .init()) -> HistoryService {
+            HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+                localStorage: store, readRemote: { _, _, _, _ in page }, readJournal: { [] })
+        }
+        let failed = HistoryService.RemotePage(items: [], endReached: true, errorMessage: "offline")
+        do {
+            _ = try await history(failed).getHistory(count: 100, assetId: val)
+            XCTFail("A failed read was shown as no activity")
+        } catch { XCTAssertEqual(error as? RecentActivityGap, .unavailable) }
+        let none = try await history(.init(items: [], endReached: true)).getHistory(count: 100, assetId: val)
+        XCTAssertTrue(none.isEmpty)
+        // What this run sent is still listed when the indexer cannot be read.
+        let store = BoundaryHistoryStorage(), hash = "0x" + String(repeating: "12", count: 32)
+        store.transactions["fixture"] = [pendingTransfer(hash: hash)]
+        let sent = try await history(failed, store).getHistory(count: 100, assetId: val)
+        XCTAssertEqual(sent.map { $0.base.txHash }, [hash])
+    }
+    func testIndexedTransactionReplacesItsLocalHashVariantInListAndDetails() async throws {
+        let tx = transferRow(success: false)
+        let localHash = String(repeating: "AB", count: 32)
+        let store = BoundaryHistoryStorage()
+        store.transactions["fixture"] = [pendingTransfer(hash: localHash)]
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, _, _ in .init(items: [tx], endReached: true) }, readJournal: { [] })
+        let rows = try await service.getHistory(count: 10, assetId: nil)
+        XCTAssertEqual(rows.map { $0.base.txHash }, [tx.id])
+        XCTAssertEqual(service.getTransaction(by: localHash)?.base.status, .failed)
+    }
+    func testPendingLocalRefreshCannotDowngradeTheCachedFinalReceipt() async throws {
+        let tx = transferRow()
+        let store = BoundaryHistoryStorage()
+        store.transactions["fixture"] = [pendingTransfer(hash: tx.id)]
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, page, _ in
+                .init(items: page == 2 ? [tx] : [], endReached: page == 2)
+            }, readJournal: { [] })
+        _ = try await service.getPageHistory(count: 50, page: 2, assetId: nil)
+        let first = try await service.getPageHistory(count: 50, page: 1, assetId: nil)
+        XCTAssertEqual(first.transactions.first?.base.status, .success)
+        XCTAssertEqual(service.getTransaction(by: tx.id)?.base.status, .success)
+    }
+    func testEverySupportedTransferSpellingFiltersOnItsAssetId() throws {
+        for path: KmmCallCodingPath in [.transfer, .adarTransfer, .transferKeepAlive] {
+            let item = row(path, ["assetId": val]); XCTAssertTrue(try matches(val, item)); XCTAssertFalse(try matches(xor, item))
+        }
+    }
+    func testReferralOperationsAppearOnlyInTheXorAssetHistory() throws {
+        for path: KmmCallCodingPath in [.bondReferralBalance, .unbondReferralBalance, .setReferral] {
+            XCTAssertTrue(try matches(xor, row(path))); XCTAssertFalse(try matches(val, row(path)))
+        }
+    }
+    func testSwapsAppearInBothInputAndOutputAssetsButNotUnrelatedAssets() throws {
+        let item = row(.swap, ["baseAssetId": xor, "targetAssetId": val])
+        XCTAssertTrue(try matches(xor, item)); XCTAssertTrue(try matches(val, item)); XCTAssertFalse(try matches("unrelated", item))
+    }
+    func testLiquidityDepositsAndWithdrawalsAppearInBothConstituentAssets() throws {
+        for path: KmmCallCodingPath in [.depositLiquidity, .withdrawLiquidity] {
+            let item = row(path, ["baseAssetId": xor, "targetAssetId": val])
+            XCTAssertTrue(try matches(xor, item)); XCTAssertTrue(try matches(val, item)); XCTAssertFalse(try matches("unrelated", item))
+        }
+    }
+    func testAtomicAndOrdinaryLiquidityBatchesUseTheirOuterAssetParameters() throws {
+        for path: KmmCallCodingPath in [.batchUtility, .batchAllUtility] {
+            let item = row(path, ["input_asset_a": xor, "input_asset_b": val])
+            XCTAssertTrue(try matches(xor, item)); XCTAssertTrue(try matches(val, item)); XCTAssertFalse(try matches("unrelated", item))
+        }
+    }
+    func testAssetFilterUsesTheLiquidityCallThatTheBatchActuallyDisplays() throws {
+        let matchesXOR = try XCTUnwrap(requestedFilter(asset: xor))
+        let matchesVAL = try XCTUnwrap(requestedFilter(asset: val))
+        let unrelated = try XCTUnwrap(requestedFilter(asset: "OTHER"))
+        for path: KmmCallCodingPath in [.batchUtility, .batchAllUtility] {
+            for method in ["depositLiquidity", "withdrawLiquidity"] {
+                let outer = row(path, ["input_asset_a": "OTHER"])
+                func batch(module: String) -> TxHistoryItem {
+                    let nested = TxHistoryItemNested(module: module, method: method, hash: "nested", data: [
+                        TxHistoryItemParam(paramName: "input_asset_a", paramValue: xor),
+                        TxHistoryItemParam(paramName: "input_asset_b", paramValue: val)
+                    ])
+                    return TxHistoryItem(id: outer.id, blockHash: outer.blockHash, module: outer.module,
+                        method: outer.method, timestamp: "100", networkFee: "7", success: true,
+                        data: outer.data, nestedData: [nested])
+                }
+                let tx = batch(module: "poolXYK")
+                XCTAssertTrue(matchesXOR(tx))
+                XCTAssertTrue(matchesVAL(tx))
+                XCTAssertFalse(unrelated(tx))
+                XCTAssertFalse(matchesXOR(batch(module: "other")))
+            }
+        }
+    }
+    func testRewardClaimsUseTheRewardAssetParameter() throws {
+        let item = row(.getRewards, ["assetId": val]); XCTAssertTrue(try matches(val, item)); XCTAssertFalse(try matches(xor, item))
+    }
+    func testFarmDepositsAndWithdrawalsMatchAllThreeQualifiedAssets() throws {
+        for path: KmmCallCodingPath in [.farmDeposit, .farmWithdraw] {
+            let item = row(path, ["assetId": val, "baseAssetId": xor, "rewardAssetId": "reward"])
+            for asset in [xor, val, "reward"] { XCTAssertTrue(try matches(asset, item)) }
+            XCTAssertFalse(try matches("unrelated", item))
+        }
+    }
+    func testMissingAssetParametersAndUnknownCallsDoNotMatchAnAsset() throws {
+        for path: KmmCallCodingPath in [.transfer, .swap, .depositLiquidity, .withdrawLiquidity, .batchUtility, .getRewards, .farmDeposit, .farmWithdraw, .init(moduleName: "unknown", callName: "unknown")] {
+            XCTAssertFalse(try matches(xor, row(path)))
+        }
+    }
+    private func service(fails: Bool = false) -> HistoryService {
+        HistoryService(operationManager: OperationManager(), address: "fixture", assets: [], localStorage: BoundaryHistoryStorage(),
+            readRemote: { address, count, page, _ in
+                XCTAssertEqual(address, "fixture"); XCTAssertEqual(count, 10)
+                if fails { throw URLError(.timedOut) }
+                return .init(items: [], endReached: page == 2, mayOmitIncomingTransfers: true, cachedAt: Date(timeIntervalSince1970: 100))
+            }, readJournal: { [] })
+    }
+    func testLegacyHistoryCompletionDeliversAnAuthoritativeEmptySuccessOnce() async {
+        let s = service(), done = expectation(description: "history callback")
+        s.getHistory(count: 10, assetId: nil) { result in
+            do { XCTAssertTrue(try result.get().isEmpty) } catch { XCTFail("Unexpected history failure: \(error)") }; done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 2)
+    }
+    func testLegacyHistoryCompletionPropagatesReadFailure() async {
+        let s = service(fails: true), done = expectation(description: "history error callback")
+        s.getHistory(count: 10, assetId: nil) { result in
+            guard case .failure(let e) = result else { XCTFail("Failure became success"); done.fulfill(); return }
+            XCTAssertEqual((e as? URLError)?.code, .timedOut); done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 2)
+    }
+    func testLegacyPageCompletionPreservesPaginationAndStaleReadQualification() async {
+        let s = service(), done = expectation(description: "page callback")
+        s.getPageHistory(count: 10, page: 2, assetId: nil) { result in
+            do {
+                let p = try result.get(); XCTAssertTrue(p.transactions.isEmpty); XCTAssertTrue(p.endReached)
+                XCTAssertTrue(p.mayOmitIncomingTransfers); XCTAssertEqual(p.cachedAt, Date(timeIntervalSince1970: 100))
+            } catch { XCTFail("Unexpected page failure: \(error)") }; done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 2)
+    }
+    func testLegacyPageCompletionPropagatesReadFailure() async {
+        let s = service(fails: true), done = expectation(description: "page error callback")
+        s.getPageHistory(count: 10, page: 2, assetId: nil) { result in
+            guard case .failure(let e) = result else { XCTFail("Failure became success"); done.fulfill(); return }
+            XCTAssertEqual((e as? URLError)?.code, .timedOut); done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 2)
+    }
+}
+private final class BoundaryHistoryStorage: LocalTransactionStorageProtocol { var transactions: [String: [Transaction]] = [:] }
+
+extension WalletFacadeFlowTests {
+    private func pair(_ f: FacadeFixture, dex: String? = "0", base: String? = nil) -> TransferInfo {
+        TransferInfo(source: base ?? f.xor, destination: f.val, amount: AmountDecimal(value: 1), asset: f.xor, details: "", fees: [], context: dex.map { [TransactionContextKeys.dex: $0] })
+    }
+    func testLiquidityPairCreationRejectsInvalidDexIdentifiersBeforeStorageReads() throws {
+        let f = try FacadeFixture()
+        for dex: String? in [nil, "", "-1", "4294967296", "x"] { XCTAssertThrowsError(try f.facade.createLiquidityPairIfNeeded(pair(f, dex: dex))) }
+        XCTAssertTrue(f.engine.queries.isEmpty)
+    }
+    func testAnInitializedLiquidityPoolDoesNotCreateAnotherPair() throws {
+        let f = try FacadeFixture(); try f.pool()
+        XCTAssertNil(try f.facade.createLiquidityPairIfNeeded(pair(f)))
+        XCTAssertEqual(f.engine.queries, [[try f.propertiesKey()]])
+    }
+    func testFailedPoolReadCannotBeMistakenForAnAbsentPool() throws {
+        let f = try FacadeFixture(); f.engine.failAll = true
+        XCTAssertThrowsError(try f.facade.createLiquidityPairIfNeeded(pair(f)))
+        XCTAssertEqual(f.engine.queries.count, 1)
+    }
+    func testPairLookupFailureCannotLaunchInitialization() throws {
+        let f = try FacadeFixture(); f.engine.pairFailure = true
+        XCTAssertThrowsError(try f.facade.createLiquidityPairIfNeeded(pair(f)))
+        XCTAssertEqual(f.engine.pairRequests, 1)
+    }
+    func testMissingConcreteExtrinsicFactoryCannotInitializeAnUnregisteredPair() throws {
+        let f = try FacadeFixture(); f.engine.pairEnabled = false
+        XCTAssertThrowsError(try f.facade.createLiquidityPairIfNeeded(pair(f)))
+        XCTAssertEqual(f.engine.pairRequests, 1)
+    }
+    func testMissingConcreteExtrinsicFactoryCannotInitializeARegisteredPair() throws {
+        let f = try FacadeFixture(); f.engine.pairEnabled = true
+        XCTAssertThrowsError(try f.facade.createLiquidityPairIfNeeded(pair(f)))
+        XCTAssertEqual(f.engine.pairRequests, 1)
+    }
 }

@@ -41,12 +41,8 @@ final class WebViewFactory {
         webController.preferredControlTintColor = R.color.baseContentPrimary()!
         webController.preferredBarTintColor = R.color.baseBackground()!
 
-        switch style {
-        case .modal:
-            webController.modalPresentationStyle = .overFullScreen
-        default:
-            break
-        }
+        // A card in either style: pulled down to close, like every other page that pops up.
+        webController.modalPresentationStyle = .pageSheet
 
         return webController
     }

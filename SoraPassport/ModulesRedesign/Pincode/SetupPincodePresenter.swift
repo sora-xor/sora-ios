@@ -26,6 +26,9 @@ class SetupPincodePresenter: PinSetupPresenterProtocol {
     var isUpdateTo6Symbols: Bool = false
     var isNeedChangePinCode: Bool = false
     var completion: (() -> Void)?
+    /// The entries stay as they are while a mismatch is shown or a confirmed
+    /// PIN is being saved.
+    private var isBusy = false
     
     var inputedPinCode: String = "" {
         didSet {
@@ -62,12 +65,12 @@ class SetupPincodePresenter: PinSetupPresenterProtocol {
     }
     
     func deleteButtonTapped() {
-        guard !inputedPinCode.isEmpty else { return }
+        guard !isBusy, !inputedPinCode.isEmpty else { return }
         inputedPinCode = String(inputedPinCode.dropLast())
     }
 
     func padButtonTapped(with symbol: String) {
-        guard inputedPinCode.count < 6 else {
+        guard !isBusy, inputedPinCode.count < 6 else {
             return
         }
 
@@ -75,6 +78,7 @@ class SetupPincodePresenter: PinSetupPresenterProtocol {
         view?.setupDeleteButton(isHidden: inputedPinCode.isEmpty)
         
         if !savedPinCode.isEmpty, savedPinCode == inputedPinCode {
+            isBusy = true
             if isNeedChangePinCode {
                 interactor.change(pin: savedPinCode)
                 return
@@ -84,7 +88,9 @@ class SetupPincodePresenter: PinSetupPresenterProtocol {
         }
         
         if !savedPinCode.isEmpty, savedPinCode != inputedPinCode, inputedPinCode.count == 6 {
+            isBusy = true
             view?.animateWrongInputError() { [weak self] _ in
+                self?.isBusy = false
                 self?.savedPinCode = ""
                 self?.inputedPinCode = ""
             }
@@ -127,9 +133,21 @@ extension SetupPincodePresenter: PinSetupInteractorOutputProtocol {
     func didReceiveConfigError(_ error: Error) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.isBusy = false
             self.savedPinCode = ""
             self.inputedPinCode = ""
             let locale = LocalizationManager.shared.selectedLocale
+            if let failure = error as? WalletOwnerPIN.Failure, failure == .newPINPending {
+                // The change is saved and the next unlock finishes it: say
+                // which PIN to use, then leave as after a completed change.
+                self.wireframe.present(
+                    message: failure.errorDescription,
+                    title: nil,
+                    closeAction: R.string.localizable.commonOk(preferredLanguages: locale.rLanguages),
+                    from: self.view,
+                    completion: { [weak self] in self?.didSavePin() })
+                return
+            }
             if !self.wireframe.present(error: error, from: self.view, locale: locale) {
                 self.wireframe.present(
                     message: WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged."),

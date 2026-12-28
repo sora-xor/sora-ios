@@ -12,11 +12,6 @@ final class IrohaConnectCoordinator {
     private init() {}
 
     func canHandle(_ url: URL) -> Bool {
-        // IrohaConnect is not part of App Store builds (3.9.0); links are
-        // ignored there and its URL schemes are not registered.
-        guard ProductSurfacePolicy.acceptsIrohaConnect else {
-            return false
-        }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return false
         }
@@ -118,6 +113,10 @@ final class IrohaConnectViewController: UIViewController {
     private let secondaryButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     private var socket: IrohaConnectTransport?
+    // Each prompt is single-use, including retries of the same request.
+    private final class AuthenticationAttempt {}
+    private var authentication: AuthenticationAttempt?
+    private let now: () -> Date
     private var expiryTimer: Timer?
     private var action: Action = .none
     private var connectedApp: IrohaConnectAppMetadata?
@@ -133,12 +132,14 @@ final class IrohaConnectViewController: UIViewController {
         socketFactory: @escaping (URL, String) -> IrohaConnectTransport = {
             IrohaConnectWebSocket(url: $0, protocol: $1)
         },
-        signer: ((Data, IrohaConnectWalletContext) throws -> Data)? = nil
+        signer: ((Data, IrohaConnectWalletContext) throws -> Data)? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.launch = launch
         self.account = account
         self.walletProvider = walletProvider
         self.authenticator = authenticator
+        self.now = now
         self.socketFactory = socketFactory
         signMessage = signer ?? { try walletProvider.sign($0, context: $1) }
         engine = IrohaConnectSessionEngine(launch: launch)
@@ -282,7 +283,7 @@ final class IrohaConnectViewController: UIViewController {
         let remaining = max(
             0,
             IrohaConnectSessionEngine.approvalLifetime -
-                Date().timeIntervalSince(launch.receivedAt)
+                now().timeIntervalSince(launch.receivedAt)
         )
         expiryTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
             self?.fail(IrohaConnectError.expired)
@@ -302,7 +303,7 @@ final class IrohaConnectViewController: UIViewController {
     private func receive(_ data: Data) {
         guard !isTerminal, !didFinish else { return }
         do {
-            let result = try engine.receive(data)
+            let result = try engine.receive(data, now: now())
             result.outbound.forEach { socket?.send($0) }
             switch result.event {
             case let .open(metadata, permissions):
@@ -347,12 +348,13 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     private func showSigning(_ request: IrohaConnectSigningRequest) {
+        guard let sequence = engine.pendingRequestSequence else { return }
         expiryTimer?.invalidate()
         expiryTimer = Timer.scheduledTimer(
             withTimeInterval: IrohaConnectSessionEngine.requestLifetime,
             repeats: false
         ) { [weak self] _ in
-            self?.expirePendingSignature()
+            self?.expirePendingSignature(sequence: sequence)
         }
         let review = IrohaConnectSigningReview(request: request)
         let appDetails = "\(WalletUX.text("App")): \(connectedApp?.name ?? WalletUX.text("Unknown app"))" +
@@ -403,16 +405,10 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     @objc private func secondaryTapped() {
-        guard !isTerminal else { return }
+        guard !isTerminal, !didFinish, authentication == nil else { return }
         do {
-            if engine.pendingRequest != nil {
-                socket?.send(try engine.rejectPendingSignature())
-                expiryTimer?.invalidate()
-                expiryTimer = nil
-                statusLabel.text = WalletUX.text("Signature declined — connection remains open")
-                detailView.text = WalletUX.text("The app received a signed rejection. A new request will require a fresh review.")
-                secondaryButton.isHidden = true
-                setAction(.none, title: "Connected")
+            if let sequence = engine.pendingRequestSequence {
+                sendSignatureResponse(try engine.rejectPendingSignature(sequence: sequence, now: now()))
             } else {
                 if let response = try engine.rejectPairing() { socket?.send(response) }
                 finish(sendClose: false, reason: "Connection declined")
@@ -427,17 +423,19 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     private func authenticateAndApprove() {
-        beginAuthentication(title: "Authenticating…")
+        guard let attempt = beginAuthentication(title: "Authenticating…") else { return }
         authenticator.authenticate(
             reason: WalletUX.format("Approve the IrohaConnect connection for %@", networkName)
         ) { [weak self] result in
-            guard let self, !self.isTerminal, !self.didFinish else { return }
+            guard let self, self.consumeAuthentication(attempt) else { return }
             switch result {
             case .success:
                 do {
-                    let frame = try self.engine.approve(account: self.account) { preimage in
-                        try self.signMessage(preimage, self.account)
-                    }
+                    let frame = try self.engine.approve(
+                        account: self.account,
+                        signer: { try self.signMessage($0, self.account) },
+                        now: self.now()
+                    )
                     self.socket?.send(frame)
                     self.expiryTimer?.invalidate()
                     self.expiryTimer = nil
@@ -457,25 +455,25 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     private func authenticateAndSign() {
-        guard let request = engine.pendingRequest, IrohaConnectSigningReview(request: request).canSign else { return }
-        beginAuthentication(title: "Authenticating signature…")
+        guard let sequence = engine.pendingRequestSequence,
+              let request = engine.pendingRequest,
+              IrohaConnectSigningReview(request: request).canSign,
+              let attempt = beginAuthentication(title: "Authenticating signature…") else { return }
         authenticator.authenticate(
             reason: WalletUX.text("Sign the reviewed IrohaConnect request with your SORA 3 account")
         ) { [weak self] result in
-            guard let self, !self.isTerminal, !self.didFinish else { return }
+            guard let self, self.engine.pendingRequestSequence == sequence,
+                  self.consumeAuthentication(attempt) else { return }
             switch result {
             case .success:
                 do {
-                    let frame = try self.engine.approvePendingSignature(account: self.account) { message in
-                        try self.signMessage(message, self.account)
-                    }
-                    self.socket?.send(frame)
-                    self.expiryTimer?.invalidate()
-                    self.expiryTimer = nil
-                    self.statusLabel.text = WalletUX.text("Signature returned securely")
-                    self.detailView.text = WalletUX.text("The reviewed request was signed. The connection remains open for future requests.")
-                    self.secondaryButton.isHidden = true
-                    self.setAction(.none, title: "Connected")
+                    let response = try self.engine.approvePendingSignature(
+                        sequence: sequence,
+                        account: self.account,
+                        signer: { try self.signMessage($0, self.account) },
+                        now: self.now()
+                    )
+                    self.sendSignatureResponse(response)
                 } catch {
                     self.fail(error)
                 }
@@ -487,26 +485,56 @@ final class IrohaConnectViewController: UIViewController {
         }
     }
 
-    private func beginAuthentication(title: String) {
+    private func beginAuthentication(title: String) -> AuthenticationAttempt? {
+        guard !isTerminal, !didFinish, authentication == nil else { return nil }
+        let attempt = AuthenticationAttempt()
+        authentication = attempt
         statusLabel.text = WalletUX.text(title)
         primaryButton.isEnabled = false
         secondaryButton.isEnabled = false
         closeButton.isEnabled = false
+        return attempt
     }
 
-    private func expirePendingSignature() {
-        guard engine.pendingRequest != nil else { return }
+    private func consumeAuthentication(_ attempt: AuthenticationAttempt) -> Bool {
+        guard !isTerminal, !didFinish, authentication === attempt else { return false }
+        authentication = nil
+        return true
+    }
+
+    func expirePendingSignature(sequence: UInt64) {
+        guard !isTerminal, !didFinish, engine.pendingRequestSequence == sequence else { return }
         do {
-            socket?.send(try engine.rejectPendingSignature())
-            expiryTimer?.invalidate()
-            expiryTimer = nil
-            statusLabel.text = WalletUX.text("Signature request expired")
-            detailView.text = WalletUX.text("Nothing was signed. The app must send a fresh request for you to review.")
-            secondaryButton.isHidden = true
-            setAction(.none, title: "Connected")
+            sendSignatureResponse(try engine.rejectPendingSignature(
+                sequence: sequence, now: now(), timerFired: true
+            ))
         } catch {
             fail(error)
         }
+    }
+
+    private func sendSignatureResponse(_ response: IrohaConnectSignatureResponse) {
+        guard !isTerminal, !didFinish, let socket else { return }
+        authentication = nil
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        switch response.outcome {
+        case .signed:
+            statusLabel.text = WalletUX.text("Signature returned securely")
+            detailView.text = WalletUX.text("The reviewed request was signed. The connection remains open for future requests.")
+        case .expired:
+            statusLabel.text = WalletUX.text("Signature request expired")
+            detailView.text = WalletUX.text("Nothing was signed. The app must send a fresh request for you to review.")
+        case .unreadable:
+            statusLabel.text = WalletUX.text("Signing unavailable")
+            detailView.text = WalletUX.text("Nothing was signed. The app must send a fresh request for you to review.")
+        case .declined:
+            statusLabel.text = WalletUX.text("Signature declined — connection remains open")
+            detailView.text = WalletUX.text("Nothing was signed. The app must send a fresh request for you to review.")
+        }
+        secondaryButton.isHidden = true
+        setAction(.none, title: "Connected")
+        socket.send(response.frame)
     }
 
     private func setAction(_ action: Action, title: String) {
@@ -526,6 +554,7 @@ final class IrohaConnectViewController: UIViewController {
     private func showCompletion(_ reason: String) {
         guard !isTerminal, !didFinish else { return }
         isTerminal = true
+        authentication = nil
         _ = engine.close(reason: reason)
         expiryTimer?.invalidate()
         socket?.cancel()
@@ -538,6 +567,7 @@ final class IrohaConnectViewController: UIViewController {
     private func fail(_ error: Error) {
         guard !isTerminal, !didFinish else { return }
         isTerminal = true
+        authentication = nil
         _ = engine.close(reason: "Wallet blocked an invalid session").map { socket?.send($0) }
         expiryTimer?.invalidate()
         socket?.cancel()
@@ -552,6 +582,7 @@ final class IrohaConnectViewController: UIViewController {
         guard !didFinish else { return }
         didFinish = true
         isTerminal = true
+        authentication = nil
         if sendClose, let response = engine.close(reason: reason) { socket?.send(response) }
         expiryTimer?.invalidate()
         socket?.cancel()

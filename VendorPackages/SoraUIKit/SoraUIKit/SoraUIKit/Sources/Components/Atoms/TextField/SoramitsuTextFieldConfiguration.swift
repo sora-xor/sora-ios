@@ -20,6 +20,12 @@ public class SoramitsuTextFieldConfiguration<Type: SoramitsuTextField>: Soramits
         didSet { updateForContentSizeCategory() }
     }
 
+    /// The largest the text may grow to with the user's text size, in points; nil lets it grow as far as the
+    /// text style does.
+    public var dynamicTextMaximumPointSize: CGFloat? {
+        didSet { updateForContentSizeCategory() }
+    }
+
     public var textColor: SoramitsuColor = .fgPrimary {
 		didSet {
 			updateTextAttributes()
@@ -31,6 +37,14 @@ public class SoramitsuTextFieldConfiguration<Type: SoramitsuTextField>: Soramits
 			updateTextAttributes()
 		}
 	}
+
+    /// Where text too long for the field is cut. A field is one line: text left to wrap was drawn on two,
+    /// the second cut through, wherever the field was tall enough.
+    public var lineBreakMode: NSLineBreakMode = .byTruncatingTail {
+        didSet {
+            updateTextAttributes()
+        }
+    }
 
 	public var placeholder: String? {
 		didSet {
@@ -92,11 +106,11 @@ public class SoramitsuTextFieldConfiguration<Type: SoramitsuTextField>: Soramits
         
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = owner.textAlignment
+        paragraphStyle.lineBreakMode = lineBreakMode
         
 		var attributes = font.attributes
         if let dynamicTextStyle, let baseFont = attributes[.font] as? UIFont {
-            attributes[.font] = UIFontMetrics(forTextStyle: dynamicTextStyle)
-                .scaledFont(for: baseFont, compatibleWith: owner.traitCollection)
+            attributes[.font] = scaledFont(baseFont, style: dynamicTextStyle)
         }
 		attributes[.foregroundColor] = style.palette.color(textColor)
         attributes[.paragraphStyle] = paragraphStyle
@@ -121,7 +135,8 @@ public class SoramitsuTextFieldConfiguration<Type: SoramitsuTextField>: Soramits
 	}
 
     func updateForContentSizeCategory() {
-        if let attributedText {
+        // The attributed item first set may no longer be what is shown: typing and `text` write over it.
+        if let attributedText, attributedText.attributedString.string == (owner?.text ?? "") {
             let selection = owner?.selectedTextRange
             owner?.attributedText = scaled(attributedText.attributedString)
             owner?.selectedTextRange = selection
@@ -137,10 +152,18 @@ public class SoramitsuTextFieldConfiguration<Type: SoramitsuTextField>: Soramits
         let result = NSMutableAttributedString(attributedString: text)
         text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let font = value as? UIFont else { return }
-            result.addAttribute(.font, value: UIFontMetrics(forTextStyle: dynamicTextStyle)
-                .scaledFont(for: font, compatibleWith: owner?.traitCollection), range: range)
+            result.addAttribute(.font, value: scaledFont(font, style: dynamicTextStyle), range: range)
         }
         return result
+    }
+
+    private func scaledFont(_ font: UIFont, style: UIFont.TextStyle) -> UIFont {
+        let metrics = UIFontMetrics(forTextStyle: style)
+        guard let dynamicTextMaximumPointSize else {
+            return metrics.scaledFont(for: font, compatibleWith: owner?.traitCollection)
+        }
+        return metrics.scaledFont(for: font, maximumPointSize: dynamicTextMaximumPointSize,
+                                  compatibleWith: owner?.traitCollection)
     }
 
     private func updateKeyboardAppearence() {

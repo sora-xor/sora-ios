@@ -25,6 +25,14 @@ protocol Transaction {
 }
 
 struct TransactionBase {
+    /// Full extrinsic hashes can arrive with a different prefix or letter case.
+    /// Keep opaque identifiers exact and preserve the original spelling for display.
+    static func hashKey(_ hash: String) -> String {
+        Sora2PendingSubmissionStore.normalizedHash(hash) ?? hash
+    }
+
+    var hashKey: String { Self.hashKey(txHash) }
+
     enum Status: Int16, Codable {
         case pending
         case success
@@ -51,6 +59,16 @@ struct TransactionBase {
             case .failed: return R.image.wallet.failStatus()
             case .pending: return R.image.wallet.pendingStatus()
             case .success: return nil
+            }
+        }
+
+        /// The same status as a seal: open and turning in flight, closed and stamped once settled,
+        /// open and still if it failed.
+        var seal: SacredSealView.State {
+            switch self {
+            case .failed: return .broken
+            case .pending: return .working
+            case .success: return .settled
             }
         }
     }

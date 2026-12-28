@@ -90,6 +90,8 @@ struct ExploreAssetViewModel: Hashable {
     var marketCap: LoadingState<String> = .loading
     var icon: UIImage?
     var deltaPrice: LoadingState<SoramitsuAttributedText?> = .loading
+    /// What the token's pools hold of it, in dollars; `nil` without a price. The page ranks tokens by it.
+    var liquidityUSD: Decimal?
 }
 
 final class ExploreAssetItem: ItemProtocol {
@@ -112,4 +114,26 @@ extension ExploreAssetItem: Hashable {
     public func hash(into hasher: inout Hasher) {
         return hasher.combine(assetViewModel)
     }
+}
+
+extension ExploreAssetViewModel {
+    func ranked(_ place: Int?) -> Self {
+        var row = self
+        row.serialNumber = place.map(String.init) ?? ""
+        return row
+    }
+
+    /// The row while no price is known: its symbol, and nothing that a price would be needed for.
+    var unpriced: Self {
+        var row = ranked(nil)
+        row.price = ""
+        row.deltaPrice = .error
+        row.marketCap = symbol.map { .loaded($0) } ?? .error
+        return row
+    }
+}
+
+extension Array where Element == ExploreAssetViewModel {
+    /// Whether current prices are known. They are what a rank and a value rest on.
+    var arePriced: Bool { contains { $0.liquidityUSD != nil } }
 }

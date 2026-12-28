@@ -16,50 +16,74 @@
 // limitations under the License.
 
 import SoraUIKit
-import Anchorage
+import UIKit
 
+/// The wallet receiving the request. Its address is read-only and always shown in full.
 final class RecipientAddressView: SoramitsuView {
+    let contactView = ContactView()
+    private lazy var topInset = contactView.topAnchor.constraint(equalTo: topAnchor)
+    private lazy var bottomInset = contactView.bottomAnchor.constraint(equalTo: bottomAnchor)
 
-    public let titleLabel: SoramitsuLabel = {
-        var label = SoramitsuLabel()
-        label.sora.textColor = .fgSecondary
-        label.sora.font = FontType.headline4
-        label.sora.text = R.string.localizable.recipientAddress(preferredLanguages: .currentLocale).uppercased()
-        return label
-    }()
-    
-    public let contactView: ContactView = {
-        let view = ContactView()
-        view.sora.backgroundColor = .custom(uiColor: .clear)
-        view.button.sora.isHidden = false
-        return view
-    }()
-    
     override init(frame: CGRect = .zero) {
         super.init(frame: frame)
-        setupSubviews()
-        setupConstrains()
-    }
-
-    private func setupSubviews() {
-        sora.shadow = .small
-        sora.cornerRadius = .max
-        sora.backgroundColor = .bgSurface
         translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleLabel)
+        sora.material = .glass
+        sora.cornerRadius = .max
+        layer.cornerCurve = .continuous
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+        contactView.sora.backgroundColor = .custom(uiColor: .clear)
+        contactView.button.isHidden = true
+        contactView.arrowImageView.isHidden = true
+        // The contact picker normally adds a raised surface on top of the image.
+        contactView.accountImageView.sora.material = .solid
+        contactView.accountImageView.sora.shadow = .none
+        contactView.accountImageView.sora.backgroundColor = .custom(uiColor: .clear)
+        contactView.usernameTitle.sora.font = FontType.textBoldS
+        contactView.usernameTitle.sora.textColor = .fgPrimary
+        contactView.usernameTitle.sora.dynamicTextStyle = .body
+        contactView.usernameTitle.sora.dynamicTextMaximumPointSize = 22
+        contactView.usernameTitle.sora.numberOfLines = 0
+        contactView.accountTitle.sora.textColor = .fgSecondary
+        contactView.accountTitle.sora.font = FontType.mono
+        contactView.accountTitle.sora.dynamicTextStyle = .footnote
+        contactView.accountTitle.sora.dynamicTextMaximumPointSize = 19
         addSubview(contactView)
+        NSLayoutConstraint.activate([
+            topInset,
+            contactView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contactView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomInset
+        ])
+        updateInsets()
     }
 
-    private func setupConstrains() {
-        NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 24),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
-            titleLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateInsets()
+        }
+    }
 
-            contactView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            contactView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            contactView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            contactView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
-        ])
+    private func updateInsets() {
+        // Give the full width to the address when the text grows.
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        contactView.accountImageView.isHidden = large
+        topInset.constant = large ? 0 : 6
+        bottomInset.constant = -topInset.constant
+    }
+
+    func show(name: String?, address: String?) {
+        let address = address ?? ""
+        let wallet = WalletUX.text("Receiving wallet")
+        let nickname = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasName = !nickname.isEmpty && nickname != address
+        contactView.usernameTitle.sora.text = hasName ? nickname : wallet
+        contactView.accountTitle.sora.text = address
+        contactView.accountImageView.image = address.isEmpty ? nil :
+            PortfolioBadges.wallet(id: address, name: hasName ? nickname : wallet, size: 40)
+        accessibilityLabel = hasName ? "\(wallet), \(nickname)" : wallet
+        accessibilityValue = address
+        isHidden = address.isEmpty
     }
 }

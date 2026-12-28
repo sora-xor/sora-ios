@@ -22,7 +22,61 @@ import IrohaCrypto
 import SSFUtils
 import BigInt
 
+/// Local history only. The optional scale keeps earlier rows readable.
+/// Never encode this additional field into an extrinsic.
+struct RecordedTransferArguments: Codable {
+    let to: Data
+    @StringCodable var amount: BigUInt
+    let assetId: AssetId
+    let reviewedPrecision: String?
+}
+
 extension TransactionHistoryItem {
+    static func createFromPreparedTransfer(
+        _ info: TransferInfo,
+        transactionHash: Data,
+        senderAddress: String,
+        rawFee: String,
+        exactCall: JSON,
+        assets: [WalletAsset]
+    ) throws -> TransactionHistoryItem {
+        let transfer = try info.reviewedTransfer(assets: assets)
+        _ = try Decimal.exactTransferFee(rawFee)
+        let path = CallCodingPath.transfer
+        let call = try exactCall.map(to: RuntimeCall<SoraTransferCall>.self)
+        let args = call.args
+        guard !senderAddress.isEmpty, info.type == .outgoing,
+              call.moduleName == path.moduleName, call.callName == path.callName,
+              args.amount == transfer.units, args.receiver.count == 32,
+              try Data(hexStringSSF: info.destination) == args.receiver,
+              let asset = try? Data(hexStringSSF: info.asset), asset.count == 32,
+              try Data(hexStringSSF: args.assetId.value) == asset else {
+            throw WalletNetworkOperationFactoryError.invalidContext
+        }
+        let record = RuntimeCall<RecordedTransferArguments>(
+            moduleName: path.moduleName,
+            callName: path.callName,
+            args: RecordedTransferArguments(
+                to: args.receiver,
+                amount: args.amount,
+                assetId: args.assetId,
+                reviewedPrecision: String(transfer.precision)
+            )
+        )
+        return TransactionHistoryItem(
+            sender: senderAddress,
+            receiver: info.destination,
+            status: .pending,
+            txHash: transactionHash.toHex(includePrefix: true),
+            timestamp: Int64(Date().timeIntervalSince1970),
+            fee: rawFee,
+            blockNumber: nil,
+            txIndex: nil,
+            callPath: path,
+            call: try JSONEncoder.scaleCompatible().encode(record)
+        )
+    }
+
     /// Creates the pending overlay from the call JSON captured from the exact
     /// signed extrinsic. No amount, precision, slippage, or batch ordering is
     /// reconstructed after signing.
@@ -83,12 +137,16 @@ extension TransactionHistoryItem {
         )
     }
 
+    /// `swapPrecisions` are the decimals the signer used for a swap's two
+    /// assets, so the saved call holds the amounts that were signed. A swap
+    /// without them is refused; other types do not use them.
     static func createFromTransferInfo(
         _ info: TransferInfo,
         transactionHash: Data,
         senderAddress: String,
         networkType: SNAddressType,
-        addressFactory: SS58AddressFactoryProtocol
+        addressFactory: SS58AddressFactoryProtocol,
+        swapPrecisions: SwapAssetPrecisions? = nil
     ) throws -> TransactionHistoryItem {
 
         let transactionFee: String = String(info.fees.first(where: { $0.feeDescription.type == "fee" })?.value.decimalValue.toSubstrateAmount(precision: 18) ?? BigUInt(0))
@@ -102,7 +160,11 @@ extension TransactionHistoryItem {
             let sender = info.asset
             let receiver = info.destination
             guard let context = info.context,
-                  let amountCall = info.amountCall,
+                  let swapPrecisions,
+                  let amountCall = info.amountCall(
+                    sourcePrecision: swapPrecisions.source,
+                    destinationPrecision: swapPrecisions.destination
+                  ),
                   let sourceType = context[TransactionContextKeys.marketType],
                   let marketType = LiquiditySourceType(rawValue: sourceType),
                   let dexId = context[TransactionContextKeys.dex] else {

@@ -16,6 +16,8 @@
 // limitations under the License.
 
 import Foundation
+import UIKit
+import SoraFoundation
 import SoraUIKit
 
 enum InputMode {
@@ -41,12 +43,20 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
     private var verificationPinLength: Int?
     private var isCheckingPin = false
     private var isLoadingPinLength = false
+    private var isOwnerPinRequired = false
+    private var enrollmentDecision = UUID()
+    private weak var enrollmentAlert: UIAlertController?
     
     public var mode: InputMode = .verify {
         didSet {
-            view?.setupTitleLabel(text: mode.title)
+            view?.setupTitleLabel(text: mode == .verify ? verifyTitle : mode.title)
             view?.resetTitleColor()
         }
+    }
+
+    /// Says why Face ID or Touch ID did not start this time.
+    private var verifyTitle: String {
+        isOwnerPinRequired ? LocalAuthInteractor.ownerPinEntryTitle : InputMode.verify.title
     }
     
     var inputedPinCode: String = "" {
@@ -67,11 +77,10 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
 
     func start() {
         requestPinLength()
+        mode = .verify
         if let date = interactor.getInputBlockDate(), date.timeIntervalSinceNow > 0 {
             view?.blockUserInputUntil(date: date)
             return
-        } else {
-            mode = .verify
         }
 
         view?.didChangeAccessoryState(enabled: interactor.allowManualBiometryAuth)
@@ -100,7 +109,7 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
     }
     
     func deleteButtonTapped() {
-        guard !inputedPinCode.isEmpty else { return }
+        guard !isCheckingPin, !inputedPinCode.isEmpty else { return }
         inputedPinCode = String(inputedPinCode.dropLast())
     }
 
@@ -123,6 +132,8 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
         }
         
         if !savedPinCode.isEmpty, savedPinCode == inputedPinCode {
+            // One change at a time: the entries stay as they are until it ends.
+            isCheckingPin = true
             interactor.updatePin(pin: savedPinCode) {
                 self.wireframe.showMain(from: self.view)
             }
@@ -130,7 +141,9 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
         }
         
         if !savedPinCode.isEmpty, savedPinCode != inputedPinCode, inputedPinCode.count == 6 {
+            isCheckingPin = true
             view?.animateWrongInputError() { [weak self] _ in
+                self?.isCheckingPin = false
                 self?.savedPinCode = ""
                 self?.inputedPinCode = ""
                 self?.mode = .create
@@ -157,15 +170,20 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
     func didEnterWrongPincode() {
         DispatchQueue.main.async { [weak self] in
             self?.view?.animateWrongInputError() { [weak self] _ in
-                self?.inputedPinCode = ""
-                self?.isCheckingPin = false
-                self?.mode = .verify
+                guard let self, self.mode == .verify else { return }
+                self.inputedPinCode = ""
+                self.isCheckingPin = false
+                self.mode = .verify
             }
         }
     }
 
     func blockUserInputUntil(date: Date) {
         DispatchQueue.main.async { [weak self] in
+            // The typed PIN was not checked; once the wait ends the keypad
+            // takes a new one.
+            self?.inputedPinCode = ""
+            self?.isCheckingPin = false
             self?.view?.blockUserInputUntil(date: date)
         }
     }
@@ -190,22 +208,92 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
         }
     }
 
+    /// The PIN could not be checked for a reason other than a wrong PIN: the
+    /// Keychain refused a read or a write just now. Nothing was changed. Say
+    /// so and keep the keypad working, so the same PIN can be typed again.
     func didUnexpectedFail() {
         DispatchQueue.main.async { [weak self] in
-            self?.wireframe.showSignup(from: self?.view)
+            // A late answer about the current PIN has nothing to say about a
+            // new one being entered or saved.
+            guard let self, self.mode == .verify else { return }
+            self.inputedPinCode = ""
+            self.isCheckingPin = false
+            self.isLoadingPinLength = false
+            let locale = LocalizationManager.shared.selectedLocale
+            self.wireframe.present(
+                message: WalletUX.text("The PIN could not be checked just now. Your wallet keys are unchanged. Try again."),
+                title: R.string.localizable.operationErrorTitle(preferredLanguages: locale.rLanguages),
+                closeAction: R.string.localizable.commonOk(preferredLanguages: locale.rLanguages),
+                from: self.view)
+            self.view?.setupTitleLabel(text: self.verificationPinLength == nil
+                ? "PIN unavailable. Unlock your iPhone, then tap a number to retry." : self.verifyTitle)
+        }
+    }
+
+    /// The upgrade to six digits could not be finished. Never leave both entries
+    /// full and the keypad silent: a saved change is in effect, so say which PIN
+    /// to use and open the wallet; otherwise say so and start over from the
+    /// current PIN.
+    func didFailPinUpdate(_ error: Error) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.savedPinCode = ""
+            self.inputedPinCode = ""
+            let locale = LocalizationManager.shared.selectedLocale
+            let close = R.string.localizable.commonOk(preferredLanguages: locale.rLanguages)
+            let failure = error as? WalletOwnerPIN.Failure
+            if failure == .newPINPending {
+                self.wireframe.present(
+                    message: failure?.errorDescription, title: nil, closeAction: close, from: self.view,
+                    completion: { [weak self] in self?.wireframe.showMain(from: self?.view) })
+                return
+            }
+            self.wireframe.present(
+                message: failure?.errorDescription
+                    ?? WalletUX.text("The PIN update could not be completed. Try again. Your wallet keys are unchanged."),
+                title: R.string.localizable.operationErrorTitle(preferredLanguages: locale.rLanguages),
+                closeAction: close, from: self.view)
+            self.isCheckingPin = false
+            self.verificationPinLength = nil
+            self.start()
         }
     }
 
     func setupPinCodeSymbols(with count: Int) {
         isLoadingPinLength = false
+        guard mode == .verify else { return }
         guard count == 4 || count == 6 else {
             verificationPinLength = nil
             view?.setupTitleLabel(text: "PIN unavailable. Unlock your iPhone, then tap a number to retry.")
             return
         }
-        view?.setupTitleLabel(text: R.string.localizable.pincodeEnterPinCode(preferredLanguages: .currentLocale).capitalized)
+        view?.setupTitleLabel(text: verifyTitle)
         verificationPinLength = count
         isNeedUpdateTo6Symbols = count == 4
         view?.updatePinCodeSymbolsCount(with: count)
+    }
+
+    func didRequireOwnerPinEntry() {
+        isOwnerPinRequired = true
+        view?.didChangeAccessoryState(enabled: false)
+        guard mode == .verify, verificationPinLength != nil, !isCheckingPin else { return }
+        view?.setupTitleLabel(text: verifyTitle)
+    }
+
+    func didRequireEnrollmentDecision(type: AvailableBiometryType, completion: @escaping (Bool) -> Void) {
+        let decision = UUID()
+        enrollmentDecision = decision
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.enrollmentDecision == decision else { return }
+            self.enrollmentAlert = self.view?.askToKeepChangedBiometry(type: type, completion: completion)
+        }
+    }
+
+    func didInvalidatePendingPin() {
+        enrollmentDecision = UUID()
+        enrollmentAlert?.dismiss(animated: false)
+        enrollmentAlert = nil
+        inputedPinCode = ""
+        isCheckingPin = false
     }
 }

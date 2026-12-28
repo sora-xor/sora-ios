@@ -31,7 +31,7 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         let farms = ExploreFarmsViewModelService(demeterFarmingService: ExplorationFarms())
         assets.viewModels = [xor, val]; pools.viewModels = [pool]; farms.viewModels = [farm]
         let route = ExplorationRoute()
-        return (ExploreSearchPageViewModel(wireframe: route, assetViewModelsService: assets, poolViewModelsService: pools, farmsViewModelsService: farms), route)
+        return (ExploreSearchPageViewModel(wireframe: route, assetViewModelsService: assets, poolViewModelsService: pools, farmsViewModelsService: farms, accountPoolsService: nil), route)
     }
     private func snapshot(_ groups: [[ExplorePageSectionItem]]) -> ExplorePageSnapshot {
         var result = ExplorePageSnapshot()
@@ -42,6 +42,10 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
     private func settle() async { try? await Task.sleep(nanoseconds: 40_000_000) }
+    /// The lists reach search over the main queue, in turn: what was sent before this has arrived after it.
+    private func delivered() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
     private func texts(_ view: UIView) -> [String] { views(UILabel.self, in: view).compactMap { $0.text ?? $0.attributedText?.string } }
 
     func testSearchSetupDisplaysAlreadyLoadedCatalog() {
@@ -62,24 +66,145 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         model.searchTextChanged(with: "")
         XCTAssertEqual(model.snapshot.numberOfItems, 4)
     }
-    func testRefreshingPricesPreservesTheCurrentSearchFilter() {
+    func testRefreshingPricesPreservesTheCurrentSearchFilter() async {
         let (model, _) = search(); model.setup(); model.searchTextChanged(with: "validator")
         XCTAssertEqual(model.snapshot.numberOfItems, 1)
         var updated = xor; updated.price = "$8"
         model.assetViewModelsService.viewModels = [updated, val]
+        await delivered()
         XCTAssertEqual(model.snapshot.numberOfItems, 1)
         guard case let .asset(item)? = model.snapshot.itemIdentifiers.first else { return XCTFail("Expected the matching asset") }
         XCTAssertEqual(item.assetViewModel.assetId, "val")
         model.poolViewModelsService.viewModels = []
+        await delivered()
         XCTAssertEqual(model.snapshot.numberOfItems, 1)
     }
-    func testRepeatedSetupKeepsOnlyOneCatalogSubscription() {
+    /// A number in front of a result is its rank by value: there is none to give without prices.
+    func testSearchNumbersItsResultsOnlyWhilePricesAreKnown() async {
+        func numbers(_ model: ExploreSearchPageViewModel) -> [String] {
+            model.snapshot.itemIdentifiers.map { item in
+                switch item {
+                case let .asset(row): return row.serialNumber
+                case let .pool(row): return row.serialNumber
+                case let .farm(row): return row.serialNumber
+                }
+            }
+        }
+        let (model, _) = search(); model.setup()
+        XCTAssertEqual(numbers(model), ["", "", "", ""])
+        var priced = xor; priced.liquidityUSD = 200
+        model.assetViewModelsService.viewModels = [priced, val]
+        await delivered()
+        XCTAssertEqual(numbers(model), ["1", "2", "1", "1"])
+        model.searchTextChanged(with: "validator")
+        XCTAssertEqual(numbers(model), ["1"], "the prices are known whether or not a result has one")
+    }
+    /// Without prices a pool's value could only be worked out from an old one.
+    func testSearchShowsAPoolsReservesInsteadOfAnOldValue() {
+        let (model, _) = search()
+        var stale = pool; stale.baseReserves = 1250
+        model.poolViewModelsService.viewModels = [stale]
+        model.setup(); model.searchTextChanged(with: "xor-val")
+        guard case let .pool(row)? = model.snapshot.itemIdentifiers.first else { return XCTFail("Expected the pool") }
+        XCTAssertFalse(row.poolViewModel.tvl?.contains("$") ?? true)
+        XCTAssertTrue(row.poolViewModel.tvl?.hasPrefix(Decimal(1250).formatNumber()) ?? false)
+    }
+    /// Without prices no pool has a value, and the first of 400 would often be close to empty.
+    func testSearchPutsTheDeepestPoolsFirstWithoutPrices() async {
+        func pool(_ target: String, _ reserves: Decimal, usd: Decimal? = nil) -> ExplorePoolViewModel {
+            ExplorePoolViewModel(poolId: "xor-" + target, title: "XOR-" + target, tvl: "", serialNumber: "", apy: "",
+                                 baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: target, tvlUSD: usd,
+                                 baseReserves: reserves, targetReserves: reserves)
+        }
+        func targets(_ model: ExploreSearchPageViewModel) -> [String?] {
+            model.snapshot.itemIdentifiers.compactMap { item in
+                if case let .pool(row) = item { return row.poolViewModel.targetAssetId }
+                return nil
+            }
+        }
+        let (model, _) = search()
+        model.poolViewModelsService.viewModels = [pool("dust", 0.1), pool("empty", 0), pool("deep", 900), pool("some", 5)]
+        model.setup()
+        XCTAssertEqual(targets(model), ["deep", "some", "dust", "empty"])
+        model.searchTextChanged(with: "xor-d")
+        XCTAssertEqual(targets(model), ["deep", "dust"])
+        // With prices the pools come sorted by value already.
+        var priced = xor; priced.liquidityUSD = 200
+        model.assetViewModelsService.viewModels = [priced, val]
+        await delivered()
+        XCTAssertEqual(targets(model), ["dust", "deep"])
+    }
+    func testRepeatedSetupKeepsOnlyOneCatalogSubscription() async {
         let (model, _) = search(); model.setup(); model.setup()
+        await delivered()
         var deliveries = 0
         let sink = model.snapshotPublisher.dropFirst().sink { _ in deliveries += 1 }
         model.assetViewModelsService.viewModels = [val]
+        await delivered()
         XCTAssertEqual(deliveries, 1)
         withExtendedLifetime(sink) {}
+    }
+    /// The three lists are finished on threads of their own. Combined there, an older set could be shown after the
+    /// newest one, and its rows went on loading for good.
+    func testListsThatArriveTogetherAreAllShown() async {
+        let loading = [ExploreAssetViewModel()], loadingPools = [ExplorePoolViewModel(serialNumber: "1")], loadingFarms = [ExploreFarmViewModel(serialNumber: "1")]
+        for round in 0..<400 {
+            let (model, _) = search()
+            let assets = model.assetViewModelsService, pools = model.poolViewModelsService, farms = model.farmsViewModelsService
+            let (tokens, listed, farmed) = ([xor, val], [pool], [farm])
+            assets.viewModels = loading; pools.viewModels = loadingPools; farms.viewModels = loadingFarms
+            model.setup()
+            var elsewhere = false
+            let sink = model.snapshotPublisher.sink { _ in if !Thread.isMainThread { elsewhere = true } }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { assets.viewModels = tokens }
+                group.addTask { pools.viewModels = listed }
+                group.addTask { farms.viewModels = farmed }
+            }
+            await delivered()
+            XCTAssertFalse(elsewhere, "the lists must be put together on the main queue")
+            let ids = model.snapshot.itemIdentifiers.map { item -> String? in
+                switch item {
+                case let .asset(row): return row.assetViewModel.assetId
+                case let .pool(row): return row.poolViewModel.poolId
+                case let .farm(row): return row.farmViewModel.farmId
+                }
+            }
+            guard ids == ["xor", "val", "xor-val", "xor-demeter"], !elsewhere else {
+                return XCTFail("round \(round): \(ids)")
+            }
+            withExtendedLifetime(sink) {}
+        }
+    }
+    func testThePageShowsBothListsThatArriveTogether() async {
+        let factory = ExploreItemFactory(assetManager: ExplorationAssets()), slow = ExplorationSlowReads()
+        for round in 0..<400 {
+            let assets = ExploreAssetViewModelService(marketCapService: ExplorationMarket(), fiatService: nil, itemFactory: factory, assetInfos: [], priceInfoService: slow)
+            let pools = ExplorePoolsViewModelService(itemFactory: factory, poolsService: slow, apyService: ExplorationAPY())
+            let farms = ExploreFarmsViewModelService(demeterFarmingService: ExplorationFarms())
+            let home = ExploreHomeViewModel(wireframe: ExplorationRoute(), assetsService: assets, poolsService: pools, farmsService: farms, accountPoolsService: nil)
+            home.setup()
+            await delivered()
+            XCTAssertEqual(home.content, ExploreHomeContent())
+            let (tokens, listed) = ([xor, val], [pool])
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { assets.viewModels = tokens }
+                group.addTask { pools.viewModels = listed }
+            }
+            await delivered(); await delivered()
+            guard home.content.tokens != .loading, home.content.pools != .loading else {
+                return XCTFail("round \(round): a card is still loading")
+            }
+        }
+    }
+    func testAnOlderTokenReadDoesNotReplaceTheNewerOne() async {
+        let slow = ExplorationSlowReads(seconds: 0.05)
+        let assets = ExploreAssetViewModelService(marketCapService: ExplorationMarket(), fiatService: nil, itemFactory: ExploreItemFactory(assetManager: ExplorationAssets()), assetInfos: [], priceInfoService: slow)
+        let older = Task { await assets.setup() }
+        older.cancel()
+        assets.viewModels = [xor]
+        _ = await older.value
+        XCTAssertEqual(assets.viewModels.map(\.assetId), ["xor"])
     }
     func testSearchRoutesAssetAndPoolSelectionsAndIgnoresPlaceholders() {
         let (model, route) = search()
@@ -92,24 +217,22 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(route.pools.map(\.poolId), ["xor-val"])
         XCTAssertTrue(route.farms.isEmpty)
     }
-    func testExplorePageRendersHeaderAssetPoolAndFarmCells() async throws {
+    func testExplorePageRendersAssetPoolAndFarmCells() async throws {
         let model = ExplorationPage(headers: false)
         model.snapshot = snapshot([[
-            .header(HeaderItem(titleText: "Markets", subTitleText: "Browse fixtures")),
             .asset(ExploreAssetItem(serialNumber: "1", assetViewModel: xor)),
             .pool(ExplorePoolItem(serialNumber: "1", poolViewModel: pool)),
             .farm(ExploreFarmItem(serialNumber: "1", farmViewModel: farm))]])
         let page = ExplorePageView(); page.viewModel = model
         await settle()
-        XCTAssertEqual(page.tableView.numberOfRows(inSection: 0), 4)
-        let cells = (0..<4).compactMap { page.tableView.dataSource?.tableView(page.tableView, cellForRowAt: IndexPath(row: $0, section: 0)) }
-        XCTAssertEqual(cells.count, 4)
-        XCTAssertTrue(texts(cells[0]).contains("Browse fixtures"))
-        XCTAssertTrue(texts(cells[1]).contains("SORA"))
-        XCTAssertTrue(texts(cells[2]).contains("XOR-VAL"))
-        XCTAssertTrue(texts(cells[3]).contains("XOR Demeter"))
+        XCTAssertEqual(page.tableView.numberOfRows(inSection: 0), 3)
+        let cells = (0..<3).compactMap { page.tableView.dataSource?.tableView(page.tableView, cellForRowAt: IndexPath(row: $0, section: 0)) }
+        XCTAssertEqual(cells.count, 3)
+        XCTAssertTrue(texts(cells[0]).contains("SORA"))
+        XCTAssertTrue(texts(cells[1]).contains("XOR-VAL"))
+        XCTAssertTrue(texts(cells[2]).contains("XOR Demeter"))
         XCTAssertTrue(page.emptyListLabel.isHidden)
-        page.tableView(page.tableView, didSelectRowAt: IndexPath(row: 1, section: 0))
+        page.tableView(page.tableView, didSelectRowAt: IndexPath(row: 0, section: 0))
         XCTAssertEqual(model.selected.count, 1)
         model.snapshot = ExplorePageSnapshot()
         await settle()
@@ -149,6 +272,15 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         await settle()
         XCTAssertNotEqual(page.tableView.sectionHeaderHeight, 0)
     }
+    func testReusedAssetCellClearsThePreviousMarketCap() {
+        let cell = ExploreAssetCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: ExploreAssetItem(serialNumber: "1", assetViewModel: xor))
+        XCTAssertTrue(texts(cell).contains("$200"))
+        cell.set(item: ExploreAssetItem(serialNumber: "2", assetViewModel: val))
+        XCTAssertFalse(texts(cell).contains("$200"))
+        XCTAssertTrue(texts(cell).contains("Validator"))
+    }
+
     func testLoadingToUnavailableAssetStateHasDifferentDiffableIdentity() {
         var loading = xor; loading.marketCap = .loading
         var unavailable = loading; unavailable.marketCap = .error
@@ -193,6 +325,18 @@ private final class ExplorationMarket: MarketCapServiceProtocol {
 }
 private final class ExplorationPools: ExplorePoolsServiceInputProtocol {
     func getPools(with fiat: [PIExactFiatData]) async throws -> [ExplorePool] { [] }
+}
+/// Reads that are still running while a test puts the lists in place itself.
+private final class ExplorationSlowReads: PriceInfoServiceProtocol, ExplorePoolsServiceInputProtocol {
+    private let seconds: Double
+    init(seconds: Double = 5) { self.seconds = seconds }
+    private func wait() async {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { done.resume() }
+        }
+    }
+    func getPriceInfo(for assetIds: [String]) async -> PriceInfo { await wait(); return PriceInfo(fiatData: [], marketCapInfo: []) }
+    func getPools(with fiat: [PIExactFiatData]) async throws -> [ExplorePool] { await wait(); return [] }
 }
 private actor ExplorationAPY: APYServiceProtocol {
     func getApy(for baseAssetId: String, targetAssetId: String) async -> Decimal? { nil }

@@ -37,7 +37,10 @@ public final class ExploreFarmView: SoramitsuView {
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
         label.sora.alignment = localizationManager.isRightToLeft ? .right : .left
-        label.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        let width = label.widthAnchor.constraint(equalToConstant: 30)
+        // The stack gives a hidden view no width at all.
+        width.priority = .required - 1
+        width.isActive = true
         return label
     }()
     
@@ -106,6 +109,9 @@ public final class ExploreFarmView: SoramitsuView {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textM
         label.sora.textColor = .fgPrimary
+        // Beside its rate a pair of long symbols gets a little smaller before it is cut.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
         label.sora.isUserInteractionEnabled = false
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
@@ -125,7 +131,7 @@ public final class ExploreFarmView: SoramitsuView {
     
     let amountUpLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
-        label.sora.font = FontType.textBoldM
+        label.sora.font = FontType.textBoldS
         label.sora.textColor = .fgPrimary
         label.sora.alignment = .center
         label.sora.backgroundColor = .bgSurfaceVariant
@@ -151,6 +157,12 @@ public final class ExploreFarmView: SoramitsuView {
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The place in the list. Without one its column goes too.
+    func setRank(_ rank: String) {
+        serialNumber.sora.text = rank
+        serialNumber.isHidden = rank.isEmpty
     }
 }
 
