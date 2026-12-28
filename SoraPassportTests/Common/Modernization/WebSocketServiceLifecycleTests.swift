@@ -43,6 +43,17 @@ final class WebSocketEngineLogPrivacyTests: XCTestCase {
     connection.delegate = engine
     return (engine, connection, logger)
   }
+  func testTimeoutDropsOnlyTheWaitingOperationBeforeReconnect() throws {
+    let (engine, connection, _) = makeEngine()
+    let retained = try engine.callMethod("first", params: ["a"]) { (_: Result<Int, Error>) in }
+    let operation = JSONRPCListOperation<Int>(engine: engine, method: "second", parameters: ["b"], timeout: 0)
+    operation.start()
+    XCTAssertThrowsError(try XCTUnwrap(operation.result).get())
+    XCTAssertEqual(engine.pendingEngineRequests.map(\.requestId), [retained])
+    XCTAssertEqual(connection.connects, 1)
+    engine.cancelForIdentifier(retained)
+  }
+
   func testUnparsableNodeResponseReachesReleaseLevelsBySizeOnly() {
     let (engine, connection, logger) = makeEngine()
     let response = #"{"jsonrpc":"2.0","method":"state_storage","params":{"subscription":7,"result":"\#(address) 1234.5678 XOR"}}"#
