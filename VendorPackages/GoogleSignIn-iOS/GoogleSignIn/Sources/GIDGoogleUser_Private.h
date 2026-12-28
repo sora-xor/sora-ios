@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// Modified by SORA to expose the authorizer protocol implemented by GTMAppAuth 4.1.1.
+
 #import "GoogleSignIn/Sources/Public/GoogleSignIn/GIDGoogleUser.h"
 
 #ifdef SWIFT_PACKAGE
@@ -41,10 +43,7 @@ typedef void (^GIDGoogleUserCompletion)(GIDGoogleUser *_Nullable user, NSError *
 /// A representation of the state of the OAuth session for this instance.
 @property(nonatomic, readonly) OIDAuthState *authState;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-@property(nonatomic, readwrite) id<GTMFetcherAuthorizationProtocol> fetcherAuthorizer;
-#pragma clang diagnostic pop
+@property(nonatomic, readwrite) id<GTMSessionFetcherAuthorizer> fetcherAuthorizer;
 
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 // A string indicating support for Enterprise Mobility Management.

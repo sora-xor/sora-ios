@@ -169,7 +169,7 @@ public protocol CloudStorageSignInProvider: AnyObject {
         completion: @escaping (GIDGoogleUser?, Error?) -> Void
     )
     func signOut()
-    func disconnect(completion: ((Error?) -> Void)?)
+    func disconnect(completion: (@Sendable (Error?) -> Void)?)
 }
 
 extension GIDSignIn: CloudStorageSignInProvider {
@@ -770,7 +770,7 @@ extension CloudStorageService {
             throw CloudStorageServiceError.notFound
         }
 
-        try await googleDriveService
+        _ = try await googleDriveService
             .executeQuery(GTLRDriveQuery_FilesDelete.query(withFileId: fileId))
     }
 }

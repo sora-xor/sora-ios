@@ -23,7 +23,7 @@ private final class RecoveryDriveFixture: GoogleService {
     var responses: [Any]
     var queries: [GTLRQueryProtocol] = []
     init(_ responses: [Any]) { self.responses = responses }
-    func set(authorizer: GTMFetcherAuthorizationProtocol?) {}
+    func set(authorizer: GTMSessionFetcherAuthorizer?) {}
     func executeQuery(_ query: GTLRQueryProtocol) async throws -> (ticket: GoogleServiceTicket, file: Any?) {
         queries.append(query)
         guard !responses.isEmpty else { throw WalletCloudBackupRecoveryError.unavailable }
@@ -49,7 +49,7 @@ private final class PreservedBackupDriveFixture: GoogleService {
         self.name = name
         revisions[head] = original
     }
-    func set(authorizer: GTMFetcherAuthorizationProtocol?) {}
+    func set(authorizer: GTMSessionFetcherAuthorizer?) {}
     func file() -> GTLRDrive_File {
         let value = GTLRDrive_File()
         value.identifier = "synthetic-wallet-file"; value.name = name

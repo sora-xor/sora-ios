@@ -1184,7 +1184,7 @@ final class WalletBackupPreservingGoogleService: GoogleService {
         self.base = base
     }
 
-    func set(authorizer: GTMFetcherAuthorizationProtocol?) { base.set(authorizer: authorizer) }
+    func set(authorizer: GTMSessionFetcherAuthorizer?) { base.set(authorizer: authorizer) }
 
     func executeQuery(_ query: GTLRQueryProtocol) async throws -> (ticket: GoogleServiceTicket, file: Any?) {
         if let list = query as? GTLRDriveQuery_FilesList,
