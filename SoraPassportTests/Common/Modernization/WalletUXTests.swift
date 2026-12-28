@@ -2626,14 +2626,49 @@ final class WalletUXTests: XCTestCase {
     }
 
     func testGeneratedStringsFallbackInTheShippedCatalogs() {
-        XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["de-DE"]), "Farms")
+        XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["de-DE"]), "Farming-Pools")
         // The Nexus line still ships its tester locales (the 3.9.x App Store
         // line removed them), and each has its own value.
         XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["egy-Egyp"]), "𓄿𓎛𓅱𓏏")
         XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["akk"]), "Eqlū")
         XCTAssertEqual(R.string.localizable.askTouchidTitle(preferredLanguages: ["ja"]), "Touch ID認証")
         XCTAssertEqual(R.string.localizable.approveTheIrohaConnectConnectionFor(
-            "Sora", preferredLanguages: ["ja"]), "Approve the IrohaConnect connection for Sora")
+            "Sora", preferredLanguages: ["ja"]), "Sora の IrohaConnect 接続を承認")
+        XCTAssertEqual(R.string.localizable.approveTheIrohaConnectConnectionFor(
+            "Sora", preferredLanguages: ["akk"]), "Approve the IrohaConnect connection for Sora")
+    }
+
+    func testLocalizedTransferKeepsAmountAndFeeWithTheirAssets() {
+        // Foundation isolates every interpolated argument when the surrounding
+        // format has RTL text. Check both the boundaries and the order of each pair.
+        let send = "\u{2068}3\u{2069}\u{00A0}\u{2068}DOT\u{2069}"
+        let fee = "\u{2068}2\u{2069}\u{00A0}\u{2068}XOR\u{2069}"
+        let messages = [
+            "ar": "ينقصك \(send) للإرسال وتحتاج إلى \(fee) إضافية لتغطية الرسوم.",
+            "fa": "برای ارسال به \(send) دیگر و برای کارمزد به \(fee) دیگر نیاز دارید.",
+            "he": "חסרים לך \(send) לשליחה ועוד \(fee) לתשלום העמלה.",
+            "es": "Te faltan 3 DOT para el envío y 2 XOR para la comisión.",
+            "fr": "Il vous manque 3 DOT pour l’envoi et 2 XOR pour les frais.",
+            "zh-Hans": "发送还需 3 DOT，支付手续费还需 2 XOR。",
+            "zh-Hant-TW": "傳送還需 3 DOT，支付手續費還需 2 XOR。"
+        ]
+        for (language, expected) in messages {
+            let actual = R.string.localizable.youNeedMoreToSendAndMoreForTheFee(
+                "3", "DOT", "2", "XOR", preferredLanguages: [language])
+            XCTAssertEqual(actual, expected, language)
+        }
+    }
+
+    func testHistoricalLocaleBundlesResolveEnglishFallbacksWithoutExposingRawKeys() throws {
+        for language in ["akk", "egy-Egyp"] {
+            let bundle = try XCTUnwrap(R.languageBundle(language))
+            for (key, expected) in ["send.status.preparing": "Preparing", "QR unavailable": "QR code unavailable"] {
+                XCTAssertEqual(bundle.localizedString(forKey: key, value: nil, table: "Localizable"),
+                               expected, language)
+            }
+            XCTAssertNotEqual(bundle.localizedString(forKey: "common.close", value: nil, table: "Localizable"),
+                              "Close", language)
+        }
     }
 
     func testLegacyLocalizableErrorsUseEnglishWhenSelectedValueIsMissing() throws {
