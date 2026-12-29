@@ -4,16 +4,40 @@
 import SoraUIKit
 import UIKit
 
+enum HashiBridgeTokenList {
+    case loading
+    case loaded([HashiBridgeTokenOption])
+    case failed
+
+    var options: [HashiBridgeTokenOption] {
+        if case let .loaded(options) = self { return options }
+        return []
+    }
+
+    var message: String? {
+        switch self {
+        case .loading: return WalletUX.text("Loading…")
+        case .failed: return HashiBridgeL10n.unreachable
+        case let .loaded(options): return options.isEmpty ? WalletUX.text("No tokens available") : nil
+        }
+    }
+}
+
 /// The tokens HASHI has registered, searchable by symbol or name.
 final class HashiBridgeTokenPickerViewController: WalletTableViewController, UISearchResultsUpdating {
-    private let options: [HashiBridgeTokenOption]
-    private var visible: [HashiBridgeTokenOption]
+    var list: HashiBridgeTokenList {
+        didSet { if isViewLoaded { updateSearchResults(for: search) } }
+    }
+    private var visible: [HashiBridgeTokenOption] = []
     private let onSelect: (HashiBridgeTokenOption) -> Void
     private let search = UISearchController(searchResultsController: nil)
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let message = HashiBridgeUI.label()
+    private let retry: UIButton
 
-    init(options: [HashiBridgeTokenOption], onSelect: @escaping (HashiBridgeTokenOption) -> Void) {
-        self.options = options
-        visible = options
+    init(list: HashiBridgeTokenList, onRetry: @escaping () -> Void, onSelect: @escaping (HashiBridgeTokenOption) -> Void) {
+        self.list = list
+        retry = WalletUX.button("Retry", action: onRetry)
         self.onSelect = onSelect
         super.init(style: .insetGrouped)
     }
@@ -25,20 +49,44 @@ final class HashiBridgeTokenPickerViewController: WalletTableViewController, UIS
         super.viewDidLoad()
         title = HashiBridgeL10n.chooseToken
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.dismiss(animated: true)
+            self?.presentingViewController?.dismiss(animated: true)
         })
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "token")
+        message.textAlignment = .center
+        retry.accessibilityIdentifier = "hashi.tokens.retry"
+        let status = HashiBridgeUI.stack([spinner, message, retry], spacing: 16, alignment: .center)
+        let background = UIView()
+        background.addSubview(status)
+        tableView.backgroundView = background
+        NSLayoutConstraint.activate([
+            status.leadingAnchor.constraint(equalTo: background.layoutMarginsGuide.leadingAnchor, constant: 16),
+            status.trailingAnchor.constraint(equalTo: background.layoutMarginsGuide.trailingAnchor, constant: -16),
+            status.centerYAnchor.constraint(equalTo: background.safeAreaLayoutGuide.centerYAnchor)
+        ])
+        updateSearchResults(for: search)
     }
 
     func updateSearchResults(for searchController: UISearchController) {
-        let query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        let query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let options = list.options
         visible = query.isEmpty ? options : options.filter {
             $0.symbol.lowercased().contains(query) || $0.name.lowercased().contains(query)
         }
+        if case .loading = list {
+            spinner.startAnimating()
+            message.accessibilityIdentifier = "hashi.tokens.loading"
+            retry.isHidden = true
+        } else {
+            spinner.stopAnimating()
+            message.accessibilityIdentifier = "hashi.tokens.message"
+            retry.isHidden = !options.isEmpty
+        }
+        message.text = list.message ?? R.string.localizable.searchEmptyState(preferredLanguages: .currentLocale)
+        tableView.backgroundView?.isHidden = !visible.isEmpty
         tableView.reloadData()
     }
 
@@ -57,7 +105,8 @@ final class HashiBridgeTokenPickerViewController: WalletTableViewController, UIS
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let option = visible[indexPath.row]
-        dismiss(animated: true) { [onSelect] in onSelect(option) }
+        // While searching, dismissing from the table closes just the search controller.
+        presentingViewController?.dismiss(animated: true) { [onSelect] in onSelect(option) }
     }
 }
 

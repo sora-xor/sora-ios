@@ -90,7 +90,7 @@ actor HashiBridgeRegistryCache {
             return false
         }
         let ids = Set(assets.map { $0.assetId.lowercased() })
-        assetIds = ids
+        if !ids.isEmpty { assetIds = ids }
         return ids.contains(assetId.lowercased())
     }
 }

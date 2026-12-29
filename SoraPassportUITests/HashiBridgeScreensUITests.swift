@@ -104,6 +104,43 @@ final class HashiBridgeScreensUITests: XCTestCase {
         shot("home-bridge-incoming")
     }
 
+    /// Open the picker before the registry answers. A retry in that sheet must recover both the list
+    /// and the bridge status so the chosen token can be quoted without leaving the form.
+    func testHomeTokenPickerRecoversAfterRegistryFailure() throws {
+        try launch(reset: true, funded: true)
+        control("hold=registry bridge=unavailable")
+        defer { control("") }
+        let button = app.buttons[language == "ja" ? "ブリッジ" : "Bridge"]
+        XCTAssertTrue(button.waitForExistence(timeout: 60), app.debugDescription)
+        button.tap()
+        tap("hashi.token")
+        XCTAssertTrue(element("hashi.tokens.loading").waitForExistence(timeout: 20))
+        shot("token-picker-loading")
+
+        control("bridge=unavailable")
+        XCTAssertTrue(element("hashi.tokens.retry").waitForExistence(timeout: 20))
+        shot("token-picker-failure")
+
+        control("")
+        tap("hashi.tokens.retry")
+        let option = element("hashi.token.USDT")
+        guard option.waitForExistence(timeout: 30) else { return XCTFail("Retry did not populate the open picker") }
+        shot("token-picker-recovered")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("USDT")
+        XCTAssertTrue(option.waitForExistence(timeout: 10))
+        choose(option)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'USDT'"), object: element("hashi.token"))
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
+        type("10", into: "hashi.amount")
+        waitEnabled("hashi.continue")
+        let state = chainState()
+        XCTAssertEqual(state["soraSubmissions"] as? Int, 0)
+        XCTAssertEqual(state["ethereumBroadcasts"] as? Int, 0)
+    }
+
     // MARK: SORA → Ethereum
 
     /// Form, confirm sheet (the fee in XOR, the recipient in full), PIN, submitted, waiting for signers, ready
@@ -457,12 +494,11 @@ final class HashiBridgeScreensUITests: XCTestCase {
         for _ in 0 ..< 6 where !rowText.isHittable { app.swipeUp() }
         rowText.tap()
         let option = element("hashi.token." + token)
-        if option.waitForExistence(timeout: 30) {
-            shotOnce("token-picker")
-            auditOnce("token-picker")
-            choose(option)
-        }
-        _ = element("hashi.amount").waitForExistence(timeout: 30)
+        guard option.waitForExistence(timeout: 30) else { return XCTFail("The picker did not show \(token)") }
+        shotOnce("token-picker")
+        auditOnce("token-picker")
+        choose(option)
+        XCTAssertTrue(element("hashi.amount").waitForExistence(timeout: 30))
         sleep(2)
     }
 

@@ -377,7 +377,8 @@ final class HashiBridgeService: HashiBridgeServicing, @unchecked Sendable {
     }
 
     private func registeredAssets() async throws -> [HashiBridgeRegisteredAsset] {
-        if let cached = lock.withLock({ registry }) { return cached }
+        // An empty response must be retried against the node when the user asks to load again.
+        if let cached = lock.withLock({ registry }), !cached.isEmpty { return cached }
         let assets = try await sora.registeredAssets()
         lock.withLock { registry = assets }
         return assets

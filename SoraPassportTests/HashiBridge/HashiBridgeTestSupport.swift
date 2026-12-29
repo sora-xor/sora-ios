@@ -70,6 +70,7 @@ final class FakeHashiSora: HashiBridgeSoraReading, @unchecked Sendable {
     }
 
     var contractsMatch = true
+    var beforeVerifyContracts: (() async -> Void)?
     var readsFail = false
     /// The operators' report is present, fresh and says this many signers are up.
     var signersReported = true
@@ -107,6 +108,7 @@ final class FakeHashiSora: HashiBridgeSoraReading, @unchecked Sendable {
     }
 
     func verifyContracts() async throws {
+        await beforeVerifyContracts?()
         try note("verifyContracts")
         if !contractsMatch { throw HashiBridgeError.contractMismatch }
     }

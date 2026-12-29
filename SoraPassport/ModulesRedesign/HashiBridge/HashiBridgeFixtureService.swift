@@ -26,7 +26,7 @@ import SSFUtils
 ///   `bridge=open|noReport|staleReport|signersDown|guardian|stalled|recovering|inactive|unavailable`,
 ///   `eth=ok|wrongChain|down`, `wallet=phrase|noPhrase`, `limit=reached`, `liquidity=short`,
 ///   `lowEth=1`, `refuse=1` (the node refuses a broadcast), `used=1` (every payout was already made),
-///   `hold=inclusion,signers,mining,confirmations,import,done` (the chain stops before that step).
+///   `hold=registry,inclusion,signers,mining,confirmations,import,done` (the chain stops before that step).
 ///   What the chain was sent is mirrored to `<path>.state.json` for the test to read.
 /// - `-HashiBridgeFixtureReset 1`: start from an empty chain and an empty history.
 /// - `-HashiBridgeFixtureSamples 1`: on an empty history, one sample transfer in every state.
@@ -366,6 +366,9 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
     }
 
     func registeredAssets() async throws -> [HashiBridgeRegisteredAsset] {
+        while control.holds.contains("registry") {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
         try requireReachable()
         return Self.assets
     }
