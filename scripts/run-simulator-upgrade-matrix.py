@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+from simulator_boot import boot_device
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--udid', required=True)
 parser.add_argument('--xctestrun', type=pathlib.Path, required=True)
@@ -150,8 +152,17 @@ def erase_and_restore_fixture_files(record):
               for f in snapshot.rglob('*') if f.is_file()}
     subprocess.run(['xcrun','simctl','shutdown',args.udid],check=True)
     subprocess.run(['xcrun','simctl','erase',args.udid],check=True)
-    subprocess.run(['xcrun','simctl','boot',args.udid],check=True)
-    subprocess.run(['xcrun','simctl','bootstatus',args.udid,'-b'],check=True)
+    boot = snapshot.with_name(snapshot.name + '-boot')
+    boot.mkdir()
+    # Persist the boot separately so a failed migration cannot leave only
+    # a passing prepare stage in the matrix report.
+    record['restoreBootReport'] = str(boot / 'boot.json')
+    status = record['stages']['restoreBoot'] = {'exitCode': 1, 'log': str(boot / 'boot.log')}
+    try:
+        boot_device(args.udid, boot)
+        status['exitCode'] = 0
+    finally:
+        results_path.write_text(json.dumps(results + [record], indent=2) + '\n')
     subprocess.run(['xcrun','simctl','install',args.udid,str(host_app())],check=True)
     fresh = app_container()
     for name in copied:

@@ -201,10 +201,16 @@ On Duo runtimes 27.2 (`24B91016s`) and 27.3 (`24C64`), CoreSimulator can
 report a failed migration progress window even when every migration plug-in
 succeeded and `simctl` exited zero. The runner records the terminal status
 in `boot.json` and preserves `boot.log`. It allows display checks after this
-specific incident only when the plug-in results and the simulator's
-`migration.log` agree. The boot remains marked `progress-window-failed`.
+specific incident only when the plug-in results agree with `migration.log`
+events from the current boot. Clones and upgrades can retain earlier log
+entries. The boot remains marked `progress-window-failed`.
 Other failures stop the run. Pass `--require-clean-boot` to stop on any
 boot failure. These display checks cannot qualify a wallet migration.
+
+The simulator matrix's `erase-restore` case requires a clean boot after
+erasing the simulator. It saves `boot.log` and `boot.json` beside the
+public fixture snapshot and stops before reinstalling the app if the
+simulator reports a migration failure.
 
 The runner checks the draft and partially entered PIN across a fold, then
 checks that a synthetic preview disappears when switching displays in

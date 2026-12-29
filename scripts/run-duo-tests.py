@@ -11,11 +11,12 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import subprocess
 import tempfile
 import time
 import uuid
+
+from simulator_boot import boot_device, simctl
 
 
 FOLD = "testLiveDuoWindows"
@@ -27,14 +28,6 @@ STEPS = (
     ("DUO waiting-closed-again ", "closed"),
 )
 DUO = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
-BOOT_FINISHED = str(0xFFFFFFFF)  # simctl prints the terminal status as an unsigned integer.
-MIGRATION_FAILED = "3"
-
-
-def simctl(*args):
-    return subprocess.check_output(
-        ["xcrun", "simctl", *args], text=True, timeout=120
-    ).strip()
 
 
 def create_device(name, runtime):
@@ -44,67 +37,6 @@ def create_device(name, runtime):
     if runtime:
         args.append(runtime)
     return str(uuid.UUID(simctl(*args))).upper()
-
-
-def migration_details(device, output):
-    # Collect only boot events from the new device, before installing anything.
-    predicate = (
-        'process == "com.apple.datamigrator" AND subsystem == "com.apple.migration" AND '
-        '(eventMessage CONTAINS "Reporting migration failure" OR '
-        'eventMessage CONTAINS "Gathered " OR eventMessage CONTAINS "completed migration for " OR '
-        'eventMessage CONTAINS "Unsupported screen class" OR '
-        'eventMessage CONTAINS "Telemetry: duration")'
-    )
-    try:
-        details = simctl("spawn", device, "log", "show", "--last", "10m", "--style",
-                         "compact", "--info", "--predicate", predicate)
-    except subprocess.SubprocessError:
-        return ""
-    (output / "migration.log").write_text(details + "\n")
-    return details
-
-
-def progress_window_only(plugins, details):
-    # On Duo the migration UI can fail independently of all the plug-ins.
-    # Require agreement between the boot report and this device's migrator.
-    names = {name for name, status in plugins if status == "success"}
-    completed = re.findall(r"completed migration for (\S+) .*? with success (\d+)", details)
-    counters = re.findall(r"pluginCrashCount (\d+) pluginWatchdogCount (\d+) pluginReturnedFalseCount (\d+)", details)
-    return (
-        bool(names) and len(names) == len(plugins) == len(completed)
-        and names == {name for name, ok in completed if ok == "1"}
-        and re.findall(r"Gathered (\d+) migration plugins", details) == [str(len(names))]
-        and counters == [("0", "0", "0")]
-        and "Unsupported screen class -1" in details
-        and re.findall(r"Reporting migration failure.*", details)
-        == ["Reporting migration failure due to migration progress window incident"]
-    )
-
-
-def boot_device(device, output, require_clean=False):
-    log = output / "boot.log"
-    with log.open("x") as stream:
-        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b", "-d"],
-                       stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
-    # simctl can exit zero with a terminal failure. Never report such a boot
-    # as finished, even if the independent display checks can still run.
-    text = log.read_text(errors="replace")
-    terminal = re.findall(r"\bStatus=(\d+), isTerminal=YES\b", text)
-    plugins = re.findall(r"^\s*(\S+)\s*: duration: [^,]+, status: (\S+)", text, re.MULTILINE)
-    result = "failed"
-    if (terminal == [BOOT_FINISHED] and "Data Migration Failed" not in text
-            and all(status in {"pending", "running", "success"} for _, status in plugins)):
-        result = "finished"
-    elif (terminal == [MIGRATION_FAILED] and len(plugins) == text.count("status: ")
-          and progress_window_only(plugins, migration_details(device, output))):
-        result = "progress-window-failed"
-    report = {"result": result, "terminalStatus": terminal, "plugins": len(plugins)}
-    (output / "boot.json").write_text(json.dumps(report, indent=2) + "\n")
-    if result == "progress-window-failed" and not require_clean:
-        print(f"CoreSimulator progress window failed. All {len(plugins)} migration plug-ins "
-              f"succeeded. Running display checks only. See {log}", flush=True)
-    elif result != "finished":
-        raise RuntimeError(f"Duo boot did not finish ({result}). See {log}")
 
 
 def build_sensor(binary):
@@ -213,7 +145,7 @@ def main():
             config["SoraPassportTests"]["EnvironmentVariables"]["SORA_DUO_UDID"] = device
             spec.write(plistlib.dumps(config))
             spec.flush()
-            boot_device(device, output, args.require_clean_boot)
+            boot_device(device, output, require_clean=args.require_clean_boot)
             run_case(device, sensor, spec.name, output, "fold", FOLD, STEPS, "DUO complete ")
             # Exercise the separate privacy case in both directions. Confirm
             # the starting pose so a missed display switch cannot look green.
