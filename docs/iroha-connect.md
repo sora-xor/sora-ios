@@ -1,0 +1,81 @@
+# Uranai trades in SORA Wallet for iOS
+
+The Uranai flow uses the reset Taira network at
+`https://taira.sora.org`. It needs iOS 26 or newer for
+CryptoKit ML-KEM-768, an Ed25519 controller and a registered off-chain key.
+The wire format follows Iroha revision
+`62e814e6766f34e40692cf2e38c753e23c4ff565`.
+
+## Connect and register
+
+The wallet checks the 1,184-byte app public key, network, session identifier
+and Open frame. Uranai requests `sign_transaction` then `sign_raw`, with
+no events and only the resource `iroha:torii:canonical-request:v1`. A
+raw-only permission cannot request Torii authentication. Separate,
+explicitly scoped text-message grants for other apps retain their own
+signature purpose.
+
+After approval the Connect screen displays the public key for registration.
+It remains selectable if the browser disconnects after account lookup.
+The key uses HKDF-SHA256 on the controller seed, with the 32 network bytes
+as salt and UTF-8 `sora-wallet:connect:offchain:v1` as info. The public key
+must be registered separately on Taira using `SetAccountSigningKeyV1`.
+Connect never installs or replaces a registration. Each approved request
+reads the public key and generation from
+`GET /v1/accounts/{account_id}/signing-key` without following redirects.
+Missing, unreadable or mismatched registrations prevent signing.
+
+The wallet reviews network-bound POST authentication for
+`/v1/contracts/view`, `/v1/contracts/call`,
+`/v1/contracts/call/batch/prepare` and `/v1/fees/quote`. The review shows
+the body digest. The wallet receives no body contents in this request.
+Confirming an authentication request uses the registered key and purpose 2.
+A subsequent trade requires fresh review and authentication.
+
+## Review a buy
+
+Check the displayed contract address against the exact release, then
+review the vault, market, outcome index, transfer, minimum shares, fee
+limits, gas and expiry. Each XOR cap uses at most nine decimal places.
+The supported transaction has two ordered items.
+The controller transfers the stated asset and amount to the vault derived
+from the universal contract address, then calls Uranai's `buy`. The decoder
+checks the controller commitment, pinned code and ABI hashes, typed
+arguments, batch metadata and fee policy. The controller signs the marked
+BLAKE2b-256 digest of the reviewed unsigned payload. Generic transaction
+blobs, standalone transaction digests and other calls are unavailable.
+The same code can have more than one deployment address.
+
+## Review a sale
+
+A sale must contain exactly one contract call to `sell`. The wallet rejects
+a transfer, any additional call, a zero minimum or an unsigned hint. Review
+the number of shares, the minimum XOR proceeds before fees, the exact
+contract address, the market and the outcome index. Fee caps use the same
+policy as purchases. The wallet verifies the separate sell schema and the
+canonical batch binding before requesting approval.
+
+Orders preserve the full positive signed 512-bit range for shares and
+minimum proceeds. A purchase still caps the XOR input at 2^53 − 1.
+
+## Offline tests
+
+With the pinned packages installed, set `SIMULATOR_ID` to an available
+iOS 26 simulator identifier and run from this repository.
+
+```sh
+xcodebuild test -project SoraPassport.xcodeproj -scheme SoraPassportTests \
+  -disableAutomaticPackageResolution -skipPackageUpdates \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  -only-testing:SoraPassportTests/IrohaConnectTests \
+  -only-testing:SoraPassportTests/IrohaConnectScreenFlowTests \
+  -only-testing:SoraPassportTests/IrohaConnectSessionBoundaryTests \
+  -only-testing:SoraPassportTests/IrohaConnectTransportBoundaryTests \
+  CODE_SIGNING_ALLOWED=NO
+swift test --package-path VendorPackages/NexusTransferCodec
+```
+
+The sibling Uranai repository also has `npm run verify:mobile`. The
+offline replay uses a fixed public test account and the production
+protocol and session engine with a test transport, clock and key provider.
+It does not send a transaction to Taira.

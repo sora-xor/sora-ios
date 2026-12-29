@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import NexusTransferCodec
 import SSFUtils
 import SoraFoundation
 import UIKit
@@ -9,6 +10,7 @@ import XCTest
 @testable import SoraPassport
 
 @MainActor
+@available(iOS 26, macOS 26, *)
 final class IrohaConnectScreenFlowTests: XCTestCase {
     private var language = "en"
     private var fixtures: [ConnectScreenFixture] = []
@@ -16,29 +18,221 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     override func tearDown() { fixtures.forEach { $0.screen.applicationDidEnterBackground(); $0.window.isHidden = true }; fixtures.removeAll(); LocalizationManager.shared.selectedLocalization = language; super.tearDown() }
     private func make(start: Bool = true, age: TimeInterval = 0) throws -> ConnectScreenFixture { let f = try ConnectScreenFixture(age: age); fixtures.append(f); f.screen.loadViewIfNeeded(); if start { f.screen.viewDidAppear(false) }; return f }
     private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async { for _ in 0..<100 { if condition() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }; XCTFail("Connect screen did not reach the expected state", file: file, line: line) }
-    func testInitialScreenShowsNetworkAccountAndDisabledConnectAction() throws { let f = try make(start: false); XCTAssertTrue(f.text.contains("SORA Taira Testnet")); XCTAssertTrue(f.text.contains("fixture-account-i105")); XCTAssertFalse(try f.button("Connecting…").isEnabled); XCTAssertEqual(f.socket.connects, 0) }
+    func testInitialScreenShowsNetworkAccountAndDisabledConnectAction() throws { let f = try make(start: false); XCTAssertTrue(f.text.contains("SORA Taira Testnet")); XCTAssertTrue(f.text.contains(f.account.connectID)); XCTAssertFalse(try f.button("Connecting…").isEnabled); XCTAssertEqual(f.socket.connects, 0) }
     func testFirstAppearanceUsesOnlyTheQualifiedRelayAndProtocol() throws { let f = try make(); XCTAssertEqual(f.socket.connects, 1); XCTAssertEqual(f.transportURL, f.launch.webSocketURL); XCTAssertEqual(f.transportProtocol, f.launch.webSocketProtocol) }
     func testRepeatedAppearanceDoesNotCreateAnotherSocket() throws { let f = try make(); f.screen.viewDidAppear(false); XCTAssertEqual(f.socket.connects, 1) }
     func testOpenedRelayWaitsForAnAppWithoutEnablingApproval() throws { let f = try make(); f.socket.onOpen?(); XCTAssertTrue(f.text.contains("waiting for the app")); XCTAssertFalse(try f.button("Connecting…").isEnabled); XCTAssertTrue(f.signatures.isEmpty) }
     func testOpenFrameDisplaysExactAppIdentityAndRequestedDomains() throws { let f = try make(); try f.open(); XCTAssertTrue(f.text.contains("Fixture app")); XCTAssertTrue(f.text.contains("https://example.app")); XCTAssertTrue(f.text.contains("example.app")); XCTAssertTrue(try f.button("Authenticate & connect").isEnabled); XCTAssertFalse(try f.button("Decline connection").isHidden) }
     func testMissingAppMetadataIsShownAsUnknownWithoutInventingAName() throws { let f = try make(); try f.open(metadata: nil); XCTAssertTrue(f.text.contains("Unknown app")); XCTAssertTrue(f.signatures.isEmpty) }
     func testConnectOnlyPermissionDoesNotOfferSigningAccess() throws { let f = try make(); try f.open(permissions: nil); XCTAssertTrue(f.text.contains("Connect only (no signing)")) }
-    func testTransactionPermissionIsDisclosedBeforeApproval() throws { let f = try make(); try f.open(permissions: .init(methods: ["sign_transaction"], events: [], resources: nil)); XCTAssertTrue(f.text.contains("transaction signatures")) }
+    func testTransactionPermissionIsDisclosedBeforeApproval() throws {
+        let f = try make()
+        try f.open(permissions: .init(methods: ["sign_transaction"], events: [], resources: nil))
+        XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals"))
+        XCTAssertFalse(f.visibleText.contains("Message signatures"))
+        XCTAssertTrue(try f.button("Authenticate & connect").isEnabled)
+        XCTAssertTrue(f.auth.completions.isEmpty)
+        XCTAssertTrue(f.signatures.isEmpty)
+    }
     func testAuthenticationStartsOnlyAfterTheApproveButtonIsTapped() throws { let f = try make(); try f.open(); XCTAssertTrue(f.auth.completions.isEmpty); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); XCTAssertEqual(f.auth.completions.count, 1); XCTAssertTrue(f.signatures.isEmpty); XCTAssertFalse(try f.button("Authenticate & connect").isEnabled) }
     func testAuthenticationCancellationAllowsAReviewRetryWithoutSigning() throws { let f = try make(); try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.auth.finish(.failure(IrohaConnectError.authenticationFailed)); XCTAssertTrue(f.text.contains("Nothing was approved")); XCTAssertTrue(try f.button("Authenticate & connect").isEnabled); XCTAssertTrue(f.signatures.isEmpty) }
-    func testSuccessfulApprovalReturnsARealAccountBoundProof() throws { let f = try make(); try f.approve(); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("Connected securely")); XCTAssertFalse(try f.button("Waiting for a request…").isEnabled); let frame = try IrohaConnectWire.decodeFrame(try XCTUnwrap(f.socket.sent.first)); guard case let .control(.approve(_, account, _, _, signature)) = frame.kind else { return XCTFail("Expected approval proof") }; XCTAssertEqual(account, f.account.accountId); XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: f.signatures[0])) }
+    func testSuccessfulApprovalReturnsARealAccountBoundProof() throws { let f = try make(); try f.approve(); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("Connected securely")); XCTAssertFalse(try f.button("Waiting for a request…").isEnabled); let frame = try IrohaConnectWire.decodeFrame(try XCTUnwrap(f.socket.sent.first)); guard case let .control(.approve(_, account, _, _, signature)) = frame.kind else { return XCTFail("Expected approval proof") }; XCTAssertEqual(account, f.account.connectID); XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: f.signatures[0])) }
     func testApprovalSigningFailureBlocksSession() throws { let f = try make(); f.rejectSigning = true; try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.auth.finish(.success(())); XCTAssertTrue(f.text.contains("Request blocked")); XCTAssertGreaterThan(f.socket.cancels, 0) }
     func testBackgroundingDuringAuthenticationCannotApproveLater() throws { let f = try make(); try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.screen.applicationDidEnterBackground(); f.auth.finish(.success(())); XCTAssertTrue(f.signatures.isEmpty); XCTAssertGreaterThan(f.socket.cancels, 0) }
     func testBackgroundingBeforeAppearanceCannotStartANewConnection() throws { let f = try make(start: false); f.screen.applicationDidEnterBackground(); f.screen.viewDidAppear(false); XCTAssertEqual(f.socket.connects, 0) }
     func testDecliningPairingSendsRejectionWithoutAuthentication() throws { let f = try make(); try f.open(); try f.button("Decline connection").sendActions(for: .touchUpInside); XCTAssertTrue(f.auth.completions.isEmpty); XCTAssertTrue(f.signatures.isEmpty); XCTAssertGreaterThan(f.socket.cancels, 0); let frame = try IrohaConnectWire.decodeFrame(try XCTUnwrap(f.socket.sent.first)); guard case .control(.reject) = frame.kind else { return XCTFail("Expected pairing rejection") } }
     func testMalformedFrameTerminatesTheSession() throws { let f = try make(); f.socket.onData?(Data([0])); XCTAssertTrue(f.text.contains("Request blocked")); XCTAssertGreaterThan(f.socket.cancels, 0); XCTAssertTrue(try f.button("Done").isEnabled) }
     func testSocketFailureShowsAClosedReviewWithoutSigning() throws { let f = try make(); f.socket.onFailure?(IrohaConnectError.connectionFailed); XCTAssertTrue(f.text.contains("Request blocked")); XCTAssertTrue(f.signatures.isEmpty) }
+    func testSigningKeySurvivesImmediateRegistrationDisconnectOnlyAfterConsent() throws {
+        for blocked in [false, true] {
+            let f = try make()
+            let literal = "ed0120" + f.registration.publicKey.map { String(format: "%02X", $0) }.joined()
+            XCTAssertFalse(f.visibleText.contains(literal))
+            try f.approve(permissions: .init(methods: ["sign_transaction", "sign_raw"], events: [],
+                                             resources: [IrohaConnectPermissions.torii]))
+            XCTAssertTrue(f.visibleText.contains(literal))
+            if blocked {
+                f.socket.onFailure?(IrohaConnectError.authenticationFailed)
+            } else {
+                f.socket.onClosed?("Signing key required")
+            }
+            XCTAssertTrue(f.visibleText.contains(literal))
+            XCTAssertTrue(f.visibleText.contains(f.account.connectID))
+            XCTAssertTrue(try f.button("Done").isEnabled)
+            XCTAssertEqual(f.signatures.count, 1)
+        }
+        let unapproved = try make()
+        unapproved.socket.onClosed?("Cancelled")
+        XCTAssertFalse(unapproved.visibleText.contains("ed0120"))
+    }
+
     func testRemoteCloseShowsTheProvidedReason() throws { let f = try make(); f.socket.onClosed?("App finished"); XCTAssertTrue(f.text.contains("Connection closed")); XCTAssertTrue(f.text.contains("App finished")); XCTAssertTrue(try f.button("Done").isEnabled) }
     func testLateSocketOpenCannotReplaceTerminalState() throws { let f = try make(); f.socket.onClosed?("Finished"); f.socket.onOpen?(); XCTAssertTrue(f.text.contains("Connection closed")) }
     func testLateIncomingFrameCannotReopenClosedSession() throws { let f = try make(); f.socket.onClosed?("Finished"); try f.open(); XCTAssertTrue(f.text.contains("Connection closed")); XCTAssertTrue(f.signatures.isEmpty) }
     func testTransientMessageCannotReplaceTerminalStatus() throws { let f = try make(); f.socket.onClosed?("Finished"); f.screen.showTransientMessage("A different request"); XCTAssertTrue(f.text.contains("Connection closed")); XCTAssertFalse(f.text.contains("A different request")) }
     func testExpiredLaunchNeverEnablesApproval() async throws { let f = try make(age: IrohaConnectSessionEngine.approvalLifetime + 1); await wait { f.text.contains("Request blocked") }; XCTAssertTrue(f.signatures.isEmpty); XCTAssertGreaterThan(f.socket.cancels, 0) }
     func testReadableMessageIsDisplayedCompletelyBeforeSigning() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Authorize exact message\nAmount: 12 XOR".utf8)))); XCTAssertTrue(f.text.contains("Authorize exact message\nAmount: 12 XOR")); XCTAssertTrue(f.text.contains("Sign this message?")); XCTAssertTrue(try f.button("Sign message").isEnabled); XCTAssertEqual(f.signatures.count, 1) }
+    // Generated by submitFundedContractCallBatch with the public test controller.
+    private func fundedOrder() throws -> Data {
+        try XCTUnwrap(Data(base64Encoded: """
+        JQAAAAAgJTb1liitiUUci1SkOtN9WcegAjgdOAQaaCYkYk/67ls6MgAAAAAAAAAEAfIfb0Zjp9VTc2C72rIV90JYyUYbftKE
+        pnjPEuX5U2JNEolRq6p35TTq/r4Uilw3RQgAUFwYowEAAOEGBAAAANsGAgAAAAAAAAD3AQAAAADxAQ8OaXJvaGEudHJhbnNm
+        ZXLfAdcAAAAAAAAATlJUMAAApBdMeNY0H4+Y/Cra6O1nuQCvAAAAAAAAABhhFmHPOofzAgIAAACpAWE6MgAAAAAAAAAEAfIf
+        b0Zjp9VTc2C72rIV90JYyUYbftKEpnjPEuX5U2JNEolRq6p35TTq/r4Uilw3RSABhwFaAQ0B+wFZAZgBQQFnAZIBsQFuATAB
+        ggGVATcBLQQAAAAACwUBAAAABwQAAAAAOjIAAAAAAAAAFAAA564cSyZZYRoJ683zaH52Ur8PJ0GzTR2Fg8gqrvIp5rjD7/vd
+        ukc71V+rXF+jyg7YBAEAAADSBD08aXJvaGFjMXF5cXFxcXFxcXFxcXFxOXJkbm5uY3V3c2VmbHp0cXdobXBwbDBmeXZjMzd3
+        OGdxOXE2cHhsIP14wPgfc/BkMnlXg5t/wj3SMaYHP5AeLCHCYgYAvH8tBANidXnsAwHpA+EBAAAAAAAATlJUMAAAh+q9BaDa
+        5HGeQhyoFfNESQC5AQAAAAAAALyulZisWaTvAiCcrmPuJl/Fxh1PmIfeZ+RTxdkLtUXAUKtBexAdxuZn75YDBAAAAAAAAABo
+        AgAAAGNbAAAAAAAAAAADAQAAADROUlQwAAC3Omv00p5bZ7xzYNfcXqW5AAwAAAAAAAAAcBWkZXX3ZPsCC3Rlc3QtbWFya2V0
+        ZJLbNEYEq+OanlUsOOuHcWYbX7yGwoAL18HQlrPzNFFgAgAAAFtTAAAAAAAAAAARAQAAACxOUlQwAAAHwDlFc2O54dNrvTHZ
+        PexKAAQAAAAAAAAAS58bHjWGpfQAAAAAAGvJuPh654jeUJpvkDQTM96xuKgEasSGjaH5iRhHXMHXYQIAAABcVAAAAAAAAAAA
+        EQEAAAAtTlJUMAAAB8A5RXNjueHTa70x2T3sSgAFAAAAAAAAAGxh74nSHLOrAAEAAAAHSAkf6ME6XkuiYeJwag6yWb6nnk6F
+        W1zDnrsL3GEA1MFhAgAAAFxUAAAAAAAAAAARAQAAAC1OUlQwAAAHwDlFc2O54dNrvTHZPexKAAUAAAAAAAAABJ8g3gHp5yQA
+        AQAAAAFJLqm8Xp5wzz05zj47sn8W6sZfmipdWpiroa7x/1WnvwoBCKC7DQAAAAAAAQBMAAAAAEc7AQAAAAAAAAAyBAAAAAAg
+        AYcBWgENAfsBWQGYAUEBZwGSAbEBbgEwAYIBlQE3AS0LBQEAAAAZBAMAAAAKAQhADQMAAAAAANIGAgAAAAAAAACrBhoZY29u
+        dHJhY3RfYmF0Y2hfYmluZGluZ192MY4GjAaKBnsiYmluZGluZyI6eyJpdGVtcyI6W3siaW5kZXgiOjAsImluc3RydWN0aW9u
+        X2RpZ2VzdF9oZXgiOiJmZWEzNDFiYjY3NzdmYmU2MWY5NDE1MmMxNTRjODJkZTFhMmRlNWQ4N2E4Y2E5ZTk5Mzg1ZTRhMjQw
+        ODEzZDg4Iiwia2luZCI6Imluc3RydWN0aW9uIiwid2lyZV9pZCI6Imlyb2hhLnRyYW5zZmVyIn0seyJhYmlfaGFzaF9oZXgi
+        OiI1MzcwNGY1M2Q4Y2E1ZWVmMjEwNzdmM2Y2NzhiODlkY2QzZDI0OGE3YWQyNWViNWUzMzUxNDc0M2RjZDcyY2E1IiwiYXJn
+        dW1lbnRzX2RpZ2VzdF9oZXgiOiJiZjlhYjNmOTc2NGIyYzEzNjlmMzk2MWNhMjNjNTFlMmZiNThhZWQyYTYzNDI2YzNlY2Rl
+        MDZiNjNkZmZlM2Q2IiwiY29kZV9oYXNoX2hleCI6ImZkNzhjMGY4MWY3M2YwNjQzMjc5NTc4MzliN2ZjMjNkZDIzMWE2MDcz
+        ZjkwMWUyYzIxYzI2MjA2MDBiYzdmMmQiLCJjb250cmFjdF9hZGRyZXNzIjoiaXJvaGFjMXF5cXFxcXFxcXFxcXFxOXJkbm5u
+        Y3V3c2VmbHp0cXdobXBwbDBmeXZjMzd3OGdxOXE2cHhsIiwiZGF0YXNwYWNlIjoidW5pdmVyc2FsIiwiZW50cnlwb2ludCI6
+        ImJ1eSIsImluZGV4IjoxLCJraW5kIjoiY29udHJhY3RfY2FsbCIsInBheWxvYWRfZGlnZXN0X2hleCI6IjEwMDAyNjhjNzZl
+        OTE5ODdhZTE5OTc2NmUxZGI1MjIxNjM0ZjYwZjQ4MmRlNjUzY2E0Nzk5ZDA0ZThlNTU3MzcifV0sInZlcnNpb24iOjF9LCJi
+        aW5kaW5nX2RpZ2VzdF9oZXgiOiJjOTUwYTQyZTdiMzQxZjM2MjM1MjY0YmMyNzQ4OTk3ODgxZDg1ZDk3OTcwYTVkYjVjYzkx
+        NTg3MzkzNTNkMjQxIn0cBwZzb3VyY2UTEhEiaXJvaGFCYXRjaC50ZXN0IgEA
+        """, options: .ignoreUnknownCharacters))
+    }
+
+    func testToriiApprovalAndBuyUseSeparateKeysAndSeparateAuthentication() async throws {
+        let f = try make()
+        let domain = IrohaConnectPermissions.torii
+        try f.approve(permissions: .init(methods: ["sign_transaction", "sign_raw"],
+                                         events: [], resources: [domain]))
+        let digest = String(repeating: "ac", count: 32)
+        let request = Data("iroha.app.request.network.v1\0".utf8) + f.launch.network.bytes +
+            Data("POST\n/v1/fees/quote\n\n\(digest)\n1800000000000\nnonce".utf8)
+        try f.send(.signRequest(.raw(domain: domain, bytes: request)))
+        XCTAssertTrue(f.visibleText.contains("Authenticate POST /v1/fees/quote"))
+        XCTAssertTrue(f.visibleText.contains(digest))
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        XCTAssertEqual(f.signatures.count, 1)
+        f.auth.finish(.success(()))
+        await wait { f.socket.sent.count == 2 }
+        let auth = try f.registration.signingInput(network: f.launch.network.bytes,
+            controller: f.account.publicKey, domain: domain, bytes: request)
+        XCTAssertEqual(f.signatures.last, auth)
+        guard case let .signResult(proof) = try f.lastPayload() else { return XCTFail("Missing request proof") }
+        XCTAssertTrue(f.offchainKey.publicKey.isValidSignature(proof, for: auth))
+        XCTAssertFalse(f.signingKey.publicKey.isValidSignature(proof, for: auth))
+
+        let order = try fundedOrder()
+        try f.send(.signRequest(.transaction(bytes: order)))
+        try f.button("Sign transaction").sendActions(for: .touchUpInside)
+        XCTAssertEqual(f.signatures.count, 2)
+        f.auth.finish(.success(()))
+        guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Missing order signature") }
+        var hash = Blake2b.hash256(order)
+        hash[31] |= 1
+        XCTAssertEqual(f.signatures.count, 3)
+        XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: hash))
+        XCTAssertFalse(f.offchainKey.publicKey.isValidSignature(signature, for: hash))
+    }
+
+    func testFundedBuyRequiresReviewAndSignsTheExactMarkedHash() throws {
+        let f = try make()
+        let order = try fundedOrder()
+        try f.approve(permissions: .init(methods: ["sign_transaction", "sign_raw"], events: [],
+                                         resources: [IrohaConnectPermissions.torii]))
+        try f.send(.signRequest(.transaction(bytes: order)))
+        for text in ["test-market", "Outcome index: 0", "Transfer: 7", "Minimum shares: 1",
+                     "Nexus fee cap: 0.025", "Gas limit: 200000", "Vault: test", "Contract: irohac1"] {
+            XCTAssertTrue(f.text.contains(text), text)
+        }
+        XCTAssertEqual(f.signatures.count, 1)
+        try f.button("Sign transaction").sendActions(for: .touchUpInside)
+        XCTAssertEqual(f.signatures.count, 1)
+        f.auth.finish(.success(()))
+        guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Expected signature") }
+        var digest = Blake2b.hash256(order)
+        digest[31] |= 1
+        XCTAssertEqual(f.signatures.last, digest)
+        XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: digest))
+    }
+
+    func testSaleReviewsSharesAndMinimumBeforeSigningTheStandaloneCall() throws {
+        let f = try make()
+        // Production TypeScript prepareSell plus native codec, shared with the Android test.
+        let sale = try XCTUnwrap(Data(base64Encoded: """
+        JQAAAAAgJTb1liitiUUci1SkOtN9WcegAjgdOAQaaCYkYk/67ls6MgAAAAAAAAAEAfIfb0Zjp9VTc2C72rIV90JYyUYbftKE
+        pnjPEuX5U2JNEolRq6p35TTq/r4Uilw3RQgAUFwYowEAAOoEBAAAAOQEAQAAAAAAAADaBAEAAADUBD08aXJvaGFjMXF5cXFx
+        cXFxcXFxcXFxOXJkbm5uY3V3c2VmbHp0cXdobXBwbDBmeXZjMzd3OGdxOXE2cHhsIP14wPgfc/BkMnlXg5t/wj3SMaYHP5Ae
+        LCHCYgYAvH8tBQRzZWxs7QMB6gPiAQAAAAAAAE5SVDAAAIfqvQWg2uRxnkIcqBXzREkAugEAAAAAAABnJxyF+oCaRwIgSc5l
+        KgbV9PKG+0NlJ1HBImnnEHuE8VYBACbJPuPqsOWXAwQAAAAAAAAAaAIAAABjWwAAAAAAAAAAAwEAAAA0TlJUMAAAtzpr9NKe
+        W2e8c2DX3F6luQAMAAAAAAAAAHAVpGV192T7Agt0ZXN0LW1hcmtldGSS2zRGBKvjmp5VLDjrh3FmG1+8hsKAC9fB0Jaz8zRR
+        YQIAAABcVAAAAAAAAAAAEQEAAAAtTlJUMAAAB8A5RXNjueHTa70x2T3sSgAFAAAAAAAAAASfIN4B6eckAAEAAAABSS6pvF6e
+        cM89Oc4+O7J/FurGX5oqXVqYq6Gu8f9Vp79hAgAAAFxUAAAAAAAAAAARAQAAAC1OUlQwAAAHwDlFc2O54dNrvTHZPexKAAUA
+        AAAAAAAAbGHvidIcs6sAAQAAAAdICR/owTpeS6Jh4nBqDrJZvqeeToVbXMOeuwvcYQDUwWECAAAAXFQAAAAAAAAAABEBAAAA
+        LU5SVDAAAAfAOUVzY7nh02u9Mdk97EoABQAAAAAAAABYnggiO2YZ7AABAAAABJEt46NA+DKU1wfuZdROE4k/8Wm4KZ//18hW
+        dJxuLq1zCgEIoLsNAAAAAAABAEwAAAAARzsBAAAAAAAAADIEAQAAACABhwFaAQ0B+wFZAZgBQQFnAZIBsQFuATABggGVATcB
+        LQsFAQAAAAEECQAAAAoBCGDjFgAAAAAAngUBAAAAAAAAAJQFGhljb250cmFjdF9iYXRjaF9iaW5kaW5nX3Yx9wT1BPMEeyJi
+        aW5kaW5nIjp7Iml0ZW1zIjpbeyJhYmlfaGFzaF9oZXgiOiI1MzcwNGY1M2Q4Y2E1ZWVmMjEwNzdmM2Y2NzhiODlkY2QzZDI0
+        OGE3YWQyNWViNWUzMzUxNDc0M2RjZDcyY2E1IiwiYXJndW1lbnRzX2RpZ2VzdF9oZXgiOiI1MjUzZDhkZDZmYjI5YmNlMzAz
+        MzRhMzNhYzY0NDI2YzdkODNiODE4YzMwMjZkOWI1ZmRiZDM3ZWQ4ZTI2MDU4IiwiY29kZV9oYXNoX2hleCI6ImZkNzhjMGY4
+        MWY3M2YwNjQzMjc5NTc4MzliN2ZjMjNkZDIzMWE2MDczZjkwMWUyYzIxYzI2MjA2MDBiYzdmMmQiLCJjb250cmFjdF9hZGRy
+        ZXNzIjoiaXJvaGFjMXF5cXFxcXFxcXFxcXFxOXJkbm5uY3V3c2VmbHp0cXdobXBwbDBmeXZjMzd3OGdxOXE2cHhsIiwiZGF0
+        YXNwYWNlIjoidW5pdmVyc2FsIiwiZW50cnlwb2ludCI6InNlbGwiLCJpbmRleCI6MCwia2luZCI6ImNvbnRyYWN0X2NhbGwi
+        LCJwYXlsb2FkX2RpZ2VzdF9oZXgiOiIzYTdmNTkwODlhNWU2NWIzZGQ4NDRmNzgyOTQ0ZDc3MTg0Nzg2M2ZjMzFhNWM4NGY2
+        YjRmNDQ2ZjI0M2MyYTE5In1dLCJ2ZXJzaW9uIjoxfSwiYmluZGluZ19kaWdlc3RfaGV4IjoiNzdjYWIxODk2OTU2YzYyMzYw
+        ZWY1NzNiYTJlMTIxOWZmZWQzOTA3MTlhNzM1YWRiYmNlZDRjYTc2YWE1ZTg4NCJ9AQA=
+        """, options: .ignoreUnknownCharacters))
+        try f.approve(permissions: .init(methods: ["sign_transaction", "sign_raw"], events: [],
+                                         resources: [IrohaConnectPermissions.torii]))
+        try f.send(.signRequest(.transaction(bytes: sale)))
+        for text in ["Review Uranai sale", "Shares to sell: 7", "Minimum proceeds: 4 XOR before fees",
+                     "Outcome index: 1", "Pipeline gas fee cap: 0.000000001", "Contract: irohac1"] {
+            XCTAssertTrue(f.text.contains(text), text)
+        }
+        XCTAssertFalse(f.text.contains("Transfer:"))
+        try f.button("Sign transaction").sendActions(for: .touchUpInside)
+        XCTAssertEqual(f.signatures.count, 1)
+        f.auth.finish(.success(()))
+        guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Expected signature") }
+        var digest = Blake2b.hash256(sale)
+        digest[31] |= 1
+        XCTAssertEqual(f.signatures.last, digest)
+        XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: digest))
+    }
+
+    func testBuyRejectsSubstitutionTruncationAndExpiredAuthorization() throws {
+        let f = try make()
+        let bytes = try fundedOrder()
+        func valid(_ value: Data, key: Data? = nil, age: TimeInterval = 0) -> Bool {
+            IrohaConnectSigningReview(request: .transaction(bytes: value), key: key ?? f.account.publicKey,
+                network: f.launch.network.bytes, now: f.now.addingTimeInterval(age)).canSign
+        }
+        XCTAssertTrue(valid(bytes))
+        var changedFee = bytes
+        XCTAssertEqual(changedFee[1048], 3) // scale of the 0.025 XOR fee cap
+        changedFee[1048] = 9
+        XCTAssertTrue(valid(changedFee))
+        changedFee[1048] = 10
+        XCTAssertFalse(valid(changedFee))
+        XCTAssertFalse(valid(bytes, age: 900))
+        XCTAssertFalse(valid(bytes, key: Data(repeating: 1, count: 32)))
+        XCTAssertFalse(valid(bytes + Data([0])))
+        for offset in stride(from: 0, to: bytes.count, by: 19) {
+            XCTAssertFalse(valid(Data(bytes.prefix(offset))))
+            var changed = bytes
+            changed[offset] ^= 1
+            // Check identity, executable and binding. A fee or time edit can be a valid new order.
+            if offset < 97 || (110..<960).contains(offset) || (1070..<1887).contains(offset) {
+                XCTAssertFalse(valid(changed), "Substitution at byte \(offset)")
+            }
+        }
+    }
+
     func testOpaqueTransactionRemainsUnsignable() throws { let f = try make(); try f.approve(permissions: .init(methods: ["sign_transaction"], events: [], resources: nil)); try f.send(.signRequest(.transaction(bytes: Data([1, 2, 3])))); XCTAssertTrue(f.text.contains("Cannot review request")); XCTAssertFalse(try f.button("Cannot sign this request").isEnabled); XCTAssertEqual(f.signatures.count, 1) }
     func testUnreadableMessageRemainsUnsignable() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data([0xff])))); XCTAssertTrue(f.text.contains("Signing unavailable")); XCTAssertFalse(try f.button("Cannot sign this request").isEnabled); XCTAssertEqual(f.signatures.count, 1) }
     func testDiagnosticDisclosureStartsCollapsedAndContainsExactDigest() throws { let f = try make(); try f.approve(); let bytes = Data("Review me".utf8); try f.send(.signRequest(.raw(domain: "example.app", bytes: bytes))); let button = try f.button("Technical details"); XCTAssertEqual(button.accessibilityValue, "Collapsed"); button.sendActions(for: .touchUpInside); XCTAssertEqual(button.accessibilityValue, "Expanded"); let digest = Data(SHA256.hash(data: bytes)).map { String(format: "%02x", $0) }.joined(); XCTAssertTrue(f.visibleText.contains(digest)); button.sendActions(for: .touchUpInside); XCTAssertEqual(button.accessibilityValue, "Collapsed"); XCTAssertFalse(f.visibleText.contains(digest)) }
@@ -51,7 +245,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         try f.checkRejection("USER_REJECTED")
     }
 
-    func testAuthenticationAtDeadlineOrAfterClockRollbackCannotReportSuccess() throws {
+    func testAuthenticationAtDeadlineOrAfterClockRollbackCannotReportSuccess() async throws {
         for elapsed in [IrohaConnectSessionEngine.requestLifetime, -1] {
             let f = try make()
             try f.approve()
@@ -59,6 +253,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
             try f.button("Sign message").sendActions(for: .touchUpInside)
             f.now = f.now.addingTimeInterval(elapsed)
             f.auth.finish(.success(()))
+            await wait { f.socket.sent.count == 2 }
             try f.checkRejection("REQUEST_EXPIRED")
             f.screen.expirePendingSignature(sequence: 2)
             XCTAssertEqual(f.socket.sent.count, 2)
@@ -75,7 +270,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         XCTAssertFalse(f.text.contains("Signature declined"))
     }
 
-    func testOldTimerAndLateAuthenticationCannotAffectAnIdenticalNewReview() throws {
+    func testOldTimerAndLateAuthenticationCannotAffectAnIdenticalNewReview() async throws {
         let f = try make()
         try f.approve()
         try f.request()
@@ -97,10 +292,11 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         XCTAssertEqual(f.signatures.count, 1)
         XCTAssertEqual(f.socket.cancels, 0)
         current(.success(()))
+        await wait { f.socket.sent.count == 3 }
         try f.checkSigned(frameCount: 3)
     }
 
-    func testDuplicateAuthenticationCompletionCannotUseRetryOrSignTwice() throws {
+    func testDuplicateAuthenticationCompletionCannotUseRetryOrSignTwice() async throws {
         let f = try make()
         try f.approve()
         try f.request()
@@ -115,10 +311,11 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         XCTAssertTrue(f.text.contains("Authenticating signature…"))
         retry(.success(()))
         retry(.success(()))
+        await wait { f.socket.sent.count == 2 }
         try f.checkSigned(frameCount: 2)
     }
 
-    func testThrowingSignatureProviderClosesWithoutReportingSuccess() throws {
+    func testThrowingSignatureProviderClosesWithoutReportingSuccess() async throws {
         let f = try make()
         try f.approve()
         try f.request()
@@ -127,6 +324,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         let finish = try f.auth.takeCompletion()
         finish(.success(()))
         finish(.success(()))
+        await wait { f.text.contains("Request blocked") }
         XCTAssertTrue(f.text.contains("Request blocked"))
         XCTAssertFalse(f.text.contains("Signature returned securely"))
         XCTAssertEqual(f.socket.sent.count, 2)
@@ -136,19 +334,22 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     }
     func testDecliningSignatureHidesItsDiagnosticDisclosure() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); try f.button("Decline signature").sendActions(for: .touchUpInside); XCTAssertTrue(try f.button("Technical details").isHidden); XCTAssertFalse(f.visibleText.contains("SHA-256")) }
     func testSignatureAuthenticationCancellationDoesNotSign() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.failure(IrohaConnectError.authenticationFailed)); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("request remains unsigned")); XCTAssertTrue(try f.button("Authenticate & sign").isEnabled) }
-    func testSigningReturnsARealSignatureForTheReviewedRequest() throws { let f = try make(); try f.approve(); let bytes = Data("Review me".utf8); try f.send(.signRequest(.raw(domain: "example.app", bytes: bytes))); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.success(())); XCTAssertEqual(f.signatures.count, 2); XCTAssertTrue(f.text.contains("Signature returned securely")); guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Expected signature") }; XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: try XCTUnwrap(f.signatures.last))) }
-    func testSuccessfulSigningHidesThePreviousDiagnosticDisclosure() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.success(())); XCTAssertTrue(try f.button("Technical details").isHidden); XCTAssertFalse(f.visibleText.contains("SHA-256")) }
-    func testBackgroundingDuringSignatureAuthenticationPreventsSigning() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Sign message").sendActions(for: .touchUpInside); f.screen.applicationDidEnterBackground(); f.auth.finish(.success(())); XCTAssertEqual(f.signatures.count, 1) }
+    func testSigningReturnsARealSignatureForTheReviewedRequest() async throws { let f = try make(); try f.approve(); let bytes = Data("Review me".utf8); try f.send(.signRequest(.raw(domain: "example.app", bytes: bytes))); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.success(())); await wait { f.socket.sent.count == 2 }; XCTAssertEqual(f.signatures.count, 2); XCTAssertTrue(f.text.contains("Signature returned securely")); guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Expected signature") }; XCTAssertTrue(f.offchainKey.publicKey.isValidSignature(signature, for: try XCTUnwrap(f.signatures.last))) }
+    func testSuccessfulSigningHidesThePreviousDiagnosticDisclosure() async throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); try f.button("Sign message").sendActions(for: .touchUpInside); f.auth.finish(.success(())); await wait { f.socket.sent.count == 2 }; XCTAssertTrue(try f.button("Technical details").isHidden); XCTAssertFalse(f.visibleText.contains("SHA-256")) }
+    func testBackgroundingDuringSignatureAuthenticationPreventsSigning() async throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Sign message").sendActions(for: .touchUpInside); f.screen.applicationDidEnterBackground(); f.auth.finish(.success(())); try await Task.sleep(nanoseconds: 100_000_000); XCTAssertEqual(f.signatures.count, 1) }
     func testFreshSignatureRequestResetsThePreviousDisclosure() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("First message".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); try f.button("Decline signature").sendActions(for: .touchUpInside); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Second message".utf8)))); XCTAssertEqual(try f.button("Technical details").accessibilityValue, "Collapsed"); XCTAssertFalse(f.visibleText.contains("First message")); XCTAssertTrue(f.visibleText.contains("Second message")) }
     func testDisplayEventUpdatesTheConnectedScreenWithoutSigning() throws { let f = try make(); try f.approve(); try f.send(.display(title: "Request complete", body: "You can return to the app")); XCTAssertTrue(f.text.contains("Request complete")); XCTAssertTrue(f.text.contains("You can return to the app")); XCTAssertEqual(f.signatures.count, 1) }
     func testTerminalSessionHidesAnEarlierRequestDisclosure() throws { let f = try make(); try f.approve(); try f.send(.signRequest(.raw(domain: "example.app", bytes: Data("Review me".utf8)))); try f.button("Technical details").sendActions(for: .touchUpInside); f.socket.onClosed?("Finished"); XCTAssertTrue(try f.button("Technical details").isHidden); XCTAssertFalse(f.visibleText.contains("SHA-256")) }
 }
 
 @MainActor
+@available(iOS 26, macOS 26, *)
 private final class ConnectScreenFixture {
     let launch: IrohaConnectLaunch
-    let appPrivate: Curve25519.KeyAgreement.PrivateKey
+    let appPrivate: MLKEM768.PrivateKey
     let signingKey: Curve25519.Signing.PrivateKey
+    let offchainKey = Curve25519.Signing.PrivateKey()
+    var registration: IrohaConnectRegistration { .init(publicKey: offchainKey.publicKey.rawRepresentation, generation: 1) }
     let account: IrohaConnectWalletContext
     let socket = ConnectScreenSocket()
     let auth = ConnectScreenAuth()
@@ -171,20 +372,28 @@ private final class ConnectScreenFixture {
                 self.signatures.append(bytes)
                 if self.rejectSigning { throw IrohaConnectError.authenticationFailed }
                 return try self.signingKey.signature(for: bytes)
+            }, registration: { [unowned self] _, _ in self.registration },
+            offchain: { [unowned self] input, _ in
+                guard let input else { return self.registration.publicKey }
+                self.signatures.append(input)
+                if self.rejectSigning { throw IrohaConnectError.authenticationFailed }
+                return try self.offchainKey.signature(for: input)
             }, now: { [unowned self] in self.now }
         )
     }()
     init(age: TimeInterval) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        appPrivate = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x11, count: 32))
-        signingKey = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(repeating: 0x42, count: 32))
+        appPrivate = try MLKEM768.PrivateKey.generate()
+        // Public test vector shared with Uranai's funded order regression.
+        signingKey = try Curve25519.Signing.PrivateKey(rawRepresentation:
+            XCTUnwrap(Data(base64Encoded: "zPMdheOzKkvqWZh84MeOO44tuTiBRoqyQ1/kXVydzVM=")))
         account = IrohaConnectWalletContext(walletId: "fixture-wallet", networkId: .taira, accountId: "fixture-account-i105", publicKey: signingKey.publicKey.rawRepresentation)
         let network = try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId), nonce = Data((0..<16).map { UInt8($0) })
-        let sid = try (Data("iroha-connect|sid|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
+        let sid = try (Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
         var url = URLComponents(); url.scheme = "irohaconnect"; url.host = "connect"
         url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: "https://taira.sora.org"), URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)]
-        let start = Date()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
         now = start
         launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), receivedAt: start.addingTimeInterval(-age))
         window.rootViewController = UIViewController()
@@ -206,14 +415,15 @@ private final class ConnectScreenFixture {
         XCTAssertEqual(socket.sent.count, frameCount)
         XCTAssertEqual(socket.cancels, 0)
         XCTAssertEqual(signatures.count, 2)
-        let bytes = Data("Review me".utf8)
+        let bytes = try registration.signingInput(network: launch.network.bytes, controller: account.publicKey,
+            domain: "example.app", bytes: Data("Review me".utf8))
         XCTAssertEqual(signatures.last, bytes)
         XCTAssertTrue(text.contains("Signature returned securely"))
         guard case let .signResult(signature) = try lastPayload() else { return XCTFail("Expected encrypted signature") }
-        XCTAssertTrue(signingKey.publicKey.isValidSignature(signature, for: bytes))
+        XCTAssertTrue(offchainKey.publicKey.isValidSignature(signature, for: bytes))
     }
     func open(metadata: IrohaConnectAppMetadata? = .init(name: "Fixture app", url: "https://example.app", iconHash: nil), permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { socket.onData?(IrohaConnectWire.encodeOpenForTesting(sid: launch.sid, appPublicKey: launch.appPublicKey, network: launch.network, metadata: metadata, permissions: permissions)) }
-    func approve(permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { try open(permissions: permissions); try button("Authenticate & connect").sendActions(for: .touchUpInside); auth.finish(.success(())); let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.first)); guard case let .control(.approve(walletPublicKey, _, _, _, _)) = frame.kind else { throw IrohaConnectError.authenticationFailed }; keys = try IrohaConnectCrypto.directionKeys(walletPrivateKey: appPrivate, appPublicKey: walletPublicKey, sid: launch.sid) }
+    func approve(permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { try open(permissions: permissions); try button("Authenticate & connect").sendActions(for: .touchUpInside); auth.finish(.success(())); let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.first)); guard case let .control(.approve(walletPublicKey, _, _, _, _)) = frame.kind else { throw IrohaConnectError.authenticationFailed }; keys = IrohaConnectCrypto.directionKeys(sessionKey: try appPrivate.decapsulate(walletPublicKey), sid: launch.sid) }
     func send(_ payload: IrohaConnectEnvelopePayload) throws { let envelope = try IrohaConnectWire.encodeEnvelope(sequence: sequence, payload: payload); let cipher = try IrohaConnectCrypto.encrypt(envelope: envelope, key: XCTUnwrap(keys).appToWallet, sid: launch.sid, direction: 0, sequence: sequence); socket.onData?(IrohaConnectWire.encodeCiphertext(sid: launch.sid, direction: 0, sequence: sequence, bytes: cipher)); sequence += 1 }
     func lastPayload() throws -> IrohaConnectEnvelopePayload { let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.last)); guard case let .ciphertext(_, data) = frame.kind else { throw IrohaConnectError.protocolViolation("Expected encrypted fixture response") }; let plain = try IrohaConnectCrypto.decrypt(ciphertext: data, key: XCTUnwrap(keys).walletToApp, sid: launch.sid, direction: 1, sequence: frame.sequence); return try IrohaConnectWire.decodeEnvelope(plain).1 }
     func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }

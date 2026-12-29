@@ -4,7 +4,6 @@
 import CryptoKit
 import Foundation
 import NexusTransferCodec
-import SSFUtils
 
 enum IrohaConnectError: LocalizedError, Equatable {
     case invalidURI(String)
@@ -98,7 +97,7 @@ struct IrohaConnectNetworkLiteral: Equatable {
 }
 
 struct IrohaConnectLaunch: Equatable {
-    /// The genesis the transfer codec signs for: a copy kept here went stale at a testnet reset.
+    // The network that the wallet's own transfers use.
     static let tairaNetworkId = TairaClient.networkLiteral
 
     let originalURL: URL
@@ -176,7 +175,7 @@ struct IrohaConnectLaunch: Equatable {
             throw IrohaConnectError.invalidURI("only current wallet-role v=1 requests are supported")
         }
         let network = try IrohaConnectNetworkLiteral(values["network_id"]!)
-        let appPublicKey = try Data(canonicalBase64URL: values["app_pk"]!, length: 32, label: "app_pk")
+        let appPublicKey = try Data(canonicalBase64URL: values["app_pk"]!, length: 1184, label: "app_pk")
         let nonce = try Data(canonicalBase64URL: values["nonce"]!, length: 16, label: "nonce")
         let sid = try Data(canonicalBase64URL: values["sid"]!, length: 32, label: "sid")
         guard appPublicKey.contains(where: { $0 != 0 }),
@@ -210,16 +209,15 @@ struct IrohaConnectLaunch: Equatable {
             throw IrohaConnectError.invalidURI("network_id does not match the pinned node")
         }
 
-        var sidPreimage = Data("iroha-connect|sid|".utf8)
+        var sidPreimage = Data("iroha-connect|sid|ml-kem-768|".utf8)
         sidPreimage.append(network.bytes)
         sidPreimage.append(appPublicKey)
         sidPreimage.append(nonce)
-        let expectedSID: Data
-        do {
-            expectedSID = try sidPreimage.blake2b32()
-        } catch {
-            throw IrohaConnectError.protocolViolation("BLAKE2b is unavailable")
+        guard #available(iOS 26, macOS 26, *) else {
+            throw IrohaConnectError.invalidURI("ML-KEM Connect requires iOS 26 or later")
         }
+        _ = try MLKEM768.PublicKey(rawRepresentation: appPublicKey)
+        let expectedSID = Blake2b.hash256(sidPreimage)
         guard sid == expectedSID else {
             throw IrohaConnectError.invalidURI("sid does not bind the advertised session")
         }
@@ -307,19 +305,27 @@ struct IrohaConnectPermissions: Equatable {
                 )
             }
         }
-        if methods.contains("sign_transaction"), resources != nil {
+        if (methods.contains("sign_transaction") && resources != nil || resources?.contains(Self.torii) == true),
+           !isToriiGrant {
             throw IrohaConnectError.protocolViolation(
-                "transaction signing cannot use a raw resource scope"
+                "combined signing requires the exact Torii request scope"
             )
         }
     }
 
+    static let torii = "iroha:torii:canonical-request:v1"
+
+    private var isToriiGrant: Bool {
+        methods == ["sign_transaction", "sign_raw"] && events.isEmpty && resources == [Self.torii]
+    }
+
     func permits(_ request: IrohaConnectSigningRequest) -> Bool {
+        guard (try? validate()) != nil else { return false }
         switch request {
         case let .raw(domain, _):
             return methods.contains("sign_raw") && (resources?.contains(domain) == true)
         case .transaction:
-            return methods.contains("sign_transaction") && resources == nil
+            return methods.contains("sign_transaction")
         }
     }
 }
@@ -354,11 +360,43 @@ enum IrohaConnectSigningRequest: Equatable {
 struct IrohaConnectSigningReview {
     let request: IrohaConnectSigningRequest
     static let maximumMessageBytes = 4096
-    /// Iroha signs every transaction and query over its 32-byte `HashOf`
-    /// digest. A raw message of exactly that length could be such a digest
-    /// that happens to read as text, and its signature would approve the
-    /// transaction. Raw messages are signed with the account key until the
-    /// network supports a separate signing key, so that length is refused.
+    let order: ConnectOrder?
+    let toriiMessage: String?
+
+    init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), now: Date = Date()) {
+        self.request = request
+        let time = UInt64(exactly: (now.timeIntervalSince1970 * 1000).rounded(.down))
+        if case let .transaction(bytes) = request, let time {
+            order = try? ConnectOrder(payload: bytes, controllerKey: key, network: network, now: time)
+        } else { order = nil }
+        if case let .raw(domain, bytes) = request, domain == IrohaConnectPermissions.torii, let time {
+            toriiMessage = Self.canonicalRequest(bytes, network: network, now: time)
+        } else { toriiMessage = nil }
+    }
+
+    private static func canonicalRequest(_ bytes: Data, network: Data, now: UInt64) -> String? {
+        let prefix = Data("iroha.app.request.network.v1\0".utf8) + network
+        guard network.count == 32, bytes.count <= 1024, bytes.starts(with: prefix),
+              let body = String(data: Data(bytes.dropFirst(prefix.count)), encoding: .ascii) else { return nil }
+        let lines = body.components(separatedBy: "\n")
+        guard lines.count == 6, lines[0] == "POST",
+              ["/v1/contracts/view", "/v1/contracts/call", "/v1/contracts/call/batch/prepare",
+               "/v1/fees/quote"].contains(lines[1]), lines[2].isEmpty,
+              lines[3].utf8.count == 64, lines[3].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let issued = UInt64(lines[4]), String(issued) == lines[4],
+              max(now, issued) - min(now, issued) <= 120000,
+              (1...256).contains(lines[5].utf8.count), lines[5].utf8.allSatisfy({ (33...126).contains($0) })
+        else { return nil }
+        return """
+        Authenticate POST \(lines[1])
+        Body SHA-256: \(lines[3])
+        Body contents are unavailable to the wallet.
+        Time (Unix ms): \(issued)
+        Nonce: \(lines[5])
+        """
+    }
+
+    // Do not offer even readable 32-byte raw fingerprints for signing.
     static let transactionDigestBytes = 32
 
     var isTransactionDigestLength: Bool {
@@ -367,8 +405,9 @@ struct IrohaConnectSigningReview {
     }
 
     var readableMessage: String? {
-        guard case let .raw(_, bytes) = request,
-              !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
+        guard case let .raw(domain, bytes) = request else { return nil }
+        if domain == IrohaConnectPermissions.torii { return toriiMessage }
+        guard !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
               !isTransactionDigestLength,
               // Decoding drops a leading byte-order mark: what is shown must be exactly what is signed.
               let text = String(data: bytes, encoding: .utf8), Data(text.utf8) == bytes,
@@ -380,11 +419,11 @@ struct IrohaConnectSigningReview {
         return text
     }
 
-    var canSign: Bool { readableMessage != nil }
+    var canSign: Bool { order != nil || readableMessage != nil }
     var unavailableReason: String {
         switch request {
         case .transaction:
-            return "This wallet cannot yet explain this transaction's actions, recipients, amounts, or permissions. It cannot be signed here. Return to the app and use a supported transfer flow."
+            return "This transaction is expired, invalid or outside the supported Uranai buy and sell flows. Nothing has been signed."
         case .raw where isTransactionDigestLength:
             return "This message is exactly as long as a transaction fingerprint, so it cannot be signed here. Ask the app for a longer message."
         case .raw:
@@ -437,22 +476,56 @@ struct IrohaConnectFrame: Equatable {
 }
 
 enum IrohaConnectWire {
-    static let envelopeSchema = Data([
-        0x69, 0x47, 0xAF, 0xE3, 0xE8, 0xA8, 0x54, 0x46,
-        0xD6, 0xA3, 0xEE, 0x7B, 0xB1, 0xA3, 0x7C, 0x0A,
-    ])
+    private static func schema(_ name: String) -> Data {
+        Data(SHA256.hash(data: Data(("norito:v1:type-name\0" + name).utf8)).prefix(16))
+    }
+    static let envelopeSchema = schema("iroha_torii_shared::connect::EnvelopeV1")
+
+    private static func elements(_ data: Data) -> Data {
+        data.reduce(into: Data()) { result, byte in
+            result.append(u64(1))
+            result.append(byte)
+        }
+    }
+
+    private static func decodeElements(_ data: Data, count: Int, vector: Bool = true) throws -> Data {
+        let reader = Reader(data)
+        if vector {
+            guard try reader.u64("vector length") == UInt64(count) else { throw violation("wrong vector length") }
+        }
+        var bytes = Data()
+        for _ in 0..<count {
+            let item = try reader.field("byte", maximum: 1)
+            guard item.count == 1 else { throw violation("missing byte") }
+            bytes.append(item)
+        }
+        try reader.finish("byte elements")
+        return bytes
+    }
+
+    private static func walletSignature(_ signature: Data) -> Data {
+        structure([u32(0), u64(64) + elements(signature)])
+    }
+
+    private static func compactPublicKey(_ key: Data) -> Data {
+        var payload = u64(33)
+        for byte in Data([0]) + key { payload.append(contentsOf: [1, byte]) }
+        var out = Data("NRT0".utf8) + Data([0, 0]) + schema("iroha_crypto::PublicKey")
+        out += Data([0]) + u64(UInt64(payload.count)) + u64(crc64XZ(payload))
+        return out + Data([2]) + payload
+    }
 
     static func decodeFrame(_ data: Data) throws -> IrohaConnectFrame {
         guard data.count <= IrohaConnectFrame.maximumBytes else {
             throw IrohaConnectError.protocolViolation("frame is too large")
         }
-        var reader = Reader(data)
-        let sid = try reader.field("frame.sid", maximum: 32)
+        let reader = Reader(data)
+        let sid = try decodeElements(reader.field("frame.sid", maximum: 288), count: 32, vector: false)
         guard sid.count == 32 else { throw violation("frame SID must be 32 bytes") }
         let direction = try Reader(try reader.field("frame.direction", maximum: 4)).u32("frame.direction")
         guard direction <= 1 else { throw violation("invalid frame direction") }
         let sequence = try Reader(try reader.field("frame.sequence", maximum: 8)).u64("frame.sequence")
-        var kindReader = Reader(try reader.field("frame.kind", maximum: IrohaConnectFrame.maximumBytes))
+        let kindReader = Reader(try reader.field("frame.kind", maximum: IrohaConnectFrame.maximumBytes))
         try reader.finish("frame")
         let tag = try kindReader.u32("frame.kind.tag")
         let bodyLength = try kindReader.length("frame.kind.length", maximum: IrohaConnectFrame.maximumBytes)
@@ -463,7 +536,7 @@ enum IrohaConnectWire {
         case 0:
             kind = .control(try decodeControl(body))
         case 1:
-            var cipher = Reader(body)
+            let cipher = Reader(body)
             let innerDirection = try Reader(try cipher.field("ciphertext.direction", maximum: 4)).u32("ciphertext.direction")
             let bytes = try decodeByteVector(try cipher.field("ciphertext.bytes", maximum: IrohaConnectFrame.maximumBytes), label: "ciphertext.bytes", maximum: IrohaConnectFrame.maximumBytes)
             try cipher.finish("ciphertext")
@@ -479,19 +552,18 @@ enum IrohaConnectWire {
         sid: Data,
         sequence: UInt64,
         walletKey: Data,
+        accountPublicKey: Data,
         accountId: String,
         permissions: IrohaConnectPermissions?,
         proof: IrohaConnectSignInProof? = nil,
         signature: Data
     ) throws -> Data {
-        guard walletKey.count == 32, signature.count == 64 else { throw violation("invalid approval key or signature") }
-        let signaturePayload = structure([
-            Data([0]),
-            byteVector(signature),
-        ])
+        guard walletKey.count == 1088, accountPublicKey.count == 32, signature.count == 64 else { throw violation("invalid approval key or signature") }
+        let signaturePayload = walletSignature(signature)
         let body = structure([
             walletKey,
             string(accountId),
+            u64(33) + elements(Data([0]) + accountPublicKey),
             option(permissions.map(encodePermissions)),
             option(proof.map(encodeProof)),
             signaturePayload,
@@ -567,15 +639,15 @@ enum IrohaConnectWire {
         guard UInt64(payload.count) == payloadLength, crc64XZ(payload) == checksum else {
             throw violation("envelope length or checksum mismatch")
         }
-        var reader = Reader(payload)
+        let reader = Reader(payload)
         let sequence = try Reader(try reader.field("envelope.sequence", maximum: 8)).u64("envelope.sequence")
-        var value = Reader(try reader.field("envelope.payload", maximum: 524_288))
+        let value = Reader(try reader.field("envelope.payload", maximum: 524_288))
         try reader.finish("envelope")
         let tag = try value.u32("envelope.payload.tag")
         let decoded: IrohaConnectEnvelopePayload
         switch tag {
         case 0:
-            var control = Reader(try value.field("envelope.control", maximum: 16_384))
+            let control = Reader(try value.field("envelope.control", maximum: 16_384))
             let controlTag = try control.u32("envelope.control.tag")
             if controlTag == 0 {
                 let who = try Reader(try control.field("close.who", maximum: 4)).u32("close.who")
@@ -601,7 +673,7 @@ enum IrohaConnectWire {
             let bytes = try decodeByteVector(try value.field("sign_tx.bytes", maximum: 524_296), label: "sign_tx.bytes", maximum: 524_288)
             decoded = .signRequest(.transaction(bytes: bytes))
         case 3:
-            decoded = .signResult(signature: try decodeWalletSignature(try value.field("sign_result.signature", maximum: 128)))
+            decoded = .signResult(signature: try decodeWalletSignature(try value.field("sign_result.signature", maximum: 640)))
         case 4:
             let code = try decodeString(try value.field("sign_error.code", maximum: 256), label: "sign_error.code")
             let message = try decodeString(try value.field("sign_error.message", maximum: 4_096), label: "sign_error.message")
@@ -632,7 +704,7 @@ enum IrohaConnectWire {
             encoded = u32(2) + field(byteVector(bytes))
         case let .signResult(signature):
             guard signature.count == 64 else { throw violation("Ed25519 signature must be 64 bytes") }
-            encoded = u32(3) + field(structure([Data([0]), byteVector(signature)]))
+            encoded = u32(3) + field(walletSignature(signature))
         case let .signError(code, message):
             encoded = u32(4) + field(string(code)) + field(string(message))
         case let .display(title, body):
@@ -646,6 +718,7 @@ enum IrohaConnectWire {
     static func approvalPreimage(
         launch: IrohaConnectLaunch,
         walletKey: Data,
+        accountPublicKey: Data,
         accountId: String,
         permissions: IrohaConnectPermissions?,
         proof: IrohaConnectSignInProof? = nil
@@ -654,19 +727,21 @@ enum IrohaConnectWire {
             let tag = Data(name.utf8)
             return u16(UInt16(tag.count)) + tag + u64(UInt64(value.count)) + value
         }
-        let constraintsHash = try structure([launch.network.bytes]).blake2b32()
+        let constraintsHash = Blake2b.hash256(structure([launch.network.bytes]))
         var output = taggedField("domain", Data("iroha-connect|approve|v1".utf8))
+        output += taggedField("kem", Data("ml-kem-768".utf8))
         output += taggedField("network_id", launch.network.bytes)
         output += taggedField("constraints", constraintsHash)
         output += taggedField("sid", launch.sid)
         output += taggedField("app_pk", launch.appPublicKey)
-        output += taggedField("wallet_pk", walletKey)
+        output += taggedField("wallet_ct", walletKey)
         output += taggedField("account_id", Data(accountId.utf8))
+        output += taggedField("account_public_key", compactPublicKey(accountPublicKey))
         if let permissions {
-            output += taggedField("permissions", try encodePermissions(permissions).blake2b32())
+            output += taggedField("permissions", Blake2b.hash256(encodePermissions(permissions)))
         }
         if let proof {
-            output += taggedField("proof", try encodeProof(proof).blake2b32())
+            output += taggedField("proof", Blake2b.hash256(encodeProof(proof)))
         }
         let relayAuth = Data("iroha-connect|relay-auth|v1".utf8) + launch.sid + Data(launch.relayToken.utf8)
         output += taggedField("relay_auth", Data(SHA256.hash(data: relayAuth)))
@@ -711,21 +786,21 @@ enum IrohaConnectWire {
     }
 
     private static func decodeControl(_ data: Data) throws -> IrohaConnectControl {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let tag = try reader.u32("control.tag")
         let length = try reader.length("control.length", maximum: 64_000)
         let body = try reader.bytes(length, "control.body")
         try reader.finish("control")
-        var fields = Reader(body)
+        let fields = Reader(body)
         switch tag {
         case 0:
-            let appPublicKey = try fields.field("open.app_pk", maximum: 32)
-            guard appPublicKey.count == 32 else { throw violation("open app key must be 32 bytes") }
+            let appPublicKey = try fields.field("open.app_pk", maximum: 1184)
+            guard appPublicKey.count == 1184 else { throw violation("invalid ML-KEM-768 key") }
             let metadata = try decodeOption(
                 try fields.field("open.app_meta", maximum: 16_384),
                 label: "open.app_meta"
             ) { bytes in
-                var inner = Reader(bytes)
+                let inner = Reader(bytes)
                 let name = try decodeString(try inner.field("app.name", maximum: 512), label: "app.name")
                 guard !name.isEmpty else { throw violation("app name is empty") }
                 let url = try decodeOption(try inner.field("app.url", maximum: 4_096), label: "app.url") {
@@ -737,7 +812,7 @@ enum IrohaConnectWire {
                 try inner.finish("app metadata")
                 return IrohaConnectAppMetadata(name: name, url: url, iconHash: icon)
             }
-            var constraints = Reader(try fields.field("open.constraints", maximum: 64))
+            let constraints = Reader(try fields.field("open.constraints", maximum: 64))
             let network = try IrohaConnectNetworkLiteral(bytes: constraints.field("open.network_id", maximum: 32))
             try constraints.finish("open.constraints")
             let permissions = try decodeOption(
@@ -749,9 +824,13 @@ enum IrohaConnectWire {
             try fields.finish("open")
             return .open(appPublicKey: appPublicKey, metadata: metadata, network: network, permissions: permissions)
         case 1:
-            let walletPublicKey = try fields.field("approve.wallet_pk", maximum: 32)
-            guard walletPublicKey.count == 32 else { throw violation("approval wallet key must be 32 bytes") }
+            let walletPublicKey = try fields.field("approve.wallet_ct", maximum: 1088)
+            guard walletPublicKey.count == 1088 else { throw violation("invalid ML-KEM-768 ciphertext") }
             let accountId = try decodeString(try fields.field("approve.account_id", maximum: 1_024), label: "approve.account_id")
+            let key = try decodeElements(fields.field("approve.account_public_key", maximum: 305), count: 33)
+            guard key.first == 0, try ConnectIdentity.taira(ConnectIdentity.controller(Data(key.dropFirst()))) == accountId else {
+                throw violation("account does not match its controller")
+            }
             let permissions = try decodeOption(
                 try fields.field("approve.permissions", maximum: 32_768),
                 label: "approve.permissions",
@@ -764,7 +843,7 @@ enum IrohaConnectWire {
                 decodeProof
             )
             let signature = try decodeWalletSignature(
-                try fields.field("approve.signature", maximum: 128)
+                try fields.field("approve.signature", maximum: 640)
             )
             try fields.finish("approve")
             return .approve(
@@ -793,11 +872,11 @@ enum IrohaConnectWire {
             try fields.finish("ping")
             return tag == 4 ? .ping(nonce) : .pong(nonce)
         case 6:
-            var event = Reader(try fields.field("server_event.event", maximum: 32_768))
+            let event = Reader(try fields.field("server_event.event", maximum: 32_768))
             try fields.finish("server_event")
             let eventTag = try event.u32("server_event.tag")
             let length = try event.length("server_event.length", maximum: 32_000)
-            var body = Reader(try event.bytes(length, "server_event.body"))
+            let body = Reader(try event.bytes(length, "server_event.body"))
             try event.finish("server_event")
             guard eventTag == 0 else { throw violation("unsupported server event") }
             let height = try Reader(try body.field("server_event.height", maximum: 8)).u64("server_event.height")
@@ -811,7 +890,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodePermissions(_ data: Data) throws -> IrohaConnectPermissions {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let methods = try decodeStringVector(try reader.field("permissions.methods", maximum: 4_096), label: "permissions.methods")
         let events = try decodeStringVector(try reader.field("permissions.events", maximum: 4_096), label: "permissions.events")
         let resources = try decodeOption(try reader.field("permissions.resources", maximum: 16_384), label: "permissions.resources") {
@@ -822,7 +901,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeProof(_ data: Data) throws -> IrohaConnectSignInProof {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let domain = try decodeString(try reader.field("proof.domain", maximum: 512), label: "proof.domain")
         let uri = try decodeString(try reader.field("proof.uri", maximum: 4_096), label: "proof.uri")
         let statement = try decodeString(try reader.field("proof.statement", maximum: 8_192), label: "proof.statement")
@@ -839,17 +918,17 @@ enum IrohaConnectWire {
     }
 
     private static func decodeWalletSignature(_ data: Data) throws -> Data {
-        var reader = Reader(data)
-        let algorithm = try reader.field("signature.algorithm", maximum: 1)
-        guard algorithm == Data([0]) else { throw violation("signature is not Ed25519") }
-        let signature = try decodeByteVector(try reader.field("signature.bytes", maximum: 72), label: "signature.bytes", maximum: 64)
+        let reader = Reader(data)
+        let algorithm = try reader.field("signature.algorithm", maximum: 4)
+        guard algorithm == u32(0) else { throw violation("signature is not Ed25519") }
+        let signature = try decodeElements(reader.field("signature.bytes", maximum: 584), count: 64)
         try reader.finish("signature")
         guard signature.count == 64 else { throw violation("invalid Ed25519 signature") }
         return signature
     }
 
     private static func decodeStringVector(_ data: Data, label: String) throws -> [String] {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).count", maximum: 64)
         var output: [String] = []
         for index in 0 ..< count {
@@ -860,7 +939,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeString(_ data: Data, label: String) throws -> String {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).length", maximum: 524_288)
         let bytes = try reader.bytes(count, label)
         try reader.finish(label)
@@ -871,7 +950,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeByteVector(_ data: Data, label: String, maximum: Int) throws -> Data {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let count = try reader.length("\(label).count", maximum: maximum)
         let output = try reader.bytes(count, label)
         try reader.finish(label)
@@ -884,7 +963,7 @@ enum IrohaConnectWire {
     }
 
     private static func decodeOption<T>(_ data: Data, label: String, _ decode: (Data) throws -> T) throws -> T? {
-        var reader = Reader(data)
+        let reader = Reader(data)
         let tag = try reader.byte("\(label).tag")
         if tag == 0 {
             try reader.finish(label)
@@ -898,7 +977,7 @@ enum IrohaConnectWire {
     }
 
     private static func frame(sid: Data, direction: UInt32, sequence: UInt64, tag: UInt32, body: Data) -> Data {
-        structure([sid, u32(direction), u64(sequence), tagged(tag, body)])
+        structure([elements(sid), u32(direction), u64(sequence), tagged(tag, body)])
     }
 
     private static func tagged(_ tag: UInt32, _ body: Data) -> Data {
@@ -1021,20 +1100,15 @@ struct IrohaConnectDirectionKeys {
 }
 
 enum IrohaConnectCrypto {
-    static func directionKeys(
-        walletPrivateKey: Curve25519.KeyAgreement.PrivateKey,
-        appPublicKey: Data,
-        sid: Data
-    ) throws -> IrohaConnectDirectionKeys {
-        let appKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: appPublicKey)
-        let shared = try walletPrivateKey.sharedSecretFromKeyAgreement(with: appKey)
-        let sessionKey = shared.hkdfDerivedSymmetricKey(
-            using: SHA256.self,
-            salt: Data("iroha:x25519:hkdf:v1".utf8),
-            sharedInfo: Data("iroha:x25519:session-key".utf8),
-            outputByteCount: 32
-        )
-        let salt = try (Data("iroha-connect|salt|".utf8) + sid).blake2b32()
+    static func encapsulate(appPublicKey: Data, sid: Data) throws -> (Data, IrohaConnectDirectionKeys) {
+        guard #available(iOS 26, macOS 26, *) else { throw IrohaConnectError.unsupportedNetwork }
+        let key = try MLKEM768.PublicKey(rawRepresentation: appPublicKey)
+        let result = try key.encapsulate()
+        return (result.encapsulated, directionKeys(sessionKey: result.sharedSecret, sid: sid))
+    }
+
+    static func directionKeys(sessionKey: SymmetricKey, sid: Data) -> IrohaConnectDirectionKeys {
+        let salt = Blake2b.hash256(Data("iroha-connect|salt|ml-kem-768|".utf8) + sid)
         let app = HKDF<SHA256>.deriveKey(
             inputKeyMaterial: sessionKey,
             salt: salt,
@@ -1150,4 +1224,68 @@ private extension Data {
 
 private extension SymmetricKey {
     var data: Data { withUnsafeBytes { Data($0) } }
+}
+
+struct IrohaConnectRegistration {
+    let publicKey: Data
+    let generation: UInt32
+
+    static func derive(seed: Data, network: Data) throws -> Curve25519.Signing.PrivateKey {
+        guard seed.count == 32, network.count == 32 else { throw IrohaConnectError.walletUnavailable }
+        let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: seed), salt: network,
+            info: Data("sora-wallet:connect:offchain:v1".utf8), outputByteCount: 32)
+        var bytes = secret.data
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+    }
+
+    func signingInput(network: Data, controller: Data, domain: String, bytes: Data) throws -> Data {
+        guard publicKey.count == 32, publicKey != controller, network.count == 32,
+              domain.utf8.count <= 256 else { throw IrohaConnectError.walletUnavailable }
+        func le<T: FixedWidthInteger>(_ number: T) -> Data {
+            withUnsafeBytes(of: number.littleEndian) { Data($0) }
+        }
+        let account = try ConnectIdentity.controller(controller)
+        var input = Data("iroha:offchain:v1\0".utf8)
+        input.append(domain == IrohaConnectPermissions.torii ? 2 : 1)
+        input += network + le(UInt32(account.count)) + account + le(generation)
+        input += le(UInt32(domain.utf8.count)) + Data(domain.utf8)
+        return input + le(UInt64(bytes.count)) + bytes
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func read(launch: IrohaConnectLaunch, controller: Data) async throws -> Self {
+        let id = try ConnectIdentity.taira(ConnectIdentity.controller(controller))
+        let url = launch.node.appendingPathComponent("v1/accounts").appendingPathComponent(id)
+            .appendingPathComponent("signing-key")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 12
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (stream, response) = try await session.bytes(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == url else {
+            throw IrohaConnectError.protocolViolation("Register the displayed Connect signing key on Taira before signing requests.")
+        }
+        var body = Data()
+        for try await byte in stream {
+            guard body.count < 4096 else { throw IrohaConnectError.connectionFailed }
+            body.append(byte)
+        }
+        struct Entry: Decodable { let public_key: String; let generation: UInt32 }
+        let entry = try JSONDecoder().decode(Entry.self, from: body)
+        guard entry.public_key.utf8.count == 70, entry.public_key.hasPrefix("ed0120"),
+              let key = Data(strictHex: String(entry.public_key.dropFirst(6))),
+              "ed0120" + key.hexString.uppercased() == entry.public_key, key != controller
+        else { throw IrohaConnectError.protocolViolation("Invalid registered signing key") }
+        return Self(publicKey: key, generation: entry.generation)
+    }
 }

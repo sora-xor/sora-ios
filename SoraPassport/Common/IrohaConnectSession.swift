@@ -13,6 +13,12 @@ struct IrohaConnectWalletContext: Equatable {
     let networkId: NetworkId
     let accountId: String
     let publicKey: Data
+
+    // accountId is the saved address, which signing checks against the derived key.
+    // Connect names the account that this key itself commits to.
+    var connectID: String {
+        (try? ConnectIdentity.taira(ConnectIdentity.controller(publicKey))) ?? ""
+    }
 }
 
 final class IrohaConnectWalletProvider {
@@ -79,6 +85,27 @@ final class IrohaConnectWalletProvider {
         guard !message.isEmpty else {
             throw IrohaConnectError.protocolViolation("empty signing message")
         }
+        return try withAccount(expected) { algorithm, seed in
+            try algorithm.sign(message, seed: seed, publicKey: expected.publicKey)
+        }
+    }
+
+    func offchain(_ message: Data?, context expected: IrohaConnectWalletContext,
+                  network: Data, registered: Data? = nil) throws -> Data {
+        try withAccount(expected) { algorithm, seed in
+            guard algorithm == .ed25519 else { throw IrohaConnectError.requiresEd25519 }
+            let key = try IrohaConnectRegistration.derive(seed: seed, network: network)
+            let publicKey = key.publicKey.rawRepresentation
+            guard let message else { return publicKey }
+            guard publicKey == registered, publicKey != expected.publicKey else {
+                throw IrohaConnectError.protocolViolation("The registered signing key does not match this wallet.")
+            }
+            return try key.signature(for: message)
+        }
+    }
+
+    private func withAccount(_ expected: IrohaConnectWalletContext,
+                             perform: (NexusKeyAlgorithm, Data) throws -> Data) throws -> Data {
         guard
             let selected = selectedAccount(),
             selected.address == expected.walletId,
@@ -115,7 +142,7 @@ final class IrohaConnectWalletProvider {
         else {
             throw IrohaConnectError.walletUnavailable
         }
-        return try algorithm.sign(message, seed: derived.privateKey, publicKey: expected.publicKey)
+        return try perform(algorithm, derived.privateKey)
     }
 }
 
@@ -290,7 +317,6 @@ final class IrohaConnectSessionEngine {
 
     func approve(
         account: IrohaConnectWalletContext,
-        agreementPrivateKey: Data? = nil,
         signer: (Data) throws -> Data,
         now: Date = Date()
     ) throws -> Data {
@@ -301,23 +327,16 @@ final class IrohaConnectSessionEngine {
         guard account.networkId == launch.networkId, account.publicKey.count == 32 else {
             throw closeWithViolation("wallet account does not match this network")
         }
-        let agreementKey: Curve25519.KeyAgreement.PrivateKey
-        if let agreementPrivateKey {
-            agreementKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: agreementPrivateKey)
-        } else {
-            agreementKey = Curve25519.KeyAgreement.PrivateKey()
-        }
-        let walletPublicKey = agreementKey.publicKey.rawRepresentation
-        var keys = try IrohaConnectCrypto.directionKeys(
-            walletPrivateKey: agreementKey,
-            appPublicKey: launch.appPublicKey,
-            sid: launch.sid
+        let (walletPublicKey, negotiated) = try IrohaConnectCrypto.encapsulate(
+            appPublicKey: launch.appPublicKey, sid: launch.sid
         )
+        var keys = negotiated
         do {
             let preimage = try IrohaConnectWire.approvalPreimage(
                 launch: launch,
                 walletKey: walletPublicKey,
-                accountId: account.accountId,
+                accountPublicKey: account.publicKey,
+                accountId: account.connectID,
                 permissions: permissions
             )
             let signature = try signer(preimage)
@@ -336,7 +355,8 @@ final class IrohaConnectSessionEngine {
                 sid: launch.sid,
                 sequence: try takeWalletSequence(),
                 walletKey: walletPublicKey,
-                accountId: account.accountId,
+                accountPublicKey: account.publicKey,
+                accountId: account.connectID,
                 permissions: permissions,
                 signature: signature
             )
@@ -371,6 +391,7 @@ final class IrohaConnectSessionEngine {
     func approvePendingSignature(
         sequence: UInt64,
         account: IrohaConnectWalletContext,
+        registration: IrohaConnectRegistration? = nil,
         signer: (Data) throws -> Data,
         now: Date = Date()
     ) throws -> IrohaConnectSignatureResponse {
@@ -383,20 +404,30 @@ final class IrohaConnectSessionEngine {
         guard pending.isFresh(at: now) else { return try expiredSignature() }
 
         let request = pending.request
-        let review = IrohaConnectSigningReview(request: request)
+        let review = IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now)
         guard review.canSign else {
             return try IrohaConnectSignatureResponse(
                 frame: encryptedOutbound(.signError(code: "UNREADABLE_REQUEST", message: review.unavailableReason)),
                 outcome: .unreadable
             )
         }
-        let signature = try signer(request.bytes)
+        let input: Data, verificationKey: Data
+        switch request {
+        case .transaction:
+            guard let order = review.order, registration == nil else { throw closeWithViolation("invalid order") }
+            input = order.signingDigest
+            verificationKey = account.publicKey
+        case let .raw(domain, bytes):
+            guard let registration else { throw closeWithViolation("missing registered signing key") }
+            input = try registration.signingInput(network: launch.network.bytes, controller: account.publicKey,
+                                                  domain: domain, bytes: bytes)
+            verificationKey = registration.publicKey
+        }
+        let signature = try signer(input)
         guard
             signature.count == 64,
-            let signingKey = try? Curve25519.Signing.PublicKey(
-                rawRepresentation: account.publicKey
-            ),
-            signingKey.isValidSignature(signature, for: request.bytes)
+            let signingKey = try? Curve25519.Signing.PublicKey(rawRepresentation: verificationKey),
+            signingKey.isValidSignature(signature, for: input)
         else {
             throw closeWithViolation(
                 "signature does not match the approved Ed25519 account"

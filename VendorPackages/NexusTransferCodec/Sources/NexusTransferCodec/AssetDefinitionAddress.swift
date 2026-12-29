@@ -144,7 +144,7 @@ public enum AssetDefinitionAddressCodec {
     }
 }
 
-private enum AssetDefinitionAddressBlake3 {
+enum AssetDefinitionAddressBlake3 {
     private static let iv: [UInt32] = [
         0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
         0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
@@ -155,9 +155,28 @@ private enum AssetDefinitionAddressBlake3 {
     private static let root: UInt32 = 8
 
     static func hashSmallInput(_ data: Data) -> Data? {
-        guard data.count <= 64 else {
-            return nil
-        }
+        guard data.count <= 64 else { return nil }
+        return hashSingleChunk(data)
+    }
+
+    // Connect's canonical binding and the two framed inputs all fit one
+    // BLAKE3 chunk. No multi-chunk tree or unbounded input is accepted.
+    static func hashSingleChunk(_ data: Data) -> Data? {
+        guard data.count <= 1024 else { return nil }
+        var chaining = iv
+        var rest = data
+        repeat {
+            let n = min(rest.count, 64)
+            let flags = (rest.count == data.count ? chunkStart : 0) | (n == rest.count ? chunkEnd | root : 0)
+            chaining = compress(Data(rest.prefix(n)), chaining, flags)
+            rest.removeFirst(n)
+        } while !rest.isEmpty
+        var output = Data(capacity: 32)
+        for word in chaining { withUnsafeBytes(of: word.littleEndian) { output.append(contentsOf: $0) } }
+        return output
+    }
+
+    private static func compress(_ data: Data, _ chaining: [UInt32], _ flags: UInt32) -> [UInt32] {
         var block = [UInt8](repeating: 0, count: 64)
         block.replaceSubrange(0..<data.count, with: data)
         var words = [UInt32](repeating: 0, count: 16)
@@ -171,7 +190,7 @@ private enum AssetDefinitionAddressBlake3 {
 
         var state = [UInt32](repeating: 0, count: 16)
         for index in 0..<8 {
-            state[index] = iv[index]
+            state[index] = chaining[index]
         }
         for index in 0..<4 {
             state[index + 8] = iv[index]
@@ -179,7 +198,7 @@ private enum AssetDefinitionAddressBlake3 {
         state[12] = 0
         state[13] = 0
         state[14] = UInt32(data.count)
-        state[15] = chunkStart | chunkEnd | root
+        state[15] = flags
 
         var message = words
         for _ in 0..<7 {
@@ -187,12 +206,7 @@ private enum AssetDefinitionAddressBlake3 {
             message = permutation.map { message[$0] }
         }
 
-        var output = Data(capacity: 32)
-        for index in 0..<8 {
-            var word = (state[index] ^ state[index + 8]).littleEndian
-            withUnsafeBytes(of: &word) { output.append(contentsOf: $0) }
-        }
-        return output
+        return (0..<8).map { state[$0] ^ state[$0 + 8] }
     }
 
     private static func round(_ state: inout [UInt32], _ message: [UInt32]) {

@@ -97,6 +97,8 @@ final class IrohaConnectViewController: UIViewController {
     private let engine: IrohaConnectSessionEngine
     private let authenticator: IrohaConnectAuthenticating
     private let socketFactory: (URL, String) -> IrohaConnectTransport
+    private let readRegistration: (IrohaConnectLaunch, Data) async throws -> IrohaConnectRegistration
+    private let offchain: (Data?, Data?) throws -> Data
     private let signMessage: (Data, IrohaConnectWalletContext) throws -> Data
     private let diagnosticView = UITextView()
     private lazy var detailsButton: UIButton = WalletUX.button("Technical details") { [weak self] in
@@ -123,6 +125,10 @@ final class IrohaConnectViewController: UIViewController {
     private var didStart = false
     private var didFinish = false
     private var isTerminal = false
+    // A first-time client may disconnect immediately after account lookup.
+    // Keep only the authenticated public registration details until dismissal.
+    private var registrationDetails: String?
+    private var requestsOffchainKey = false
 
     init(
         launch: IrohaConnectLaunch,
@@ -133,6 +139,8 @@ final class IrohaConnectViewController: UIViewController {
             IrohaConnectWebSocket(url: $0, protocol: $1)
         },
         signer: ((Data, IrohaConnectWalletContext) throws -> Data)? = nil,
+        registration: @escaping (IrohaConnectLaunch, Data) async throws -> IrohaConnectRegistration = IrohaConnectRegistration.read,
+        offchain: ((Data?, Data?) throws -> Data)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.launch = launch
@@ -141,6 +149,8 @@ final class IrohaConnectViewController: UIViewController {
         self.authenticator = authenticator
         self.now = now
         self.socketFactory = socketFactory
+        self.readRegistration = registration
+        self.offchain = offchain ?? { try walletProvider.offchain($0, context: account, network: launch.network.bytes, registered: $1) }
         signMessage = signer ?? { try walletProvider.sign($0, context: $1) }
         engine = IrohaConnectSessionEngine(launch: launch)
         super.init(nibName: nil, bundle: nil)
@@ -275,7 +285,7 @@ final class IrohaConnectViewController: UIViewController {
 
     private func showConnecting() {
         statusLabel.text = WalletUX.text("Opening a secure relay")
-        detailView.text = "\(WalletUX.text("Network")): \(networkName)\n\(WalletUX.text("Account")): \(account.accountId)"
+        detailView.text = "\(WalletUX.text("Network")): \(networkName)\n\(WalletUX.text("Account")): \(account.connectID)"
         setAction(.none, title: "Connecting…")
     }
 
@@ -307,6 +317,7 @@ final class IrohaConnectViewController: UIViewController {
             result.outbound.forEach { socket?.send($0) }
             switch result.event {
             case let .open(metadata, permissions):
+                requestsOffchainKey = permissions?.methods.contains("sign_raw") == true
                 showPairing(metadata: metadata, permissions: permissions)
             case let .signingRequest(request):
                 showSigning(request)
@@ -334,7 +345,7 @@ final class IrohaConnectViewController: UIViewController {
         var lines = [
             "\(WalletUX.text("App")): \(appName)",
             "\(WalletUX.text("Network")): \(networkName)",
-            "\(WalletUX.text("Account")): \(account.accountId)",
+            "\(WalletUX.text("Account")): \(account.connectID)",
         ]
         if let appURL = metadata?.url { lines.append("\(WalletUX.text("Website")): \(appURL)") }
         lines.append("\(WalletUX.text("Requested access")): \(permissionDescription(permissions))")
@@ -356,11 +367,19 @@ final class IrohaConnectViewController: UIViewController {
         ) { [weak self] _ in
             self?.expirePendingSignature(sequence: sequence)
         }
-        let review = IrohaConnectSigningReview(request: request)
+        let review = IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now())
         let appDetails = "\(WalletUX.text("App")): \(connectedApp?.name ?? WalletUX.text("Unknown app"))" +
             (connectedApp?.url.map { "\n\(WalletUX.text("Website")): \($0)" } ?? "")
-        let accountDetails = "\(appDetails)\n\n\(WalletUX.text("Network")): \(networkName)\n\(WalletUX.text("Account")): \(account.accountId)"
-        if case let .raw(domain, _) = request, let message = review.readableMessage {
+        let accountDetails = "\(appDetails)\n\n\(WalletUX.text("Network")): \(networkName)\n\(WalletUX.text("Account")): \(account.connectID)"
+        if let order = review.order {
+            titleLabel.text = WalletUX.text(order.side == .buy ? "Review Uranai buy" : "Review Uranai sale")
+            statusLabel.text = WalletUX.text(order.side == .buy ? "Approve this transfer and buy?" : "Approve this sale of shares?")
+            detailView.text = accountDetails + "\n\n" + order.message
+            securityLabel.text = WalletUX.text(order.side == .buy
+                ? "Verify the contract, market, outcome index, transfer and fee before signing."
+                : "Verify the contract, market, outcome index, shares, minimum proceeds and fee before signing.")
+            setAction(.sign, title: WalletUX.text("Sign transaction"))
+        } else if case let .raw(domain, _) = request, let message = review.readableMessage {
             titleLabel.text = WalletUX.text("Review message")
             statusLabel.text = WalletUX.text("Sign this message?")
             detailView.text = "\(accountDetails)\n\n\(WalletUX.text("Domain")): \(domain)\n\n\(WalletUX.text("Message"))\n\(message)"
@@ -436,13 +455,19 @@ final class IrohaConnectViewController: UIViewController {
                         signer: { try self.signMessage($0, self.account) },
                         now: self.now()
                     )
-                    self.socket?.send(frame)
+                    if self.requestsOffchainKey {
+                        let registrationKey = try self.offchain(nil, nil)
+                        let literal = "ed0120" + registrationKey.map { String(format: "%02X", $0) }.joined()
+                        self.registrationDetails = self.account.connectID + "\n\n" +
+                            WalletUX.text("Connect signing key (requires registration)") + "\n" + literal
+                    }
                     self.expiryTimer?.invalidate()
                     self.expiryTimer = nil
                     self.statusLabel.text = WalletUX.text("Connected securely")
-                    self.detailView.text = self.account.accountId + "\n\n" + WalletUX.text("The app may now request only the permissions you reviewed. Every signature still requires authentication.")
+                    self.detailView.text = (self.registrationDetails ?? self.account.connectID) + "\n\n" + WalletUX.text("The app may now request only the permissions you reviewed. Every signature still requires authentication.")
                     self.secondaryButton.isHidden = true
                     self.setAction(.none, title: "Waiting for a request…")
+                    self.socket?.send(frame)
                 } catch {
                     self.fail(error)
                 }
@@ -457,7 +482,7 @@ final class IrohaConnectViewController: UIViewController {
     private func authenticateAndSign() {
         guard let sequence = engine.pendingRequestSequence,
               let request = engine.pendingRequest,
-              IrohaConnectSigningReview(request: request).canSign,
+              IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now()).canSign,
               let attempt = beginAuthentication(title: "Authenticating signature…") else { return }
         authenticator.authenticate(
             reason: WalletUX.text("Sign the reviewed IrohaConnect request with your SORA 3 account")
@@ -466,22 +491,43 @@ final class IrohaConnectViewController: UIViewController {
                   self.consumeAuthentication(attempt) else { return }
             switch result {
             case .success:
-                do {
-                    let response = try self.engine.approvePendingSignature(
-                        sequence: sequence,
-                        account: self.account,
-                        signer: { try self.signMessage($0, self.account) },
-                        now: self.now()
-                    )
-                    self.sendSignatureResponse(response)
-                } catch {
-                    self.fail(error)
+                switch request {
+                case .transaction:
+                    self.completeSignature(sequence: sequence, registration: nil)
+                case .raw:
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        do {
+                            let key = try await self.readRegistration(self.launch, self.account.publicKey)
+                            self.completeSignature(sequence: sequence, registration: key)
+                        } catch {
+                            guard self.engine.pendingRequestSequence == sequence else { return }
+                            self.fail(error)
+                        }
+                    }
                 }
             case .failure:
                 self.showTransientMessage("Authentication was cancelled. The request remains unsigned.")
                 self.secondaryButton.isHidden = false
                 self.setAction(.sign, title: "Authenticate & sign")
             }
+        }
+    }
+
+    private func completeSignature(sequence: UInt64, registration: IrohaConnectRegistration?) {
+        guard !didFinish, !isTerminal, engine.pendingRequestSequence == sequence else { return }
+        do {
+            let response = try engine.approvePendingSignature(
+                sequence: sequence, account: account, registration: registration,
+                signer: { input in
+                    if let registration { return try self.offchain(input, registration.publicKey) }
+                    return try self.signMessage(input, self.account)
+                },
+                now: now()
+            )
+            sendSignatureResponse(response)
+        } catch {
+            fail(error)
         }
     }
 
@@ -559,7 +605,7 @@ final class IrohaConnectViewController: UIViewController {
         expiryTimer?.invalidate()
         socket?.cancel()
         statusLabel.text = WalletUX.text("Connection closed")
-        detailView.text = reason
+        detailView.text = [registrationDetails, reason].compactMap { $0 }.joined(separator: "\n\n")
         secondaryButton.isHidden = true
         setAction(.done, title: "Done")
     }
@@ -572,7 +618,7 @@ final class IrohaConnectViewController: UIViewController {
         expiryTimer?.invalidate()
         socket?.cancel()
         statusLabel.text = WalletUX.text("Request blocked")
-        detailView.text = error.localizedDescription
+        detailView.text = [registrationDetails, error.localizedDescription].compactMap { $0 }.joined(separator: "\n\n")
         secondaryButton.isHidden = true
         setAction(.done, title: "Done")
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
@@ -604,7 +650,7 @@ final class IrohaConnectViewController: UIViewController {
             labels.append(WalletUX.format("Message signatures for %@", permissions.resources?.joined(separator: ", ") ?? WalletUX.text("No domains")))
         }
         if permissions.methods.contains("sign_transaction") {
-            labels.append(WalletUX.text("transaction signatures"))
+            labels.append(WalletUX.text("Uranai buy and sell approvals"))
         }
         return labels.isEmpty ? WalletUX.text("Connect only (no signing)") : labels.joined(separator: "; ")
     }
