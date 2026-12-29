@@ -26,6 +26,10 @@ Unsupported screen class -1
 Telemetry: duration 1 pluginCrashCount 0 pluginWatchdogCount 0 pluginReturnedFalseCount 0
 Reporting migration failure due to migration progress window incident"""
 
+CLEAN = """Gathered 1 migration plugins
+... completed migration for com.apple.example (1 s) with success 1
+Telemetry: duration 1 pluginCrashCount 0 pluginWatchdogCount 0 pluginReturnedFalseCount 0"""
+
 
 class DuoRunnerTests(unittest.TestCase):
     def test_default_uses_simctl_compatible_runtime_selection(self):
@@ -56,9 +60,51 @@ class DuoRunnerTests(unittest.TestCase):
             simulator_boot.boot_device(DEVICE, self.output, require_clean=require_clean)
         return json.loads((self.output / "boot.json").read_text())
 
-    def test_accepts_finished_with_plugin_details_after_terminal_line(self):
-        result = self.boot("Status=2, isTerminal=NO\n" + FINISHED + "Data migration details:\n")
+    def test_finished_with_complete_current_migration(self):
+        result = self.boot("Status=2, isTerminal=NO\n" + FINISHED + "Data migration details:\n" + PLUGINS, CLEAN)
         self.assertEqual(result["result"], "finished")
+        self.assertIn(CLEAN, (self.output / "migration.log").read_text())
+
+    def test_current_completion_can_resolve_an_in_progress_snapshot(self):
+        for state in ("running", "pending"):
+            with self.subTest(state=state):
+                self.assertEqual(simulator_boot.migration_result(
+                    [("com.apple.example", state)], CLEAN, finished=True
+                ), "finished")
+
+    def test_finished_cannot_hide_duo_window_failure_in_strict_mode(self):
+        with self.assertRaisesRegex(RuntimeError, "progress-window-failed"):
+            self.boot(FINISHED + PLUGINS.replace("success", "pending"), WINDOW, require_clean=True)
+        report = json.loads((self.output / "boot.json").read_text())
+        self.assertEqual(report["terminalStatus"], ["4294967295"])
+        self.assertEqual(report["result"], "progress-window-failed")
+
+    def test_finished_with_window_failure_only_allows_display_checks(self):
+        report = self.boot(FINISHED + PLUGINS.replace("success", "running"), WINDOW)
+        self.assertEqual(report["result"], "progress-window-failed")
+
+    def test_finished_requires_current_migration_evidence(self):
+        with self.assertRaisesRegex(RuntimeError, r"\(failed\)"):
+            self.boot(FINISHED + PLUGINS)
+
+    def test_finished_rejects_partial_or_conflicting_diagnostics(self):
+        for details in (
+            CLEAN.replace("success 1", "success 0"),
+            CLEAN.replace("CrashCount 0", "CrashCount 1"),
+            CLEAN + "\nReporting migration failure due to plug-in failure",
+            CLEAN + "\nUnsupported screen class -1",
+            CLEAN + "\n" + CLEAN,
+            WINDOW.replace("class -1", "class -10"),
+            WINDOW + "\nReporting migration failure due to plug-in failure",
+        ):
+            with self.subTest(details=details):
+                self.assertEqual(simulator_boot.migration_result(
+                    [("com.apple.example", "success")], details, finished=True
+                ), "failed")
+
+    def test_failed_terminal_never_accepts_pending_rows(self):
+        with self.assertRaisesRegex(RuntimeError, r"\(failed\)"):
+            self.boot(FAILED + PLUGINS.replace("success", "pending"), WINDOW)
 
     def test_window_only_stays_distinct_from_success(self):
         result = self.boot(FAILED + PLUGINS, WINDOW)
@@ -82,7 +128,7 @@ class DuoRunnerTests(unittest.TestCase):
 
     def test_finished_code_without_terminal_message_stops_boot(self):
         with self.assertRaises(RuntimeError):
-            self.boot(FINISHED.splitlines()[0])
+            self.boot(FINISHED.splitlines()[0] + "\n" + PLUGINS, CLEAN)
 
     def test_unparsed_plugin_failure_stops_boot(self):
         with self.assertRaises(RuntimeError):
@@ -166,9 +212,9 @@ class DuoRunnerTests(unittest.TestCase):
             ("progress window incident", "plug-in failure"),
         ]:
             with self.subTest(old=old):
-                self.assertFalse(simulator_boot.progress_window_only(
-                    [("com.apple.example", "success")], WINDOW.replace(old, new)
-                ))
+                self.assertEqual(simulator_boot.migration_result(
+                    [("com.apple.example", "success")], WINDOW.replace(old, new), finished=False
+                ), "failed")
 
     def test_duplicate_plugin_rows_cannot_pass(self):
         with self.assertRaises(RuntimeError):
@@ -180,7 +226,7 @@ class DuoRunnerTests(unittest.TestCase):
 
     def test_finished_with_a_failed_plugin_cannot_pass(self):
         with self.assertRaises(RuntimeError):
-            self.boot(FINISHED + PLUGINS.replace("success", "failure"))
+            self.boot(FINISHED + PLUGINS.replace("success", "failure"), CLEAN)
 
     def test_rejects_unattributed_migration_failure(self):
         with self.assertRaisesRegex(RuntimeError, "did not finish"):

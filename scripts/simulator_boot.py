@@ -35,21 +35,30 @@ def migration_details(device, output, started):
     return details
 
 
-def progress_window_only(plugins, details):
-    # On Duo the migration UI can fail independently of all the plug-ins.
-    # Require agreement between the boot report and this device's migrator.
-    names = {name for name, status in plugins if status == "success"}
+def migration_result(plugins, details, *, finished):
+    # The simctl snapshot can still show running or pending rows at Finished.
+    # Only the current migrator's completion events establish their outcome.
+    allowed = {"success", "running", "pending"} if finished else {"success"}
+    names = {name for name, status in plugins if status in allowed}
     completed = re.findall(r"completed migration for (\S+) .*? with success (\d+)", details)
     counters = re.findall(r"pluginCrashCount (\d+) pluginWatchdogCount (\d+) pluginReturnedFalseCount (\d+)", details)
-    return (
-        bool(names) and len(names) == len(plugins) == len(completed)
+    if not (
+        names and len(names) == len(plugins) == len(completed)
         and names == {name for name, ok in completed if ok == "1"}
         and re.findall(r"Gathered (\d+) migration plugins", details) == [str(len(names))]
         and counters == [("0", "0", "0")]
-        and "Unsupported screen class -1" in details
-        and re.findall(r"Reporting migration failure.*", details)
-        == ["Reporting migration failure due to migration progress window incident"]
-    )
+    ):
+        return "failed"
+
+    # Duo 27.1 can report Finished even though the progress window failed.
+    failures = re.findall(r"Reporting migration failure.*", details)
+    screens = set(re.findall(r"Unsupported screen class.*", details))
+    if (screens == {"Unsupported screen class -1"}
+            and failures == ["Reporting migration failure due to migration progress window incident"]):
+        return "progress-window-failed"
+    if finished and not screens and not failures:
+        return "finished"
+    return "failed"
 
 
 def boot_device(device, output, *, require_clean=True):
@@ -71,15 +80,12 @@ def boot_device(device, output, *, require_clean=True):
     terminal = re.findall(r"\bStatus=(\d+), isTerminal=YES\b", text)
     plugins = re.findall(r"^\s*(\S+)\s*: duration: [^,]+, status: (\S+)", text, re.MULTILINE)
     result = "failed"
-    complete_rows = len(plugins) == text.count("status: ")
-    if (terminal == [BOOT_FINISHED] and complete_rows
-            and re.search(r"^\s*Finished\s*$", text, re.MULTILINE)
-            and "Data Migration Failed" not in text
-            and all(status in {"pending", "running", "success"} for _, status in plugins)):
-        result = "finished"
-    elif (terminal == [MIGRATION_FAILED] and complete_rows and "Data Migration Failed" in text
-          and progress_window_only(plugins, migration_details(device, output, started))):
-        result = "progress-window-failed"
+    finished = (terminal == [BOOT_FINISHED] and "Data Migration Failed" not in text
+                and bool(re.search(r"^\s*Finished\s*$", text, re.MULTILINE)))
+    failed = terminal == [MIGRATION_FAILED] and "Data Migration Failed" in text
+    if (finished or failed) and plugins and len(plugins) == text.count("status: "):
+        details = migration_details(device, output, started)
+        result = migration_result(plugins, details, finished=finished)
     report = {"result": result, "terminalStatus": terminal, "plugins": len(plugins)}
     (output / "boot.json").write_text(json.dumps(report, indent=2) + "\n")
     if result == "progress-window-failed" and not require_clean:
