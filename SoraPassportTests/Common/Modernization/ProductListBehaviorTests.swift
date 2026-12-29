@@ -1048,8 +1048,11 @@ private actor ProductFiat: FiatServiceProtocol { func getFiat() async -> [PIExac
 private final class ProductMarket: MarketCapServiceProtocol { func getMarketCap(for assets: [String]) async -> Set<MarketCapInfo> { [] } }
 private final class ProductPrices: PriceInfoServiceProtocol {
     private let lock = NSLock(); private var count = 0
-    var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func getPriceInfo(for assets: [String]) async -> PriceInfo { lock.lock(); count += 1; lock.unlock(); return PriceInfo(fiatData: [], marketCapInfo: []) }
+    var calls: Int { lock.withLock { count } }
+    func getPriceInfo(for assets: [String]) async -> PriceInfo {
+        lock.withLock { count += 1 }
+        return PriceInfo(fiatData: [], marketCapInfo: [])
+    }
 }
 private final class ProductBalances: AssetProviderProtocol, PriceInfoServiceProtocol {
     var isAwaitingFirstRead = false

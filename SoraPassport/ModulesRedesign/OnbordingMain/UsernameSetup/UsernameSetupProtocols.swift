@@ -32,6 +32,7 @@ protocol UsernameSetupPresenterProtocol: AnyObject {
 
 protocol UsernameSetupWireframeProtocol: AlertPresentable, WebPresentable, ErrorPresentable {
     func proceed(from view: UsernameSetupViewProtocol?, username: String)
+    @MainActor
     func showPinCode(from view: UsernameSetupViewProtocol?)
     func showWarning(from view: UsernameSetupViewProtocol?, completion: @escaping () -> Void)
 }

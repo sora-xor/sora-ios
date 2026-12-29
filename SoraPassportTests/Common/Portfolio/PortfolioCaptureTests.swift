@@ -307,10 +307,13 @@ final class PortfolioCaptureHomeController: SoramitsuViewController {
     private var binding: PortfolioTableBinding?
 
     private let variant: PortfolioSampleData.Variant
+    private let estimatedRowHeight: CGFloat
 
-    init(home: PortfolioHome, variant: PortfolioSampleData.Variant) {
+    init(home: PortfolioHome, variant: PortfolioSampleData.Variant,
+         estimatedRowHeight: CGFloat? = nil) {
         self.home = home
         self.variant = variant
+        self.estimatedRowHeight = estimatedRowHeight ?? UITableView.automaticDimension
         super.init()
     }
 
@@ -322,7 +325,7 @@ final class PortfolioCaptureHomeController: SoramitsuViewController {
         super.viewDidLoad()
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         tableView.sora.backgroundColor = .custom(uiColor: .clear)
-        tableView.sora.estimatedRowHeight = UITableView.automaticDimension
+        tableView.sora.estimatedRowHeight = estimatedRowHeight
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 65, right: 0)
         tableView.sectionHeaderTopPadding = 0
@@ -533,6 +536,18 @@ final class TokenIconDecoderTests: XCTestCase {
         XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;BASE64," + bytes.base64EncodedString()), bytes)
         XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,***"))
         XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,"))
+    }
+
+    func testLiteralPercentagesSurviveRawAndInlineSVG() {
+        let xml = #"<svg width="100%" height="100%"><rect width="50%" height="75%"/></svg>"#
+        let expected = Data(xml.utf8)
+        let literal = "  <svg><text>%20</text></svg>"
+        XCTAssertEqual(TokenIconDecoder.data(from: literal), Data(literal.utf8))
+        XCTAssertEqual(TokenIconDecoder.data(from: xml), expected)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;utf8," + xml), expected)
+        XCTAssertEqual(TokenIconDecoder.data(from: "%3Csvg%20width%3D%22100%25%22%2F%3E"), Data(#"<svg width="100%"/>"#.utf8))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,%broken"))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/svg+xml,%3Csvg%ZZ"))
     }
 
     func testRemoteAndPortfolioIconsRenderOnFirstUse() throws {

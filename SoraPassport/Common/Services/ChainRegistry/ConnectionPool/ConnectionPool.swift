@@ -123,7 +123,7 @@ extension ConnectionPool: WebSocketEngineDelegate {
 
         case .notConnected, .notReachable:
             break
-        case .waitingReconnection(attempt: let attempt):
+        case .waitingReconnection:
             break
         }
     }

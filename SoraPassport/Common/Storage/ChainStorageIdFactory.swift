@@ -22,17 +22,19 @@ protocol ChainStorageIdFactoryProtocol {
     func createIdentifier(for key: Data) -> String
 }
 
-@available(*, deprecated, message: "Use LocalStorageKeyFactory instead")
-final class ChainStorageIdFactory: ChainStorageIdFactoryProtocol {
-    let genesisData: Data
+extension LocalStorageKeyFactory {
+    /// Existing subscriptions use the binary genesis hash as their prefix.
+    /// Using the UTF-8 chain identifier instead would orphan persisted records.
+    struct ChainKeys: ChainStorageIdFactoryProtocol {
+        private let genesisData: Data
 
-    init(chain: Chain) throws {
-        genesisData = try Data(hexStringSSF: chain.genesisHash())
-    }
+        init(chain: Chain) throws {
+            genesisData = try Data(hexStringSSF: chain.genesisHash())
+        }
 
-    func createIdentifier(for key: Data) -> String {
-        let concatData = genesisData + key
-        let localKey = (try? StorageHasher.twox256.hash(data: concatData)) ?? (genesisData + key)
-        return localKey.toHex()
+        func createIdentifier(for key: Data) -> String {
+            let hashed = try? LocalStorageKeyFactory.keyData(from: key, prefix: genesisData)
+            return (hashed ?? (genesisData + key)).toHex()
+        }
     }
 }

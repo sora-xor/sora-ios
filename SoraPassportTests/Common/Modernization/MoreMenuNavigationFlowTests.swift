@@ -283,7 +283,7 @@ private actor MenuRouteFiat: FiatServiceProtocol {
         XCTAssertTrue(f.host.shown.isEmpty); XCTAssertTrue(f.auth.requests.isEmpty)
     }
     func testRetainedSettingsRowsCannotChangePreferencesAfterPresenterRelease() throws {
-        let f = try make(biometry: false); let items = try f.items(); weak var released = f.presenter
+        let f = try make(biometry: false); let items = try f.items(); weak let released = f.presenter
         f.view.presenter = nil; f.presenter = nil; XCTAssertNil(released)
         items[0].onTap?(); items[1].onSwitch?(true)
         XCTAssertEqual(f.settings.biometryEnabled, false); XCTAssertTrue(f.host.shown.isEmpty)
@@ -299,7 +299,7 @@ private actor MenuRouteFiat: FiatServiceProtocol {
         let unexpectedEditor = expectation(description: "Released presenter cannot create an editor")
         unexpectedEditor.isInverted = true
         f.state.didCreateEditor = { unexpectedEditor.fulfill() }
-        weak var released = f.presenter
+        weak let released = f.presenter
         f.view.presenter = nil; f.presenter = nil
         XCTAssertNil(released)
         gate.signal(); await wait { f.auth.finished }

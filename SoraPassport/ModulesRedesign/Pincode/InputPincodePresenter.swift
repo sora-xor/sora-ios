@@ -135,7 +135,7 @@ class InputPincodePresenter: PinSetupPresenterProtocol {
             // One change at a time: the entries stay as they are until it ends.
             isCheckingPin = true
             interactor.updatePin(pin: savedPinCode) {
-                self.wireframe.showMain(from: self.view)
+                performWalletUI { self.wireframe.showMain(from: self.view) }
             }
             return
         }
@@ -245,7 +245,9 @@ extension InputPincodePresenter: LocalAuthInteractorOutputProtocol {
             if failure == .newPINPending {
                 self.wireframe.present(
                     message: failure?.errorDescription, title: nil, closeAction: close, from: self.view,
-                    completion: { [weak self] in self?.wireframe.showMain(from: self?.view) })
+                    completion: { [weak self] in
+                        performWalletUI { [weak self] in self?.wireframe.showMain(from: self?.view) }
+                    })
                 return
             }
             self.wireframe.present(

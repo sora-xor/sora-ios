@@ -60,11 +60,24 @@ operation unsafe or ambiguous. This includes SORA, Polkaswap, XOR, VAL, ETH,
 ADAR, KUSD, QR, PIN, IBAN, JSON, URL, SMS, APR, LP, DeFi, AMM, DEX, TBC, XYK,
 Substrate, Polkadot, Kusama, Ethereum, Google, Telegram, and `x*y=k`.
 
+## English fallbacks for the test locale
+
+The Nexus build includes this partial test locale. The section above the
+generated marker contains the local entries. For remaining keys, the section
+below it copies the exact current English strings. This also covers direct
+bundle lookups that would otherwise display raw identifiers or outdated text.
+These entries still need translation and language review.
+
+Add reviewed translations above the marker. After editing English or the
+test locales, run `python3 SoraPassport/Scripts/sync-tester-fallbacks.py --write`
+from the repository root and review the diff. Run the same command without
+`--write` to check for stale entries without changing files.
+
 ## Implementation safeguards
 
-- `SoraPassport/Scripts/generate-middle-egyptian-localization.py` derives the
-  catalog from the English key set and fails on missing keys, format-token
-  drift, unknown modern words, or unprotected Latin prose.
+- The historical generator uses a limited vocabulary. It cannot regenerate the
+  current catalog safely. Preserve reviewed spellings and check new vocabulary
+  before replacing an English fallback.
 - Noto Sans Egyptian Hieroglyphs 2.002 is bundled as the fallback behind the
   normal Sora UI typeface. The generator pins the font and its shipped SIL Open
   Font License by SHA-256.

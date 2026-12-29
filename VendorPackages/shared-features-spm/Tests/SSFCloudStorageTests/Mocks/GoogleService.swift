@@ -32,10 +32,10 @@ final class GoogleServiceMock: GoogleService {
         setAuthorizerCallsCount > 0
     }
 
-    var setAuthorizerReceivedArguments: GTMFetcherAuthorizationProtocol?
-    var setAuthorizerReceivedInvocations: [GTMFetcherAuthorizationProtocol?] = []
+    var setAuthorizerReceivedArguments: GTMSessionFetcherAuthorizer?
+    var setAuthorizerReceivedInvocations: [GTMSessionFetcherAuthorizer?] = []
 
-    func set(authorizer: GTMFetcherAuthorizationProtocol?) {
+    func set(authorizer: GTMSessionFetcherAuthorizer?) {
         setAuthorizerCallsCount += 1
         setAuthorizerReceivedArguments = authorizer
         setAuthorizerReceivedInvocations.append(authorizer)
@@ -52,7 +52,7 @@ extension GoogleServiceMock {
     }
 
     private func getFile(from query: GTLRQueryProtocol) throws -> GTLRObject {
-        if let query = query as? GTLRDriveQuery_FilesList {
+        if query is GTLRDriveQuery_FilesList {
             let fileList = GTLRDrive_FileList()
             let file = GTLRDrive_File()
             file.name = "cnSNFyYFzPPJWm1yKjZCKZnGhhrZWWx1Mme1gw64YvjJhNGoJ.json"

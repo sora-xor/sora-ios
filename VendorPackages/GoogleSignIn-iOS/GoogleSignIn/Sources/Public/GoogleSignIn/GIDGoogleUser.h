@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// Modified by SORA to expose the authorizer protocol implemented by GTMAppAuth 4.1.1.
+
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 
@@ -63,11 +65,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// see https://developers.google.com/identity/sign-in/ios/backend-auth.
 @property(nonatomic, readonly, nullable) GIDToken *idToken;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 /// The authorizer for use with `GTLRService`, `GTMSessionFetcher`, or `GTMHTTPFetcher`.
-@property(nonatomic, readonly) id<GTMFetcherAuthorizationProtocol> fetcherAuthorizer;
-#pragma clang diagnostic pop
+@property(nonatomic, readonly) id<GTMSessionFetcherAuthorizer> fetcherAuthorizer;
 
 /// Refresh the user's access and ID tokens if they have expired or are about to expire.
 ///

@@ -709,38 +709,38 @@ final class SubstrateStoreMigrationTests: XCTestCase {
         var mapped: ChainModel?
         var brokenChainError: Error?
         var unnamedName: String?
-        context.performAndWait {
-            let chain = CDChain(context: context)
+        try context.performAndWait {
+            let chain = try CDChain(walletContext: context)
             chain.chainId = Seed.chainId
             chain.name = "SORA"
             chain.addressPrefix = 69
 
-            let goodInfo = CDAssetInfo(context: context)
+            let goodInfo = try CDAssetInfo(walletContext: context)
             goodInfo.assetId = WalletAssetId.xor.rawValue
             goodInfo.identifier = WalletAssetId.xor.rawValue
             goodInfo.symbol = "XOR"
             goodInfo.name = "SORA"
             goodInfo.precision = "18"
-            let good = CDChainAsset(context: context)
+            let good = try CDChainAsset(walletContext: context)
             good.assetId = WalletAssetId.xor.rawValue
             good.asset = goodInfo
 
-            let noSymbolInfo = CDAssetInfo(context: context)
+            let noSymbolInfo = try CDAssetInfo(walletContext: context)
             noSymbolInfo.assetId = WalletAssetId.val.rawValue
             noSymbolInfo.identifier = WalletAssetId.val.rawValue
             noSymbolInfo.name = "VAL"
             noSymbolInfo.precision = "18"
-            let noSymbol = CDChainAsset(context: context)
+            let noSymbol = try CDChainAsset(walletContext: context)
             noSymbol.assetId = WalletAssetId.val.rawValue
             noSymbol.asset = noSymbolInfo
 
-            let noInfo = CDChainAsset(context: context)
+            let noInfo = try CDChainAsset(walletContext: context)
             noInfo.assetId = WalletAssetId.pswap.rawValue
 
             chain.assets = NSSet(array: [good, noSymbol, noInfo])
             mapped = try? ChainModelMapper().transform(entity: chain)
 
-            let broken = CDChain(context: context)
+            let broken = try CDChain(walletContext: context)
             broken.name = "No id"
             do {
                 _ = try ChainModelMapper().transform(entity: broken)
@@ -748,7 +748,7 @@ final class SubstrateStoreMigrationTests: XCTestCase {
                 brokenChainError = error
             }
 
-            let unnamed = CDChain(context: context)
+            let unnamed = try CDChain(walletContext: context)
             unnamed.chainId = "unnamed"
             unnamed.addressPrefix = 69
             unnamedName = (try? ChainModelMapper().transform(entity: unnamed))?.name

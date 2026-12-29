@@ -36,17 +36,18 @@ protocol AuthorizationAccessible {
     var isAuthorizing: Bool { get }
 }
 
-private let authorization = UUID().uuidString
+// All presenters share the same association owner across calls.
+private let authorization = NSObject()
 
 private struct AuthorizationConstants {
-    static var completionBlockKey: String = "co.jp.sora.auth.delegate"
-    static var authorizationViewKey: String = "co.jp.sora.auth.view"
-    static var inViewKey: String = "co.jp.sora.auth.inView"
+    static var completionBlockKey: UInt8 = 0
+    static var authorizationViewKey: UInt8 = 0
+    static var inViewKey: UInt8 = 0
 }
 
 extension AuthorizationPresentable {
     @MainActor var authorizationPresentingController: UIViewController? {
-        UIApplication.shared.keyWindow?.rootViewController?.topModalViewController
+        UIApplication.shared.soraWindowScene?.keyWindow?.rootViewController?.topModalViewController
     }
 
     @MainActor func createAuthorizationView(cancellable: Bool) -> UIViewController? {

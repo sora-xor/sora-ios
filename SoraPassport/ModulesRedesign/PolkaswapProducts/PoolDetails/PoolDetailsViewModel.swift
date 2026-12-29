@@ -165,15 +165,18 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
                 farmViewModels: farmViewModels
             ) { [weak self] id in
                 guard let self, let farm = self.stakedFarm(with: id) else { return }
-                self.wireframe?.showFarmDetails(
-                    on: self.view?.controller,
-                    poolsService: self.poolsService,
-                    fiatService: self.fiatService,
-                    assetManager: self.assetManager,
-                    farmingService: self.farmingService,
-                    poolInfo: self.poolInfo,
-                    farm: farm
-                )
+                performWalletUI { [weak self] in
+                    guard let self else { return }
+                    self.wireframe?.showFarmDetails(
+                        on: self.view?.controller,
+                        poolsService: self.poolsService,
+                        fiatService: self.fiatService,
+                        assetManager: self.assetManager,
+                        farmingService: self.farmingService,
+                        poolInfo: self.poolInfo,
+                        farm: farm
+                    )
+                }
             }
             
             items.append(contentsOf: [
@@ -192,15 +195,18 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
                 farmViewModels: farmViewModels
             ) { [weak self] id in
                 guard let self, let farm = offerToStakeFarms.first(where: { $0.id == id }) else { return }
-                self.wireframe?.showFarmDetails(
-                    on: self.view?.controller,
-                    poolsService: self.poolsService,
-                    fiatService: self.fiatService,
-                    assetManager: self.assetManager,
-                    farmingService: self.farmingService,
-                    poolInfo: self.poolInfo,
-                    farm: farm
-                )
+                performWalletUI { [weak self] in
+                    guard let self else { return }
+                    self.wireframe?.showFarmDetails(
+                        on: self.view?.controller,
+                        poolsService: self.poolsService,
+                        fiatService: self.fiatService,
+                        assetManager: self.assetManager,
+                        farmingService: self.farmingService,
+                        poolInfo: self.poolInfo,
+                        farm: farm
+                    )
+                }
             }
             
             items.append(.staked(stakeItem))
@@ -230,15 +236,18 @@ extension PoolDetailsViewModel: PoolDetailsViewModelProtocol {
     }
     
     func infoButtonTapped(with type: Liquidity.TransactionLiquidityType) {
-        wireframe?.showLiquidity(on: view?.controller,
-                                 poolInfo: poolInfo,
-                                 farms: poolInfo.farms,
-                                 type: type,
-                                 assetManager: assetManager,
-                                 poolsService: poolsService,
-                                 fiatService: fiatService,
-                                 farmingService: farmingService,
-                                 completionHandler: dismissIfNeeded)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showLiquidity(on: view?.controller,
+                                     poolInfo: poolInfo,
+                                     farms: poolInfo.farms,
+                                     type: type,
+                                     assetManager: assetManager,
+                                     poolsService: poolsService,
+                                     fiatService: fiatService,
+                                     farmingService: farmingService,
+                                     completionHandler: dismissIfNeeded)
+        }
     }
 }
 

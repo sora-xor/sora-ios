@@ -26,14 +26,17 @@ protocol ConfirmWireframeProtocol: AlertPresentable {
     
     func hideActivityIndicator()
     
+    @MainActor
     func showActivityDetails(on controller: UIViewController?, model: Transaction, assetManager: AssetManagerProtocol, completion: (() -> Void)?)
 
     /// How a transfer that was handed to the network goes on. `details` is its entry in the activity.
+    @MainActor
     func showSendStatus(_ status: Sora2SendStatus, on controller: UIViewController?, details: Transaction,
                         assetManager: AssetManagerProtocol, completion: (() -> Void)?)
 }
 
 extension ConfirmWireframeProtocol {
+    @MainActor
     func showSendStatus(_ status: Sora2SendStatus, on controller: UIViewController?, details: Transaction,
                         assetManager: AssetManagerProtocol, completion: (() -> Void)?) {
         showActivityDetails(on: controller, model: details, assetManager: assetManager, completion: completion)

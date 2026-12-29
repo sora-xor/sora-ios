@@ -212,7 +212,7 @@ import XCTest
   func testPublishedSnapshotDoesNotKeepTheModelAlive() throws {
     var f: BackupPasswordModelFixture? = make()
     let item = try row(f!)
-    weak var model = f?.model
+    weak let model = f?.model
     f = nil
     XCTAssertNil(model)
     withExtendedLifetime(item) {}
@@ -590,9 +590,13 @@ private final class BackupPasswordImporter: AccountImportInteractorInputProtocol
   }
 }
 
-private final class DriveBindingAuthorizer: NSObject, GTMFetcherAuthorizationProtocol {
+private final class DriveBindingAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
   let userEmail: String?
   init(userEmail: String?) { self.userEmail = userEmail }
+  func authorizeRequest(_ request: NSMutableURLRequest?, completionHandler handler: @escaping (Error?) -> Void) {
+    // Only the in-memory Drive fixture consumes this identity.
+    handler(URLError(.userAuthenticationRequired))
+  }
   func authorizeRequest(_ request: NSMutableURLRequest?, delegate: Any, didFinish selector: Selector) {}
   func stopAuthorization() {}
   func stopAuthorization(for request: URLRequest) {}
@@ -619,7 +623,7 @@ private final class DriveBindingUser: GIDGoogleUser {
   required init?(coder: NSCoder) { fatalError("not coded") }
   override var userID: String? { id }
   override var profile: GIDProfileData? { data }
-  override var fetcherAuthorizer: GTMFetcherAuthorizationProtocol { authorizer }
+  override var fetcherAuthorizer: GTMSessionFetcherAuthorizer { authorizer }
 }
 private final class DriveBindingSignIn: CloudStorageSignInProvider {
   var currentUser: GIDGoogleUser?
@@ -632,13 +636,13 @@ private final class DriveBindingSignIn: CloudStorageSignInProvider {
     signIns += 1; self.scopes.append(scopes); currentUser = chooses; afterChoice?(); completion(chooses, nil)
   }
   func signOut() { signOuts += 1; currentUser = nil }
-  func disconnect(completion: ((Error?) -> Void)?) { disconnects += 1; completion?(nil) }
+  func disconnect(completion: (@Sendable (Error?) -> Void)?) { disconnects += 1; completion?(nil) }
 }
 private struct DriveBindingTicket: GoogleServiceTicket {}
 /// One backup folder holding at most one backup file, as Drive lists them.
 private final class DriveBindingDrive: GoogleService {
   let address: String
-  var authorizer: GTMFetcherAuthorizationProtocol?
+  var authorizer: GTMSessionFetcherAuthorizer?
   var queries: [GTLRQueryProtocol] = []
   /// The account whose authorizer was in place when each request was made.
   var queryAccounts: [String?] = []
@@ -652,7 +656,7 @@ private final class DriveBindingDrive: GoogleService {
   var onPause: (() -> Void)?
   private var paused: CheckedContinuation<Void, Never>?
   init(address: String) { self.address = address }
-  func set(authorizer: GTMFetcherAuthorizationProtocol?) { self.authorizer = authorizer }
+  func set(authorizer: GTMSessionFetcherAuthorizer?) { self.authorizer = authorizer }
   func resume() { paused?.resume(); paused = nil }
   func executeQuery(_ query: GTLRQueryProtocol) async throws -> (ticket: GoogleServiceTicket, file: Any?) {
     queries.append(query); queryAccounts.append(authorizer?.userEmail ?? nil)
@@ -783,7 +787,7 @@ private struct RecoveryRecordTicket: GoogleServiceTicket {}
 private final class RecoveryRecordDrive: GoogleService {
   var responses: [Any]
   init(_ responses: [Any]) { self.responses = responses }
-  func set(authorizer: GTMFetcherAuthorizationProtocol?) {}
+  func set(authorizer: GTMSessionFetcherAuthorizer?) {}
   func executeQuery(_ query: GTLRQueryProtocol) async throws -> (ticket: GoogleServiceTicket, file: Any?) {
     guard !responses.isEmpty else { throw WalletCloudBackupRecoveryError.unavailable }
     return (RecoveryRecordTicket(), responses.removeFirst())

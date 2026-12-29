@@ -172,6 +172,7 @@
 "pool.share.title.1" = "Your pool share";
 "common.deposit" = "Deposit";
 "add.liquidity.title" = "Add Liquidity";
+"add.liquidity.pool.share.title" = "Your pool share staked will be";
 "add.liquidity.alert.text" = "You will earn fees proportional to your share of the pool from liquidity provision.";
 "common.supply" = "Supply";
 "remove.liquidity.title" = "Remove liquidity";
@@ -459,7 +460,6 @@
 "Time unavailable" = "Time unavailable";
 "From %@ at %@ to %@ at %@. Vertical scale: 0%% to 100%%. Snapshots run from oldest to newest at equal spacing." = "From %@ at %@ to %@ at %@. Vertical scale: 0%% to 100%%. Snapshots run from oldest to newest at equal spacing.";
 "Probability history will appear after at least two snapshots are indexed." = "Probability history will appear after at least two snapshots are indexed.";
-"" = "";
 "%@ units · Pending asset recovery" = "%@ units · Pending asset recovery";
 "A signature can authorize an action in the requesting app. Sign only if you understand and agree to the complete message above." = "A signature can authorize an action in the requesting app. Sign only if you understand and agree to the complete message above.";
 "Account" = "Account";
@@ -1105,6 +1105,7 @@
 "Update iOS" = "Update iOS";
 "This iOS is missing security updates, and web attacks that steal wallets target out-of-date iOS. Update in Settings › General › Software Update." = "This iOS is missing security updates, and web attacks that steal wallets target out-of-date iOS. Update in Settings › General › Software Update.";
 "Not now" = "Not now";
+"Use Taira for testnet balances and activity. You can create and copy your Nexus production address before the production network launches. Testnet funds have no monetary value." = "Use Taira for testnet balances and activity. You can create and copy your Nexus production address before the production network launches. Testnet funds have no monetary value.";
 "Open this site?" = "Open this site?";
 "The market's creator chose this link, not SORA." = "The market's creator chose this link, not SORA.";
 "Open" = "Open";

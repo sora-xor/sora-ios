@@ -66,9 +66,9 @@ class GIDSignInMock: GIDSignIn {
         disconnectCompletionCallsCount > 0
     }
 
-    var disconnectCompletionClosure: ((((Error?) -> Void)?) -> Void)?
+    var disconnectCompletionClosure: (((@Sendable (Error?) -> Void)?) -> Void)?
 
-    override func disconnect(completion: ((Error?) -> Void)? = nil) {
+    override func disconnect(completion: (@Sendable (Error?) -> Void)? = nil) {
         disconnectCompletionCallsCount += 1
         disconnectCompletionClosure?(completion)
     }

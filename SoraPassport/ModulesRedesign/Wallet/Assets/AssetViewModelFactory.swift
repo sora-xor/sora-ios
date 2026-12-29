@@ -179,7 +179,7 @@ extension AssetViewModelFactory {
     
     func createAssetViewModel(with asset: AssetInfo, fiatData: [PIExactFiatData], mode: WalletViewMode, priceDelta: Decimal? = nil) -> AssetViewModel? {
         
-        let isRTL = LocalizationManager.shared.isRightToLeft
+
         
         var fiatText = ""
         if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {

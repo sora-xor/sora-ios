@@ -37,8 +37,10 @@ protocol ChangeAccountPresenterProtocol: AnyObject {
 }
 
 protocol ChangeAccountWireframeProtocol: AnyObject {
+    @MainActor
     func showStart(from view: UIViewController, completion: @escaping () -> Void)
     func showEdit(account: AccountItem, from controller: UIViewController)
+    @MainActor
     func showExportAccounts(accounts: [AccountItem], from controller: UIViewController)
     func showSignUp(from view: UIViewController, completion: @escaping () -> Void)
     func showAccountRestore(from view: UIViewController, completion: @escaping () -> Void)

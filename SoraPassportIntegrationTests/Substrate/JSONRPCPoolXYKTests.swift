@@ -37,7 +37,7 @@ class JSONRPCPoolXYKTests: NetworkBaseTests {
 
         do {
             guard let data = try operation.extractResultData(),
-                  let balances = data.underlyingValue
+                  data.underlyingValue != nil
             else {
                 XCTFail("No account balance")
                 return
@@ -73,7 +73,7 @@ class JSONRPCPoolXYKTests: NetworkBaseTests {
 
         do {
             guard let data = try operation.extractResultData(),
-                  let balances = data.underlyingValue
+                  data.underlyingValue != nil
             else {
                 XCTFail("No account balances")
                 return
@@ -186,7 +186,7 @@ class JSONRPCPoolXYKTests: NetworkBaseTests {
         do {
             let result = try operation.extractResultData(throwing: BaseOperationError.parentOperationCancelled)
 
-            guard let poolProperties = result.underlyingValue else {
+            guard result.underlyingValue != nil else {
                 XCTFail("No PoolProperties")
                 return
             }
@@ -225,7 +225,7 @@ class JSONRPCPoolXYKTests: NetworkBaseTests {
         operationQueue.addOperations([operation], waitUntilFinished: true)
 
         do {
-            guard let poolReserves = try operation.extractResultData()?.underlyingValue else {
+            guard try operation.extractResultData()?.underlyingValue != nil else {
                 XCTFail("No Pool Reserves")
                 return
             }

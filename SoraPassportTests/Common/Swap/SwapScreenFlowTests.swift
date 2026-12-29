@@ -794,8 +794,7 @@ final class SwapScreenFlowTests: XCTestCase {
             if #available(iOS 17.0, *) { root.traitOverrides.userInterfaceStyle = .light }
             if let textSize {
                 // Off screen a root's trait overrides reach nothing below it; a parent's override for its child does.
-                root.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: textSize),
-                                                forChild: screen.navigation)
+                root.setTestContentSize(textSize, forChild: screen.navigation)
             }
             root.additionalSafeAreaInsets = phone.height > 700
                 ? UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0) : UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)

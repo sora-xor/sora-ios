@@ -87,7 +87,7 @@ final class CloudStorageServiceTests: XCTestCase {
 
     func testSignInIfNeededWithError() async throws {
         // arrange
-        signInProvider?.signInClosure = { [weak self] _, _, _, completion in
+        signInProvider?.signInClosure = { _, _, _, completion in
             completion?(nil, CloudStorageServiceError.notAuthorized)
         }
 
@@ -267,11 +267,15 @@ extension CloudStorageServiceTests {
     final class NamedGoogleUser: GIDGoogleUser {
         private let authorizer = TestAuthorizer()
         override var userID: String? { "cloud-storage-tests-user" }
-        override var fetcherAuthorizer: GTMFetcherAuthorizationProtocol { authorizer }
+        override var fetcherAuthorizer: GTMSessionFetcherAuthorizer { authorizer }
     }
 
-    final class TestAuthorizer: NSObject, GTMFetcherAuthorizationProtocol {
+    final class TestAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
         var userEmail: String? { nil }
+        func authorizeRequest(_ request: NSMutableURLRequest?, completionHandler handler: @escaping (Error?) -> Void) {
+            // The in-memory Drive service needs an identity only.
+            handler(URLError(.userAuthenticationRequired))
+        }
         func authorizeRequest(_ request: NSMutableURLRequest?, delegate: Any, didFinish selector: Selector) {}
         func stopAuthorization() {}
         func stopAuthorization(for request: URLRequest) {}

@@ -826,7 +826,7 @@ final class ImportValidationLifecycleTests: XCTestCase {
             let callback = try XCTUnwrap(operation.completionBlock)
             let completed = expectation(description: "Abandoned operation cleaned up")
             operation.completionBlock = { callback(); completed.fulfill() }
-            weak var subject = f.interactor
+            weak let subject = f.interactor
             f.interactor = nil
             XCTAssertNil(subject)
             f.queue.isSuspended = false

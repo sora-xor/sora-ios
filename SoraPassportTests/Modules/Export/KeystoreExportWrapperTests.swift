@@ -71,7 +71,7 @@ class KeystoreExportWrapperTests: XCTestCase {
             let expectedKeystore = InMemoryKeychain()
             let expectedSettings = InMemorySettingsManager()
 
-            try? AccountCreationHelper.createAccountFromMnemonic(
+            try AccountCreationHelper.createAccountFromMnemonic(
                 testMnemonic,
                 cryptoType: .sr25519,
                 name: username,
@@ -80,11 +80,9 @@ class KeystoreExportWrapperTests: XCTestCase {
                 settings: expectedSettings
             )
 
-            let account = expectedSettings.currentAccount!
-            let secretKey = try expectedKeystore.fetchSecretKeyForAddress(account.address)
-
-            let expectedSeedData = try expectedKeystore.fetchSeedForAddress(account.address)
-            let expectedRawSeed = expectedSeedData?.toHex(includePrefix: true)
+            let account = try XCTUnwrap(expectedSettings.currentAccount)
+            let expectedSeedData = try XCTUnwrap(expectedKeystore.fetchSeedForAddress(account.address))
+            let expectedRawSeed = expectedSeedData.toHex(includePrefix: true)
 
             XCTAssertEqual(testRawSeed, expectedRawSeed)
 

@@ -508,7 +508,7 @@ private final class FacadeFixture {
         ]),
           nodeOperationFactory: node, coingeckoOperationFactory: prices,
           polkaswapNetworkOperationFactory: PolkaswapNetworkOperationFactory(engine: engine),
-          chainStorage: AnyDataProviderRepository(chain), localStorageIdFactory: try ChainStorageIdFactory(chain: .sora),
+          chainStorage: AnyDataProviderRepository(chain), localStorageIdFactory: try LocalStorageKeyFactory.ChainKeys(chain: .sora),
           txStorage: AnyDataProviderRepository(transactions), contactsOperationFactory: contacts,
           accountsRepository: AnyDataProviderRepository(accounts), address: address, networkType: SoraPassport.Chain.sora.addressType(),
           assetManager: assets, totalPriceAssetId: nil, runtimeService: FacadeRuntime(),
@@ -895,14 +895,22 @@ final class HistoryFilterBoundaryTests: XCTestCase {
     }
     func testLegacyHistoryCompletionDeliversAnAuthoritativeEmptySuccessOnce() async {
         let s = service(), done = expectation(description: "history callback")
-        s.getHistory(count: 10, assetId: nil) { result in
-            do { XCTAssertTrue(try result.get().isEmpty) } catch { XCTFail("Unexpected history failure: \(error)") }; done.fulfill()
+        let getHistory = s.getHistory(count:assetId:completion:)
+        done.assertForOverFulfill = true
+        getHistory(10, nil) { result in
+            switch result {
+            case .success(let transactions): XCTAssertTrue(transactions.isEmpty)
+            case .failure(let error): XCTFail("Unexpected history failure: \(error)")
+            }
+            done.fulfill()
         }
         await fulfillment(of: [done], timeout: 2)
     }
     func testLegacyHistoryCompletionPropagatesReadFailure() async {
         let s = service(fails: true), done = expectation(description: "history error callback")
-        s.getHistory(count: 10, assetId: nil) { result in
+        let getHistory = s.getHistory(count:assetId:completion:)
+        done.assertForOverFulfill = true
+        getHistory(10, nil) { result in
             guard case .failure(let e) = result else { XCTFail("Failure became success"); done.fulfill(); return }
             XCTAssertEqual((e as? URLError)?.code, .timedOut); done.fulfill()
         }
@@ -910,7 +918,9 @@ final class HistoryFilterBoundaryTests: XCTestCase {
     }
     func testLegacyPageCompletionPreservesPaginationAndStaleReadQualification() async {
         let s = service(), done = expectation(description: "page callback")
-        s.getPageHistory(count: 10, page: 2, assetId: nil) { result in
+        let getPage = s.getPageHistory(count:page:assetId:completion:)
+        done.assertForOverFulfill = true
+        getPage(10, 2, nil) { result in
             do {
                 let p = try result.get(); XCTAssertTrue(p.transactions.isEmpty); XCTAssertTrue(p.endReached)
                 XCTAssertTrue(p.mayOmitIncomingTransfers); XCTAssertEqual(p.cachedAt, Date(timeIntervalSince1970: 100))
@@ -920,7 +930,9 @@ final class HistoryFilterBoundaryTests: XCTestCase {
     }
     func testLegacyPageCompletionPropagatesReadFailure() async {
         let s = service(fails: true), done = expectation(description: "page error callback")
-        s.getPageHistory(count: 10, page: 2, assetId: nil) { result in
+        let getPage = s.getPageHistory(count:page:assetId:completion:)
+        done.assertForOverFulfill = true
+        getPage(10, 2, nil) { result in
             guard case .failure(let e) = result else { XCTFail("Failure became success"); done.fulfill(); return }
             XCTAssertEqual((e as? URLError)?.code, .timedOut); done.fulfill()
         }

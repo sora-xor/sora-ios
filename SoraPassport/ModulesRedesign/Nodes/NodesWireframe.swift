@@ -33,6 +33,6 @@ final class NodesWireframe: NodesWireframeProtocol {
             fatalError()
         }
 
-        _ = SplashPresenterFactory.createSplashPresenter(with: rootWindow)
+        SplashPresenterFactory.createSplashPresenter(with: rootWindow)
     }
 }

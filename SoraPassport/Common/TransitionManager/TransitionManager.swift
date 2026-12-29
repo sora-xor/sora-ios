@@ -111,7 +111,7 @@ final class TransitionCoordinator: NSObject, UINavigationControllerDelegate {
 
 
 extension UINavigationController {
-    static private var coordinatorHelperKey = "UINavigationController.TransitionCoordinatorHelper"
+    private static var coordinatorHelperKey: UInt8 = 0
 
     var transitionCoordinatorHelper: TransitionCoordinator? {
         return objc_getAssociatedObject(self, &UINavigationController.coordinatorHelperKey) as? TransitionCoordinator

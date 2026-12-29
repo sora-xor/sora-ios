@@ -24,10 +24,11 @@ protocol SecuredPresentable: AnyObject {
 }
 
 private struct SecuredPresentableConstants {
-    static var securityViewKey = "co.jp.sora.secure.view"
+    static var securityViewKey: UInt8 = 0
 }
 
-private let securePresentation = UUID().uuidString
+// All presenters share the same association owner across calls.
+private let securePresentation = NSObject()
 
 extension SecuredPresentable {
     private var securityView: UIView? {
@@ -46,7 +47,7 @@ extension SecuredPresentable {
     }
 
     private var presentationView: UIView? {
-        return UIApplication.shared.keyWindow
+        return UIApplication.shared.soraWindowScene?.keyWindow
     }
 }
 

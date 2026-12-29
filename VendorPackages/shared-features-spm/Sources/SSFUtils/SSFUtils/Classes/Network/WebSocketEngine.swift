@@ -411,6 +411,25 @@ extension WebSocketEngine {
         return targetId
     }
 
+    /// The response may already be queued for decoding and its short id
+    /// reused. Only retire the original operation while holding the mutex.
+    func cancelOperation(_ identifier: UInt16, owner: ObjectIdentifier) {
+        mutex.lock()
+        defer { mutex.unlock() }
+        if let index = pendingRequests.firstIndex(where: {
+            $0.requestId == identifier && $0.options.operationID == owner
+        }) {
+            pendingRequests.remove(at: index)
+        } else if let active = inProgressRequests[identifier], active.options.operationID == owner {
+            // A sent message cannot be recalled. Reserve its id until the
+            // reply or disconnect, without retaining or replaying the payload.
+            inProgressRequests[identifier] = JSONRPCRequest(
+                requestId: identifier, data: Data(),
+                options: JSONRPCOptions(resendOnReconnect: false), responseHandler: nil
+            )
+        }
+    }
+
     func cancelRequestForLocalId(_ identifier: UInt16) {
         if let index = pendingRequests.firstIndex(where: { $0.requestId == identifier }) {
             let request = pendingRequests.remove(at: index)

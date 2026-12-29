@@ -96,8 +96,6 @@ public extension WalletLanguage {
         case .swedish: return "sv"
         case .thai: return "th"
         case .new(let val): return val
-        default:
-            return Self.defaultLanguage.rawValue
         }
     }
 

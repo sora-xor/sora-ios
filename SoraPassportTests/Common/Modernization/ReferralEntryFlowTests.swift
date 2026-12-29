@@ -31,7 +31,7 @@ final class ReferralEntryFlowTests: XCTestCase {
     func testCellValidActivationReachesItsInteractorOnce() throws { let input = ReferralEntryInput(), m = model(input,enabled:true); m.address = "friend"; let c = bound(m); try button(c).sendActions(for:.touchUpInside); XCTAssertEqual(input.sent,["0x01020304"]) }
     func testCellAppliesCurrentPublishedValidation() async throws { let input = ReferralEntryInput(), m = model(input); let c = bound(m); m.isEnabled = true; await settle(); XCTAssertTrue(try button(c).isEnabled); m.isEnabled = false; await settle(); XCTAssertFalse(try button(c).isEnabled) }
     func testCellRebindingIgnoresTheOldModelsPublishedValidation() async throws { let input = ReferralEntryInput(), first = model(input), second = model(input,enabled:true); let c = bound(first); c.bind(viewModel:second); await settle(); first.isEnabled = false; await settle(); XCTAssertTrue(try button(c).isEnabled) }
-    func testCellRebindingReleasesTheOldModel() { let input = ReferralEntryInput(); var old:ReferrerLinkViewModel? = model(input); weak var observed = old; let c = bound(old!); let current = model(input); c.bind(viewModel:current); old = nil; XCTAssertNil(observed) }
+    func testCellRebindingReleasesTheOldModel() { let input = ReferralEntryInput(); var old:ReferrerLinkViewModel? = model(input); weak let observed = old; let c = bound(old!); let current = model(input); c.bind(viewModel:current); old = nil; XCTAssertNil(observed) }
     func testRepeatedCellBindingDoesNotDuplicateActions() throws { let input = ReferralEntryInput(), m = model(input,enabled:true); m.address = "friend"; let c = bound(m); c.bind(viewModel:m); try button(c).sendActions(for:.touchUpInside); XCTAssertEqual(input.sent.count,1) }
     func testReplacementCellModelOwnsActivation() throws { let first = ReferralEntryInput(), second = ReferralEntryInput(), a = model(first,enabled:true), b = model(second,enabled:true); a.address = "friend"; b.address = "friend"; let c = bound(a); c.bind(viewModel:b); try button(c).sendActions(for:.touchUpInside); XCTAssertTrue(first.sent.isEmpty); XCTAssertEqual(second.sent.count,1) }
     func testReferralTextFieldDoesNotAutocorrectAddresses() throws { let c = bound(model(ReferralEntryInput())); let f = try field(c); XCTAssertEqual(f.autocorrectionType,.no); XCTAssertEqual(f.autocapitalizationType,.none) }
@@ -239,7 +239,7 @@ final class ReferralPresentationLifecycleTests: XCTestCase {
     func testPresenterDoesNotRetainTheScreenOrOutput() {
         let presenter = InputLinkPresenter()
         var view: ReferralPresenterView? = ReferralPresenterView(), output: ReferralPresenterOutput? = ReferralPresenterOutput()
-        weak var oldView = view; weak var oldOutput = output
+        weak let oldView = view; weak let oldOutput = output
         presenter.view = view; presenter.output = output; view = nil; output = nil
         XCTAssertNil(oldView); XCTAssertNil(oldOutput)
         presenter.handleCompletion(.failure(ReferralLifecycleFailure.offline))

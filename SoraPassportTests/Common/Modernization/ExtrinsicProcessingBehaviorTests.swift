@@ -12,8 +12,7 @@ final class ExtrinsicProcessingBehaviorTests: XCTestCase {
   private let alice = Data(repeating: 3, count: 32), bob = Data(repeating: 4, count: 32),
     carol = Data(repeating: 5, count: 32)
   private static let coder: Result<RuntimeCoderFactory, Error> = Result {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let root = RepositoryFixtures.root
     let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(
       chainId: PIIndexerClient.soraMainnetGenesis,
       runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(
@@ -21,8 +20,7 @@ final class ExtrinsicProcessingBehaviorTests: XCTestCase {
         metadata: Data(
           contentsOf: root.appendingPathComponent(
             "Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-      ownTypes: Data(
-        contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),
+      ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"),
       dataHasher: .twox256)
     return RuntimeCoderFactory(
       catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131,

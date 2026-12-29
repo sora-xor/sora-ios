@@ -317,7 +317,7 @@ final class SendStatusScreenTests: XCTestCase {
     let label = try XCTUnwrap(labels(in: screen.view).first { $0.accessibilityIdentifier == "send.status.amount" })
     for (width, category) in [(CGFloat(320), UIContentSizeCategory.accessibilityExtraExtraExtraLarge),
                               (CGFloat(650), .large), (CGFloat(393), .large), (CGFloat(320), .large)] {
-      parent.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: screen)
+      parent.setTestContentSize(category, forChild: screen)
       parent.view.frame = CGRect(x: 0, y: 0, width: width, height: 548)
       screen.view.frame = parent.view.bounds
       parent.view.layoutIfNeeded()
@@ -348,7 +348,7 @@ final class SendStatusScreenTests: XCTestCase {
           clock: { self.time })
         let parent = UIViewController()
         parent.addChild(screen)
-        parent.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: screen)
+        parent.setTestContentSize(category, forChild: screen)
         parent.view.frame = CGRect(origin: .zero, size: size)
         parent.view.addSubview(screen.view)
         screen.view.frame = parent.view.bounds

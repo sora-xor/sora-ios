@@ -33,6 +33,7 @@ xcodebuild test -project SoraPassport.xcodeproj -scheme SoraPassport -configurat
     -only-testing:SoraPassportIntegrationTests -only-testing:SoraPassportUITests \
     -parallel-testing-enabled NO -enableCodeCoverage YES -collect-test-diagnostics never -jobs 4 \
     -resultBundlePath "$coverage_output/application.xcresult" \
+    LM_FORCE_LINK_GENERATION=YES \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ONLY_ACTIVE_ARCH=YES \
     > "$coverage_output/application.log" 2>&1
 xcrun xccov view --report --json "$coverage_output/application.xcresult" > "$coverage_output/application.json"

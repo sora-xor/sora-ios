@@ -13,7 +13,7 @@ import RswiftCore
 import XcodeEdit
 
 // Argument convertibles
-extension AccessLevel: ArgumentConvertible, CustomStringConvertible {
+extension AccessLevel: @retroactive ArgumentConvertible, @retroactive CustomStringConvertible {
   public init(parser: ArgumentParser) throws {
     guard let value = parser.shift() else { throw ArgumentError.missingValue(argument: nil) }
     guard let level = AccessLevel(rawValue: value) else { throw ArgumentError.invalidType(value: value, type: "AccessLevel", argument: nil) }

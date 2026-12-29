@@ -22,6 +22,7 @@ import SoraUIKit
 import RobinHood
 
 protocol ConfirmPassphraseWireframeProtocol: AlertPresentable {
+    @MainActor
     func proceed(on controller: UIViewController?)
 }
 

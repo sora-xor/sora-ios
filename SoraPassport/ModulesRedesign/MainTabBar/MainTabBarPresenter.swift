@@ -33,15 +33,24 @@ extension MainTabBarPresenter: MainTabBarPresenterProtocol {
 
 extension MainTabBarPresenter: MainTabBarInteractorOutputProtocol {
     func didUserChange() {
-        wireframe.recreateWalletViewController(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.recreateWalletViewController(on: view)
+        }
     }
     
     func didLanguageChange() {
-        wireframe.recreateWalletViewController(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.recreateWalletViewController(on: view)
+        }
     }
 
     func didReceiveWalletAssetList() {
-        wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        }
     }
     
     func didEndTransaction() {
@@ -53,23 +62,32 @@ extension MainTabBarPresenter: MainTabBarInteractorOutputProtocol {
     }
 
     func didReloadSelectedNetwork() {
-        wireframe.showNewWalletView(on: view)
-        // The reload above reads the asset list again. If it was the first
-        // list, the manager no longer sees the wallet as empty and posts no
-        // event for it, while the other tabs are still built without assets.
-        wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showNewWalletView(on: view)
+            // The reload above reads the asset list again. If it was the first
+            // list, the manager no longer sees the wallet as empty and posts no
+            // event for it, while the other tabs are still built without assets.
+            wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        }
     }
 
     func didUpdateWalletInfo() {
-        wireframe.reloadWalletContent()
-        wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.reloadWalletContent()
+            wireframe.rebuildWalletForArrivedAssetListIfNeeded(on: view)
+        }
     }
 
     func didRequestImportAccount() {
         wireframe.presentAccountImport(on: view)
     }
     func didRequestMigration(with service: MigrationServiceProtocol) {
-        wireframe.presentClaim(on: view, with: service)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.presentClaim(on: view, with: service)
+        }
     }
 
     func didEndMigration() {

@@ -91,7 +91,7 @@ final class WebSocketStorageFlowTests: XCTestCase {
     func testContainerReleaseCancelsItsSubscriptionAndIgnoresLateDelivery() throws {
         let engine = StorageFlowEngine(), child = StorageFlowChild(key)
         var container: StorageSubscriptionContainer? = StorageSubscriptionContainer(engine: engine, children: [child], logger: Logger.shared)
-        weak var weakContainer = container; container = nil; XCTAssertNil(weakContainer); XCTAssertEqual(engine.cancelled, [1])
+        weak let weakContainer = container; container = nil; XCTAssertNil(weakContainer); XCTAssertEqual(engine.cancelled, [1])
         try engine.update(changes: [["0x0102", "0x01"]]); XCTAssertTrue(child.values.isEmpty)
     }
     func testFailedSubscriptionDoesNotCancelAnUnissuedIdentifier() {

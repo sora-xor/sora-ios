@@ -338,17 +338,18 @@ private enum ProductionEvidenceHost {
     private static let maximumAppBytes: Int64 = 8 * 1_024 * 1_024 * 1_024
     private static let maximumFileCount = 100_000
 
+    private static func requireReleaseDevice() throws {
+        #if targetEnvironment(simulator)
+        throw MigrationEvidenceError("migration evidence cannot run on a simulator")
+        #elseif DEBUG
+        throw MigrationEvidenceError("migration evidence requires the Release production host")
+        #endif
+    }
+
     static func verifyInstalledTree(
         bindings: MigrationEvidenceBindings
     ) throws -> InstalledAppTreeBinding {
-        #if targetEnvironment(simulator)
-        throw MigrationEvidenceError("migration evidence cannot run on a simulator")
-        #endif
-
-        #if DEBUG
-        throw MigrationEvidenceError("migration evidence requires the Release production host")
-        #endif
-
+        try requireReleaseDevice()
         let environment = ProcessInfo.processInfo.environment
         guard
             environment["SIMULATOR_UDID"] == nil,

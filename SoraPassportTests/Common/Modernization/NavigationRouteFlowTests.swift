@@ -101,7 +101,7 @@ final class NavigationRouteFlowTests: XCTestCase {
         let model = try XCTUnwrap(view.viewModel as? PoolDetailsViewModel); model.dismissed(); XCTAssertEqual(dismissals, 1); XCTAssertTrue(model.view === view)
     }
     func testRoutesHoldTheirPresentingControllerWeakly() throws {
-        let f = try make(); let route = f.assetRoute(); var host: RouteHost? = RouteHost(); weak var observed = host
+        let f = try make(); let route = f.assetRoute(); var host: RouteHost? = RouteHost(); weak let observed = host
         route.controller = host; host = nil; XCTAssertNil(observed)
         route.showReceive(); XCTAssertTrue(f.host.shown.isEmpty)
     }
@@ -372,7 +372,7 @@ final class ExplorePageCoverageTests: XCTestCase {
         XCTAssertEqual(f.prices.calls, 3)
     }
     func testReleasedPageUnsubscribesFromPriceRefreshes() async throws {
-        let f = try make(); var home: ExploreHomeViewModel? = f.home(); weak var reference = home
+        let f = try make(); var home: ExploreHomeViewModel? = f.home(); weak let reference = home
         home?.setup(); await waitUntil { f.prices.calls == 1 && home?.content.tokens != .loading }; home = nil
         await waitUntil { reference == nil }; let before = f.prices.calls
         NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil); try? await Task.sleep(nanoseconds: 20_000_000)
@@ -544,7 +544,7 @@ final class EditFlowCoverageTests: XCTestCase {
     }
     func testCardCallbackDoesNotRetainReleasedRowOrModel() throws {
         let (_, service, _) = try make(); var model: EditViewModel? = EditViewModel(editViewService: service, completion: nil)
-        model?.reloadView(); weak var weakModel = model; weak var weakRow = try item(model!); let callback = weakRow?.onTap
+        model?.reloadView(); weak let weakModel = model; weak let weakRow = try item(model!); let callback = weakRow?.onTap
         model = nil; XCTAssertNil(weakModel); XCTAssertNil(weakRow); callback?(1)
         XCTAssertEqual(ApplicationConfig.shared.getAvailableApplicationSections(), [1, 3, 2])
     }
@@ -1067,7 +1067,7 @@ final class ReferralFactoryAssemblyCoverageTests: XCTestCase {
     func testInputLinkFactoryDoesNotRetainTheNavigationDelegate() throws {
         let f = try RouteFixture(); var output: ReferralRouteOutput? = ReferralRouteOutput()
         let view = try XCTUnwrap(ReferralViewFactory.createInputLinkView(with: XCTUnwrap(output), dependencies: dependencies(f)) as? InputLinkViewController)
-        let presenter = try XCTUnwrap(view.presenter as? InputLinkPresenter); weak var weakOutput = output; output = nil
+        let presenter = try XCTUnwrap(view.presenter as? InputLinkPresenter); weak let weakOutput = output; output = nil
         XCTAssertNil(weakOutput); XCTAssertNil(presenter.output)
     }
     func testBondFactoryKeepsFeeAndStartsWithoutBondedInvitations() throws {
@@ -1213,9 +1213,10 @@ final class CardPresentationTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        previousWindow = UIApplication.shared.keyWindow
+        let scene = UIApplication.shared.soraWindowScene
+        previousWindow = scene?.keyWindow
         presenter = UIViewController()
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+        if let scene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: UIScreen.main.bounds)

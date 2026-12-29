@@ -1,95 +1,19 @@
 import Foundation
 import RobinHood
 
-public final class AwaitOperation<ResultType>: BaseOperation<ResultType> {
-    private lazy var lockQueue: DispatchQueue = .init(
-        label: "co.jp.soramitsu.ssfUtils.awaitOpeation",
-        attributes: .concurrent
-    )
-
-    override public var isAsynchronous: Bool {
-        true
-    }
-
-    private var _isExecuting: Bool = false
-    override public private(set) var isExecuting: Bool {
-        get {
-            lockQueue.sync { () -> Bool in
-                _isExecuting
-            }
-        }
-        set {
-            willChangeValue(forKey: "isExecuting")
-            lockQueue.sync(flags: [.barrier]) {
-                _isExecuting = newValue
-            }
-            didChangeValue(forKey: "isExecuting")
-        }
-    }
-
-    private var _isFinished: Bool = false
-    override public private(set) var isFinished: Bool {
-        get {
-            lockQueue.sync { () -> Bool in
-                _isFinished
-            }
-        }
-        set {
-            willChangeValue(forKey: "isFinished")
-            lockQueue.sync(flags: [.barrier]) {
-                _isFinished = newValue
-            }
-            didChangeValue(forKey: "isFinished")
-        }
-    }
-
-    /// Closure to execute to produce operation result.
+// The closure is immutable. The base class owns its single task and serializes
+// completion with cancellation. Callers remain responsible for closure captures.
+public final class AwaitOperation<ResultType>: RobinHoodAsyncOperation<ResultType>, @unchecked Sendable {
     public let closure: () async throws -> ResultType
-
-    /**
-     *  Create closure operation.
-     *
-     *  - parameters:
-     *    - closure: Closure to execute to produce operation result.
-     */
 
     public init(closure: @escaping () async throws -> ResultType) {
         self.closure = closure
-    }
-
-    override public func start() {
-        isFinished = false
-        isExecuting = true
-        main()
-    }
-
-    override public func main() {
-        super.main()
-
-        if isCancelled {
-            finish()
-            return
-        }
-
-        if result != nil {
-            finish()
-            return
-        }
-
-        Task {
+        super.init(start: { complete in
             do {
-                let executionResult = try await closure()
-                result = .success(executionResult)
-                finish()
+                complete(.success(try await closure()))
             } catch {
-                result = .failure(error)
-                finish()
+                complete(.failure(error))
             }
-        }
-    }
-
-    private func finish() {
-        isExecuting = false
-        isFinished = true
+        })
     }
 }

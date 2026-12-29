@@ -15,8 +15,7 @@ final class RuntimeVersionSubscriptionTests: XCTestCase {
     let manager: VersionManager
   }
   private func make() throws -> Fixture {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let root = RepositoryFixtures.root
     let bytes = try Data(
       contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")
     )

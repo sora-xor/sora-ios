@@ -1,7 +1,14 @@
 import BigInt
 import Foundation
 
-extension BigUInt: LosslessStringConvertible {
+// Preserve the existing decimal wire format and public generic constraint.
+#if compiler(>=6.0)
+extension BigUInt: @retroactive LosslessStringConvertible {}
+#else
+extension BigUInt: LosslessStringConvertible {}
+#endif
+
+extension BigUInt {
     public init?(_ description: String) {
         self.init(description, radix: 10)
     }

@@ -150,45 +150,54 @@ extension PoolListViewModel: PoolListViewModelProtocol {
 
 extension PoolListViewModel: PoolsServiceOutput {
     func loaded(pools: [PoolInfo]) {
-        Task {
+        Task { @MainActor in
             if pools.isEmpty {
                 dismiss?(false)
             }
-            
-            self.poolItems = try await pools.concurrentMap { pool in
-                let fiatData = await self.fiatService.getFiat()
-                
-                guard let viewModel = self.poolViewModelFactory.createPoolViewModel(with: pool, fiatData: fiatData, mode: .view) else {
-                    return nil
-                }
-                
-                let item = PoolListItem(poolInfo: pool, poolViewModel: viewModel)
-                item.tapHandler = { [weak self] in
-                    self?.showPoolDetails(poolInfo: pool)
-                }
-                item.favoriteHandle = { item in
-                    item.poolInfo.isFavorite = !item.poolInfo.isFavorite
-                }
-                return item
-            }.sorted { $0.poolViewModel.isFavorite && !$1.poolViewModel.isFavorite }
+
+            do {
+                self.poolItems = try await pools.concurrentMap { [self] pool in
+                    let fiatData = await self.fiatService.getFiat()
+
+                    guard let viewModel = self.poolViewModelFactory.createPoolViewModel(with: pool, fiatData: fiatData, mode: .view) else {
+                        return nil
+                    }
+
+                    let item = PoolListItem(poolInfo: pool, poolViewModel: viewModel)
+                    item.tapHandler = { [weak self] in
+                        self?.showPoolDetails(poolInfo: pool)
+                    }
+                    item.favoriteHandle = { item in
+                        item.poolInfo.isFavorite = !item.poolInfo.isFavorite
+                    }
+                    return item
+                }.sorted { $0.poolViewModel.isFavorite && !$1.poolViewModel.isFavorite }
+            } catch is CancellationError {
+                return
+            } catch {
+                Logger.shared.error("Unable to prepare pool list")
+            }
         }
     }
     
     func showPoolDetails(poolInfo: PoolInfo) {
         guard let assetManager = assetManager, let poolsService = poolsService else { return }
 
-        wireframe.showPoolDetails(on: view,
-                                  poolInfo: poolInfo,
-                                  assetManager: assetManager,
-                                  fiatService: fiatService,
-                                  poolsService: poolsService,
-                                  providerFactory: providerFactory,
-                                  operationFactory: operationFactory,
-                                  assetsProvider: assetsProvider,
-                                  marketCapService: marketCapService, 
-                                  farmingService: farmingService,
-                                  feeProvider: feeProvider,
-                                  dismissHandler: dismissIfNeeded)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showPoolDetails(on: view,
+                                      poolInfo: poolInfo,
+                                      assetManager: assetManager,
+                                      fiatService: fiatService,
+                                      poolsService: poolsService,
+                                      providerFactory: providerFactory,
+                                      operationFactory: operationFactory,
+                                      assetsProvider: assetsProvider,
+                                      marketCapService: marketCapService,
+                                      farmingService: farmingService,
+                                      feeProvider: feeProvider,
+                                      dismissHandler: dismissIfNeeded)
+        }
     }
 }
 

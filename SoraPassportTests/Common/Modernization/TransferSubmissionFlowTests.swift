@@ -492,7 +492,7 @@ private final class SubmissionFlowRoute: ConfirmWireframeProtocol {
   ) { transactions.append(model) }
 }
 @MainActor private final class SubmissionFlowView: UIViewController, ConfirmViewProtocol {
-  func dismiss(competion: (() -> Void)?) { competion?() }
+  nonisolated func dismiss(competion: (() -> Void)?) { competion?() }
 }
 private actor SubmissionFlowFiat: FiatServiceProtocol {
   func getFiat() async -> [PIExactFiatData] { [] }
@@ -649,7 +649,7 @@ final class Sora2SendStatusTests: XCTestCase {
     var steps: [SendStatusStep] = []
     var tracker: Sora2SendTracker? = Sora2SendTracker(hash: sentHash, patience: 0.02, eventCenter: events, journalOutcome: { _ in nil }) { steps.append($0) }
     XCTAssertEqual(events.observers.count, 1)
-    weak var released = tracker
+    weak let released = tracker
     tracker = nil
     XCTAssertNil(released)
     await settle()

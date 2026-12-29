@@ -8,7 +8,7 @@ import XCTest
 
 final class RuntimeIntegerBoundaryTests: XCTestCase {
     private static func makeCoder(spec: UInt32, tx: UInt32) throws -> RuntimeCoderFactory {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = RepositoryFixtures.root
         let chain = PIIndexerClient.soraMainnetGenesis
         let file = root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec\(spec).scale")
         let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(
@@ -16,7 +16,7 @@ final class RuntimeIntegerBoundaryTests: XCTestCase {
             runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(
                 chain: chain, version: spec, txVersion: tx, metadata: Data(contentsOf: file), resolver: nil
             ),
-            ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),
+            ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"),
             dataHasher: .twox256
         )
         return RuntimeCoderFactory(

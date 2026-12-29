@@ -21,6 +21,7 @@ import Then
 import Anchorage
 
 protocol ButtonCellDelegate {
+    @MainActor
     func buttonTapped()
 }
 

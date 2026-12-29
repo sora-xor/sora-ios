@@ -340,7 +340,7 @@ extension BaseAccountImportInteractor: AccountImportInteractorInputProtocol {
                 self?.importAccount(account, password: request.password)
             } catch {
                 // The presenter updates its screen with the failure.
-                await MainActor.run { self?.presenter.didReceiveAccountImport(error: error) }
+                await MainActor.run { [weak self] in self?.presenter.didReceiveAccountImport(error: error) }
             }
         }
     }

@@ -424,7 +424,7 @@ final class WalletRecoveryExporterBoundaryTests: XCTestCase {
   }
 }
 
-private final class RecoveryRepairFailingFileManager: FileManager, @unchecked Sendable {
+private final class RecoveryRepairFailingFileManager: FileManager {
   var failHiddenArchiveProtection = false
   override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String)
     throws

@@ -166,9 +166,9 @@ public final class CoreDataRepository<T: Identifiable, U: NSManagedObject> {
         }
     }
 
-    func call<T>(
-        block: @escaping (T, Error?) -> Void,
-        model: T,
+    func call<Model>(
+        block: @escaping (Model, Error?) -> Void,
+        model: Model,
         error: Error?,
         queue: DispatchQueue?
     ) {

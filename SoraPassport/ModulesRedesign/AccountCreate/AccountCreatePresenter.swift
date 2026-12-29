@@ -202,6 +202,7 @@ extension AccountCreatePresenter: AccountCreateInteractorOutputProtocol {
     func didReceive(words: [String], afterConfirmationFail: Bool) {
     }
     
+    @MainActor
     func didCompleteConfirmation(for account: AccountItem) {
         wireframe.proceed(on: view?.controller)
     }

@@ -19,8 +19,9 @@ import Foundation
 import SSFUtils
 import RobinHood
 
-final class ScaleDecoderOperation<T: ScaleDecodable>: BaseOperation<T?> {
-    var data: Data?
+// OperationQueue owns execution. Late-bound inputs and the inherited result are synchronized.
+final class ScaleDecoderOperation<T: ScaleDecodable>: BaseOperation<T?>, @unchecked Sendable {
+    @OperationSlot var data: Data?
 
     override func main() {
         super.main()

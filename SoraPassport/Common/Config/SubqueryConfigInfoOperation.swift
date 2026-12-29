@@ -19,7 +19,8 @@ import sorawallet
 import Foundation
 import SoraKeystore
 
-public final class SubqueryConfigInfoOperation<ResultType>: PIAsyncOperation<ResultType> {
+// Inputs are immutable after initialization. PIAsyncOperation serializes start, cancellation and completion.
+public final class SubqueryConfigInfoOperation<ResultType>: PIAsyncOperation<ResultType>, @unchecked Sendable {
     private let client: PIIndexerClient
     private let settings: SettingsManagerProtocol
 

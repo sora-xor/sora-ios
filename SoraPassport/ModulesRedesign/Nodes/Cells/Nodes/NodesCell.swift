@@ -22,6 +22,7 @@ import SoraUI
 import SoraUIKit
 
 protocol NodesCellDelegate: AnyObject {
+    @MainActor
     func onAction(_ action: NodeAction)
 }
 

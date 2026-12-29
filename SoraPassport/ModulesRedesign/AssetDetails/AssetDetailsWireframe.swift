@@ -23,20 +23,28 @@ import RobinHood
 import SoraFoundation
 
 protocol AssetDetailsWireframeProtocol {
+    @MainActor
     func showActivity(assetId: String)
 
+    @MainActor
     func showActivityDetails(model: Transaction)
     
+    @MainActor
     func showSwap()
     
+    @MainActor
     func showReceive()
     
+    @MainActor
     func showSend()
 
+    @MainActor
     func showBridge()
     
+    @MainActor
     func showFrozenBalance(frozenDetailViewModels: [BalanceDetailViewModel])
 
+    @MainActor
     func showPoolDetails(poolInfo: PoolInfo,
                          poolsService: PoolsServiceInputProtocol)
 }

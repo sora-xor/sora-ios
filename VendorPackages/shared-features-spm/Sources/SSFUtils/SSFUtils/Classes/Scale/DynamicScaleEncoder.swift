@@ -111,7 +111,7 @@ extension DynamicScaleEncoder: DynamicScaleEncoding {
 
         if node is BoolNode {
             try handleBoolOption(for: json.boolValue)
-            Log.write("DynamicScale", message: "append option bool: \(json.boolValue)")
+            Log.write("DynamicScale", message: "append option bool: \(String(describing: json.boolValue))")
         } else {
             handleCommonOption(for: json)
 

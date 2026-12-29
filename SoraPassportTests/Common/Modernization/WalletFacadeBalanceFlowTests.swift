@@ -356,8 +356,7 @@ private final class FacadeBalanceFixture {
   let facade: WalletNetworkFacade
   let address: String
   static let coder: Result<RuntimeCoderFactory, Error> = Result {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let root = RepositoryFixtures.root
     let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(
       chainId: PIIndexerClient.soraMainnetGenesis,
       runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(
@@ -365,8 +364,7 @@ private final class FacadeBalanceFixture {
         metadata: Data(
           contentsOf: root.appendingPathComponent(
             "Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-      ownTypes: Data(
-        contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),
+      ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"),
       dataHasher: .twox256)
     return RuntimeCoderFactory(
       catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131,
@@ -386,7 +384,7 @@ private final class FacadeBalanceFixture {
           identifier: id, name: LocalizableResource { _ in id }, symbol: id, precision: precision)
       })
     let chain = AnyDataProviderRepository(InMemoryDataProviderRepository<ChainStorageItem>())
-    let ids = try ChainStorageIdFactory(chain: .sora)
+    let ids = try LocalStorageKeyFactory.ChainKeys(chain: .sora)
     let request = StorageRequestFactory(
       remoteFactory: StorageKeyFactory(), operationManager: OperationManager())
     let signer = FacadeBalanceNoSigner()

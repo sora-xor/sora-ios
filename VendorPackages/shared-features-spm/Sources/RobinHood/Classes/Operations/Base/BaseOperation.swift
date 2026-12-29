@@ -20,6 +20,36 @@ public enum BaseOperationError: Error {
     case unexpectedDependentResult
 }
 
+/// Protects the optional value exchanged between configuration, execution and
+/// cancellation. Callers still own the contents of reference-type payloads.
+/// Release a displaced value only after unlocking, since deinit may reenter.
+@propertyWrapper
+public final class OperationSlot<Value> {
+    private let lock = NSLock()
+    private var storage: Value?
+
+    public init(wrappedValue: Value? = nil) {
+        storage = wrappedValue
+    }
+
+    public var wrappedValue: Value? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+        set { _ = replace(with: newValue) }
+    }
+
+    private func replace(with next: Value?) -> Value? {
+        lock.lock()
+        let previous = storage
+        storage = next
+        lock.unlock()
+        return previous
+    }
+}
+
 /**
  *  Class is designed to provide base implementation
  *  of generic operation.
@@ -32,7 +62,9 @@ public enum BaseOperationError: Error {
  *  - is initialized with error in case of failure;
  */
 
-open class BaseOperation<ResultType>: Operation {
+// OperationQueue owns execution. Result and configuration exchanges are synchronized.
+// Subclasses must protect any additional mutable state they expose.
+open class BaseOperation<ResultType>: Operation, @unchecked Sendable {
     /**
      *  Result of the operation which is:
      *  - remains ```nil``` if operation is cancelled;
@@ -40,18 +72,42 @@ open class BaseOperation<ResultType>: Operation {
      *  - is initialized with error in case of failure;
      */
 
-    open var result: Result<ResultType, Error>?
+    private let completion = OperationSlot<Result<ResultType, Error>>()
+    open var result: Result<ResultType, Error>? {
+        get { completion.wrappedValue }
+        set { completion.wrappedValue = newValue }
+    }
 
     /**
      *  Configuration closure to execute when operation starts.
      *
      *  Closure is automatically set to ```nil``` after execution.
      */
-    open var configurationBlock: OperationConfigBlock?
+    private let configurationLock = NSRecursiveLock()
+    private var pendingConfiguration: OperationConfigBlock?
+    open var configurationBlock: OperationConfigBlock? {
+        get {
+            configurationLock.lock()
+            defer { configurationLock.unlock() }
+            return pendingConfiguration
+        }
+        set {
+            configurationLock.lock()
+            let previous = pendingConfiguration
+            pendingConfiguration = newValue
+            configurationLock.unlock()
+            withExtendedLifetime(previous) {}
+        }
+    }
 
     override open func main() {
-        configurationBlock?()
+        // Subclasses can supply their own storage. Use the open accessors and
+        // claim the callback once. The base accessors re-enter this lock.
+        configurationLock.lock()
+        let configure = configurationBlock
         configurationBlock = nil
+        configurationLock.unlock()
+        if !isCancelled { configure?() }
     }
 
     override open func cancel() {

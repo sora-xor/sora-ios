@@ -89,6 +89,7 @@ extension ConfirmPassphraseViewModel: AccountConfirmInteractorOutputProtocol {
         
     }
 
+    @MainActor
     func didCompleteConfirmation(for account: AccountItem) {
         wireframe?.proceed(on: view?.controller)
     }

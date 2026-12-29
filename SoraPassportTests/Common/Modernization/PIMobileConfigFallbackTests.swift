@@ -314,9 +314,7 @@ final class PIMobileConfigFallbackTests: XCTestCase {
                 return (200, health)
             case "MobileHistory":
                 let filter = variables["filter"] as? [String: Any] ?? [:]
-                lock.lock()
-                filters.append(filter)
-                lock.unlock()
+                lock.withLock { filters.append(filter) }
                 if filter["or"] != nil {
                     return (200, Self.rejectedHistoryFilter)
                 }
@@ -355,9 +353,7 @@ final class PIMobileConfigFallbackTests: XCTestCase {
             page: 1
         )
         XCTAssertEqual(second.coverage, .signedByAccount)
-        lock.lock()
-        let sent = filters
-        lock.unlock()
+        let sent = lock.withLock { filters }
         XCTAssertEqual(sent.filter { $0["or"] != nil }.count, 1)
         XCTAssertEqual(sent.filter { $0["address"] != nil }.count, 2)
         // The type filter and timestamp order are kept.

@@ -3,16 +3,17 @@ import BigInt
 import Foundation
 import RobinHood
 import SSFUtils
+import SSFCrypto
 import XCTest
 @testable import SoraPassport
 
 final class StorageDecodingFlowTests: XCTestCase {
     private typealias Value = SoraPassport.StringScaleMapper<BigUInt>
     private static let coder: Result<RuntimeCoderFactory, Swift.Error> = Result {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = RepositoryFixtures.root
         let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis,
             runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-            ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+            ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         return RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
     }
     private func bytes(_ value: UInt8) -> Data { Data([value] + Array(repeating: 0, count: 15)) }
@@ -249,4 +250,194 @@ private final class StorageQueryFixtureEngine: JSONRPCEngine {
     func generateRequestId() -> UInt16 { 1 }
     func addSubscription(_ subscription: JSONRPCSubscribing) { XCTFail("Storage queries must not subscribe") }
     func connectIfNeeded() {}; func disconnectIfNeeded() {}; func unsubsribe(_ identifier: UInt16) throws {}
+}
+
+final class WalletTransportTests: XCTestCase {
+    private final class Engine: JSONRPCEngine {
+        var url: URL?
+        var pendingEngineRequests: [JSONRPCRequest] { [] }
+        var beforeRegistration: (() -> Void)?
+        var reply: ((Result<Int, Error>) -> Void)?
+        var cancellations = [UInt16]()
+
+        func callMethod<P: Codable, T: Decodable>(
+            _ method: String, params: P?, options: JSONRPCOptions,
+            completion closure: ((Result<T, Error>) -> Void)?
+        ) throws -> UInt16 {
+            XCTAssertEqual(params as? [String], ["account"])
+            reply = { response in
+                closure?(response.flatMap { value in
+                    guard let decoded = value as? T else { return .failure(JSONRPCEngineError.unknownError) }
+                    return .success(decoded)
+                })
+            }
+            beforeRegistration?()
+            return generateRequestId()
+        }
+
+        func cancelForIdentifier(_ identifier: UInt16) { cancellations.append(identifier) }
+        func generateRequestId() -> UInt16 { 13 }
+        func subscribe<P: Codable, T: Decodable>(
+            _ method: String, params: P?, updateClosure: @escaping (T) -> Void,
+            failureClosure: @escaping (Error, Bool) -> Void
+        ) throws -> UInt16 { throw JSONRPCEngineError.unknownError }
+        func addSubscription(_ subscription: JSONRPCSubscribing) { XCTFail("Unexpected subscription") }
+        func connectIfNeeded() {}
+        func disconnectIfNeeded() {}
+        func unsubsribe(_ identifier: UInt16) throws {}
+    }
+
+    private func makeRPC(_ engine: Engine) -> JSONRPCListOperation<Int> {
+        let operation = JSONRPCListOperation<Int>(engine: engine, method: "balance", timeout: 0)
+        operation.configurationBlock = { [weak operation] in operation?.parameters = ["account"] }
+        return operation
+    }
+
+    func testInlineResponseWinsOnceAndRetiresIdentifier() throws {
+        let engine = Engine()
+        let operation = makeRPC(engine)
+        engine.beforeRegistration = { [weak engine] in
+            engine?.reply?(.success(17))
+            engine?.reply?(.success(99))
+        }
+        operation.start()
+        operation.cancel()
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 17)
+        XCTAssertEqual(engine.cancellations, [])
+    }
+
+    func testCancellationBeforeRegistrationCancelsReturnedIdentifierOnce() {
+        let engine = Engine()
+        let operation = makeRPC(engine)
+        engine.beforeRegistration = { [weak operation] in operation?.cancel() }
+        operation.start()
+        operation.cancel()
+        engine.reply?(.success(7))
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertNil(operation.result)
+        XCTAssertEqual(engine.cancellations, [13])
+    }
+
+    func testTimeoutRetiresIdentifierAndIgnoresLateResponse() throws {
+        let engine = Engine()
+        let operation = makeRPC(engine)
+        operation.start()
+        engine.reply?(.success(5))
+        operation.cancel()
+        let result = try XCTUnwrap(operation.result)
+        XCTAssertThrowsError(try result.get()) { error in
+            XCTAssertEqual(String(describing: error), "timeout")
+        }
+        XCTAssertEqual(engine.cancellations, [13])
+    }
+
+    func testEngineCancellationDoesNotBecomeFailure() {
+        let engine = Engine()
+        let operation = makeRPC(engine)
+        engine.beforeRegistration = { [weak engine] in engine?.reply?(.failure(JSONRPCEngineError.clientCancelled)) }
+        operation.start()
+        XCTAssertNil(operation.result)
+        XCTAssertTrue(engine.cancellations.isEmpty)
+    }
+
+    func testRegisteredRequestWakesWithoutTransportReply() {
+        let request = OperationRequest<Int, Data>()
+        XCTAssertTrue(request.register(22))
+        let done = expectation(description: "waiter released")
+        DispatchQueue.global().async {
+            guard case .cancelled = request.wait(until: .now() + 5) else {
+                return XCTFail("Unexpected reply or timeout")
+            }
+            done.fulfill()
+        }
+        XCTAssertEqual(request.cancel(), 22)
+        XCTAssertNil(request.cancel())
+        request.complete(Data([1]))
+        wait(for: [done], timeout: 5)
+    }
+
+    private final class Indicator: NetworkIndicatorManagerProtocol {
+        var incremented: (() -> Void)?
+        var changes = [Int]()
+        func increment() {
+            changes.append(1)
+            incremented?()
+        }
+        func decrement() { changes.append(-1) }
+    }
+
+    private final class LocalResponse: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            let data = Data([1, 2, 3])
+            let response = URLResponse(url: request.url!, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    private func makeHTTP(_ indicator: Indicator) -> NetworkOperation<Data> {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LocalResponse.self]
+        let operation = NetworkOperation<Data>(
+            requestFactory: BlockNetworkRequestFactory {
+                URLRequest(url: URL(string: "https://wallet.fixture.invalid")!)
+            },
+            resultFactory: AnyNetworkResultFactory { data, _, error in
+                if let error { return .failure(error) }
+                return .success(data ?? Data())
+            }
+        )
+        operation.networkSession = URLSession(configuration: configuration)
+        operation.networkIndicatorManager = indicator
+        return operation
+    }
+
+    func testHTTPUsesOneConfigurationForRequestAndCleanup() throws {
+        let original = Indicator()
+        let replacement = Indicator()
+        let operation = makeHTTP(original)
+        defer { operation.networkSession.invalidateAndCancel() }
+        original.incremented = { [weak operation] in operation?.networkIndicatorManager = replacement }
+        operation.start()
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), Data([1, 2, 3]))
+        XCTAssertEqual(original.changes, [1, -1])
+        XCTAssertTrue(replacement.changes.isEmpty)
+    }
+
+    func testHTTPCancellationDuringStartupBalancesIndicatorAndSkipsParsing() {
+        let indicator = Indicator()
+        let operation = makeHTTP(indicator)
+        defer { operation.networkSession.invalidateAndCancel() }
+        operation.resultFactory = AnyNetworkResultFactory { _, _, _ in
+            XCTFail("Cancelled request was parsed")
+            return .success(Data())
+        }
+        indicator.incremented = { [weak operation] in operation?.cancel() }
+        operation.start()
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertNil(operation.result)
+        XCTAssertEqual(indicator.changes, [1, -1])
+    }
+
+    func testPublicKeyAddressConversionUsesTheSameBytesForBothEncodings() throws {
+        let publicKey = try Data(hex: "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+        let expected = try Data(hex: "7e5f4552091a69125d5dfcb7b8c2659029395bdf")
+        let raw = publicKey.dropFirst() + (try Data(hex: "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"))
+        XCTAssertEqual(try publicKey.ethereumAddressFromPublicKey(), expected)
+        XCTAssertEqual(try raw.ethereumAddressFromPublicKey(), expected)
+        XCTAssertThrowsError(try Data().ethereumAddressFromPublicKey())
+        XCTAssertThrowsError(try Data([0]).ethereumAddressFromPublicKey())
+    }
+
+    func testDecimalAmountBeyondUInt64RemainsAQuotedString() throws {
+        let wire = Data(#""340282366920938463463374607431768211455""#.utf8)
+        let amount = try JSONDecoder().decode(SSFUtils.StringCodable<BigUInt>.self, from: wire)
+        XCTAssertEqual(amount.wrappedValue, (BigUInt(1) << 128) - 1)
+        XCTAssertEqual(try JSONEncoder().encode(amount), wire)
+        XCTAssertThrowsError(try JSONDecoder().decode(SSFUtils.StringCodable<BigUInt>.self, from: Data(#""-1""#.utf8)))
+    }
 }

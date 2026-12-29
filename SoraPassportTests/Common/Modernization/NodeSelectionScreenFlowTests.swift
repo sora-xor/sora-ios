@@ -32,6 +32,27 @@ final class NodeSelectionScreenFlowTests: XCTestCase {
     func testSelectRequiresConfirmationBeforeChangingNodes(){let(p,v,i,_) = make();p.onAction(.select(node:node("Other")));XCTAssertTrue(i.selected.isEmpty);XCTAssertEqual((v.recording.shown.last as? UIAlertController)?.actions.count,2)}
     func testRemoveRequiresConfirmationBeforeDeletingTheNode(){let(p,v,i,_) = make();p.onAction(.remove(node:node("Custom")));XCTAssertTrue(i.removed.isEmpty);XCTAssertEqual((v.recording.shown.last as? UIAlertController)?.actions.count,2)}
     func testConnectionFailureDisplaysAnExplanation(){let(p,v,_,_) = make();p.showConnectionFailed();let a = v.recording.shown.last as? UIAlertController;XCTAssertFalse(a?.message?.isEmpty ?? true);XCTAssertEqual(a?.actions.count,1)}
+    func testOnlyCustomNodesHaveAMenuAndRebindingClearsIt() throws {
+        let row = NodeView(frame: .zero)
+        row.updateView(model: NodeViewModel(node: node("Custom"), isSelected: false, isCustom: true))
+        let button = try XCTUnwrap(descendants(UIButton.self, row).first)
+        let menu = try XCTUnwrap(button.menu)
+        XCTAssertTrue(button.showsMenuAsPrimaryAction)
+        XCTAssertFalse(button.isHidden)
+        let actions = menu.children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(actions.count, 3)
+        XCTAssertEqual(actions.map { $0.attributes.contains(.destructive) }, [false, false, true])
+        XCTAssertTrue(actions.allSatisfy { !$0.title.isEmpty })
+
+        row.updateView(model: NodeViewModel(node: node("Default"), isSelected: true, isCustom: false))
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(button.menu)
+
+        row.updateView(model: NodeViewModel(node: node("Another"), isSelected: false, isCustom: true))
+        XCTAssertFalse(button.isHidden)
+        XCTAssertFalse(try XCTUnwrap(button.menu) === menu)
+    }
+
     func testNodeCellRendersEveryCatalogEntry(){let c = NodesCell(style:.default,reuseIdentifier:nil);c.bind(viewModel:model(["One","Two"]));XCTAssertEqual(descendants(NodeView.self,c).count,2);XCTAssertTrue(descendants(UILabel.self,c).contains{$0.text == "CUSTOM NODES"})}
     func testNodeCellRebindingRemovesObsoleteRows(){let c = NodesCell(style:.default,reuseIdentifier:nil);c.bind(viewModel:model(["One","Two"]));c.bind(viewModel:model(["Three"]));XCTAssertEqual(descendants(NodeView.self,c).count,1);XCTAssertFalse(descendants(UILabel.self,c).contains{$0.text == "One"})}
     func testNodeCellSelectionReachesOnlyTheCurrentDelegate() throws {let first = NodeSelectionActions(),last = NodeSelectionActions(),c = NodesCell(style:.default,reuseIdentifier:nil);c.bind(viewModel:model(["One"],delegate:first));c.bind(viewModel:model(["Two"],delegate:last));try XCTUnwrap(descendants(NodeView.self,c).first).sendActions(for:.touchUpInside);XCTAssertTrue(first.actions.isEmpty);XCTAssertEqual(last.actions.count,1);guard case .select(let chosen) = last.actions.first else {return XCTFail("Missing selection")};XCTAssertEqual(chosen.name,"Two")}

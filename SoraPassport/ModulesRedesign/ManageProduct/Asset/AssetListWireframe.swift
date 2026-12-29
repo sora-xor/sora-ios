@@ -22,6 +22,7 @@ import RobinHood
 import SoraFoundation
 
 protocol AssetListWireframeProtocol {
+    @MainActor
     func showAssetDetails(on viewController: UIViewController?,
                           assetInfo: AssetInfo,
                           assetManager: AssetManagerProtocol,

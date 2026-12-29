@@ -110,8 +110,8 @@ final class ChainModelMapper {
         for entity: CDChain,
         from model: ChainModel,
         context: NSManagedObjectContext
-    ) {
-        let assetEntities: [CDChainAsset] = model.assets.map { asset in
+    ) throws {
+        let assetEntities: [CDChainAsset] = try model.assets.map { asset in
             let assetEntity: CDChainAsset
 
             let maybeExistingEntity = entity.assets?
@@ -120,7 +120,7 @@ final class ChainModelMapper {
             if let existingEntity = maybeExistingEntity {
                 assetEntity = existingEntity
             } else {
-                assetEntity = CDChainAsset(context: context)
+                assetEntity = try CDChainAsset(walletContext: context)
             }
 
             let purchaseProviders: [String]? = asset.purchaseProviders?.map(\.rawValue)
@@ -129,7 +129,7 @@ final class ChainModelMapper {
             assetEntity.purchaseProviders = purchaseProviders
             assetEntity.staking = asset.staking?.rawValue
             assetEntity.type = asset.type.rawValue
-            updateEntityAsset(
+            try updateEntityAsset(
                 for: assetEntity,
                 from: asset,
                 context: context
@@ -157,11 +157,12 @@ final class ChainModelMapper {
         for entity: CDChainAsset,
         from model: ChainAssetModel,
         context: NSManagedObjectContext
-    ) {
+    ) throws {
         let request = NSFetchRequest<CDAssetInfo>(entityName: "CDAssetInfo")
         request.predicate = NSPredicate(format: "assetId = %@", model.asset.id)
 
-        let assetEntity = (try? context.fetch(request).first) ?? CDAssetInfo(context: context)
+        // Only a successful lookup with no match permits inserting a new row.
+        let assetEntity = try context.fetch(request).first ?? CDAssetInfo(walletContext: context)
         assetEntity.identifier = model.asset.id
         assetEntity.assetId = model.asset.id
 //        assetEntity.chainId = model.asset.chainId
@@ -184,9 +185,9 @@ final class ChainModelMapper {
         for entity: CDChain,
         from model: ChainModel,
         context: NSManagedObjectContext
-    ) {
+    ) throws {
         let customNodeEntities = entity.customNodes as? Set<CDChainNode> ?? []
-        let nodeEntities: [CDChainNode] = model.nodes.compactMap { node in
+        let nodeEntities: [CDChainNode] = try model.nodes.compactMap { node in
             let nodeEntity: CDChainNode
 
             let maybeExistingEntity = entity.nodes?
@@ -194,7 +195,7 @@ final class ChainModelMapper {
 
             if let existingEntity = maybeExistingEntity {
                 nodeEntity = existingEntity
-            } else if let storedEntity = Self.storedNode(url: node.url, in: context) {
+            } else if let storedEntity = try Self.storedNode(url: node.url, in: context) {
                 // The node URL is unique across the store. A row with this URL
                 // can already exist outside `nodes` (a selected node saved on
                 // its own by an older release). Reuse it instead of inserting a
@@ -205,7 +206,7 @@ final class ChainModelMapper {
                 }
                 nodeEntity = storedEntity
             } else {
-                nodeEntity = CDChainNode(context: context)
+                nodeEntity = try CDChainNode(walletContext: context)
             }
 
             nodeEntity.url = node.url
@@ -235,12 +236,12 @@ final class ChainModelMapper {
         for entity: CDChain,
         from model: ChainModel,
         context: NSManagedObjectContext
-    ) {
+    ) throws {
         guard let customNodes = model.customNodes else {
             return
         }
 
-        let nodeEntities: [CDChainNode] = customNodes.map { node in
+        let nodeEntities: [CDChainNode] = try customNodes.map { node in
             let nodeEntity: CDChainNode
 
             let maybeExistingEntity = entity.customNodes?
@@ -249,7 +250,7 @@ final class ChainModelMapper {
             if let existingEntity = maybeExistingEntity {
                 nodeEntity = existingEntity
             } else {
-                nodeEntity = CDChainNode(context: context)
+                nodeEntity = try CDChainNode(walletContext: context)
             }
 
             nodeEntity.url = node.url
@@ -279,7 +280,7 @@ final class ChainModelMapper {
         for entity: CDChain,
         from model: ChainModel,
         context: NSManagedObjectContext
-    ) {
+    ) throws {
         guard let node = model.selectedNode else {
             return
         }
@@ -300,13 +301,13 @@ final class ChainModelMapper {
 
         if let existingEntity = maybeExistingEntity {
             nodeEntity = existingEntity
-        } else if let storedEntity = Self.storedNode(url: node.url, in: context) {
+        } else if let storedEntity = try Self.storedNode(url: node.url, in: context) {
             // A selected node outside `nodes` and `customNodes` is saved as
             // its own row. Reuse that row on later saves instead of inserting
             // a second row with the same unique URL.
             nodeEntity = storedEntity
         } else {
-            nodeEntity = CDChainNode(context: context)
+            nodeEntity = try CDChainNode(walletContext: context)
         }
 
         nodeEntity.url = node.url
@@ -322,11 +323,11 @@ final class ChainModelMapper {
     private static func storedNode(
         url: URL,
         in context: NSManagedObjectContext
-    ) -> CDChainNode? {
+    ) throws -> CDChainNode? {
         let request = NSFetchRequest<CDChainNode>(entityName: "CDChainNode")
         request.predicate = NSPredicate(format: "url == %@", url as NSURL)
         request.includesPendingChanges = true
-        return (try? context.fetch(request))?.first { !$0.isDeleted }
+        return try context.fetch(request).first { !$0.isDeleted }
     }
 
     private func createExternalApi(from entity: CDChain) -> ChainModel.ExternalApiSet? {
@@ -489,14 +490,14 @@ extension ChainModelMapper: CoreDataMapperProtocol {
         entity.isTipRequired = model.isTipRequired
         entity.minimalAppVersion = model.iosMinAppVersion
 
-        updateEntityChainAssets(for: entity, from: model, context: context)
+        try updateEntityChainAssets(for: entity, from: model, context: context)
 
-        updateEntityNodes(for: entity, from: model, context: context)
+        try updateEntityNodes(for: entity, from: model, context: context)
 
         updateExternalApis(in: entity, from: model.externalApi)
 
-        updateEntityCustomNodes(for: entity, from: model, context: context)
+        try updateEntityCustomNodes(for: entity, from: model, context: context)
 
-        updateEntitySelectedNode(for: entity, from: model, context: context)
+        try updateEntitySelectedNode(for: entity, from: model, context: context)
     }
 }

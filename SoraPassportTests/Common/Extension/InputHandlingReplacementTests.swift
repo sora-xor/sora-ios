@@ -74,7 +74,7 @@ final class InputHandlingReplacementTests: XCTestCase {
     @MainActor
     func testPhraseFieldSurvivesCommitOfMarkedTextTheDelegateNeverSaw() throws {
         let phrase = try makePhraseImport()
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let window = makeSceneHostedWindow()
         defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKeyAndVisible() }
         window.rootViewController = phrase.controller
@@ -259,7 +259,7 @@ final class InputHandlingReplacementTests: XCTestCase {
     private func makeSceneHostedWindow() -> UIWindow {
         let frame = CGRect(x: 0, y: 0, width: 375, height: 667)
         let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+        if let scene = UIApplication.shared.soraWindowScene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: frame)

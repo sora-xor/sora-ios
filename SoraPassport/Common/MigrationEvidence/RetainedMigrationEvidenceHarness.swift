@@ -298,13 +298,16 @@ final class RetainedMigrationEvidenceHarness {
         }
     }
 
-    func recordRecoveryArchiveExport(_ packageURL: URL) {
+    func recordRecoveryArchiveExport(_ packageURL: URL) -> RecoveryExportPresentation {
         lock.lock()
         guard var active = context,
-              active.request.evidenceCase == .recoveryArchiveExport,
-              !active.state.recoveryArchiveExportVerified else {
+              active.request.evidenceCase == .recoveryArchiveExport else {
             lock.unlock()
-            return
+            return .share
+        }
+        guard !active.state.recoveryArchiveExportVerified else {
+            lock.unlock()
+            return .keepEvidenceVisible
         }
         do {
             try Self.requireVerifiedRecoveryArchive(packageURL)
@@ -322,11 +325,12 @@ final class RetainedMigrationEvidenceHarness {
             context = nil
             setStatusLocked("harness-failed-closed")
             lock.unlock()
-            return
+            return .keepEvidenceVisible
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.finalize(route: .recovery)
         }
+        return .keepEvidenceVisible
     }
 
     func recordRollbackStoreBeforeReplacement(_ storeURL: URL) {
@@ -3347,7 +3351,7 @@ final class RetainedMigrationEvidenceHarness {
         _: RetainedMigrationEvidenceApplicationRoute
     ) {}
 
-    func recordRecoveryArchiveExport(_: URL) {}
+    func recordRecoveryArchiveExport(_: URL) -> RecoveryExportPresentation { .share }
 
     func recordRollbackStoreBeforeReplacement(_: URL) {}
 
@@ -3358,9 +3362,13 @@ final class RetainedMigrationEvidenceHarness {
 
 #endif
 
-/// Identifiers shared by the harness, the recovery screens and the
-/// migration-evidence UI tests. They exist in every build.
+/// Shared by the harness, the recovery screens and the migration UI tests in every build.
 extension RetainedMigrationEvidenceHarness {
+    enum RecoveryExportPresentation {
+        case share
+        case keepEvidenceVisible
+    }
+
     static let enrollmentArgument = "-SORA_MIGRATION_EVIDENCE_ENROLL_V3"
     static let statusAccessibilityIdentifier =
         "sora.migrationEvidence.v3.status"
@@ -3374,6 +3382,8 @@ extension RetainedMigrationEvidenceHarness {
         "sora.migrationEvidence.v3.recoveryExport"
     static let recoveryExportConfirmAccessibilityIdentifier =
         "sora.migrationEvidence.v3.recoveryExportConfirm"
+    static let recoveryExportCreateAccessibilityIdentifier =
+        "sora.migrationEvidence.v3.recoveryExportCreate"
     static let recoveryExportSuccessAccessibilityIdentifier =
         "sora.migrationEvidence.v3.recoveryExportSuccess"
 }

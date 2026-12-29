@@ -359,14 +359,17 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
                                             assetManager: assetManager,
                                             fiatService: fiatService)
         
-        wireframe?.showChoiсeBaseAsset(on: view?.controller,
-                                       assetManager: assetManager,
-                                       fiatService: fiatService,
-                                       assetViewModelFactory: factory,
-                                       assetsProvider: assetsProvider,
-                                       assetIds: assets.map { $0.identifier },
-                                       marketCapService: marketCapService) { [weak self] assetId in
-            self?.firstAssetId = assetId
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showChoiсeBaseAsset(on: view?.controller,
+                                           assetManager: assetManager,
+                                           fiatService: fiatService,
+                                           assetViewModelFactory: factory,
+                                           assetsProvider: assetsProvider,
+                                           assetIds: assets.map { $0.identifier },
+                                           marketCapService: marketCapService) { [weak self] assetId in
+                self?.firstAssetId = assetId
+            }
         }
     }
     
@@ -381,14 +384,17 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
                                             assetManager: assetManager,
                                             fiatService: fiatService)
         
-        wireframe?.showChoiсeBaseAsset(on: view?.controller,
-                                       assetManager: assetManager,
-                                       fiatService: fiatService,
-                                       assetViewModelFactory: factory,
-                                       assetsProvider: assetsProvider,
-                                       assetIds: assets.map { $0.identifier },
-                                       marketCapService: marketCapService) { [weak self] assetId in
-            self?.secondAssetId = assetId
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showChoiсeBaseAsset(on: view?.controller,
+                                           assetManager: assetManager,
+                                           fiatService: fiatService,
+                                           assetViewModelFactory: factory,
+                                           assetsProvider: assetsProvider,
+                                           assetIds: assets.map { $0.identifier },
+                                           marketCapService: marketCapService) { [weak self] assetId in
+                self?.secondAssetId = assetId
+            }
         }
     }
     

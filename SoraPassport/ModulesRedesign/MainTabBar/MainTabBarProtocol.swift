@@ -66,11 +66,14 @@ protocol MainTabBarWireframeProtocol: AlertPresentable, AuthorizationAccessible 
     func reloadWalletContent()
 
     func presentAccountImport(on view: MainTabBarViewProtocol?)
+    @MainActor
     func presentClaim(on view: MainTabBarViewProtocol?, with service: MigrationServiceProtocol)
     func removeClaim(on view: MainTabBarViewProtocol?)
     
     func showTransactionSuccess(on view: MainTabBarViewProtocol?)
+    @MainActor
     func recreateWalletViewController(on view: MainTabBarViewProtocol?)
+    @MainActor
     func rebuildWalletForArrivedAssetListIfNeeded(on view: MainTabBarViewProtocol?)
     func presentShortPhraseWarnings(for wallets: [AccountItem], on view: MainTabBarViewProtocol?)
 }
@@ -82,6 +85,7 @@ extension MainTabBarWireframeProtocol {
 }
 
 protocol MainTabBarViewFactoryProtocol: AnyObject {
+    @MainActor
     static func createView() -> MainTabBarViewProtocol?
     static func reloadWalletView(on view: MainTabBarViewProtocol,
                                  wireframe: MainTabBarWireframeProtocol)

@@ -43,6 +43,8 @@ struct JSONRPCResponseHandler<T: Decodable>: JSONRPCResponseHandling {
 
 public struct JSONRPCOptions {
     public let resendOnReconnect: Bool
+    // Local-only identity for an operation, never serialized into JSON-RPC.
+    var operationID: ObjectIdentifier?
 
     public init(resendOnReconnect: Bool = true) {
         self.resendOnReconnect = resendOnReconnect

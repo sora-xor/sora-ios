@@ -15,6 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Combine
 import Foundation
 import UIKit
 import RobinHood
@@ -815,7 +816,7 @@ final class SplashInteractor: SplashInteractorProtocol {
     private var didStartStorageMigration = false
     private var isAwaitingStorageRetry = false
     private var didRepeatChecksAfterStartupFailure = false
-    private var protectedDataObserver: NSObjectProtocol?
+    private var protectedDataObserver: AnyCancellable?
     private let storageMigrationQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "co.jp.soramitsu.sora.storage-migration"
@@ -863,6 +864,10 @@ final class SplashInteractor: SplashInteractorProtocol {
         }
         isAwaitingStorageRetry = false
         migrationStateLock.unlock()
+        enqueueStorageChecks()
+    }
+
+    private func enqueueStorageChecks() {
         storageMigrationQueue.addOperation { [weak self] in
             self?.runStorageChecks()
         }
@@ -896,26 +901,18 @@ final class SplashInteractor: SplashInteractorProtocol {
         // recording a failure.
         guard UIApplication.shared.isProtectedDataAvailable else {
             Logger.shared.info("Wallet storage: waiting for the device to be unlocked")
-            protectedDataObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.protectedDataDidBecomeAvailableNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self else { return }
-                if let observer = self.protectedDataObserver {
-                    NotificationCenter.default.removeObserver(observer)
-                    self.protectedDataObserver = nil
+            protectedDataObserver = NotificationCenter.default
+                .publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+                .prefix(1)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.protectedDataObserver = nil
+                    self?.enqueueStorageChecks()
                 }
-                self.storageMigrationQueue.addOperation { [weak self] in
-                    self?.runStorageChecks()
-                }
-            }
             return
         }
 
-        storageMigrationQueue.addOperation { [weak self] in
-            self?.runStorageChecks()
-        }
+        enqueueStorageChecks()
     }
 
     private func performStorageMigration() {

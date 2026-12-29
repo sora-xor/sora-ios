@@ -21,6 +21,7 @@ import RobinHood
 import SoraFoundation
 
 protocol RedesignWalletWireframeProtocol: AlertPresentable {
+    @MainActor
     func showFullListAssets(on controller: UIViewController?,
                             assetManager: AssetManagerProtocol,
                             fiatService: FiatServiceProtocol,
@@ -39,6 +40,7 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                             farmingService: DemeterFarmingServiceProtocol,
                             updateHandler: ((UpdatedSection) -> Void)?)
     
+    @MainActor
     func showFullListPools(on controller: UIViewController?,
                            poolsService: PoolsServiceInputProtocol,
                            networkFacade: WalletNetworkOperationFactoryProtocol,
@@ -53,6 +55,7 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                            farmingService: DemeterFarmingServiceProtocol,
                            updateHandler: ((UpdatedSection) -> Void)?)
     
+    @MainActor
     func showAssetDetails(on viewController: UIViewController?,
                           assetInfo: AssetInfo,
                           assetManager: AssetManagerProtocol,
@@ -72,6 +75,7 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                           marketCapService: MarketCapServiceProtocol,
                           farmingService: DemeterFarmingServiceProtocol)
     
+    @MainActor
     func showPoolDetails(on viewController: UIViewController?,
                          poolInfo: PoolInfo,
                          assetManager: AssetManagerProtocol,
@@ -83,8 +87,10 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                          marketCapService: MarketCapServiceProtocol,
                          farmingService: DemeterFarmingServiceProtocol)
 
+    @MainActor
     func showManageAccount(on view: UIViewController, completion: @escaping () -> Void)
     
+    @MainActor
     func showGenerateQR(on controller: UIViewController?,
                         accountId: String,
                         address: String,
@@ -99,6 +105,7 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                         marketCapService: MarketCapServiceProtocol,
                         closeHandler: (() -> Void)?)
     
+    @MainActor
     func showSend(on controller: UIViewController?,
                   selectedTokenId: String?,
                   selectedAddress: String,
@@ -111,15 +118,18 @@ protocol RedesignWalletWireframeProtocol: AlertPresentable {
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol)
     
+    @MainActor
     func showReferralProgram(from view: RedesignWalletViewProtocol?,
                              walletContext: CommonWalletContextProtocol,
                              assetManager: AssetManagerProtocol)
     
+    @MainActor
     func showEditView(from view: RedesignWalletViewProtocol?,
                       poolsService: PoolsServiceInputProtocol,
                       editViewService: EditViewServiceProtocol,
                       completion: (() -> Void)?)
     
+    @MainActor
     func showAccountOptions(from view: RedesignWalletViewProtocol?,
                             account: AccountItem?)
 }
@@ -382,7 +392,7 @@ final class RedesignWalletWireframe: RedesignWalletWireframeProtocol {
                   qrEncoder: WalletQREncoderProtocol,
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
-        sendPreflight(controller, nil) { [self] in
+        sendPreflight(controller, nil) {
             let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
                                           selectedAddress: selectedAddress,
                                           fiatService: fiatService,

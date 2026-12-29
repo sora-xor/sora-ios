@@ -431,7 +431,7 @@ private struct BoundaryDriveTicket: GoogleServiceTicket {}
 private final class BoundaryDrive: GoogleService {
   var responses: [Any], queries: [GTLRQueryProtocol] = []
   init(_ responses: [Any]) { self.responses = responses }
-  func set(authorizer: GTMFetcherAuthorizationProtocol?) {}
+  func set(authorizer: GTMSessionFetcherAuthorizer?) {}
   func executeQuery(_ query: GTLRQueryProtocol) async throws -> (ticket: GoogleServiceTicket, file: Any?) {
     queries.append(query)
     guard !responses.isEmpty else { XCTFail("Unexpected Drive request"); throw WalletCloudBackupWriteError.invalidBackup }

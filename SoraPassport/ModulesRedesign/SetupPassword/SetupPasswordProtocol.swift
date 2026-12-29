@@ -35,5 +35,6 @@ protocol SetupPasswordPresenterProtocol: AnyObject {
 }
 
 protocol SetupPasswordWireframeProtocol: Loadable, AlertPresentable {
+    @MainActor
     func showSetupPinCode()
 }

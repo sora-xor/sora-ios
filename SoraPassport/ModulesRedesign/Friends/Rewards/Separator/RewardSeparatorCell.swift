@@ -56,7 +56,7 @@ final class RewardSeparatorCell: SoramitsuTableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         
-        var path = UIBezierPath()
+        let path = UIBezierPath()
         
         path.append(UIBezierPath(rect: CGRect(x: -3,
                                               y: 0,
@@ -74,7 +74,7 @@ final class RewardSeparatorCell: SoramitsuTableViewCell {
 
 extension RewardSeparatorCell: Reusable {
     func bind(viewModel: CellViewModel) {
-        guard let viewModel = viewModel as? RewardSeparatorViewModel else { return }
+        guard viewModel is RewardSeparatorViewModel else { return }
     }
 }
 

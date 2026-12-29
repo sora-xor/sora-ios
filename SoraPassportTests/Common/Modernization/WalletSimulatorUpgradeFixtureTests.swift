@@ -70,7 +70,8 @@ final class WalletSimulatorUpgradeFixtureTests: XCTestCase {
     private func releasedPhrase(_ vector: [String: Any], index: Int) throws -> AccountItem {
         let phrase = try XCTUnwrap(vector["phrase"] as? String)
         let crypto = CryptoType(type: try XCTUnwrap(vector["cryptoType"] as? String).uppercased())
-        let request = AccountCreationRequest(username: "Audit \(crypto.typeString) \(index)", type: .sora,
+        let name = caseName == "ux-sample" ? "UX Sample" : "Audit \(crypto.typeString) \(index)"
+        let request = AccountCreationRequest(username: name, type: .sora,
             derivationPath: try XCTUnwrap(vector["derivationPath"] as? String), cryptoType: crypto)
         let operation = SimulatorReleased386AccountOperationFactory(keystore: keys).newAccountOperation(
             request: request, mnemonic: try IRMnemonicCreator(language: .english).mnemonic(fromList: phrase))

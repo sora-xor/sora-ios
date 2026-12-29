@@ -110,7 +110,7 @@ extension WalletContextFactory: WalletContextFactoryProtocol {
         let chainStorage: CoreDataRepository<ChainStorageItem, CDChainStorageItem> =
             substrateStorageFacade.createRepository()
 
-        let localStorageIdFactory = try ChainStorageIdFactory(chain: Chain.sora)
+        let localStorageIdFactory = try LocalStorageKeyFactory.ChainKeys(chain: Chain.sora)
         guard let runtime = runtimeProvider() else {
             throw WalletContextFactoryError.missingConnection
         }

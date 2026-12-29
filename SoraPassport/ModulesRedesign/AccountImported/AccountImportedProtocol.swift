@@ -34,7 +34,10 @@ protocol AccountImportedViewModelProtocol: AnyObject {
 }
 
 protocol AccountImportedWireframeProtocol {
+    @MainActor
     func showSetupPinCode()
+    @MainActor
     func showBackepedAccounts(accounts: [OpenBackupAccount], googleAccount: CloudStorageAccountIdentity)
+    @MainActor
     func dismiss(completion: (() -> Void)?)
 }

@@ -127,8 +127,8 @@ final class WalletMissingAccountRepairFlow {
             controller.present(alert, animated: true)
         }
         private func perform(authentication: WalletCredentialRepair.ImportAuthentication, existing: AccountItem?) {
-            DispatchQueue.global(qos: .userInitiated).async { [self] in
-                let service = WalletCredentialRepair(keystore: flow.keystore, settings: SettingsManager.shared)
+            DispatchQueue.global(qos: .userInitiated).async { [self, prepared, keystore = flow.keystore, selection = flow.selection] in
+                let service = WalletCredentialRepair(keystore: keystore, settings: SettingsManager.shared)
                 if let existing {
                     do {
                         guard case .currentPIN(let pin) = authentication,
@@ -140,7 +140,7 @@ final class WalletMissingAccountRepairFlow {
                         WalletAccountCapability.refreshAfterRepair(existing) { result in
                             switch result {
                             case .success:
-                                self.flow.selection.performSave(value: existing) { result in
+                                selection.performSave(value: existing) { result in
                                     Task { @MainActor in
                                         self.finish(result.mapError { _ in CompletionFailure.walletChecksRequired })
                                     }
@@ -151,7 +151,7 @@ final class WalletMissingAccountRepairFlow {
                     } catch { Task { @MainActor in self.finish(.failure(error)) } }
                 } else {
                     service.importMissingAccount(prepared: prepared, currentAccounts: WalletAccountCapability.currentAccounts,
-                        authentication: authentication, explicitlyConfirmed: true, selection: flow.selection) { result in
+                        authentication: authentication, explicitlyConfirmed: true, selection: selection) { result in
                             Task { @MainActor in self.finish(result) }
                         }
                 }

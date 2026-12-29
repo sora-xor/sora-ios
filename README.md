@@ -110,9 +110,16 @@ xcodebuild test -project SoraPassport.xcodeproj -scheme SoraPassport \
   -configuration Debug \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' \
   -only-testing:SoraPassportTests -onlyUsePackageVersionsFromResolvedFile \
+  LM_FORCE_LINK_GENERATION=YES \
   -parallel-testing-enabled NO
 
 ```
+
+The project runs App Intents metadata extraction even when the app has no
+intents. Pass `LM_FORCE_LINK_GENERATION=YES` to xcodebuild so Swift package
+targets also run the scan. The coverage, Release test and archive scripts
+already do this. The Google Sign-In phase runs on every build because its
+client settings can change independently of the processed Info.plist.
 
 The complete production line-coverage gate runs the app unit, integration, and UI
 test targets, plus the app-owned NexusTransferCodec package. Use a disposable
@@ -144,17 +151,81 @@ they do not require funds or submit transactions, and failures fail the run. The
 scheme retains its six existing `JSONRPCPoolXYKTests` exclusions because those
 fixtures depend on a historical funded account and storage layout.
 
-Existing live-network, visual-fixture, simulator-upgrade, and physical-device
-evidence tests retain their explicit admission requirements. Without opt-in
-environment settings, the UI target runs its ordinary launch test and records
-four setup-dependent skips. The two visual tests require separately prepared
-empty or sample-wallet simulators; the historical upgrade test requires its
-public-fixture prepare/launch/verify harness. Physical migration evidence requires
-the protected controller and a production-IPA-derived installation and cannot be
-qualified by this simulator coverage run.
+The ordinary UI test checks that the app reaches the foreground with a visible
+window. Ten more cases have separate prerequisites. Six HASHI tests use a local
+chain fixture. Two large-text tests use disposable development simulators. The
+historical upgrade test uses the public-fixture matrix. The retained migration
+test requires the protected controller and a production-IPA-derived installation.
 
-Choose an available simulator name if yours differs. Debug simulator signing uses
+### Large-text UI tests
+
+Build the Debug scheme with `xcodebuild build-for-testing` for a simulator.
+Set `TEST_RUN` to the resulting `SoraPassport_iphonesimulator*.xctestrun` path.
+Use a fresh, empty simulator named `SORA-Codex-SimulatorMatrix` for each case.
+Set `EMPTY_ID` and `SAMPLE_ID` to their respective simulator UUIDs. Use a fresh
+output directory for each run.
+
+```sh
+python3 scripts/run-simulator-upgrade-matrix.py --udid "$EMPTY_ID" \
+  --xctestrun "$TEST_RUN" --output ./ux-onboarding --cases ux-onboarding
+python3 scripts/run-simulator-upgrade-matrix.py --udid "$SAMPLE_ID" \
+  --xctestrun "$TEST_RUN" --output ./ux-sample --cases ux-sample
+```
+
+Both cases use English and the largest accessibility text size. The first stops
+at the recovery choices. The second prepares public test vector 9, opens the
+sample wallet with the populated Debug portfolio, checks scrolling and tab
+navigation, and verifies the underlying wallet afterwards. The runner treats
+skipped or missing visual tests as failures.
+Keep the result bundles for their screenshots and delete the disposable
+simulators after testing.
+
+The simulator name in the ordinary unit test command can vary. The matrix
+runner checks the disposable simulator name and UUID. Debug signing uses
 Xcode's local ad-hoc identity so tests can access Keychain.
+
+To run the live fold and privacy tests, use an Apple silicon Mac with Xcode
+and a simulator runtime that supports iPhone Duo. Build the full SoraPassport
+scheme for testing with the Debug simulator configuration. Set `TEST_RUN` to its
+`.xctestrun` file and choose a new output directory.
+
+```sh
+python3 scripts/run-duo-tests.py --xctestrun "$TEST_RUN" --output ./duo-results
+```
+
+The runner creates a disposable Duo using the newest compatible installed
+runtime and removes it on exit. Pass `--runtime` with a runtime identifier
+to reproduce a specific configuration.
+
+On Duo, the migration progress window can fail even when every migration
+plug-in succeeds. CoreSimulator can exit zero with status 3 on iOS 27.2
+(`24B91016s`) and 27.3 (`24C64`). On 27.1 (`24A94232`) it can even print
+`Finished` while the migrator reports a window failure.
+
+The runner saves `boot.log` and checks the current boot's `migration.log`
+before recording a result in `boot.json`. It requires a successful completion
+event for every plug-in, including any still marked pending or running in
+the final `simctl` snapshot. Missing or contradictory evidence stops the
+run. Only the known window incident permits display checks with the boot
+marked `progress-window-failed`. Pass `--require-clean-boot` to stop on
+that incident too. Display tests cannot qualify a wallet migration.
+
+The simulator matrix's `erase-restore` case requires a clean boot after
+erasing the simulator. It saves `boot.log` and `boot.json` beside the
+public fixture snapshot and stops before reinstalling the app if the
+simulator reports a migration failure.
+
+The runner checks the draft and partially entered PIN across a fold, then
+checks that a synthetic preview disappears when switching displays in
+each direction. Inspect the
+three result bundles and logs in the output directory. A skip, timeout or
+missing checkpoint fails the run.
+
+The helper in `scripts/DuoPose.m` uses an undocumented simulator sensor
+interface that can change between Xcode versions. It is compiled separately
+for the simulator and never linked into the app. For a manual run, follow
+the opt-in flags in `WalletDisplayTests.swift` and use the
+[Device Hub hinge controls](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub).
 
 The Debug suite covers the optional sample and migration-evidence helpers, which
 ordinary Release hosts exclude. Eleven durable-write fault-injection cases explicitly

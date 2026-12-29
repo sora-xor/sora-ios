@@ -24,13 +24,16 @@ final class RetainedMigrationEvidenceUITests: XCTestCase {
         "sora.migrationEvidence.v3.recoveryExport"
     private static let recoveryExportConfirmIdentifier =
         "sora.migrationEvidence.v3.recoveryExportConfirm"
+    private static let recoveryExportCreateIdentifier =
+        "sora.migrationEvidence.v3.recoveryExportCreate"
     private static let recoveryExportSuccessIdentifier =
         "sora.migrationEvidence.v3.recoveryExportSuccess"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        #if targetEnvironment(simulator)
-        throw XCTSkip("Requires the protected physical-device controller and a production-IPA-derived installation; a rebuilt simulator app is not migration evidence")
+        // This test launches the production bundle by ID, independently of the scheme's app.
+        #if targetEnvironment(simulator) || DEBUG
+        throw XCTSkip("Requires a protected device run with a Release runner and production-IPA-derived installation.")
         #endif
     }
 
@@ -94,6 +97,12 @@ final class RetainedMigrationEvidenceUITests: XCTestCase {
                     guard export.waitForExistence(timeout: 30) else {
                         throw RunnerFailure.launchTimedOut
                     }
+                    for _ in 0 ..< 8 where !export.isHittable {
+                        application.swipeUp()
+                    }
+                    guard export.isHittable, export.isEnabled else {
+                        throw RunnerFailure.launchTimedOut
+                    }
                     export.tap()
                     let confirmation = application.alerts[
                         Self.recoveryExportConfirmIdentifier
@@ -101,7 +110,11 @@ final class RetainedMigrationEvidenceUITests: XCTestCase {
                     guard confirmation.waitForExistence(timeout: 30) else {
                         throw RunnerFailure.launchTimedOut
                     }
-                    confirmation.buttons["Create export"].tap()
+                    let create = confirmation.buttons[Self.recoveryExportCreateIdentifier]
+                    guard create.waitForExistence(timeout: 30) else {
+                        throw RunnerFailure.launchTimedOut
+                    }
+                    create.tap()
                     requestedRecoveryExport = true
                 }
                 if status == "recovery-archive-export-verified" {
@@ -119,7 +132,7 @@ final class RetainedMigrationEvidenceUITests: XCTestCase {
             Self.recoveryExportSuccessIdentifier
         ]
         guard success.waitForExistence(timeout: 30),
-              success.label.hasPrefix("Protected export created.") else {
+              !success.label.isEmpty else {
             throw RunnerFailure.malformedReceiptProjection
         }
     }

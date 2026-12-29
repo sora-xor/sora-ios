@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+from simulator_boot import boot_device
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--udid', required=True)
 parser.add_argument('--xctestrun', type=pathlib.Path, required=True)
@@ -26,6 +28,15 @@ parser.add_argument('--stage', choices=['all', 'prepare', 'ui', 'verify'], defau
 parser.add_argument('--stage-timeout-seconds', type=int, default=240,
                     help='Maximum runtime per Xcode test stage (default: 240).')
 args = parser.parse_args()
+visual_cases = {
+    'ux-onboarding': 'testOnboardingScrollingKeyboardAndRecoveryChoices',
+    'ux-sample': 'testPreparedSampleWalletScrollingAndNavigation',
+}
+if any(case in visual_cases for case in args.cases):
+    if len(args.cases) != 1 or args.stage != 'all':
+        parser.error('Each visual case requires a separate disposable simulator and --stage all.')
+    if args.output.is_dir() and any(args.output.iterdir()):
+        parser.error('Use a fresh output directory to preserve earlier visual test logs and receipts.')
 if args.stage_timeout_seconds <= 0:
     parser.error('--stage-timeout-seconds must be positive')
 if args.stage != 'all' and any(case in ['two-reinstalls', 'erase-restore'] for case in args.cases):
@@ -64,7 +75,7 @@ def route(case):
     # An in-place update asks nothing: missing-db, corrupt-db, empty-db,
     # stuck-on-screen, pinless and the 1.x cases all reach the ordinary PIN pad.
     if case in ['reinstall','bound-reinstall','two-reinstalls']: return 'welcome'
-    if case in ['new-phone','fresh-import']: return 'onboarding'
+    if case in ['new-phone','fresh-import','ux-onboarding']: return 'onboarding'
     if case in ['one-x','entropy-only']: return 'legacy'
     if case in ['preserved-return']: return 'recovery'
     return 'wallet'
@@ -141,8 +152,17 @@ def erase_and_restore_fixture_files(record):
               for f in snapshot.rglob('*') if f.is_file()}
     subprocess.run(['xcrun','simctl','shutdown',args.udid],check=True)
     subprocess.run(['xcrun','simctl','erase',args.udid],check=True)
-    subprocess.run(['xcrun','simctl','boot',args.udid],check=True)
-    subprocess.run(['xcrun','simctl','bootstatus',args.udid,'-b'],check=True)
+    boot = snapshot.with_name(snapshot.name + '-boot')
+    boot.mkdir()
+    # Persist the boot separately so a failed migration cannot leave only
+    # a passing prepare stage in the matrix report.
+    record['restoreBootReport'] = str(boot / 'boot.json')
+    status = record['stages']['restoreBoot'] = {'exitCode': 1, 'log': str(boot / 'boot.log')}
+    try:
+        boot_device(args.udid, boot)
+        status['exitCode'] = 0
+    finally:
+        results_path.write_text(json.dumps(results + [record], indent=2) + '\n')
     subprocess.run(['xcrun','simctl','install',args.udid,str(host_app())],check=True)
     fresh = app_container()
     for name in copied:
@@ -164,6 +184,10 @@ for case in args.cases:
     env = {'SORA_SIMULATOR_FIXTURES':'PUBLIC_FIXTURES_ONLY',
            'SORA_SIMULATOR_EXPECTED_UDID': args.udid,
            'SORA_SIMULATOR_CASE': case, 'SORA_SIMULATOR_ROUTE': route(case), 'SORA_SIMULATOR_APP_BUNDLE':args.bundle}
+    if case == 'ux-onboarding':
+        env['SORA_UX_ONBOARDING'] = '1'
+    elif case == 'ux-sample':
+        env.update(SORA_UX_SAMPLE_WALLET='1', SORA_UX_SAMPLE_PIN='123456')
     fixture = None
     fixture_dir = pathlib.Path(__file__).resolve().parents[1] / 'SoraPassportTests/Common/Modernization/HistoricalCrypto'
     if case.startswith('vector-') or case.startswith('long-'):
@@ -201,6 +225,9 @@ for case in args.cases:
     if case == 'two-reinstalls':
         stages = [stages[0], ('ui-first',stages[1][1]), ('verify-first',stages[2][1]),
                   ('ui-second',stages[1][1]), ('verify-second',stages[2][1])]
+    if case in visual_cases:
+        ui = ('ui', 'SoraPassportUITests/WalletUXVisualAcceptanceTests/' + visual_cases[case])
+        stages = [ui] if case == 'ux-onboarding' else [stages[0], ui, stages[2]]
     for stage, selector in stages:
         if args.stage != 'all' and args.stage != stage: continue
         if case == 'two-reinstalls':
@@ -209,6 +236,8 @@ for case in args.cases:
                 if key.startswith('SoraPassport'):
                     value.setdefault('EnvironmentVariables',{})['SORA_SIMULATOR_PHASE'] = phase
             run_path.write_bytes(plistlib.dumps(run))
+        if case == 'ux-sample' and stage == 'ui':
+            assert_owned_marker(app_container())
         print(f'{case}: {stage}', flush=True)
         result_bundle = args.output / (case+'-'+stage+'-'+str(time.time_ns())+'.xcresult')
         cmd = ['xcodebuild','test-without-building','-xctestrun',str(run_path),
@@ -217,6 +246,12 @@ for case in args.cases:
                '-collect-test-diagnostics','never',
                '-only-testing:'+selector,'-resultBundlePath',str(result_bundle)]
         outcome = command(cmd, args.output / (case+'-'+stage+'.log'))
+        if case in visual_cases and outcome['exitCode'] == 0:
+            # XCTest exits successfully for a skipped test or an empty selection.
+            target, suite, test = selector.split('/')
+            expected = f"Test Case '-[{target}.{suite} {test}]' passed"
+            if expected not in pathlib.Path(outcome['log']).read_text(errors='replace'):
+                outcome.update(exitCode=1, error=f'{selector} did not record a pass')
         outcome['resultBundle'] = str(result_bundle)
         record['stages'][stage] = outcome
         results_path.write_text(json.dumps(results+[record],indent=2)+'\n')

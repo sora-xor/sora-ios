@@ -68,6 +68,30 @@ struct StringsStructGenerator: ExternalOnlyStructGenerator {
     )
   }
 
+  // The wallet has both legacy dotted keys and newer display text keys.
+  // Preserve the original lookup key and existing Swift API across locales.
+  private static let localizableAliases: [String: String] = [
+    "%@ · where it lives": "whereItLivesWithName",
+    "Coming soon": "comingSoonLabel",
+    "Create protected recovery export?": "createProtectedRecoveryExportQuestion",
+    "Move %@": "moveItem",
+    "Network fee": "networkFeeLabel",
+    "Not now": "notNowLabel",
+    "Open": "openLabel",
+    "Recipient address": "recipientAddressLabel",
+    "Review %@": "reviewItem",
+    "Send %@": "sendItem",
+    "Set aside unfinished transaction records?": "setAsideUnfinishedTransactionRecordsQuestion",
+    "Set up this iPhone again?": "setUpThisIPhoneAgainQuestion",
+    "Signing key · %@": "signingKeyWithName",
+    "Swap %@": "swapItem",
+  ]
+
+  private static func memberName(_ key: String, in table: String) -> String {
+    guard table == "Localizable" else { return key }
+    return localizableAliases[key] ?? key
+  }
+
   // Ahem, this code is a bit of a mess. It might need cleaning up... ;-)
   // Maybe when we pick up this issue: https://github.com/mac-cain13/R.swift/issues/136
   private func computeParams(filename: String, strings: [LocalizableStrings]) -> [StringValues] {
@@ -89,15 +113,15 @@ struct StringsStructGenerator: ExternalOnlyStructGenerator {
       primaryLanguage = developmentLanguage
     }
 
-    // Warnings about duplicates and empties
+    // Every locale contributes to the same Swift type. Check names once,
+    // including keys that never occur together in a single language.
+    let keys = Set(strings.flatMap { $0.dictionary.keys })
+    let groupedKeys = keys.sorted().grouped(bySwiftIdentifier: { Self.memberName($0, in: filename) })
+    groupedKeys.printWarningsForDuplicatesAndEmpties(source: "string", container: "in '\(filename)'", result: "key")
+
+    let uniqueKeys = Set(groupedKeys.uniques)
     for ls in strings {
-      let filenameLocale = ls.locale.withFilename(filename)
-      let groupedKeys = ls.dictionary.keys.grouped(bySwiftIdentifier: { $0 })
-
-      groupedKeys.printWarningsForDuplicatesAndEmpties(source: "string", container: "in \(filenameLocale)", result: "key")
-
-      // Save uniques
-      for key in groupedKeys.uniques {
+      for key in ls.dictionary.keys where uniqueKeys.contains(key) {
         if let (params, commentValue) = ls.dictionary[key] {
           if let _ = allParams[key] {
             allParams[key]?.append((ls.locale, commentValue, params))
@@ -219,7 +243,7 @@ struct StringsStructGenerator: ExternalOnlyStructGenerator {
       comments: values.comments,
       accessModifier: externalAccessLevel,
       isStatic: true,
-      name: SwiftIdentifier(name: values.key),
+      name: SwiftIdentifier(name: Self.memberName(values.key, in: values.tableName)),
       typeDefinition: .inferred(Type.StringResource),
       value: "Rswift.StringResource(key: \"\(escapedKey)\", tableName: \"\(values.tableName)\", bundle: R.hostingBundle, locales: [\(locales)], comment: nil)"
     )
@@ -241,7 +265,7 @@ struct StringsStructGenerator: ExternalOnlyStructGenerator {
       comments: values.comments,
       accessModifier: externalAccessLevel,
       isStatic: true,
-      name: SwiftIdentifier(name: values.key),
+      name: SwiftIdentifier(name: Self.memberName(values.key, in: values.tableName)),
       generics: nil,
       parameters: [
         Function.Parameter(
@@ -288,7 +312,7 @@ struct StringsStructGenerator: ExternalOnlyStructGenerator {
       comments: values.comments,
       accessModifier: externalAccessLevel,
       isStatic: true,
-      name: SwiftIdentifier(name: values.key),
+      name: SwiftIdentifier(name: Self.memberName(values.key, in: values.tableName)),
       generics: nil,
       parameters: params,
       doesThrow: false,

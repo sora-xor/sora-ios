@@ -20,11 +20,11 @@ import SSFUtils
 import RobinHood
 
 extension AnyDataProviderRepository where AnyDataProviderRepository.Model == ChainStorageItem {
-    func queryStorageByKey<T: ScaleDecodable>(_ identifier: String) -> CompoundOperationWrapper<T?> {
+    func queryStorageByKey<Value: ScaleDecodable>(_ identifier: String) -> CompoundOperationWrapper<Value?> {
         let fetchOperation = self.fetchOperation(by: identifier,
                                                  options: RepositoryFetchOptions())
 
-        let decoderOperation = ScaleDecoderOperation<T>()
+        let decoderOperation = ScaleDecoderOperation<Value>()
         decoderOperation.configurationBlock = {
             do {
                 decoderOperation.data = try fetchOperation

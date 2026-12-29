@@ -86,6 +86,7 @@ protocol ContactsViewModelProtocol: AnyObject {
     func viewDidLoad()
     /// What was typed or pasted. A whole valid address is accepted at once.
     func search(_ pattern: String)
+    @MainActor
     func openQR()
     /// The name of the user's own account with this address.
     func name(for address: String) -> String?

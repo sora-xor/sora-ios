@@ -117,7 +117,7 @@ extension TxHistoryItem: WalletRemoteHistoryItemProtocol {
 
         if let data = nestedData?.first(where: { $0.module == "poolXYK" && $0.method == "depositLiquidity" }) {
 
-            for element in data.data ?? [] {
+            for element in data.data {
                 dict[element.paramName] = JSON.stringValue(element.paramValue)
             }
 

@@ -14,7 +14,8 @@ enum WalletQRCreationOperationError: Error {
     case bitmapImageCreationFailed
 }
 
-public final class WalletQRCreationOperation: BaseOperation<UIImage> {
+// Inputs are immutable. Core Image objects are created locally for this execution.
+public final class WalletQRCreationOperation: BaseOperation<UIImage>, @unchecked Sendable {
     let payload: Data
     let qrSize: CGSize
 

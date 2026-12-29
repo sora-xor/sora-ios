@@ -67,8 +67,10 @@ extension LocalStorageKeyFactoryProtocol {
 
 final class LocalStorageKeyFactory: LocalStorageKeyFactoryProtocol {
     func createKey(from remoteKey: Data, key: String) throws -> String {
-        let concatData = Data(key.utf8) + remoteKey
-        let localKey = try StorageHasher.twox256.hash(data: concatData)
-        return localKey.toHex()
+        try Self.keyData(from: remoteKey, prefix: Data(key.utf8)).toHex()
+    }
+
+    static func keyData(from remoteKey: Data, prefix: Data) throws -> Data {
+        try StorageHasher.twox256.hash(data: prefix + remoteKey)
     }
 }

@@ -4,7 +4,6 @@ import CoreData
 import IrohaCrypto
 import RobinHood
 import SoraUI
-import MessageUI
 import SoraKeystore
 import UIKit
 import XCTest
@@ -14,14 +13,12 @@ import XCTest
 @MainActor
 final class RecoveryPresentationFlowTests: XCTestCase {
   private var window: UIWindow!, previousWindow: UIWindow?, language = "en", animations = true
-  private var clipboard = [[String: Any]]()
   override func setUp() {
     super.setUp()
     language = LocalizationManager.shared.selectedLocalization
     LocalizationManager.shared.selectedLocalization = "en"
     animations = UIView.areAnimationsEnabled
     UIView.setAnimationsEnabled(false)
-    clipboard = UIPasteboard.general.items
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     previousWindow = scene?.windows.first { $0.isKeyWindow }
     window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: UIScreen.main.bounds)
@@ -36,7 +33,6 @@ final class RecoveryPresentationFlowTests: XCTestCase {
     previousWindow?.makeKeyAndVisible()
     UIView.setAnimationsEnabled(animations)
     LocalizationManager.shared.selectedLocalization = language
-    UIPasteboard.general.items = clipboard
     try await super.tearDown()
   }
   private func all<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
@@ -267,16 +263,20 @@ final class RecoveryPresentationFlowTests: XCTestCase {
   func testCopiedReportRedactsArbitraryHistoricalErrorText() async throws {
     let secret = "untrusted-history-credential"
     let c = await open(reason: secret)
+    var copied: String?
+    c.actions.copyText = { copied = $0 }
     try tap("wallet-recovery-copy-details", in: c)
-    let report = try XCTUnwrap(UIPasteboard.general.string)
+    let report = try XCTUnwrap(copied)
     XCTAssertFalse(report.contains(secret))
     XCTAssertTrue(report.contains("legacy record (details unavailable)"))
     XCTAssertTrue(report.contains("Recovery report format: 2"))
   }
   func testCopiedReportIncludesCurrentVersionAndProtectedDataState() async throws {
     let c = await open()
+    var copied: String?
+    c.actions.copyText = { copied = $0 }
     try tap("wallet-recovery-copy-details", in: c)
-    let report = try XCTUnwrap(UIPasteboard.general.string)
+    let report = try XCTUnwrap(copied)
     XCTAssertTrue(report.hasPrefix("SORA "))
     XCTAssertTrue(report.contains("iOS: "))
     XCTAssertTrue(report.contains("Protected data when copied:"))
@@ -291,7 +291,8 @@ final class RecoveryPresentationFlowTests: XCTestCase {
   }
   func testReleasedRecoveryScreenIsNotRetainedByItsOptionsRead() async {
     var c: WalletRecoveryViewController? = await open()
-    weak var weakController = c
+    weak var weakController: WalletRecoveryViewController?
+    weakController = c
     window.rootViewController = UIViewController()
     c = nil
     await settle()
@@ -317,11 +318,10 @@ private final class RecoveryReadCount: @unchecked Sendable {
 @MainActor
 class RootActionFixtureTests: XCTestCase {
     var window: UIWindow!, previousWindow: UIWindow?, language = "en", animations = true
-    var clipboard = [[String: Any]]()
     override func setUp() {
         super.setUp(); language = LocalizationManager.shared.selectedLocalization
         LocalizationManager.shared.selectedLocalization = "en"; animations = UIView.areAnimationsEnabled
-        UIView.setAnimationsEnabled(false); clipboard = UIPasteboard.general.items
+        UIView.setAnimationsEnabled(false)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         previousWindow = scene?.windows.first { $0.isKeyWindow }
         window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: UIScreen.main.bounds)
@@ -336,7 +336,7 @@ class RootActionFixtureTests: XCTestCase {
         }
         window.isHidden = true; window.rootViewController = nil; window = nil; previousWindow?.makeKeyAndVisible()
         UIView.setAnimationsEnabled(animations); LocalizationManager.shared.selectedLocalization = language
-        UIPasteboard.general.items = clipboard; try await super.tearDown()
+        try await super.tearDown()
     }
     func all<T: UIView>(_ type: T.Type, _ view: UIView) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, $0) } }
     func mount(_ c: UIViewController) { window.rootViewController = c; window.makeKeyAndVisible(); c.loadViewIfNeeded(); window.layoutIfNeeded() }
@@ -411,13 +411,13 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         XCTAssertTrue(try button("wallet-recovery-retry", c).isEnabled)
     }
     func testEmptyAccountInventoryDoesNotStartCredentialRepair() async throws {
-        let c = await openRecovery { $0.accounts = { [] }; $0.prepareKeys = { _ in XCTFail("Empty inventory"); throw RecoveryPresentationFailure.unavailable } }
+        let c = await openRecovery(configure: { $0.accounts = { [] }; $0.prepareKeys = { _ in XCTFail("Empty inventory"); throw RecoveryPresentationFailure.unavailable } })
         try tap("wallet-recovery-restore-keys", c); await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).title, "Wallet keys not restored")
     }
     func testMultipleAccountsShowAnExplicitIdentityChoice() async throws {
         let one = account(), two = account("two")
-        let c = await openRecovery { $0.accounts = { [one, two] } }; try tap("wallet-recovery-restore-keys", c)
+        let c = await openRecovery(configure: { $0.accounts = { [one, two] } }); try tap("wallet-recovery-restore-keys", c)
         await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).title, "Choose the existing wallet")
         XCTAssertEqual(try alert(c).actions.count, 3); XCTAssertTrue(try alert(c).actions[0].title?.contains(one.username) == true)
@@ -425,18 +425,18 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
     }
     func testChoosingAnAccountPassesItsExactIdentityToPreparation() async throws {
         let one = account(), two = account("two"); let received = RootActionValues<String>()
-        let c = await openRecovery { a in a.accounts = { [one, two] }; a.prepareKeys = { received.append($0.address); throw RecoveryPresentationFailure.unavailable } }
+        let c = await openRecovery(configure: { a in a.accounts = { [one, two] }; a.prepareKeys = { received.append($0.address); throw RecoveryPresentationFailure.unavailable } })
         try tap("wallet-recovery-restore-keys", c); await wait { c.presentedViewController != nil }
         let choice = try XCTUnwrap(try alert(c).actions[1].title); try await choose(choice, c)
         await wait { !received.values.isEmpty }; XCTAssertEqual(received.values, [two.address])
     }
     func testSingleAccountPreparationFailureIsShownWithoutAnEditor() async throws {
-        let one = account(); let c = await openRecovery { $0.accounts = { [one] } }
+        let one = account(); let c = await openRecovery(configure: { $0.accounts = { [one] } })
         try tap("wallet-recovery-restore-keys", c); await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).title, "Wallet keys not restored")
     }
     func testMissingCredentialsOpenSecurePhraseAndDerivationFields() async throws {
-        let one = account(); let c = await openRecovery { self.missing(&$0, account: one) }
+        let one = account(); let c = await openRecovery(configure: { self.missing(&$0, account: one) })
         try tap("wallet-recovery-restore-keys", c); await wait { c.presentedViewController != nil }
         let prompt = try alert(c); XCTAssertEqual(prompt.textFields?.count, 2)
         XCTAssertTrue(prompt.textFields?.allSatisfy(\.isSecureTextEntry) == true)
@@ -444,7 +444,7 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         XCTAssertEqual(prompt.actions.map(\.title), ["Cancel", "Verify and restore"])
     }
     func testCancellingPhraseEntryClearsBothSensitiveFields() async throws {
-        let one = account(); let c = await openRecovery { self.missing(&$0, account: one) }
+        let one = account(); let c = await openRecovery(configure: { self.missing(&$0, account: one) })
         try tap("wallet-recovery-restore-keys", c); await wait { c.presentedViewController != nil }
         let prompt = try alert(c); prompt.textFields?[0].text = "fixture phrase"; prompt.textFields?[1].text = "//fixture"
         try await choose("Cancel", c); XCTAssertTrue(prompt.textFields?.allSatisfy { $0.text?.isEmpty != false } == true)
@@ -465,26 +465,26 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         XCTAssertTrue(try alert(c).message?.contains("Existing accounts and keys were not replaced") == true); XCTAssertEqual(retries, 0)
     }
     func testCloudRecoveryRequiresProtectedDataBeforeReadingDrive() async throws {
-        let one = account(); let c = await openRecovery { a in self.missing(&a, account: one); a.protectedDataAvailable = { false }; a.readBackup = { _, _ in XCTFail("Locked phone"); return Data() } }
+        let one = account(); let c = await openRecovery(configure: { a in self.missing(&a, account: one); a.protectedDataAvailable = { false }; a.readBackup = { _, _ in XCTFail("Locked phone"); return Data() } })
         try tap("wallet-recovery-restore-cloud-backup", c); await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).message, "Unlock this iPhone, then try again.")
     }
     func testCloudReadFailureRestoresControlsAndShowsARecoverableError() async throws {
-        let one = account(); let c = await openRecovery { self.missing(&$0, account: one) }
+        let one = account(); let c = await openRecovery(configure: { self.missing(&$0, account: one) })
         try tap("wallet-recovery-restore-cloud-backup", c); await wait { c.presentedViewController != nil }
         XCTAssertTrue(try button("wallet-recovery-restore-cloud-backup", c).isEnabled)
         XCTAssertFalse(try XCTUnwrap(try alert(c).message).isEmpty)
     }
     func testCloudReadRequestsOnlyTheSelectedAccountBackup() async throws {
         let one = account(); let requested = RootActionValues<String>()
-        let c = await openRecovery { a in self.missing(&a, account: one); a.readBackup = { _, address in requested.append(address); return Data("fixture backup".utf8) } }
+        let c = await openRecovery(configure: { a in self.missing(&a, account: one); a.readBackup = { _, address in requested.append(address); return Data("fixture backup".utf8) } })
         try tap("wallet-recovery-restore-cloud-backup", c); await wait { c.presentedViewController != nil }
         XCTAssertEqual(requested.values, [one.address]); XCTAssertEqual(try alert(c).title, "Unlock your existing backup")
         XCTAssertEqual(try alert(c).textFields?.first?.accessibilityIdentifier, "wallet-recovery-backup-password")
         XCTAssertTrue(try alert(c).textFields?.first?.isSecureTextEntry == true)
     }
     func testCancelledBackupPasswordIsErasedWithoutRestoringKeys() async throws {
-        let one = account(); let c = await openRecovery { a in self.missing(&a, account: one); a.readBackup = { _, _ in Data([1]) }; a.restoreBackup = { _, _, _ in XCTFail("Cancelled password") } }
+        let one = account(); let c = await openRecovery(configure: { a in self.missing(&a, account: one); a.readBackup = { _, _ in Data([1]) }; a.restoreBackup = { _, _, _ in XCTFail("Cancelled password") } })
         try tap("wallet-recovery-restore-cloud-backup", c); await wait { c.presentedViewController != nil }
         let prompt = try alert(c); prompt.textFields?.first?.text = "fixture password"; try await choose("Cancel", c)
         XCTAssertTrue(prompt.textFields?.first?.text?.isEmpty != false)
@@ -504,34 +504,88 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         XCTAssertEqual(retries, 0); XCTAssertTrue(try button("wallet-recovery-retry", c).isEnabled)
     }
     func testPhraseRevealWithNoStoredWordsExplainsTheEmptyResult() async throws {
-        let c = await openRecovery { $0.revealPhrases = { _ in [] } }; try tap("wallet-recovery-show-phrase", c)
+        let c = await openRecovery(configure: { $0.revealPhrases = { _ in [] } }); try tap("wallet-recovery-show-phrase", c)
         try await choose("Continue", c); await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).title, "Recovery phrase not shown"); XCTAssertTrue(try alert(c).message?.contains("No recovery phrase") == true)
     }
     func testPhraseRevealFailureUsesTheOwnershipGateMessage() async throws {
-        let c = await openRecovery { $0.revealPhrases = { _ in throw WalletRetainedPinGate.Failure.incorrectPin(attemptsBeforeWait: 2) } }
+        let c = await openRecovery(configure: { $0.revealPhrases = { _ in throw WalletRetainedPinGate.Failure.incorrectPin(attemptsBeforeWait: 2) } })
         try tap("wallet-recovery-show-phrase", c); let prompt = try alert(c); prompt.textFields?.first?.text = "123456"
         try await choose("Continue", c); await wait { c.presentedViewController != nil }
         XCTAssertTrue(try alert(c).message?.contains("Attempts left before a short wait: 2") == true); XCTAssertTrue(prompt.textFields?.first?.text?.isEmpty != false)
     }
     func testPhraseRevealSuccessOpensTheProtectedScreenWithWordsInitiallyHidden() async throws {
-        let c = await openRecovery { $0.revealPhrases = { _ in [.init(address: "fixture", name: "Fixture", words: ["public", "fixture"])] } }
+        let c = await openRecovery(configure: { $0.revealPhrases = { _ in [.init(address: "fixture", name: "Fixture", words: ["public", "fixture"])] } })
         try tap("wallet-recovery-show-phrase", c); try await choose("Continue", c)
         await wait { c.presentedViewController is WalletRecoveryPhraseViewController }
         let view = try XCTUnwrap(c.presentedViewController as? WalletRecoveryPhraseViewController); view.loadViewIfNeeded()
         XCTAssertEqual(view.modalPresentationStyle, .fullScreen); XCTAssertTrue(all(UILabel.self, view.view).first { $0.accessibilityIdentifier == "wallet-recovery-phrase-words" }?.isHidden == true)
     }
+    func testJapaneseExportUsesStableActionAndSuccessIdentifiers() async throws {
+        LocalizationManager.shared.selectedLocalization = "ja"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("public-fixture.zip")
+        try Data("public-fixture".utf8).write(to: url)
+
+        let finish = DispatchSemaphore(value: 0)
+        defer { finish.signal() }
+        let c = await openRecovery(configure: { actions in
+            actions.exportPackage = {
+                guard finish.wait(timeout: .now() + 30) == .success else {
+                    throw RecoveryPresentationFailure.unavailable
+                }
+                return url
+            }
+        })
+        let successID = "sora.migrationEvidence.v3.recoveryExportSuccess"
+        func successLabels() -> [UILabel] {
+            all(UILabel.self, c.view).filter { $0.accessibilityIdentifier == successID }
+        }
+        XCTAssertTrue(successLabels().isEmpty)
+        try tap("sora.migrationEvidence.v3.recoveryExport", c)
+        let prompt = try alert(c)
+        XCTAssertEqual(prompt.view.accessibilityIdentifier, "sora.migrationEvidence.v3.recoveryExportConfirm")
+        let actions = prompt.actions.filter {
+            $0.accessibilityIdentifier == "sora.migrationEvidence.v3.recoveryExportCreate"
+        }
+        XCTAssertEqual(actions.count, 1)
+        let action = try XCTUnwrap(actions.first)
+        XCTAssertEqual(action.style, .default)
+        let title = try XCTUnwrap(action.title)
+        XCTAssertEqual(title, WalletUX.text("Create export"))
+        XCTAssertNotEqual(title, "Create export")
+        try await choose(title, c)
+        XCTAssertTrue(all(UIActivityIndicatorView.self, c.view).contains(where: \.isAnimating))
+        XCTAssertTrue(successLabels().isEmpty)
+
+        finish.signal()
+        await wait { c.presentedViewController is UIActivityViewController }
+        XCTAssertEqual(successLabels().count, 1)
+        let success = try XCTUnwrap(successLabels().first)
+        XCTAssertFalse(success.isHidden)
+        let message = WalletUX.text("Protected export created.")
+        XCTAssertNotEqual(message, "Protected export created.")
+        XCTAssertTrue(success.text?.hasPrefix(message) == true)
+    }
     func testExportFailureRestoresTheExportButtonAndStatesNoPackageWasPublished() async throws {
         let c = await openRecovery(); try tap("Create protected recovery export", c); try await choose("Create export", c)
         await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Recovery export stopped safely")
+        XCTAssertFalse(all(UILabel.self, c.view).contains {
+            $0.accessibilityIdentifier == "sora.migrationEvidence.v3.recoveryExportSuccess"
+        })
         XCTAssertTrue(texts(c).contains("No recovery package was published.")); XCTAssertTrue(try button("Create protected recovery export", c).isEnabled)
     }
     /// A package that was published and then could not be withdrawn exists:
     /// the screen must not say none was published. It was never shared.
     func testExportWhoseWithdrawalFailedSaysThePackageStayedPrivateAndWasNotShared() async throws {
-        let c = await openRecovery { $0.exportPackage = { throw WalletRecoveryExportError.publicationWithdrawalFailed } }
+        let c = await openRecovery(configure: { $0.exportPackage = { throw WalletRecoveryExportError.publicationWithdrawalFailed } })
         try tap("Create protected recovery export", c); try await choose("Create export", c)
         await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Recovery export stopped safely")
+        XCTAssertFalse(all(UILabel.self, c.view).contains {
+            $0.accessibilityIdentifier == "sora.migrationEvidence.v3.recoveryExportSuccess"
+        })
         XCTAssertFalse(texts(c).contains("No recovery package was published."))
         XCTAssertTrue(texts(c).contains("The recovery package was not shared. It remains in this app's private cache on this device."))
         XCTAssertFalse(c.presentedViewController is UIActivityViewController)
@@ -541,7 +595,7 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("public-fixture.zip"); try Data("public-fixture".utf8).write(to: url)
-        let c = await openRecovery { $0.exportPackage = { url } }; try tap("Create protected recovery export", c); try await choose("Create export", c)
+        let c = await openRecovery(configure: { $0.exportPackage = { url } }); try tap("Create protected recovery export", c); try await choose("Create export", c)
         // System share extensions may initialize after the app has finished publishing the export.
         let deadline = Date().addingTimeInterval(10)
         while c.presentedViewController == nil && Date() < deadline {
@@ -553,15 +607,20 @@ final class RootRecoveryActionCoverageTests: RootActionFixtureTests {
         XCTAssertTrue(try button("Create protected recovery export", c).isEnabled)
     }
     func testSupportButtonUsesOnlyTheConfiguredSupportUrl() async throws {
-        var urls: [URL] = []; let c = await openRecovery { $0.openSupport = { urls.append($0) } }
+        var urls: [URL] = []; let c = await openRecovery(configure: { $0.openSupport = { urls.append($0) } })
         try tap("Contact support", c); XCTAssertEqual(urls, [ApplicationConfig.shared.supportURL])
     }
     func testBackupHelpCopiesOnlyItsPublicInstructions() async throws {
-        let c = await openRecovery(); try tap("Recovery export help", c); let instructions = try alert(c).message
-        try await choose("Copy instructions", c); XCTAssertEqual(UIPasteboard.general.string, instructions)
+        var copied: String?
+        let c = await openRecovery(configure: { $0.copyText = { copied = $0 } })
+        try tap("Recovery export help", c)
+        let instructions = try XCTUnwrap(alert(c).message)
+        XCTAssertNil(copied)
+        try await choose("Copy instructions", c)
+        XCTAssertEqual(copied, instructions)
     }
     func testBackupHelpOpensSupportOnlyAfterItsExplicitAction() async throws {
-        var urls: [URL] = []; let c = await openRecovery { $0.openSupport = { urls.append($0) } }
+        var urls: [URL] = []; let c = await openRecovery(configure: { $0.openSupport = { urls.append($0) } })
         try tap("Recovery export help", c); XCTAssertTrue(urls.isEmpty); try await choose("Open SORA support", c)
         XCTAssertEqual(urls, [ApplicationConfig.shared.supportURL])
     }
@@ -606,7 +665,7 @@ final class RootWelcomeActionCoverageTests: RootActionFixtureTests {
         try await choose("Continue without them", c); await wait { choices.count == 1 }; XCTAssertEqual(choices, [true])
     }
     func testSetupPreparationFailureDoesNotLeaveTheWelcomeScreen() async throws {
-        var continued = 0; let c = await openWelcome(continued: { continued += 1 }) { $0.leaveForSetup = { _, _ in throw RecoveryPresentationFailure.unavailable } }
+        var continued = 0; let c = await openWelcome(continued: { continued += 1 }, configure: { $0.leaveForSetup = { _, _ in throw RecoveryPresentationFailure.unavailable } })
         c.leaveForOnboarding(); await wait { c.presentedViewController != nil }
         XCTAssertEqual(try alert(c).title, "Could not prepare wallet setup"); XCTAssertEqual(continued, 0); XCTAssertTrue(c.view.isUserInteractionEnabled)
         XCTAssertEqual(try alert(c).actions.map(\.title), ["Try again", "Contact support", "Cancel"])
@@ -617,45 +676,45 @@ final class RootWelcomeActionCoverageTests: RootActionFixtureTests {
         c.actions.leaveForSetup = { _, _ in }; try await choose("Try again", c); await wait { choices.count == 1 }; XCTAssertEqual(choices, [false])
     }
     func testSetupFailureSupportActionUsesTheConfiguredSupportUrl() async throws {
-        var urls: [URL] = []; let c = await openWelcome { a in a.leaveForSetup = { _, _ in throw RecoveryPresentationFailure.unavailable }; a.openSupport = { urls.append($0) } }
+        var urls: [URL] = []; let c = await openWelcome(configure: { a in a.leaveForSetup = { _, _ in throw RecoveryPresentationFailure.unavailable }; a.openSupport = { urls.append($0) } })
         c.leaveForOnboarding(); await wait { c.presentedViewController != nil }; try await choose("Contact support", c)
         XCTAssertEqual(urls, [ApplicationConfig.shared.supportURL])
     }
     func testWelcomeSupportButtonUsesTheConfiguredSupportUrl() async throws {
-        var urls: [URL] = []; let c = await openWelcome { $0.openSupport = { urls.append($0) } }; try tap("Contact support", c)
+        var urls: [URL] = []; let c = await openWelcome(configure: { $0.openSupport = { urls.append($0) } }); try tap("Contact support", c)
         XCTAssertEqual(urls, [ApplicationConfig.shared.supportURL])
     }
     func testCompleteRetainedWalletRestoreRestartsVerificationOnce() async throws {
-        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }) { $0.restoreWallets = { _, busy, finish in busy(true); busy(false); finish(.restored(count: 2, failed: 0)) } }
+        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }, configure: { $0.restoreWallets = { _, busy, finish in busy(true); busy(false); finish(.restored(count: 2, failed: 0)) } })
         try tap("wallet-welcome-back-restore-found", c); XCTAssertEqual(restored, 1); XCTAssertTrue(c.view.isUserInteractionEnabled)
     }
     func testPartialRetainedRestoreRequiresAcknowledgementBeforeStartup() async throws {
-        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }) { $0.restoreWallets = { _, _, finish in finish(.restored(count: 2, failed: 1)) } }
+        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }, configure: { $0.restoreWallets = { _, _, finish in finish(.restored(count: 2, failed: 1)) } })
         try tap("wallet-welcome-back-restore-found", c); XCTAssertEqual(restored, 0); XCTAssertEqual(try alert(c).title, "Some wallets were restored")
         XCTAssertTrue(try alert(c).message?.contains("Restored: 2. Not restored: 1.") == true)
         try await choose("OK", c); XCTAssertEqual(restored, 1)
     }
     func testSavedWalletsRequiringPinSetupOfferContinueWithoutLosingRows() async throws {
-        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }) { $0.restoreWallets = { _, _, finish in finish(.setupRequired(count: 1, message: "Saved wallet needs PIN setup")) } }
+        var restored = 0; let c = await openWelcome(options: options(), restored: { restored += 1 }, configure: { $0.restoreWallets = { _, _, finish in finish(.setupRequired(count: 1, message: "Saved wallet needs PIN setup")) } })
         try tap("wallet-welcome-back-restore-found", c); XCTAssertEqual(try alert(c).title, "Complete PIN setup"); XCTAssertEqual(restored, 0)
         try await choose("Continue", c); XCTAssertEqual(restored, 1)
     }
     func testFailedRetainedRestoreShowsItsReasonAndRefreshesAvailableActions() async throws {
         let reads = RootActionValues<Int>(); let values = options()
-        let c = await openWelcome(options: values) { a in a.loadOptions = { _, _ in reads.append(1); return (values, false) }; a.restoreWallets = { _, _, finish in finish(.nothingRestored(message: "Fixture rejected")) } }
+        let c = await openWelcome(options: values, configure: { a in a.loadOptions = { _, _ in reads.append(1); return (values, false) }; a.restoreWallets = { _, _, finish in finish(.nothingRestored(message: "Fixture rejected")) } })
         try tap("wallet-welcome-back-restore-found", c); XCTAssertEqual(try alert(c).message, "Fixture rejected"); await wait { reads.values.count >= 2 }
     }
     func testRestorationBusyStateRejectsRepeatedRestoreAndEarlierDataActions() async throws {
-        var calls = 0; let c = await openWelcome(options: options()) { a in a.restoreWallets = { _, busy, _ in calls += 1; busy(true) }; a.restoreEarlierData = { _, _ in XCTFail("Busy restoration") } }
+        var calls = 0; let c = await openWelcome(options: options(), configure: { a in a.restoreWallets = { _, busy, _ in calls += 1; busy(true) }; a.restoreEarlierData = { _, _ in XCTFail("Busy restoration") } })
         try tap("wallet-welcome-back-restore-found", c); try tap("wallet-welcome-back-restore-found", c); try tap("wallet-welcome-back-earlier-data", c)
         XCTAssertEqual(calls, 1); XCTAssertFalse(c.view.isUserInteractionEnabled)
     }
     func testUnavailableRetainedWalletsIgnoreQueuedRestoreTaps() async throws {
-        let c = await openWelcome { $0.restoreWallets = { _, _, _ in XCTFail("No retained wallets") } }
+        let c = await openWelcome(configure: { $0.restoreWallets = { _, _, _ in XCTFail("No retained wallets") } })
         try tap("wallet-welcome-back-restore-found", c); XCTAssertNil(c.presentedViewController)
     }
     func testEarlierWalletDataActionKeepsItsStartupCompletion() async throws {
-        var restored = 0; let c = await openWelcome(restored: { restored += 1 }) { a in a.loadOptions = { _, _ in (WalletRecoveryOptions(), true) }; a.restoreEarlierData = { _, completion in completion() } }
+        var restored = 0; let c = await openWelcome(restored: { restored += 1 }, configure: { a in a.loadOptions = { _, _ in (WalletRecoveryOptions(), true) }; a.restoreEarlierData = { _, completion in completion() } })
         XCTAssertFalse(try button("wallet-welcome-back-earlier-data", c).isHidden); try tap("wallet-welcome-back-earlier-data", c); XCTAssertEqual(restored, 1)
     }
     func testWelcomePhraseRevealFailureRestoresInteractionAndExplainsTheError() async throws {
@@ -663,13 +722,13 @@ final class RootWelcomeActionCoverageTests: RootActionFixtureTests {
         await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Nothing was changed"); XCTAssertTrue(c.view.isUserInteractionEnabled)
     }
     func testWelcomePhraseRevealPassesTheEnteredPinAndErasesTheField() async throws {
-        let pins = RootActionValues<String>(); let c = await openWelcome(options: options()) { $0.revealPhrases = { pin, _, _ in pins.append(pin); return [] } }
+        let pins = RootActionValues<String>(); let c = await openWelcome(options: options(), configure: { $0.revealPhrases = { pin, _, _ in pins.append(pin); return [] } })
         try tap("wallet-welcome-back-show-phrase", c); let prompt = try alert(c); prompt.textFields?.first?.text = "123456"; try await choose("Continue", c)
         await wait { !pins.values.isEmpty }; XCTAssertEqual(pins.values, ["123456"]); XCTAssertTrue(prompt.textFields?.first?.text?.isEmpty != false)
         await wait { c.presentedViewController != nil }; XCTAssertEqual(try alert(c).title, "Recovery phrase not shown")
     }
     func testWelcomePhraseRevealSuccessOpensTheProtectedPhraseScreen() async throws {
-        let c = await openWelcome(options: options()) { $0.revealPhrases = { _, _, _ in [.init(address: "fixture", name: "Fixture", words: ["public", "fixture"])] } }
+        let c = await openWelcome(options: options(), configure: { $0.revealPhrases = { _, _, _ in [.init(address: "fixture", name: "Fixture", words: ["public", "fixture"])] } })
         try tap("wallet-welcome-back-show-phrase", c); try await choose("Continue", c); await wait { c.presentedViewController is WalletRecoveryPhraseViewController }
         XCTAssertEqual(c.presentedViewController?.modalPresentationStyle, .fullScreen)
     }
@@ -713,22 +772,34 @@ final class PresentationUtilityCoverageTests: XCTestCase {
         XCTAssertEqual(config.contentAppearanceAnimator.duration, 0.25); XCTAssertEqual(config.contentDissmisalAnimator.duration, 0.25)
     }
     func testUnavailableEmailComposerDoesNotPresentOrClaimCompletion() {
-        // XCTest runs this suite on an unconfigured iOS simulator.
-        XCTAssertFalse(MFMailComposeViewController.canSendMail())
-        let host = PresentationMailHost(); var completions = [Bool]()
-        let result = PresentationMailRoute().writeEmail(with: SocialMessage(body: "Public support request", subject: "Support", recepients: ["support@example.invalid"]), from: host, completionHandler: { completions.append($0) })
+        let host = PresentationMailHost(), route = PresentationMailRoute(mailAvailable: false)
+        var completions = [Bool]()
+        let result = route.writeEmail(with: SocialMessage(body: "Public support request", subject: "Support", recepients: ["support@example.invalid"]), from: host, completionHandler: { completions.append($0) })
+        XCTAssertEqual(route.capabilityChecks, 1)
         XCTAssertFalse(result); XCTAssertEqual(host.presentations, 0); XCTAssertTrue(completions.isEmpty)
     }
     func testUnavailableEmailCanBeRequestedAgainWithoutLeavingComposerStateBusy() {
-        XCTAssertFalse(MFMailComposeViewController.canSendMail())
-        let host = PresentationMailHost(), route = PresentationMailRoute()
+        let host = PresentationMailHost(), route = PresentationMailRoute(mailAvailable: false)
         XCTAssertFalse(route.writeEmail(with: SocialMessage(), from: host, completionHandler: nil))
         XCTAssertFalse(route.writeEmail(with: SocialMessage(subject: "Another request"), from: host, completionHandler: nil))
+        // A busy composer would reject the second request before checking Mail.
+        XCTAssertEqual(route.capabilityChecks, 2)
         XCTAssertEqual(host.presentations, 0)
     }
 }
 
-private struct PresentationMailRoute: EmailPresentable {}
+private final class PresentationMailRoute: EmailPresentable {
+    private let mailAvailable: Bool
+    private(set) var capabilityChecks = 0
+
+    init(mailAvailable: Bool) { self.mailAvailable = mailAvailable }
+
+    func canSendMail() -> Bool {
+        capabilityChecks += 1
+        return mailAvailable
+    }
+}
+
 private final class PresentationMailHost: UIViewController, ControllerBackedProtocol {
     var presentations = 0
     override func present(_ viewControllerToPresent: UIViewController, animated: Bool, completion: (() -> Void)? = nil) { presentations += 1; completion?() }
@@ -1172,13 +1243,13 @@ private final class RetainedFlowSelection: SelectedWalletSettingsProtocol {
 extension RootRecoveryActionCoverageTests {
     func testExistingUnverifiedCredentialsOpenTheRepairScreenForTheExactAccount() async throws {
         let retained = account("existing")
-        let c = await openRecovery { actions in
+        let c = await openRecovery(configure: { actions in
             actions.accounts = { [retained] }
             actions.prepareKeys = { _ in
                 (WalletCredentialRepair(keystore: InMemoryKeychain(), settings: InMemorySettingsManager()), false)
             }
             actions.inventory = { [retained] }
-        }
+        })
         try tap("wallet-recovery-restore-keys", c)
         await wait { c.presentedViewController is UINavigationController }
         let navigation = try XCTUnwrap(c.presentedViewController as? UINavigationController)
@@ -1190,14 +1261,14 @@ extension RootRecoveryActionCoverageTests {
     }
     func testExistingUnverifiedCloudCredentialsOpenRepairWithDriveSelected() async throws {
         let retained = account("cloud")
-        let c = await openRecovery { actions in
+        let c = await openRecovery(configure: { actions in
             actions.accounts = { [retained] }
             actions.prepareKeys = { _ in
                 (WalletCredentialRepair(keystore: InMemoryKeychain(), settings: InMemorySettingsManager()), false)
             }
             actions.inventory = { [retained] }
             actions.readBackup = { _, _ in XCTFail("Conflict repair must wait for explicit Drive authorization"); return Data() }
-        }
+        })
         try tap("wallet-recovery-restore-cloud-backup", c)
         await wait { c.presentedViewController is UINavigationController }
         let navigation = try XCTUnwrap(c.presentedViewController as? UINavigationController)

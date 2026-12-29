@@ -87,7 +87,7 @@ final class RequestAmountFlowTests: XCTestCase {
         f?.model.fiatService = prices
         f?.model.viewDidLoad()
         await prices.waitForStart()
-        weak var model = f?.model
+        weak let model = f?.model
         f = nil
         XCTAssertNil(model)
         await prices.complete([])

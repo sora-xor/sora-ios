@@ -36,6 +36,19 @@ Names, ticker symbols, standards, formulas, and protocol identifiers remain
 literal when changing them would make the product unsafe or ambiguous: SORA,
 Polkaswap, XOR, QR, PIN, IBAN, JSON, URL, TBC, XYK, and `x*y=k` are examples.
 
+## English fallbacks for the test locale
+
+The Nexus build includes this partial test locale. The section above the
+generated marker contains the local entries. For remaining keys, the section
+below it copies the exact current English strings. This also covers direct
+bundle lookups that would otherwise display raw identifiers or outdated text.
+These entries still need translation and language review.
+
+Add reviewed translations above the marker. After editing English or the
+test locales, run `python3 SoraPassport/Scripts/sync-tester-fallbacks.py --write`
+from the repository root and review the diff. Run the same command without
+`--write` to check for stale entries without changing files.
+
 Primary language references:
 
 - I. J. Gelb, *Old Akkadian Writing and Grammar*: <https://isac.uchicago.edu/sites/default/files/uploads/shared/docs/mad2.pdf>

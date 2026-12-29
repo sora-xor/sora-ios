@@ -89,7 +89,7 @@ extension ActivityDetailsViewModelFactory: ActivityDetailsViewModelFactoryProtoc
     func createHeaderSwapActivityDetailsViewModels(transaction: Swap,
                                                    networkFeeTapHandler: (() -> Void)?,
                                                    lpFeeTapHandler: (() -> Void)?) -> [DetailViewModel] {
-        var items = createHeaderActivityDetailsViewModels(
+        let items = createHeaderActivityDetailsViewModels(
             transactionBase: transaction.base,
             isHideFeeDetails: false,
             tapHandler: networkFeeTapHandler

@@ -17,6 +17,33 @@ import XCTest
     fixtures = []
     super.tearDown()
   }
+  func testWalletCoverIsSharedAndRemovedAcrossPresenters() throws {
+    final class Presenter: SecuredPresentable {}
+    let scene = try XCTUnwrap(UIApplication.shared.soraWindowScene)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    let first = Presenter()
+    let second = Presenter()
+    defer {
+      first.unsecurePresentingView()
+      window.isHidden = true
+      previous?.makeKey()
+    }
+    func covers() -> [UIView] {
+      window.subviews.filter { $0.accessibilityIdentifier == "wallet-private-app-switcher-cover" }
+    }
+    first.securePresentingView(animated: false)
+    let cover = try XCTUnwrap(covers().first)
+    second.securePresentingView(animated: false)
+    XCTAssertEqual(covers().count, 1)
+    XCTAssertTrue(covers().first === cover)
+    second.unsecurePresentingView()
+    XCTAssertTrue(covers().isEmpty)
+    XCTAssertNil(cover.superview)
+  }
+
   func testNavigationAuthorizationPushesTheCreatedScreen() {
     let f = make()
     f.begin()

@@ -3,6 +3,7 @@ import SoraFoundation
 import SoraUIKit
 import UIKit
 import XCTest
+import os
 
 @testable import SoraPassport
 
@@ -139,7 +140,7 @@ final class ReusablePresentationFlowTests: XCTestCase {
     cell.bind(viewModel: NodesHeaderViewModel(title: "Custom"))
     XCTAssertEqual(all(UILabel.self, in: cell).compactMap(\.text), ["Custom"])
   }
-  private static let reviewAddress = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+  private nonisolated static let reviewAddress = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
   private func review(_ symbol: String, _ amount: String, fiat: String = "$3", to: String = reviewAddress,
     name: String? = nil, image: WalletImageViewModelProtocol? = nil) -> SendReviewItem
   { .init(imageViewModel: image, symbol: symbol, amount: amount, fiat: fiat, recipient: to, recipientName: name) }
@@ -371,9 +372,7 @@ final class ReusablePresentationFlowTests: XCTestCase {
         title: "Theme", choices: ["Light", "Dark"], selectedIndex: 1, onSelect: { _ in }),
       context: nil)
     host.view.addSubview(cell)
-    parent.setOverrideTraitCollection(
-      UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge),
-      forChild: host)
+    parent.setTestContentSize(.accessibilityExtraExtraExtraLarge, forChild: host)
     window.layoutIfNeeded()
     try await Task.sleep(nanoseconds: 35_000_000)
     cell.traitCollectionDidChange(nil)
@@ -411,14 +410,11 @@ final class ReusablePresentationFlowTests: XCTestCase {
         title: "Theme", choices: ["Light", "Dark"], selectedIndex: 1, onSelect: { _ in }),
       context: nil)
     host.view.addSubview(cell)
-    parent.setOverrideTraitCollection(
-      UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge),
-      forChild: host)
+    parent.setTestContentSize(.accessibilityExtraExtraExtraLarge, forChild: host)
     window.layoutIfNeeded()
     try await Task.sleep(nanoseconds: 35_000_000)
     cell.traitCollectionDidChange(nil)
-    parent.setOverrideTraitCollection(
-      UITraitCollection(preferredContentSizeCategory: .large), forChild: host)
+    parent.setTestContentSize(.large, forChild: host)
     window.layoutIfNeeded()
     try await Task.sleep(nanoseconds: 35_000_000)
     cell.traitCollectionDidChange(nil)
@@ -481,10 +477,8 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
         ChainNodeModel(url: URL(string: "wss://example.invalid/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)")!, name: name, apikey: nil)
     }
     private func actions(_ view: NodeView) throws -> [UIAction] {
-        let configuration = try XCTUnwrap(view.contextMenuInteraction(UIContextMenuInteraction(delegate: view), configurationForMenuAtLocation: .zero))
-        let block = try XCTUnwrap(configuration.value(forKey: "actionProvider"))
-        let provider = unsafeBitCast(block as AnyObject, to: (@convention(block) ([UIMenuElement]) -> UIMenu?).self)
-        let menu = try XCTUnwrap(provider([]))
+        let button = try XCTUnwrap(view.subviews.compactMap { $0 as? UIButton }.first)
+        let menu = try XCTUnwrap(button.menu)
         return menu.children.compactMap { $0 as? UIAction }
     }
     private func perform(_ action: UIAction) {
@@ -494,9 +488,14 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
     }
     func testMoreButtonTargetsItsOwningRowRatherThanTheViewType() throws {
         let view = NodeView()
+        let expected = node()
+        var edited = [ChainNodeModel]()
+        view.onEdit = { edited.append($0) }
+        view.updateView(model: NodeViewModel(node: expected, isSelected: false, isCustom: true))
         let button = try XCTUnwrap(view.subviews.compactMap { $0 as? UIButton }.first)
-        XCTAssertTrue(button.allTargets.contains { ($0.base as AnyObject) === view })
-        XCTAssertEqual(button.actions(forTarget: view, forControlEvent: .touchUpInside), ["onMoreTap"])
+        XCTAssertTrue(button.showsMenuAsPrimaryAction)
+        perform(try actions(view)[1])
+        XCTAssertEqual(edited, [expected])
     }
     func testMenuSeparatesCopyEditAndDestructiveRemoval() throws {
         let view = NodeView(); view.updateView(model: NodeViewModel(node: node(), isSelected: false, isCustom: true))
@@ -529,10 +528,26 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
     func testUnboundMenuActionsCannotInventANode() throws {
         let view = NodeView(); var calls = 0
         view.onCopy = { _ in calls += 1 }; view.onEdit = { _ in calls += 1 }; view.onRemove = { _ in calls += 1 }
-        try actions(view).forEach(perform); XCTAssertEqual(calls, 0)
+        let button = try XCTUnwrap(view.subviews.compactMap { $0 as? UIButton }.first)
+        XCTAssertNil(button.menu)
+        button.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(calls, 0)
+    }
+    func testStaleMenuActionsCannotActOnAReplacementNode() throws {
+        let view = NodeView()
+        var calls = 0
+        view.onCopy = { _ in calls += 1 }
+        view.onEdit = { _ in calls += 1 }
+        view.onRemove = { _ in calls += 1 }
+        view.updateView(model: NodeViewModel(node: node("Old"), isSelected: false, isCustom: true))
+        let previous = try actions(view)
+        XCTAssertEqual(previous.count, 3)
+        view.updateView(model: NodeViewModel(node: node("Replacement"), isSelected: false, isCustom: true))
+        previous.forEach(perform)
+        XCTAssertEqual(calls, 0)
     }
     func testRetainedMenuActionsAreHarmlessAfterTheirRowIsReleased() throws {
-        var view: NodeView? = NodeView(); weak var retained = view; var calls = 0
+        var view: NodeView? = NodeView(); weak let retained = view; var calls = 0
         view?.updateView(model: NodeViewModel(node: node(), isSelected: false, isCustom: true))
         view?.onCopy = { _ in calls += 1 }; view?.onEdit = { _ in calls += 1 }; view?.onRemove = { _ in calls += 1 }
         let menu = try actions(XCTUnwrap(view)); view = nil
@@ -570,11 +585,18 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
     }
     func testBackgroundAlertWithCompletionKeepsItsCloseHandler() async throws {
         let host = AlertDispatchHost(), route = AlertDispatchRoute(), shown = expectation(description: "main completion alert")
-        var closed = false; host.didPresent = { shown.fulfill() }
-        DispatchQueue.global().async { route.present(message: "Retry", title: "Notice", closeAction: "Done", from: host) { closed = true } }
+        let closeCount = OSAllocatedUnfairLock(initialState: 0)
+        host.didPresent = { shown.fulfill() }
+        DispatchQueue.global().async {
+            route.present(message: "Retry", title: "Notice", closeAction: "Done", from: host) {
+                closeCount.withLock { $0 += 1 }
+            }
+        }
         await fulfillment(of: [shown], timeout: 2)
-        XCTAssertEqual(host.onMain, [true]); XCTAssertFalse(closed)
-        try invoke(XCTUnwrap(try alert(host).actions.first)); XCTAssertTrue(closed)
+        XCTAssertEqual(host.onMain, [true])
+        XCTAssertEqual(closeCount.withLock { $0 }, 0)
+        try invoke(XCTUnwrap(try alert(host).actions.first))
+        XCTAssertEqual(closeCount.withLock { $0 }, 1)
     }
     func testBackgroundStaticPresenterAlsoReturnsToMain() async throws {
         let host = AlertDispatchHost(), shown = expectation(description: "main static alert"); host.didPresent = { shown.fulfill() }

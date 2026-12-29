@@ -79,7 +79,7 @@ final class SwapViewModel {
         didSet {
             let fiatText = balanceText(known: firstAssetBalanceKnown, balance: firstAssetBalance, of: firstAssetId)
             view?.updateFirstAsset(balance: fiatText)
-            checkBalances()
+            _ = checkBalances()
             
             let inputedFiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
             let text = shouldShowBalanceError ? R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale) : inputedFiatText
@@ -505,14 +505,17 @@ extension SwapViewModel: LiquidityViewModelProtocol {
                                             fiatService: fiatService,
                                             selectedAssetId: firstAssetId)
         
-        wireframe?.showChoiсeBaseAsset(on: view?.controller,
-                                       assetManager: assetManager,
-                                       fiatService: fiatService,
-                                       assetViewModelFactory: factory,
-                                       assetsProvider: assetsProvider,
-                                       assetIds: assets.map { $0.identifier },
-                                       marketCapService: marketCapService) { [weak self] assetId in
-            self?.firstAssetId = assetId
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showChoiсeBaseAsset(on: view?.controller,
+                                           assetManager: assetManager,
+                                           fiatService: fiatService,
+                                           assetViewModelFactory: factory,
+                                           assetsProvider: assetsProvider,
+                                           assetIds: assets.map { $0.identifier },
+                                           marketCapService: marketCapService) { [weak self] assetId in
+                self?.firstAssetId = assetId
+            }
         }
     }
     
@@ -526,14 +529,17 @@ extension SwapViewModel: LiquidityViewModelProtocol {
                                             fiatService: fiatService,
                                             selectedAssetId: secondAssetId)
         
-        wireframe?.showChoiсeBaseAsset(on: view?.controller,
-                                       assetManager: assetManager,
-                                       fiatService: fiatService,
-                                       assetViewModelFactory: factory,
-                                       assetsProvider: assetsProvider,
-                                       assetIds: assets.map { $0.identifier },
-                                       marketCapService: marketCapService) { [weak self] assetId in
-            self?.secondAssetId = assetId
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showChoiсeBaseAsset(on: view?.controller,
+                                           assetManager: assetManager,
+                                           fiatService: fiatService,
+                                           assetViewModelFactory: factory,
+                                           assetsProvider: assetsProvider,
+                                           assetIds: assets.map { $0.identifier },
+                                           marketCapService: marketCapService) { [weak self] assetId in
+                self?.secondAssetId = assetId
+            }
         }
     }
     

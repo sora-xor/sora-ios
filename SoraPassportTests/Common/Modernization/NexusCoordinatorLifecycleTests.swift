@@ -57,7 +57,7 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
       }
     }
   }
-  private func make(amount: String = "2", tracking: NexusSendTracking = quick) throws -> Fixture {
+  private func make(amount: String = "2", tracking: NexusSendTracking? = nil) throws -> Fixture {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     directories.append(directory)
     let settings = InMemorySettingsManager()
@@ -100,7 +100,7 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
       readClient: read, submissionClient: transport, signer: sign, finalityReader: finality,
       pendingStore: pending, settings: settings, networkStore: { store },
       lifecycleCoordinator: lifecycle, recoveryGate: gate,
-      tracking: tracking)
+      tracking: tracking ?? Self.quick)
     return Fixture(
       model: model, read: read, sign: sign, finality: finality, transport: transport,
       pending: pending,
@@ -574,9 +574,13 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
     let f = try make()
     let p = try await prepare(f)
     f.read.onProof = {
-      try? f.store.recordExplicitRemoval(
-        walletId: f.account.walletId, expectedWalletIds: [f.account.walletId],
-        selectedWalletId: f.account.walletId)
+      do {
+        try f.store.recordExplicitRemoval(
+          walletId: f.account.walletId, expectedWalletIds: [f.account.walletId],
+          selectedWalletId: f.account.walletId)
+      } catch {
+        XCTFail("The during-read removal did not complete: \(error)")
+      }
     }
     let result = try await send(f, p)
     XCTAssertEqual(result.state, .committedPendingReconciliation)

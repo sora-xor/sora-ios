@@ -79,7 +79,8 @@ enum PIMarketCapCatalogValidator {
     }
 }
 
-public final class SubqueryMarketCapInfoOperation<ResultType>: PIAsyncOperation<ResultType> {
+// Inputs are immutable after initialization. PIAsyncOperation serializes start, cancellation and completion.
+public final class SubqueryMarketCapInfoOperation<ResultType>: PIAsyncOperation<ResultType>, @unchecked Sendable {
     private let assetIds: [String]
     private let baseUrl: URL
     private let catalog: () async throws -> [PIAsset]

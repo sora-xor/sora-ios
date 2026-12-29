@@ -6,12 +6,12 @@ import XCTest
 @testable import SoraPassport
 
 final class RuntimeHotBootFlowTests: XCTestCase {
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private static let root = RepositoryFixtures.root
     private static func read(_ path: String) throws -> Data { try Data(contentsOf: root.appendingPathComponent(path)) }
     private func make(chain: String = PIIndexerClient.soraMainnetGenesis, itemChain: String? = nil, version: UInt32 = 133, transactionVersion: UInt32 = 131, metadata: Data? = nil, own: Data? = nil, common: Data? = nil) throws -> (RuntimeHotBootSnapshotFactory, HotFiles) {
-        let files = HotFiles(); files.data = try own ?? Self.read("SoraPassport/Resources/runtime-sora.json")
+        let files = HotFiles(); files.data = try own ?? RepositoryFixtures.runtimeTypes("runtime-sora")
         let item = try SoraPassport.RuntimeMetadataItem(chain: itemChain ?? chain, version: version, txVersion: transactionVersion, metadata: metadata ?? Self.read("Fixtures/Modernization/sora2-metadata-spec133.scale"), resolver: nil)
-        return (try RuntimeHotBootSnapshotFactory(chainId: chain, runtimeItem: item, commonTypes: common ?? Self.read("SoraPassport/Resources/runtime-default.json"), filesOperationFactory: files), files)
+        return (try RuntimeHotBootSnapshotFactory(chainId: chain, runtimeItem: item, commonTypes: common ?? RepositoryFixtures.runtimeTypes("runtime-default"), filesOperationFactory: files), files)
     }
     private func run<T>(_ wrapper: CompoundOperationWrapper<T>) async throws -> T {
         let done = expectation(description: "cached runtime construction")
@@ -46,7 +46,7 @@ final class RuntimeHotBootFlowTests: XCTestCase {
         let (f, _) = try make(metadata: data); await rejects(f)
     }
     func testReviewedRuntimeRejectsModifiedOwnTypesEvenWhenJSONIsValid() async throws {
-        let data = try Self.read("SoraPassport/Resources/runtime-sora.json") + Data([0x20]); let (f, _) = try make(own: data); await rejects(f)
+        let data = try RepositoryFixtures.runtimeTypes("runtime-sora") + Data([0x20]); let (f, _) = try make(own: data); await rejects(f)
     }
     func testMissingOwnTypesCannotProduceASnapshot() async throws { let (f, files) = try make(); files.data = nil; await rejects(f) }
     func testReadFailureIsPropagatedWithoutBuildingASnapshot() async throws {
@@ -59,7 +59,7 @@ final class RuntimeHotBootFlowTests: XCTestCase {
     }
     func testGenericChainSupportsCommonOnlyRegistryWithoutReadingOwnTypes() async throws {
         let (f, files) = try make(chain: "generic-fixture"); let s = try await snapshot(f, usage: .onlyCommon)
-        XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: Self.read("SoraPassport/Resources/runtime-default.json")).toHex()); XCTAssertNil(s.localChainHash); XCTAssertTrue(files.chainRequests.isEmpty)
+        XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: RepositoryFixtures.runtimeTypes("runtime-default")).toHex()); XCTAssertNil(s.localChainHash); XCTAssertTrue(files.chainRequests.isEmpty)
     }
     func testGenericChainSupportsMixedRegistryWithBothHashes() async throws {
         let (f, files) = try make(chain: "generic-fixture"); let s = try await snapshot(f, usage: .both)

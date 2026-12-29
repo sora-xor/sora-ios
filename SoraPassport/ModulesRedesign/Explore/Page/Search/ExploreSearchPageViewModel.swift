@@ -124,12 +124,21 @@ extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
         switch item {
         case .asset(let item):
             guard let id = item.assetViewModel.assetId else { return }
-            wireframe.showAssetDetails(on: view?.controller, assetId: id)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                wireframe.showAssetDetails(on: view?.controller, assetId: id)
+            }
         case .pool(let item):
-            wireframe.showPool(item.poolViewModel, accountPools: accountPoolsService, on: view?.controller)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                wireframe.showPool(item.poolViewModel, accountPools: accountPoolsService, on: view?.controller)
+            }
         case .farm(let item):
             guard let id = item.farmViewModel.farmId, let farm = farmsViewModelsService.getFarm(with: id) else { return }
-            wireframe.showFarmDetails(on: view?.controller, farm: farm)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                wireframe.showFarmDetails(on: view?.controller, farm: farm)
+            }
         case nil: break
         }
     }

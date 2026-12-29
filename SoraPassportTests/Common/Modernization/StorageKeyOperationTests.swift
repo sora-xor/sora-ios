@@ -7,12 +7,12 @@ import XCTest
 @testable import SoraPassport
 
 final class StorageKeyOperationTests: XCTestCase {
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private static let root = RepositoryFixtures.root
     private let remote = StorageKeyFactory()
     private func factory(_ type: StorageEntryType, path: StorageCodingPath = .account) throws -> RuntimeCoderFactory {
         let root = Self.root
         let bytes = try Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale"))
-        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: bytes, resolver: nil), ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: bytes, resolver: nil), ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         // Encode a small legacy runtime storage declaration, then load it through the real SCALE decoder.
         let entry = RuntimeMetadataV1.StorageEntryMetadata(name: path.itemName, modifier: .optional, type: type, defaultValue: Data(), documentation: [])
         let module = RuntimeMetadataV1.ModuleMetadata(name: path.moduleName, storage: .init(prefix: path.moduleName, entries: [entry]), calls: nil, events: nil, constants: [], errors: [], index: 0)
@@ -33,7 +33,7 @@ final class StorageKeyOperationTests: XCTestCase {
 
     func testRealDemeterPoolKeyHashesBothDimensionsAsTheRuntimeDeclares() throws {
         let root = Self.root
-        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil), ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis, runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131, metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil), ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         let factory = RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
         let entry = try XCTUnwrap(factory.metadata.getStorageMetadata(in: "DemeterFarmingPlatform", storageName: "Pools"))
         guard case let .nMap(info) = entry.type else { return XCTFail("Expected the runtime's actual pool tuple key") }
@@ -90,3 +90,220 @@ final class StorageKeyOperationTests: XCTestCase {
 }
 private enum StorageTestError: Error { case upstream }
 private final class StorageTestLocalKeys: ChainStorageIdFactoryProtocol { func createIdentifier(for key: Data) -> String { "local:" + key.toHex() } }
+
+final class WalletOperationHandoffTests: XCTestCase {
+    private final class RecordingManager: OperationManagerProtocol {
+        var scheduled: [Operation] = []
+        func enqueue(operations: [Operation], in mode: OperationMode) {
+            scheduled.append(contentsOf: operations)
+        }
+    }
+
+    private final class SilentTask: Longrunable {
+        typealias ResultType = Int
+        let started = DispatchSemaphore(value: 0)
+        let cancelled = DispatchSemaphore(value: 0)
+        func start(with completionClosure: @escaping (Result<Int, Error>) -> Void) {
+            started.signal()
+        }
+        func cancel() { cancelled.signal() }
+    }
+
+    func testConfigurationOverrideRunsOnceAndIsClearedOnCancellation() {
+        final class CustomOperation: BaseOperation<Int>, @unchecked Sendable {
+            @OperationSlot private var customConfiguration: OperationConfigBlock?
+            override var configurationBlock: OperationConfigBlock? {
+                get { customConfiguration }
+                set { customConfiguration = newValue }
+            }
+        }
+
+        let operation = CustomOperation()
+        var calls = 0
+        operation.configurationBlock = { calls += 1 }
+        operation.main()
+        operation.main()
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(operation.configurationBlock)
+
+        let cancelled = CustomOperation()
+        cancelled.configurationBlock = { XCTFail("Cancelled configuration ran") }
+        cancelled.cancel()
+        cancelled.main()
+        XCTAssertNil(cancelled.configurationBlock)
+    }
+
+    func testOnlyTheFirstSynchronousResponseIsPublished() throws {
+        struct DoubleCallback: Longrunable {
+            typealias ResultType = Int
+            func start(with callback: @escaping (Result<Int, Error>) -> Void) {
+                callback(.success(1))
+                callback(.success(2))
+            }
+            func cancel() {}
+        }
+        let operation = LongrunOperation(longrun: AnyLongrun(longrun: DoubleCallback()))
+        operation.main()
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 1)
+    }
+
+    func testCancellingAnUnresponsiveTaskReleasesTheWorker() {
+        let task = SilentTask()
+        let operation = LongrunOperation(longrun: AnyLongrun(longrun: task))
+        let finished = expectation(description: "Worker returned without a callback")
+        operation.completionBlock = { finished.fulfill() }
+        let queue = OperationQueue()
+        queue.addOperation(operation)
+        XCTAssertEqual(task.started.wait(timeout: .now() + 10), .success)
+        operation.cancel()
+        operation.cancel()
+        wait(for: [finished], timeout: 10)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertNil(operation.result)
+        XCTAssertEqual(task.cancelled.wait(timeout: .now()), .success)
+        XCTAssertEqual(task.cancelled.wait(timeout: .now()), .timedOut)
+    }
+
+    func testSecondStartIsRejectedAndCancellationReachesTheScheduledBatch() {
+        let manager = RecordingManager()
+        let child = BaseOperation<Int>()
+        let batch = OperationCombiningService<Int>(operationManager: manager) {
+            [CompoundOperationWrapper(targetOperation: child)]
+        }
+        batch.start { _ in }
+        XCTAssertEqual(batch.state, .running)
+        var rejected = false
+        batch.start { result in
+            if case .failure(OperationCombiningServiceError.alreadyRunningOrFinished) = result {
+                rejected = true
+            }
+        }
+        XCTAssertTrue(rejected)
+        XCTAssertEqual(manager.scheduled.count, 2)
+        batch.cancel()
+        XCTAssertEqual(batch.state, .finished)
+        XCTAssertTrue(manager.scheduled.allSatisfy(\.isCancelled))
+        // The test manager holds the operations instead of executing them.
+        manager.scheduled.forEach { $0.completionBlock = nil }
+    }
+
+    func testCancellingWhileBuildingDependenciesDoesNotEnqueueThem() {
+        let manager = RecordingManager()
+        let child = BaseOperation<Int>()
+        var batch: OperationCombiningService<Int>!
+        batch = OperationCombiningService(operationManager: manager) { [weak child] in
+            batch.cancel()
+            return [CompoundOperationWrapper(targetOperation: try XCTUnwrap(child))]
+        }
+        defer { batch = nil }
+        var completed = 0
+        batch.start { result in
+            if case .failure(BaseOperationError.parentOperationCancelled) = result { completed += 1 }
+        }
+        XCTAssertEqual(completed, 1)
+        XCTAssertEqual(batch.state, .finished)
+        XCTAssertTrue(manager.scheduled.isEmpty)
+        XCTAssertTrue(child.isCancelled)
+    }
+
+    func testConfigurationIsClaimedOnceAndMayReadItsOwnSlot() {
+        let operation = BaseOperation<Int>()
+        var count = 0
+        operation.configurationBlock = { [weak operation] in
+            XCTAssertNil(operation?.configurationBlock)
+            count += 1
+        }
+        operation.main()
+        operation.main()
+        XCTAssertEqual(count, 1)
+    }
+}
+
+final class WalletAsyncOperationTests: XCTestCase {
+    func testCancellationBeforeEnqueueSkipsConfigurationAndWork() {
+        let operation = SSFUtils.AwaitOperation<Int> {
+            XCTFail("Cancelled work should never start")
+            return 1
+        }
+        operation.configurationBlock = { XCTFail("Cancelled work should never configure") }
+        operation.cancel()
+        let completed = expectation(description: "queue released the cancelled operation")
+        operation.completionBlock = { completed.fulfill() }
+        let queue = OperationQueue()
+        queue.addOperation(operation)
+        wait(for: [completed], timeout: 5)
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertNil(operation.result)
+    }
+
+    func testInFlightCancellationReachesTaskAndIgnoresLateResult() {
+        let started = expectation(description: "task started")
+        let interrupted = expectation(description: "task received cancellation")
+        let operation = SSFUtils.AwaitOperation<Int> {
+            started.fulfill()
+            do {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            } catch is CancellationError {
+                interrupted.fulfill()
+            }
+            return 1
+        }
+        operation.start()
+        wait(for: [started], timeout: 5)
+        XCTAssertTrue(operation.isExecuting)
+        operation.cancel()
+        wait(for: [interrupted], timeout: 5)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertNil(operation.result)
+    }
+
+    func testConfigurationResultSkipsWorkAndCannotBeRestarted() throws {
+        let operation = SSFUtils.AwaitOperation<Int> {
+            XCTFail("Configured operation should finish without a task")
+            return 1
+        }
+        operation.configurationBlock = { [weak operation] in operation?.result = .success(2) }
+        operation.start()
+        operation.configurationBlock = { XCTFail("Operation ran twice") }
+        operation.start()
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 2)
+    }
+
+    func testCallbackCanOnlyPublishItsFirstResult() throws {
+        let delivered = expectation(description: "both responses delivered")
+        let operation = RobinHoodAsyncOperation<Int>(start: { complete in
+            complete(.success(1))
+            complete(.success(2))
+            delivered.fulfill()
+        })
+        operation.start()
+        wait(for: [delivered], timeout: 5)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertEqual(try XCTUnwrap(operation.result).get(), 1)
+    }
+
+    func testCallbackCancellationIsIdempotentAndRejectsLateResponse() throws {
+        let started = expectation(description: "callback registered")
+        let cancelled = expectation(description: "provider cancelled once")
+        cancelled.assertForOverFulfill = true
+        let callback = OperationSlot<RobinHoodAsyncOperation<Int>.Completion>()
+        let operation = RobinHoodAsyncOperation<Int>(start: { complete in
+            callback.wrappedValue = complete
+            started.fulfill()
+        }, cancel: { cancelled.fulfill() })
+        operation.start()
+        wait(for: [started], timeout: 5)
+        operation.cancel()
+        operation.cancel()
+        try XCTUnwrap(callback.wrappedValue)(.success(1))
+        wait(for: [cancelled], timeout: 5)
+        XCTAssertTrue(operation.isFinished)
+        XCTAssertFalse(operation.isExecuting)
+        XCTAssertNil(operation.result)
+    }
+}

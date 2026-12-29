@@ -85,7 +85,7 @@ protocol GenerateQRWireframeProtocol: AnyObject {
                   marketCapService: MarketCapServiceProtocol)
 }
 
-final class GenerateQRWireframe: GenerateQRWireframeProtocol {
+final class GenerateQRWireframe: @MainActor GenerateQRWireframeProtocol {
     
     weak var controller: UIViewController?
     private let sendPreflight: WalletAccountCapability.SendPreflight
@@ -194,7 +194,7 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                                  fee: Decimal,
                                  assetsProvider: AssetProviderProtocol?) {
         guard let sender = SelectedWalletSettings.shared.currentAccount, sender.isSelected else { return }
-        sendPreflight(controller, sender.address) { [self] in
+        sendPreflight(controller, sender.address) {
             guard let current = SelectedWalletSettings.shared.currentAccount, current.isSelected,
                   WalletCredentialRepair.sameIdentity(current, sender) else { return }
             let viewModel = ConfirmSendingViewModel(wireframe: ConfirmWireframe(),
@@ -274,7 +274,7 @@ final class GenerateQRWireframe: GenerateQRWireframeProtocol {
                   qrEncoder: WalletQREncoderProtocol,
                   sharingFactory: AccountShareFactoryProtocol,
                   marketCapService: MarketCapServiceProtocol) {
-        sendPreflight(controller, nil) { [self] in
+        sendPreflight(controller, nil) {
             let form = Sora2SendForm.make(selectedTokenId: selectedTokenId,
                                           selectedAddress: selectedAddress,
                                           fiatService: fiatService,

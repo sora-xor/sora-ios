@@ -23,22 +23,12 @@ struct Language: Codable {
 
 extension Language {
     func title(in locale: Locale) -> String? {
-        let components = Locale.components(fromIdentifier: code)
-
-        if let language = components[NSLocale.Key.languageCode.rawValue] {
-            return locale.localizedString(forLanguageCode: language)
-        } else {
-            return nil
-        }
+        guard let language = Locale.Components(identifier: code).languageComponents.languageCode else { return nil }
+        return locale.localizedString(forLanguageCode: language.identifier)
     }
 
     func region(in locale: Locale) -> String? {
-        let components = Locale.components(fromIdentifier: code)
-
-        if let regionCode = components[NSLocale.Key.countryCode.rawValue] {
-            return locale.localizedString(forRegionCode: regionCode)
-        } else {
-            return nil
-        }
+        guard let region = Locale.Components(identifier: code).languageComponents.region else { return nil }
+        return locale.localizedString(forRegionCode: region.identifier)
     }
 }

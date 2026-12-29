@@ -141,7 +141,13 @@ final class WalletSimulatorUpgradeUITests: XCTestCase {
                 let confirmation = protect.secureTextFields["Confirm app PIN"]
                 confirmation.tap()
                 confirmation.typeText(publicPIN)
-                protect.buttons["Use earlier wallet data"].tap()
+                // With the number pad up, XCTest's default alert hit point
+                // can leave this form focused. Submit once inside the button.
+                let submit = protect.buttons["Use earlier wallet data"]
+                XCTAssertTrue(submit.wait(for: \.isHittable, toEqual: true, timeout: 10))
+                XCTAssertTrue(submit.isEnabled)
+                submit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                XCTAssertTrue(protect.waitForNonExistence(timeout: 10), "The returned-wallet form stayed open")
             } else { return }
         }
         do {

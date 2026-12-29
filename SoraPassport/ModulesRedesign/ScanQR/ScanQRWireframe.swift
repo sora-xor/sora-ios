@@ -21,6 +21,7 @@ import SoraUIKit
 
 
 protocol ScanQRWireframeProtocol {
+    @MainActor
     func showGenerateQR(on controller: UIViewController?,
                         accountId: String,
                         address: String,

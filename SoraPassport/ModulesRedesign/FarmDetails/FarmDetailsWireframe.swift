@@ -46,7 +46,7 @@ protocol FarmDetailsWireframeProtocol: AlertPresentable {
                           detailsFactory: DetailViewModelFactoryProtocol)
 }
 
-final class FarmDetailsWireframe: FarmDetailsWireframeProtocol {
+final class FarmDetailsWireframe: @MainActor FarmDetailsWireframeProtocol {
     
     private let feeProvider: FeeProviderProtocol
     private let walletService: WalletServiceProtocol

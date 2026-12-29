@@ -39,29 +39,29 @@ struct ScryptParameters {
             throw ScryptParametersError.invalidDataLength
         }
 
-        self.salt = Data(data[Self.saltRange])
-
-        let valueN: UInt32 = data[Self.scryptNRange].withUnsafeBytes { $0.pointee }
-        self.scryptN = valueN.littleEndian
-
-        let valueP: UInt32 = data[Self.scryptPRange].withUnsafeBytes { $0.pointee }
-        self.scryptP = valueP.littleEndian
-
-        let valueR: UInt32 = data[Self.scryptRRange].withUnsafeBytes { $0.pointee }
-        self.scryptR = valueR.littleEndian
+        // Data slices can have a nonzero startIndex and unaligned storage.
+        self.salt = Data(data.prefix(Self.saltLength))
+        func field(_ range: Range<Int>) -> UInt32 {
+            data.withUnsafeBytes { bytes in
+                UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: range.lowerBound, as: UInt32.self))
+            }
+        }
+        self.scryptN = field(Self.scryptNRange)
+        self.scryptP = field(Self.scryptPRange)
+        self.scryptR = field(Self.scryptRRange)
     }
 
     func encode() -> Data {
         var data = Data(repeating: 0, count: Self.encodedLength)
         data.replaceSubrange(Self.saltRange, with: salt)
 
-        var scryptN = self.scryptN
+        var scryptN = self.scryptN.littleEndian
         data.replaceSubrange(Self.scryptNRange, with: Data(bytes: &scryptN, count: MemoryLayout<UInt32>.size))
 
-        var scryptP = self.scryptP
+        var scryptP = self.scryptP.littleEndian
         data.replaceSubrange(Self.scryptPRange, with: Data(bytes: &scryptP, count: MemoryLayout<UInt32>.size))
 
-        var scryptR = self.scryptR
+        var scryptR = self.scryptR.littleEndian
         data.replaceSubrange(Self.scryptRRange, with: Data(bytes: &scryptR, count: MemoryLayout<UInt32>.size))
 
         return data

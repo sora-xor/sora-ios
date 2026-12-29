@@ -24,3 +24,13 @@ func dispatchInQueueWhenPossible(_ queue: DispatchQueue?, block: @escaping () ->
         block()
     }
 }
+
+/// UI delegates and legacy event sources do not always specify a callback queue.
+/// Preserve ordering for UI events already on the main thread and never block a worker.
+func performWalletUI(_ update: @escaping @MainActor () -> Void) {
+    if Thread.isMainThread {
+        MainActor.assumeIsolated { update() }
+    } else {
+        DispatchQueue.main.async { update() }
+    }
+}

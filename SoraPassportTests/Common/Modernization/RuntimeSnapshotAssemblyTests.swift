@@ -7,20 +7,25 @@ import XCTest
 @testable import SoraPassport
 
 final class RuntimeSnapshotAssemblyTests: XCTestCase {
-  private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  private static let metadata = try! Data(
-    contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale"))
-  private static let common = try! Data(
-    contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-default.json"))
-  private static let own = try! Data(
-    contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json"))
+  private var metadata = Data()
+  private var common = Data()
+  private var own = Data()
+
+  override func setUpWithError() throws {
+    try super.setUpWithError()
+    // Report a missing fixture through XCTest without terminating the app under test.
+    metadata = try Data(contentsOf: RepositoryFixtures.root.appendingPathComponent(
+      "Fixtures/Modernization/sora2-metadata-spec133.scale"))
+    common = try RepositoryFixtures.runtimeTypes("runtime-default")
+    own = try RepositoryFixtures.runtimeTypes("runtime-sora")
+  }
+
   private func make(chain: String = "generic-fixture") -> SnapshotAssemblyFixture {
     let f = SnapshotAssemblyFixture(chain: chain)
-    f.files.common = Self.common
-    f.files.own = Self.own
+    f.files.common = self.common
+    f.files.own = self.own
     f.repository.item = .init(
-      chain: chain, version: 133, txVersion: 131, metadata: Self.metadata, resolver: nil)
+      chain: chain, version: 133, txVersion: 131, metadata: self.metadata, resolver: nil)
     return f
   }
   private func run(
@@ -37,7 +42,7 @@ final class RuntimeSnapshotAssemblyTests: XCTestCase {
   func testCommonOnlySnapshotUsesTheCommonHashAndNoChainHash() throws {
     let f = make()
     let s = try run(f, .onlyCommon)
-    XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: Self.common).toHex())
+    XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: self.common).toHex())
     XCTAssertNil(s.localChainHash)
     XCTAssertEqual(f.files.commonReads, 1)
     XCTAssertTrue(f.files.chainReads.isEmpty)
@@ -45,8 +50,8 @@ final class RuntimeSnapshotAssemblyTests: XCTestCase {
   func testCombinedSnapshotBindsBothActualRegistryContents() throws {
     let f = make()
     let s = try run(f, .both)
-    XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: Self.common).toHex())
-    XCTAssertEqual(s.localChainHash, try StorageHasher.twox256.hash(data: Self.own).toHex())
+    XCTAssertEqual(s.localCommonHash, try StorageHasher.twox256.hash(data: self.common).toHex())
+    XCTAssertEqual(s.localChainHash, try StorageHasher.twox256.hash(data: self.own).toHex())
     XCTAssertEqual(f.files.chainReads, ["generic-fixture"])
   }
   func testOwnOnlySnapshotDoesNotReadCommonTypes() throws {
@@ -72,8 +77,8 @@ final class RuntimeSnapshotAssemblyTests: XCTestCase {
   func testRequestedHasherControlsBothSnapshotHashes() throws {
     let f = make()
     let s = try run(f, .both, .blake256)
-    XCTAssertEqual(s.localCommonHash, try StorageHasher.blake256.hash(data: Self.common).toHex())
-    XCTAssertEqual(s.localChainHash, try StorageHasher.blake256.hash(data: Self.own).toHex())
+    XCTAssertEqual(s.localCommonHash, try StorageHasher.blake256.hash(data: self.common).toHex())
+    XCTAssertEqual(s.localChainHash, try StorageHasher.blake256.hash(data: self.own).toHex())
   }
   func testCommonOnlyMissingTypesFailsInsteadOfBuildingEmptyCatalog() {
     let f = make()
@@ -167,19 +172,19 @@ final class RuntimeSnapshotAssemblyTests: XCTestCase {
   func testSoraMainnetRejectsMetadataStoredUnderWrongSpec() {
     let f = make(chain: Chain.sora.genesisHash())
     f.repository.item = .init(
-      chain: f.chain, version: 132, txVersion: 131, metadata: Self.metadata, resolver: nil)
+      chain: f.chain, version: 132, txVersion: 131, metadata: self.metadata, resolver: nil)
     XCTAssertThrowsError(try run(f, .onlyOwn))
   }
   func testSoraMainnetRejectsMetadataStoredUnderWrongTransactionVersion() {
     let f = make(chain: Chain.sora.genesisHash())
     f.repository.item = .init(
-      chain: f.chain, version: 133, txVersion: 1, metadata: Self.metadata, resolver: nil)
+      chain: f.chain, version: 133, txVersion: 1, metadata: self.metadata, resolver: nil)
     XCTAssertThrowsError(try run(f, .onlyOwn))
   }
   func testSoraMainnetRejectsTrailingMetadataBytes() {
     let f = make(chain: Chain.sora.genesisHash())
     f.repository.item = .init(
-      chain: f.chain, version: 133, txVersion: 131, metadata: Self.metadata + Data([0]),
+      chain: f.chain, version: 133, txVersion: 131, metadata: self.metadata + Data([0]),
       resolver: nil)
     XCTAssertThrowsError(try run(f, .onlyOwn))
   }

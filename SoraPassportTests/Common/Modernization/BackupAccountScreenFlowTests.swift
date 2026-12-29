@@ -166,7 +166,7 @@ final class BackupAccountScreenFlowTests: XCTestCase {
   }
   func testModelReplacementDoesNotRetainTheOldModel() async {
     var old: BackupScreenModel? = BackupScreenModel()
-    weak var observed = old
+    weak let observed = old
     let v = make(old!)
     v.viewModel = BackupScreenModel()
     old = nil
@@ -176,7 +176,7 @@ final class BackupAccountScreenFlowTests: XCTestCase {
   func testScreenDoesNotLeakThroughItsCombineSubscriptions() async {
     let m = BackupScreenModel()
     var v: BackupedAccountsViewController? = make(m)
-    weak var observed = v
+    weak let observed = v
     v = nil
     await settle()
     XCTAssertNil(observed)

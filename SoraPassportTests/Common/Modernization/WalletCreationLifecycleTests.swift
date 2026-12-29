@@ -167,7 +167,7 @@ final class WalletCreationLifecycleTests: XCTestCase {
     let f = try make()
     let lease = try XCTUnwrap(WalletLifecycleCoordinator.shared.tryAcquire())
     var service: CreateAccountService? = f.newService()
-    weak var reference = service
+    weak let reference = service
     service?.createAccount(request: f.request, mnemonic: f.mnemonic) { result in
       if let result { f.results.append(result) }
     }
@@ -266,7 +266,7 @@ final class WalletCreationLifecycleTests: XCTestCase {
     let lease = try XCTUnwrap(WalletLifecycleCoordinator.shared.tryAcquire())
     var interactor: AccountCreateInteractor? = f.newInteractor()
     interactor?.presenter = f.output
-    weak var reference = interactor
+    weak let reference = interactor
     interactor?.skipConfirmation(request: f.request, mnemonic: f.mnemonic)
     interactor = nil
     XCTAssertNil(reference)
@@ -380,7 +380,7 @@ final class WalletCreationLifecycleTests: XCTestCase {
     let f = try make()
     let lease = try XCTUnwrap(WalletLifecycleCoordinator.shared.tryAcquire())
     var interactor: BaseAccountConfirmInteractor? = f.confirmation(additional: false)
-    weak var reference = interactor
+    weak let reference = interactor
     interactor?.skipConfirmation()
     interactor = nil
     XCTAssertNil(reference)
@@ -482,7 +482,7 @@ final class WalletCreationLifecycleTests: XCTestCase {
     let f = try make()
     let lease = try XCTUnwrap(WalletLifecycleCoordinator.shared.tryAcquire())
     var interactor: BaseAccountConfirmInteractor? = f.confirmation(additional: true)
-    weak var reference = interactor
+    weak let reference = interactor
     interactor?.skipConfirmation()
     interactor = nil
     XCTAssertNil(reference)

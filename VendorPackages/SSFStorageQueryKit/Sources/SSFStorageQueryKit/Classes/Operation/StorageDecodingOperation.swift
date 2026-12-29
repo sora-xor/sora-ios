@@ -66,9 +66,11 @@ extension StorageModifierHandling {
     }
 }
 
-public final class StorageDecodingOperation<T: Decodable>: BaseOperation<T>, StorageDecodable {
-    var data: Data?
-    public var codingFactory: RuntimeCoderFactoryProtocol?
+// Each decoder runs once. The path is fixed at construction and OperationSlot
+// synchronizes publication of inputs and the runtime factory before decoding.
+public final class StorageDecodingOperation<T: Decodable>: BaseOperation<T>, StorageDecodable, @unchecked Sendable {
+    @OperationSlot var data: Data?
+    @OperationSlot public var codingFactory: RuntimeCoderFactoryProtocol?
 
     public let path: any StorageCodingPathProtocol
 
@@ -104,10 +106,10 @@ public final class StorageDecodingOperation<T: Decodable>: BaseOperation<T>, Sto
 }
 
 final class StorageFallbackDecodingOperation<T: Decodable>: BaseOperation<T?>,
-    StorageDecodable, StorageModifierHandling
+    StorageDecodable, StorageModifierHandling, @unchecked Sendable
 {
-    var data: Data?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+    @OperationSlot var data: Data?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
 
@@ -149,9 +151,9 @@ final class StorageFallbackDecodingOperation<T: Decodable>: BaseOperation<T?>,
     }
 }
 
-final class StorageDecodingListOperation<T: Decodable>: BaseOperation<[T]>, StorageDecodable {
-    var dataList: [Data]?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+final class StorageDecodingListOperation<T: Decodable>: BaseOperation<[T]>, StorageDecodable, @unchecked Sendable {
+    @OperationSlot var dataList: [Data]?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
 
@@ -194,10 +196,10 @@ final class StorageDecodingListOperation<T: Decodable>: BaseOperation<[T]>, Stor
 }
 
 final class StorageFallbackDecodingListOperation<T: Decodable>: BaseOperation<[T?]>,
-    StorageDecodable, StorageModifierHandling
+    StorageDecodable, StorageModifierHandling, @unchecked Sendable
 {
-    var dataList: [Data?]?
-    var codingFactory: RuntimeCoderFactoryProtocol?
+    @OperationSlot var dataList: [Data?]?
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: any StorageCodingPathProtocol
 
@@ -263,8 +265,8 @@ extension ConstantDecodable {
     }
 }
 
-final class StorageConstantOperation<T: Decodable>: BaseOperation<T>, ConstantDecodable {
-    var codingFactory: RuntimeCoderFactoryProtocol?
+final class StorageConstantOperation<T: Decodable>: BaseOperation<T>, ConstantDecodable, @unchecked Sendable {
+    @OperationSlot var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: ConstantCodingPath
 
@@ -301,8 +303,8 @@ final class StorageConstantOperation<T: Decodable>: BaseOperation<T>, ConstantDe
 public final class PrimitiveConstantOperation<
     T: LosslessStringConvertible &
         Equatable
->: BaseOperation<T>, ConstantDecodable {
-    public var codingFactory: RuntimeCoderFactoryProtocol?
+>: BaseOperation<T>, ConstantDecodable, @unchecked Sendable {
+    @OperationSlot public var codingFactory: RuntimeCoderFactoryProtocol?
 
     let path: ConstantCodingPath
 

@@ -23,6 +23,14 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
         XCTAssertEqual(decoded.salt, salt); XCTAssertEqual(decoded.scryptN, 0x01020304)
         XCTAssertEqual(decoded.scryptP, 0x05060708); XCTAssertEqual(decoded.scryptR, 0x090a0b0c)
     }
+    func testScryptHeaderAcceptsAnUnalignedDataSlice() throws {
+        let header = try SoraPassport.ScryptParameters(salt: Data(0..<32), scryptN: 0x01020304, scryptP: 2, scryptR: 16)
+        let packet = Data([0xFF]) + header.encode() + Data([0xAA])
+        let slice = packet.dropFirst().dropLast()
+        XCTAssertEqual(slice.startIndex, 1)
+        XCTAssertEqual(try SoraPassport.ScryptParameters(data: slice).encode(), header.encode())
+    }
+
     func testScryptRejectsTruncatedHeadersAndInvalidSaltSizes() {
         for length in [0, 1, 31, 32, 43] { XCTAssertThrowsError(try SoraPassport.ScryptParameters(data: Data(repeating: 0, count: length))) }
         for length in [0, 31, 33] { XCTAssertThrowsError(try SoraPassport.ScryptParameters(salt: Data(repeating: 0, count: length), scryptN: 1, scryptP: 1, scryptR: 1)) }
@@ -64,6 +72,18 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(RewardDestinationArg.self, from: Data(json.utf8)), json)
         }
     }
+    func testChainStorageKeepsTheBinaryGenesisPrefixSeparateFromTextKeys() throws {
+        let genesis = Chain.sora.genesisHash()
+        let binary = try Data(hexStringSSF: genesis)
+        let remote = Data([0x00, 0x01, 0xFE, 0xFF])
+        let stored = try StorageHasher.twox256.hash(data: binary + remote).toHex()
+        let subscription = try LocalStorageKeyFactory.ChainKeys(chain: .sora)
+        XCTAssertEqual(subscription.createIdentifier(for: remote), stored)
+        let text = try LocalStorageKeyFactory().createKey(from: remote, key: genesis)
+        XCTAssertEqual(text, try StorageHasher.twox256.hash(data: Data(genesis.utf8) + remote).toHex())
+        XCTAssertNotEqual(stored, text)
+    }
+
     func testLocalStorageKeysSeparateChainsRemoteKeysAndAssetNamespaces() throws {
         let factory = LocalStorageKeyFactory(), remote = Data([1, 2, 3])
         let first = try factory.createKey(from: remote, key: "sora-mainnet")
@@ -75,6 +95,14 @@ final class LegacyStorageAndFormattingTests: XCTestCase {
         XCTAssertNotEqual(try factory.createFromStoragePath(path, encodableElement: UInt32(1), chainId: "mainnet"), try factory.createFromStoragePath(path, encodableElement: UInt32(2), chainId: "mainnet"))
     }
     private var asset: WalletAsset { WalletAsset(identifier: "fixture-XOR", name: LocalizableResource { _ in "SORA" }, symbol: "XOR", precision: 2) }
+    func testLanguageKeepsExplicitRegionAndDoesNotInferOneFromLanguageAlone() {
+        let locale = Locale(identifier: "en")
+        let regional = SoraPassport.Language(code: "pt_BR")
+        XCTAssertEqual(regional.title(in: locale), locale.localizedString(forLanguageCode: "pt"))
+        XCTAssertEqual(regional.region(in: locale), locale.localizedString(forRegionCode: "BR"))
+        XCTAssertNil(SoraPassport.Language(code: "pt").region(in: locale))
+    }
+
     func testWalletDateFormattingUsesEachRequestedLocaleAndTimeZone() {
         let date = Date(timeIntervalSince1970: 0)
         let status = DateFormatter.statusDateFormatter; status.locale = Locale(identifier: "en_US_POSIX"); status.timeZone = TimeZone(secondsFromGMT: 0)
@@ -132,8 +160,28 @@ final class LegacyPersistenceBoundaryTests: XCTestCase {
     private func history(block: UInt64? = 42, index: UInt16? = 7, receiver: String? = "receiver") -> TransactionHistoryItem {
         TransactionHistoryItem(sender: "sender", receiver: receiver, status: .success, txHash: "transaction", timestamp: 1234567890123, fee: "123456789012345678901", blockNumber: block, txIndex: index, callPath: CallCodingPath(moduleName: "Assets", callName: "transfer"), call: Data([1,0,255]))
     }
+    func testRowsUseTheirOwnModelWhenTheSameClassIsLoadedTwice() throws {
+        let first = try context("SubstrateDataModel")
+        let second = try context("SubstrateDataModel")
+        let a = try CDTransactionHistoryItem(walletContext: first)
+        let b = try CDTransactionHistoryItem(walletContext: second)
+        XCTAssertFalse(a.entity === b.entity)
+        XCTAssertTrue(a.entity === NSEntityDescription.entity(forEntityName: "CDTransactionHistoryItem", in: first))
+        XCTAssertTrue(b.entity === NSEntityDescription.entity(forEntityName: "CDTransactionHistoryItem", in: second))
+        XCTAssertTrue(a.managedObjectContext === first)
+        XCTAssertTrue(b.managedObjectContext === second)
+    }
+
+    func testMissingAccountEntityDoesNotInsertIntoTheTransactionStore() throws {
+        let store = try context("SubstrateDataModel")
+        XCTAssertThrowsError(try CDAccountItem(walletContext: store)) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .managedObjectValidation)
+        }
+        XCTAssertTrue(store.insertedObjects.isEmpty)
+    }
+
     func testTransactionStorageRoundTripRetainsEveryReceiptField() throws {
-        let c = try context("SubstrateDataModel"), entity = CDTransactionHistoryItem(context: c), expected = history()
+        let c = try context("SubstrateDataModel"), entity = try CDTransactionHistoryItem(walletContext: c), expected = history()
         let mapper = CodableCoreDataMapper<TransactionHistoryItem, CDTransactionHistoryItem>()
         try mapper.populate(entity: entity, from: expected, using: c)
         let result = try mapper.transform(entity: entity)
@@ -143,7 +191,7 @@ final class LegacyPersistenceBoundaryTests: XCTestCase {
         XCTAssertEqual(result.callPath.moduleName, "Assets"); XCTAssertEqual(result.callPath.callName, "transfer")
     }
     func testReplacingPendingTransactionClearsStaleOptionalReceiptFields() throws {
-        let c = try context("SubstrateDataModel"), entity = CDTransactionHistoryItem(context: c)
+        let c = try context("SubstrateDataModel"), entity = try CDTransactionHistoryItem(walletContext: c)
         let mapper = CodableCoreDataMapper<TransactionHistoryItem, CDTransactionHistoryItem>()
         try mapper.populate(entity: entity, from: history(), using: c)
         try mapper.populate(entity: entity, from: history(block: nil, index: nil, receiver: nil), using: c)
@@ -152,18 +200,18 @@ final class LegacyPersistenceBoundaryTests: XCTestCase {
         XCTAssertNil(result.blockNumber); XCTAssertNil(result.txIndex); XCTAssertNil(result.receiver)
     }
     func testTransactionStoragePreservesTheFullUnsignedBlockHeight() throws {
-        let c = try context("SubstrateDataModel"), entity = CDTransactionHistoryItem(context: c)
+        let c = try context("SubstrateDataModel"), entity = try CDTransactionHistoryItem(walletContext: c)
         let mapper = CodableCoreDataMapper<TransactionHistoryItem, CDTransactionHistoryItem>()
         try mapper.populate(entity: entity, from: history(block: UInt64.max, index: UInt16(Int16.max)), using: c)
         let result = try mapper.transform(entity: entity)
         XCTAssertEqual(result.blockNumber, UInt64.max); XCTAssertEqual(result.txIndex, UInt16(Int16.max))
     }
     func testTransactionStorageRejectsAnIndexOutsideItsStoredSignedRange() throws {
-        let c = try context("SubstrateDataModel"), entity = CDTransactionHistoryItem(context: c)
+        let c = try context("SubstrateDataModel"), entity = try CDTransactionHistoryItem(walletContext: c)
         XCTAssertThrowsError(try CodableCoreDataMapper<TransactionHistoryItem, CDTransactionHistoryItem>().populate(entity: entity, from: history(index: UInt16.max), using: c))
     }
     func testIncompleteStoredCallCannotDecodeIntoAnInventedTransaction() throws {
-        let c = try context("SubstrateDataModel"), entity = CDTransactionHistoryItem(context: c)
+        let c = try context("SubstrateDataModel"), entity = try CDTransactionHistoryItem(walletContext: c)
         let mapper = CodableCoreDataMapper<TransactionHistoryItem, CDTransactionHistoryItem>()
         try mapper.populate(entity: entity, from: history(), using: c); entity.callName = nil
         XCTAssertThrowsError(try mapper.transform(entity: entity))
@@ -174,15 +222,15 @@ final class LegacyPersistenceBoundaryTests: XCTestCase {
     }
     func testLegacyAccountInsertionAppendsAfterTheHighestPositiveOrder() throws {
         let c = try context("UserDataModel"), mapper = CodableCoreDataMapper<AccountItem, CDAccountItem>()
-        let first = CDAccountItem(context: c); try mapper.populate(entity: first, from: account(3), using: c)
+        let first = try CDAccountItem(walletContext: c); try mapper.populate(entity: first, from: account(3), using: c)
         XCTAssertEqual(first.order, 1)
         first.order = 9
-        let ignored = CDAccountItem(context: c); ignored.identifier = "not-ordered"; ignored.order = -1
-        let second = CDAccountItem(context: c); try mapper.populate(entity: second, from: account(4), using: c)
+        let ignored = try CDAccountItem(walletContext: c); ignored.identifier = "not-ordered"; ignored.order = -1
+        let second = try CDAccountItem(walletContext: c); try mapper.populate(entity: second, from: account(4), using: c)
         XCTAssertEqual(second.order, 10); XCTAssertEqual(second.networkType, 69)
     }
     func testLegacyAccountRenamePreservesItsExistingOrderAndIdentity() throws {
-        let c = try context("UserDataModel"), mapper = CodableCoreDataMapper<AccountItem, CDAccountItem>(), entity = CDAccountItem(context: c)
+        let c = try context("UserDataModel"), mapper = CodableCoreDataMapper<AccountItem, CDAccountItem>(), entity = try CDAccountItem(walletContext: c)
         let initial = try account(3); try mapper.populate(entity: entity, from: initial, using: c); entity.order = 17
         try mapper.populate(entity: entity, from: account(3, name: "Renamed wallet"), using: c)
         XCTAssertEqual(entity.order, 17); XCTAssertEqual(entity.identifier, initial.address); XCTAssertEqual(entity.publicKey, initial.publicKeyData)

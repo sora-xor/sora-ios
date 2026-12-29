@@ -119,20 +119,20 @@ final class AssetDetailsItemFactory {
             case .frozenDetails:
                 frozenDetailsHandler?(balanceContext)
             case .send:
-                self?.wireframe.showSend()
+                performWalletUI { [weak self] in self?.wireframe.showSend() }
             case .receive:
-                self?.wireframe.showReceive()
+                performWalletUI { [weak self] in self?.wireframe.showReceive() }
             case .swap:
-                self?.wireframe.showSwap()
+                performWalletUI { [weak self] in self?.wireframe.showSwap() }
             case .bridge:
-                self?.wireframe.showBridge()
+                performWalletUI { [weak self] in self?.wireframe.showBridge() }
             }
         }
         // HASHI-registered SORA assets get the Bridge action (one registry read per session).
         let assetId = assetInfo.assetId
-        Task { [weak transferableItem] in
+        Task { @MainActor [weak transferableItem] in
             let registered = await HashiBridgeFactory.isRegistered(assetId: assetId)
-            await MainActor.run { transferableItem?.bridgeable.send(registered) }
+            transferableItem?.bridgeable.send(registered)
         }
     
         return transferableItem
@@ -151,7 +151,10 @@ final class AssetDetailsItemFactory {
 
         poolsItem.openPoolDetailsHandler = { [weak self] id in
             guard let self = self, let poolsService = self.poolsService, let poolInfo = pools.first(where: { $0.poolId == id }) else { return }
-            self.wireframe.showPoolDetails(poolInfo: poolInfo, poolsService: poolsService)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                self.wireframe.showPoolDetails(poolInfo: poolInfo, poolsService: poolsService)
+            }
         }
 
         return poolsItem
@@ -162,12 +165,18 @@ final class AssetDetailsItemFactory {
         
         activityItem.openActivityDetailsHandler = { [weak self] blockHash in
             guard let self = self, let transaction = self.historyService.getTransaction(by: blockHash) else { return }
-            self.wireframe.showActivityDetails(model: transaction)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                self.wireframe.showActivityDetails(model: transaction)
+            }
         }
         
         activityItem.openFullActivityHandler = { [weak self] in
             guard let self = self else { return }
-            self.wireframe.showActivity(assetId: assetId)
+            performWalletUI { [weak self] in
+                guard let self else { return }
+                self.wireframe.showActivity(assetId: assetId)
+            }
         }
         
         recentActivityService.updateHandler = {

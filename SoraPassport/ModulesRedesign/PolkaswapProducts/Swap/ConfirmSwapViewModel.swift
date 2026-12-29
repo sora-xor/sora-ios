@@ -455,8 +455,11 @@ extension ConfirmSwapViewModel {
                                    market: market)
         
         eventCenter.notify(with: NewTransactionCreatedEvent(item: swapTransaction))
-        wireframe?.showActivityDetails(on: view?.controller, model: swapTransaction, assetManager: assetManager) { [weak self] in
-            self?.view?.dismiss(competion: {})
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showActivityDetails(on: view?.controller, model: swapTransaction, assetManager: assetManager) { [weak self] in
+                self?.view?.dismiss(competion: {})
+            }
         }
     }
     

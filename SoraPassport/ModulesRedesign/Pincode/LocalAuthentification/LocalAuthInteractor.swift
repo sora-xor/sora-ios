@@ -267,7 +267,7 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
     }
     
     func getPinCodeCount() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
                 try self.ownerPIN.prepareAuthentication(currentAccounts: self.accounts)
                 self.secretManager.loadSecret(for: KeystoreTag.pincode.rawValue,
@@ -284,7 +284,7 @@ extension LocalAuthInteractor: LocalAuthInteractorInputProtocol {
         guard state == .waitingPincode else { return }
         state = .checkingBiometry
         let biometryEnabled = settingsManager.biometryEnabled == true
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
                 try self.ownerPIN.prepareAuthentication(currentAccounts: self.accounts)
                 let needsOwnerPin = biometryEnabled && self.needsOwnerPinBinding()

@@ -22,6 +22,7 @@ protocol RootPresenterProtocol: AnyObject {
 }
 
 protocol RootWireframeProtocol: AnyObject {
+    @MainActor
     func showLocalAuthentication(on view: UIWindow)
     func showOnboarding(on view: UIWindow)
     func showBroken(on view: UIWindow)

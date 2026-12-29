@@ -4,7 +4,7 @@ import GoogleAPIClientForRESTCore
 public protocol GoogleService {
     func executeQuery(_ queryObj: GTLRQueryProtocol) async throws
         -> (ticket: GoogleServiceTicket, file: Any?)
-    func set(authorizer: GTMFetcherAuthorizationProtocol?)
+    func set(authorizer: GTMSessionFetcherAuthorizer?)
 }
 
 public class BaseGoogleService: GoogleService {
@@ -30,7 +30,7 @@ public class BaseGoogleService: GoogleService {
         }
     }
 
-    public func set(authorizer: GTMFetcherAuthorizationProtocol?) {
+    public func set(authorizer: GTMSessionFetcherAuthorizer?) {
         googleService.authorizer = authorizer
     }
 }

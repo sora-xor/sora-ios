@@ -75,7 +75,7 @@ final class WebSocketSubscriptionFactory: WebSocketSubscriptionFactoryProtocol {
         let accountId = try addressFactory.accountId(fromAddress: address, type: type)
         guard let runtimeService else { throw WebSocketSubscriptionFactoryError.runtimeUnavailable }
 
-        let localStorageIdFactory = try ChainStorageIdFactory(chain: type.chain)
+        let localStorageIdFactory = try LocalStorageKeyFactory.ChainKeys(chain: type.chain)
 
         let childSubscriptionFactory = ChildSubscriptionFactory(
             storageFacade: storageFacade,
@@ -121,13 +121,6 @@ final class WebSocketSubscriptionFactory: WebSocketSubscriptionFactoryProtocol {
             engine: engine,
             networkType: type
         )
-        
-        let blockSubscription =
-            try createAccountInfoSubscription(
-                transferSubscription: transferSubscription,
-                accountId: accountId,
-                localStorageIdFactory: localStorageIdFactory
-            )
 
 //        let electionStatusSubscription = try createElectionStatusSubscription(
 //            childSubscriptionFactory,

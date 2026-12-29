@@ -143,7 +143,7 @@ final class ReferralSubmissionFactoryTests: XCTestCase {
   }
   private func releasedFactory(_ kind: Int) async throws {
     var service: ReferralFactoryExtrinsics? = ReferralFactoryExtrinsics()
-    weak var observed = service
+    weak let observed = service
     var factory: ReferralsOperationFactory? = try make(service!)
     let op = operation(kind, factory: factory!)
     service = nil

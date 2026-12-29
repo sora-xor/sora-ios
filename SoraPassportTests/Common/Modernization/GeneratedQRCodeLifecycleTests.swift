@@ -63,7 +63,17 @@ final class GeneratedQRCodeLifecycleTests: XCTestCase {
     }
     func testGenerationPublishesTheReceiveModelOnMain() async {
         let f = make(); f.model.viewDidLoad(); let done = expectation(description: "background completion")
-        DispatchQueue.global().async { f.service.complete(0); done.fulfill() }; await fulfillment(of: [done]); await wait { f.output.received.last?.qrImage != nil }; XCTAssertEqual(f.output.deliveryThreads, [true, true])
+        XCTAssertEqual(f.service.completions.count, 1)
+        guard !f.service.completions.isEmpty else { return }
+        let delivery = BackgroundQRDelivery(f.service.completions.removeFirst())
+        DispatchQueue.global().async {
+            XCTAssertFalse(Thread.isMainThread)
+            delivery.complete()
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 5)
+        await wait { f.output.received.last?.qrImage != nil }
+        XCTAssertEqual(f.output.deliveryThreads, [true, true])
     }
     func testShareUsesTheSameAccountAndImageAsTheDisplayedQR() async {
         let f = make(); f.model.viewDidLoad(); f.service.complete(0); await wait { f.output.received.last?.qrImage != nil }; f.output.received.last?.shareHandler?()
@@ -156,10 +166,10 @@ final class GeneratedQRCodeLifecycleTests: XCTestCase {
         let f = make(); f.model.viewDidLoad(); f.model.viewDidLoad(); XCTAssertTrue(f.service.operations[0].isCancelled); XCTAssertFalse(f.service.operations[1].isCancelled)
     }
     func testDiscardedModelCancelsGenerationWithoutPublishing() async {
-        var f: Fixture? = make(); let service = f!.service; weak var model = f!.model; let output = f!.output; f!.model.viewDidLoad(); f = nil; await pause(); XCTAssertNil(model); XCTAssertTrue(service.operations[0].isCancelled); service.complete(0); await pause(); XCTAssertEqual(output.received.count, 1); XCTAssertNil(output.received.last?.qrImage)
+        var f: Fixture? = make(); let service = f!.service; weak let model = f!.model; let output = f!.output; f!.model.viewDidLoad(); f = nil; await pause(); XCTAssertNil(model); XCTAssertTrue(service.operations[0].isCancelled); service.complete(0); await pause(); XCTAssertEqual(output.received.count, 1); XCTAssertNil(output.received.last?.qrImage)
     }
     func testRetainingAReceiveRowDoesNotRetainItsScreenModel() async {
-        var f: Fixture? = make(); let output = f!.output; weak var model = f!.model; f!.model.viewDidLoad(); f!.service.complete(0); await wait { output.received.last?.qrImage != nil }; f = nil; await pause(); XCTAssertNil(model)
+        var f: Fixture? = make(); let output = f!.output; weak let model = f!.model; f!.model.viewDidLoad(); f!.service.complete(0); await wait { output.received.last?.qrImage != nil }; f = nil; await pause(); XCTAssertNil(model)
     }
     func testGenerationFailureDoesNotPublishOrShareAnImage() async {
         let f = make(); f.model.viewDidLoad(); f.service.completions[0](.failure(GeneratedQRError.expected)); await pause(); XCTAssertEqual(f.output.received.last?.address, owner.address); XCTAssertNil(f.output.received.last?.qrImage); XCTAssertNil(f.output.received.last?.shareHandler); XCTAssertEqual(f.output.received.last?.isGenerating, false); XCTAssertTrue(f.output.shared.isEmpty)
@@ -363,6 +373,28 @@ private enum GeneratedQRError: Error { case expected }
 private final class GeneratedQROutput {
     var received: [ReceiveQRViewModel] = []; var requests: [InputSendInfoViewModel] = []; var switcher: SwitcherViewModel?; var switchUpdates = 0; var modes: [GenerateQRMode] = []; var shared: [[Any]] = []; var deliveryThreads: [Bool] = []
 }
+/// The service hands off only its callback. No view or test fixture crosses queues.
+private final class BackgroundQRDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: ((Result<UIImage, Error>?) -> Void)?
+
+    init(_ callback: @escaping (Result<UIImage, Error>?) -> Void) {
+        pending = callback
+    }
+
+    func complete() {
+        let callback = lock.withLock {
+            defer { pending = nil }
+            return pending
+        }
+        guard let callback else {
+            XCTFail("A QR delivery must be consumed only once")
+            return
+        }
+        callback(.success(UIImage()))
+    }
+}
+
 private final class GeneratedQRService: WalletQRServiceProtocol {
     var infos: [ReceiveInfo] = []; var sizes: [CGSize] = []; var operations: [Operation] = []; var completions: [(Result<UIImage, Error>?) -> Void] = []
     func generate(from info: ReceiveInfo, qrSize: CGSize, runIn queue: DispatchQueue, completionBlock: @escaping (Result<UIImage, Error>?) -> Void) throws -> Operation {

@@ -675,7 +675,7 @@ enum LegacyWalletAccountCommitRecovery {
             guard try accounts(in: context).isEmpty else {
                 throw WalletIntegrityError.legacyWalletUpgradeVerificationFailed
             }
-            let entity = CDAccountItem(context: context)
+            let entity = try CDAccountItem(walletContext: context)
             try AccountItemMapper().populate(entity: entity, from: account, using: context)
             try context.save()
         }

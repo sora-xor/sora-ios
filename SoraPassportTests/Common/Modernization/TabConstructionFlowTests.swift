@@ -104,7 +104,7 @@ final class TabConstructionFlowTests: XCTestCase {
         item.closeButtonHandler?(); XCTAssertEqual(view.dismissals, 1); XCTAssertEqual(completed, 1)
     }
     func testDisclaimerCallbackDoesNotRetainItsViewModel() throws {
-        var model: SwapDisclaimerViewModel? = SwapDisclaimerViewModel(); weak var weakModel = model
+        var model: SwapDisclaimerViewModel? = SwapDisclaimerViewModel(); weak let weakModel = model
         var items = [SoramitsuTableViewItemProtocol](); model?.setupItems = { items = $0 }
         model?.viewDidLoad(); model = nil
         XCTAssertNil(weakModel); (items.first as? SwapDisclaimerItem)?.closeButtonHandler?()

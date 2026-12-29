@@ -31,7 +31,6 @@ final class NodeView: UIControl {
 
     private var node: NodeViewModel?
     private var titleTrailingConstraint: NSLayoutConstraint?
-    private lazy var interaction = UIContextMenuInteraction(delegate: self)
 
     private var titleLabel: SoramitsuLabel = {
         SoramitsuLabel().then {
@@ -58,10 +57,10 @@ final class NodeView: UIControl {
         }
     }()
 
-    private lazy var moreButton: UIButton = {
+    private let moreButton: UIButton = {
         UIButton().then {
             $0.setImage(R.image.iconMenuVertical(), for: .normal)
-            $0.addTarget(self, action: #selector(onMoreTap), for: .touchUpInside)
+            $0.showsMenuAsPrimaryAction = true
             $0.translatesAutoresizingMaskIntoConstraints = false
         }
     }()
@@ -103,8 +102,6 @@ final class NodeView: UIControl {
         }
 
         addTarget(self, action: #selector(userTapped), for: .touchUpInside)
-
-        moreButton.addInteraction(interaction)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -117,6 +114,7 @@ final class NodeView: UIControl {
         descriptionLabel.sora.text = model.node.url.absoluteString
         imageView.image = model.isSelected ? R.image.listCheckmarkIcon() : nil
         moreButton.isHidden = !model.isCustom
+        moreButton.menu = model.isCustom ? makeMenu(for: model.node) : nil
         
         titleTrailingConstraint?.isActive = false
         titleTrailingConstraint = titleLabel.trailingAnchor.constraint(
@@ -131,45 +129,33 @@ final class NodeView: UIControl {
         onSelect?(node.node)
     }
 
-    @objc
-    func onMoreTap() {
-        interaction.perform(Selector("_presentMenuAtLocation:"), with: CGPoint.zero)
-    }
-
-    override func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        configurationForMenuAtLocation location: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        let favorite = UIAction(
+    private func makeMenu(for target: ChainNodeModel) -> UIMenu {
+        let copy = UIAction(
             title: R.string.localizable.commonCopyAddress(preferredLanguages: .currentLocale),
             image: UIImage(systemName: "doc.on.doc.fill")
         ) { [weak self] _ in
-            guard let self, let node = self.node else { return }
-            self.onCopy?(node.node)
+            guard let self, self.node?.isCustom == true, self.node?.node == target else { return }
+            self.onCopy?(target)
         }
 
-
-        let share = UIAction(
+        let edit = UIAction(
             title: R.string.localizable.selectNodeCustomNodeEditNode(preferredLanguages: .currentLocale),
             image: UIImage(systemName: "pencil")
-        ) { [weak self] action in
-            guard let self, let node = self.node else { return }
-            self.onEdit?(node.node)
+        ) { [weak self] _ in
+            guard let self, self.node?.isCustom == true, self.node?.node == target else { return }
+            self.onEdit?(target)
         }
 
         let delete = UIAction(
             title: R.string.localizable.commonRemove(preferredLanguages: .currentLocale),
             image: UIImage(systemName: "trash.fill"),
             attributes: [.destructive]
-        ) { [weak self] action in
-            guard let self, let node = self.node else { return }
-            self.onRemove?(node.node)
-         }
+        ) { [weak self] _ in
+            guard let self, self.node?.isCustom == true, self.node?.node == target else { return }
+            self.onRemove?(target)
+        }
 
-         return UIContextMenuConfiguration(identifier: nil,
-           previewProvider: nil) { _ in
-           UIMenu(title: "", children: [favorite, share, delete])
-         }
+        return UIMenu(children: [copy, edit, delete])
     }
 }
 

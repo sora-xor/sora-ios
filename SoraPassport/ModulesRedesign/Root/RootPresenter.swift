@@ -43,7 +43,10 @@ extension RootPresenter: RootInteractorOutputProtocol {
     }
 
     func didDecideLocalAuthentication() {
-        wireframe.showLocalAuthentication(on: view)
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showLocalAuthentication(on: view)
+        }
     }
 
     func didDecidePincodeSetup() {

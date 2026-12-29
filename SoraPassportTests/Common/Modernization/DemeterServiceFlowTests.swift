@@ -15,8 +15,7 @@ final class DemeterServiceFlowTests: XCTestCase {
   private let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue,
     pswap = WalletAssetId.pswap.rawValue
   private static let coder: Result<RuntimeCoderFactory, Error> = Result {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let root = RepositoryFixtures.root
     let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(
       chainId: PIIndexerClient.soraMainnetGenesis,
       runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(
@@ -24,8 +23,7 @@ final class DemeterServiceFlowTests: XCTestCase {
         metadata: Data(
           contentsOf: root.appendingPathComponent(
             "Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-      ownTypes: Data(
-        contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")),
+      ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"),
       dataHasher: .twox256)
     return RuntimeCoderFactory(
       catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131,
@@ -616,11 +614,11 @@ private final class DemeterFlowAssets: AssetManagerProtocol {
 @MainActor
 final class UserFarmsSubscriptionCoverageTests: XCTestCase {
     private static let coder: Result<RuntimeCoderFactory, Error> = Result {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = RepositoryFixtures.root
         let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis,
             runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131,
                 metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
-            ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+            ownTypes: RepositoryFixtures.runtimeTypes("runtime-sora"), dataHasher: .twox256)
         return RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
     }
     private var fixtures = [UserFarmSubscriptionFixture]()

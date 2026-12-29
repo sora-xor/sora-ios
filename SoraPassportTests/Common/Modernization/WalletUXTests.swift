@@ -17,6 +17,19 @@ import Combine
 import RobinHood
 @testable import SoraPassport
 
+extension UIViewController {
+    /// Apply the size to the child so an offscreen parent need not propagate its own traits.
+    func setTestContentSize(_ category: UIContentSizeCategory, forChild child: UIViewController) {
+        if #available(iOS 17.0, *) {
+            child.traitOverrides.preferredContentSizeCategory = category
+            child.updateTraitsIfNeeded()
+            child.viewIfLoaded?.updateTraitsIfNeeded()
+        } else {
+            setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: child)
+        }
+    }
+}
+
 final class AnalyticsPriceAdmissionTests: XCTestCase {
     func testOnlyPositiveRecentQuotesAreUsable() throws {
         let now = Date(timeIntervalSince1970: 2_000_000)
@@ -127,6 +140,31 @@ final class TairaFaucetAppTests: XCTestCase {
 }
 
 final class WalletUXTests: XCTestCase {
+    func testGeneratedLocalizationNamesPreserveOriginalLookupKeys() {
+        let strings = R.string.localizable.self
+        XCTAssertEqual(strings.notNow.key, "not.now")
+        XCTAssertEqual(strings.review.key, "review")
+        XCTAssertEqual(strings.comingSoon.key, "coming.soon")
+        XCTAssertEqual(strings.send.key, "Send")
+        XCTAssertEqual(strings.open.key, "Open %@")
+        XCTAssertEqual(strings.networkFee.key, "network.fee")
+        XCTAssertEqual(strings.recipientAddress.key, "recipient.address")
+        XCTAssertEqual(strings.whereItLivesWithName.key, "%@ · where it lives")
+        XCTAssertEqual(strings.comingSoonLabel.key, "Coming soon")
+        XCTAssertEqual(strings.createProtectedRecoveryExportQuestion.key, "Create protected recovery export?")
+        XCTAssertEqual(strings.moveItem.key, "Move %@")
+        XCTAssertEqual(strings.networkFeeLabel.key, "Network fee")
+        XCTAssertEqual(strings.notNowLabel.key, "Not now")
+        XCTAssertEqual(strings.openLabel.key, "Open")
+        XCTAssertEqual(strings.recipientAddressLabel.key, "Recipient address")
+        XCTAssertEqual(strings.reviewItem.key, "Review %@")
+        XCTAssertEqual(strings.sendItem.key, "Send %@")
+        XCTAssertEqual(strings.setAsideUnfinishedTransactionRecordsQuestion.key, "Set aside unfinished transaction records?")
+        XCTAssertEqual(strings.setUpThisIPhoneAgainQuestion.key, "Set up this iPhone again?")
+        XCTAssertEqual(strings.signingKeyWithName.key, "Signing key · %@")
+        XCTAssertEqual(strings.swapItem.key, "Swap %@")
+    }
+
     func testTairaPendingJournalRetainsAndCannotChangeSigningNetwork() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1074,7 +1112,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testAssetDetailsNavigationContainerOffersWorkingClose() async throws {
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         defer { previousWindow?.makeKeyAndVisible() }
         let presenter = UIViewController()
         let window = makeSceneHostedWindow(frame: UIScreen.main.bounds)
@@ -1101,7 +1139,7 @@ final class WalletUXTests: XCTestCase {
     @MainActor
     func testLongAssetBalanceKeepsTokenNameReadable() async throws {
         let previousTheme = SoramitsuUI.shared.themeMode
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         defer { SoramitsuUI.shared.themeMode = previousTheme; previousWindow?.makeKeyAndVisible() }
         SoramitsuUI.shared.themeMode = .manual(.light)
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1139,7 +1177,7 @@ final class WalletUXTests: XCTestCase {
                     controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
                 ])
                 controller.didMove(toParent: host)
-                host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: controller)
+                host.setTestContentSize(category, forChild: controller)
                 window.rootViewController = host
                 window.makeKeyAndVisible()
                 host.view.layoutIfNeeded(); controller.view.layoutIfNeeded(); row.layoutIfNeeded(); controller.view.layoutIfNeeded()
@@ -1179,7 +1217,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_APP_STORE"] == "1" else {
             throw XCTSkip("Opt-in native App Store screenshots")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1274,7 +1312,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_RECOVERY_UI"] == "1" else {
             throw XCTSkip("Opt-in production-screen capture")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1327,7 +1365,7 @@ final class WalletUXTests: XCTestCase {
                             controller.view.topAnchor.constraint(equalTo: host.view.topAnchor),
                             controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
                         ])
-                        host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: large ? .accessibilityExtraExtraExtraLarge : .large), forChild: controller)
+                        host.setTestContentSize(large ? .accessibilityExtraExtraExtraLarge : .large, forChild: controller)
                         window.rootViewController = host; window.makeKeyAndVisible()
                         await drainPINCallbacks()
                         if count == -2 {
@@ -1360,7 +1398,7 @@ final class WalletUXTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_RECOVERY_UI"] == "1" else {
             throw XCTSkip("Enable SORA_CAPTURE_RECOVERY_UI for the isolated simulator visual audit")
         }
-        let previousWindow = UIApplication.shared.keyWindow
+        let previousWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousLanguage = LocalizationManager.shared.selectedLocalization
         let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -1385,7 +1423,7 @@ final class WalletUXTests: XCTestCase {
                 controller.view.topAnchor.constraint(equalTo: host.view.topAnchor),
                 controller.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor)
             ])
-            host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: category), forChild: controller)
+            host.setTestContentSize(category, forChild: controller)
             window.rootViewController = host; window.makeKeyAndVisible()
             await drainPINCallbacks()
             configure()
@@ -1744,8 +1782,7 @@ final class WalletUXTests: XCTestCase {
     @MainActor
     private func makeSceneHostedWindow(frame: CGRect) -> UIWindow {
         let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first {
+        if let scene = UIApplication.shared.soraWindowScene {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: frame)
@@ -1793,7 +1830,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testResumeAuthorizationPreservesRecoveryAndGoogleCompletionAfterTimeout() async throws {
-        let previousKeyWindow = UIApplication.shared.keyWindow
+        let previousKeyWindow = UIApplication.shared.soraWindowScene?.keyWindow
         for pin in ["1234", "123456"] {
             let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
             defer { window.isHidden = true; window.rootViewController = nil; previousKeyWindow?.makeKeyAndVisible() }
@@ -2035,7 +2072,7 @@ final class WalletUXTests: XCTestCase {
 
     @MainActor
     func testResumeAuthorizationFailureKeepsOpaqueLockAndAllowsRetry() async throws {
-        let previousKeyWindow = UIApplication.shared.keyWindow
+        let previousKeyWindow = UIApplication.shared.soraWindowScene?.keyWindow
         let window = makeSceneHostedWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
         let original = UIViewController()
         window.rootViewController = original
@@ -2589,14 +2626,49 @@ final class WalletUXTests: XCTestCase {
     }
 
     func testGeneratedStringsFallbackInTheShippedCatalogs() {
-        XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["de-DE"]), "Farms")
+        XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["de-DE"]), "Farming-Pools")
         // The Nexus line still ships its tester locales (the 3.9.x App Store
         // line removed them), and each has its own value.
         XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["egy-Egyp"]), "𓄿𓎛𓅱𓏏")
         XCTAssertEqual(R.string.localizable.commonFarms(preferredLanguages: ["akk"]), "Eqlū")
         XCTAssertEqual(R.string.localizable.askTouchidTitle(preferredLanguages: ["ja"]), "Touch ID認証")
         XCTAssertEqual(R.string.localizable.approveTheIrohaConnectConnectionFor(
-            "Sora", preferredLanguages: ["ja"]), "Approve the IrohaConnect connection for Sora")
+            "Sora", preferredLanguages: ["ja"]), "Sora の IrohaConnect 接続を承認")
+        XCTAssertEqual(R.string.localizable.approveTheIrohaConnectConnectionFor(
+            "Sora", preferredLanguages: ["akk"]), "Approve the IrohaConnect connection for Sora")
+    }
+
+    func testLocalizedTransferKeepsAmountAndFeeWithTheirAssets() {
+        // Foundation isolates every interpolated argument when the surrounding
+        // format has RTL text. Check both the boundaries and the order of each pair.
+        let send = "\u{2068}3\u{2069}\u{00A0}\u{2068}DOT\u{2069}"
+        let fee = "\u{2068}2\u{2069}\u{00A0}\u{2068}XOR\u{2069}"
+        let messages = [
+            "ar": "ينقصك \(send) للإرسال وتحتاج إلى \(fee) إضافية لتغطية الرسوم.",
+            "fa": "برای ارسال به \(send) دیگر و برای کارمزد به \(fee) دیگر نیاز دارید.",
+            "he": "חסרים לך \(send) לשליחה ועוד \(fee) לתשלום העמלה.",
+            "es": "Te faltan 3 DOT para el envío y 2 XOR para la comisión.",
+            "fr": "Il vous manque 3 DOT pour l’envoi et 2 XOR pour les frais.",
+            "zh-Hans": "发送还需 3 DOT，支付手续费还需 2 XOR。",
+            "zh-Hant-TW": "傳送還需 3 DOT，支付手續費還需 2 XOR。"
+        ]
+        for (language, expected) in messages {
+            let actual = R.string.localizable.youNeedMoreToSendAndMoreForTheFee(
+                "3", "DOT", "2", "XOR", preferredLanguages: [language])
+            XCTAssertEqual(actual, expected, language)
+        }
+    }
+
+    func testHistoricalLocaleBundlesResolveEnglishFallbacksWithoutExposingRawKeys() throws {
+        for language in ["akk", "egy-Egyp"] {
+            let bundle = try XCTUnwrap(R.languageBundle(language))
+            for (key, expected) in ["send.status.preparing": "Preparing", "QR unavailable": "QR code unavailable"] {
+                XCTAssertEqual(bundle.localizedString(forKey: key, value: nil, table: "Localizable"),
+                               expected, language)
+            }
+            XCTAssertNotEqual(bundle.localizedString(forKey: "common.close", value: nil, table: "Localizable"),
+                              "Close", language)
+        }
     }
 
     func testLegacyLocalizableErrorsUseEnglishWhenSelectedValueIsMissing() throws {
@@ -3955,7 +4027,7 @@ extension TairaFaucetAppTests {
         try JSONEncoder().encode(value).write(to: journalURL(directory, account: account))
     }
     private func claimFixture(mode: FaucetPersistenceFixture.Mode = .applied) throws -> FaucetPersistenceFixture {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = RepositoryFixtures.root
         let data = try Data(contentsOf: root.appendingPathComponent("VendorPackages/NexusTransferCodec/Tests/NexusTransferCodecTests/faucet-prepared.json"))
         return try FaucetPersistenceFixture(data: data, mode: mode)
     }
@@ -4577,7 +4649,7 @@ final class ScreenFitTests: XCTestCase {
     // MARK: Explore, the token picker's search, asset details
 
     /// Tokens as Explore and the token picker list them: long names, and prices from a dollar to a few millionths.
-    static let moreTokens: [(String, String, String, String)] = [
+    nonisolated static let moreTokens: [(String, String, String, String)] = [
         ("XOR", "SORA", "$0.0000412", "$1.23M"), ("VAL", "SORA Validator Token", "$0.0218", "$456.78K"),
         ("PSWAP", "Polkaswap", "$0.00008125", "$98.7K"), ("TBCD", "100x SORA TBC Dollar", "$0.0123", "$1.2K"),
         ("XSTUSD", "SORA Synthetic USD", "$1.00", "$345.6K"), ("KEN", "Kensetsu", "$0.000000012345", "$12.3K"),
@@ -4825,7 +4897,8 @@ final class ScreenFitTests: XCTestCase {
         constraint.replacingOccurrences(of: "0x[0-9a-f]+", with: "", options: .regularExpression)
     }
 
-    private func show(_ controller: UIViewController, size: CGSize, insets: UIEdgeInsets?) -> UIWindow {
+    private func show(_ controller: UIViewController, size: CGSize, insets: UIEdgeInsets?,
+                      makeKey: Bool = true) -> UIWindow {
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)
@@ -4836,7 +4909,13 @@ final class ScreenFitTests: XCTestCase {
         window.backgroundColor = WalletUX.page
         window.tintColor = SoramitsuUI.shared.theme.palette.color(.accentPrimary)
         window.rootViewController = controller
-        window.makeKeyAndVisible()
+        if makeKey {
+            window.makeKeyAndVisible()
+        } else {
+            // Static measurements need a visible window. Keep keyboard input in the
+            // host so an autofocused field cannot lay out the user's active IME.
+            window.isHidden = false
+        }
         windows.append(window)
         if let insets {
             // The host scene gives insets of its own to a window that reaches its edges (the simulator's status
@@ -4894,13 +4973,16 @@ final class ScreenFitTests: XCTestCase {
     func testFeesAndLimitsStayInViewAboveReviewOnShortScreens() throws {
         for language in ["en", "ja"] {
             LocalizationManager.shared.selectedLocalization = language
-            // The space left above a software keyboard, then the full SE and a tall phone.
-            for height in [CGFloat(395), 667, 852] {
-                let size = CGSize(width: 375, height: height)
+            // Keep the SE's status bar even in the space above its software keyboard.
+            // Otherwise a host with a Dynamic Island takes 42 extra points from this form.
+            let se = Self.devices[0], tall = Self.devices[1]
+            for (height, insets) in [(CGFloat(395), se.insets), (se.size.height, se.insets),
+                                     (tall.size.height, tall.insets)] {
+                let size = CGSize(width: se.size.width, height: height)
                 WalletDisplay.canvasOverride = LayoutCanvas(size: size)
                 for screen in Self.screens where ["send-recipient", "swap-filled", "swap-quote"].contains(screen.name) {
                     let root = try screen.make()
-                    let window = show(root, size: size, insets: nil)
+                    let window = show(root, size: size, insets: insets)
                     defer { close(window) }
                     let isSend = screen.name == "send-recipient"
                     let button = try XCTUnwrap(Self.descendants(SoramitsuButton.self, of: window).first {
@@ -5370,7 +5452,8 @@ final class ScreenFitTests: XCTestCase {
                 WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
                 for screen in Self.screens {
                     BrokenConstraints.reset()
-                    let window = show(try screen.make(), size: device.size, insets: device.insets)
+                    let window = show(try screen.make(), size: device.size, insets: device.insets, makeKey: false)
+                    XCTAssertFalse(window.isKeyWindow, "the static fit window took keyboard input")
                     let problems = ScreenFit.problems(in: window)
                     let broken = BrokenConstraints.log.count
                     checked += 1
@@ -5426,6 +5509,7 @@ final class ScreenFitTests: XCTestCase {
                 report.append("\(name): \(problems.count) problems, \(BrokenConstraints.log.count) broken constraints")
                 problems.forEach { report.append("  " + $0) }
                 Set(BrokenConstraints.log.map(Self.plain)).sorted().prefix(30).forEach { report.append("  broke " + $0) }
+                BrokenConstraints.firstStack.forEach { report.append("  first from " + $0) }
                 try report.joined(separator: "\n").write(to: output.appendingPathComponent("fit-report.txt"), atomically: true, encoding: .utf8)
                 let acknowledgement = output.appendingPathComponent("capture-ack.txt")
                 try? FileManager.default.removeItem(at: acknowledgement)
@@ -5434,6 +5518,18 @@ final class ScreenFitTests: XCTestCase {
                 for _ in 0..<300 where !pictured {
                     pictured = (try? String(contentsOf: acknowledgement, encoding: .utf8)) == name
                     if !pictured { try await Task.sleep(nanoseconds: 100_000_000) }
+                }
+                // Two consecutive fixtures may both claim keyboard focus. Keep the
+                // current key window alive through dismissal so the next one
+                // does not inherit its keyboard's safe-area transition.
+                let editing = Self.descendants(UIView.self, of: window).contains {
+                    $0.isFirstResponder && ($0 is UITextView || $0 is UITextField)
+                }
+                if editing {
+                    let hidden = XCTNSNotificationExpectation(name: UIResponder.keyboardDidHideNotification)
+                    window.endEditing(true)
+                    // A hardware keyboard may not post a hide notification.
+                    _ = await XCTWaiter().fulfillment(of: [hidden], timeout: 1)
                 }
                 close(window)
                 XCTAssertTrue(pictured, "no picture was taken of \(name)")

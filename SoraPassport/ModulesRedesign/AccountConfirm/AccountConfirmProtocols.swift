@@ -23,6 +23,7 @@ protocol AccountConfirmInteractorInputProtocol: AnyObject {
 
 protocol AccountConfirmInteractorOutputProtocol: AnyObject {
     func didReceive(words: [String], afterConfirmationFail: Bool)
+    @MainActor
     func didCompleteConfirmation(for account: AccountItem)
     func didReceive(error: Swift.Error)
 }

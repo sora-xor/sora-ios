@@ -1466,7 +1466,6 @@
 		682F54AB9E8E9B398C68F75A /* String+Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84146E1622AEFB1700F18F1C /* String+Video.swift */; };
 		6908D8878403DBE7A2632058 /* Starscream in Frameworks */ = {isa = PBXBuildFile; productRef = E8858BBEAB92EECD0E628B34 /* Starscream */; };
 		691F1F586F349F54FA32BB8D /* AccountCreateError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F8DE25C9699400775559 /* AccountCreateError.swift */; };
-		6A0BD6FFD0269069576CE232 /* CodableExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91B25C96CB900775559 /* CodableExtensions.swift */; };
 		6A194951E0A5CB3FF0EF97C3 /* Anchorage in Frameworks */ = {isa = PBXBuildFile; productRef = CE1731A518C473841A363BA5 /* Anchorage */; };
 		6A489837722B1EC0E85052C6 /* FarmViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364BF1D02B1860ED00758323 /* FarmViewModel.swift */; };
 		6A4FB809EC24AEB219C38C1A /* HeaderActivityDetailsItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363BDAFE2938CCF6000F5608 /* HeaderActivityDetailsItem.swift */; };
@@ -1605,6 +1604,7 @@
 		8409324F2347327B0013C871 /* SoraWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8409324E2347327B0013C871 /* SoraWindow.swift */; };
 		84093251234752900013C871 /* NetworkAvailabilityLayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84093250234752900013C871 /* NetworkAvailabilityLayerService.swift */; };
 		84146E1722AEFB1700F18F1C /* String+Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84146E1622AEFB1700F18F1C /* String+Video.swift */; };
+		9A0353C908EF421D86E8DDEE /* RepositoryFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */; };
 		84146E2B22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */; };
 		841985B0247694BA004D9E03 /* Decimal+Ethereum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 841985AF247694BA004D9E03 /* Decimal+Ethereum.swift */; };
 		8427C3C02381DBE2003B0708 /* InMemoryKeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */; };
@@ -1828,7 +1828,6 @@
 		9441F8FC25C9699400775559 /* AccountCreateError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F8DE25C9699400775559 /* AccountCreateError.swift */; };
 		9441F92725C96CC300775559 /* CryptoType+Utils.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91925C96CB700775559 /* CryptoType+Utils.swift */; };
 		9441F92825C96CC300775559 /* Chain+Info.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91A25C96CB900775559 /* Chain+Info.swift */; };
-		9441F92925C96CC300775559 /* CodableExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91B25C96CB900775559 /* CodableExtensions.swift */; };
 		9441F92B25C96CC300775559 /* CryptoType+Keystore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91D25C96CBB00775559 /* CryptoType+Keystore.swift */; };
 		9441F92C25C96CC300775559 /* Chain+ViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91E25C96CBB00775559 /* Chain+ViewModel.swift */; };
 		9441F92D25C96CC300775559 /* SNAddressType+ViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9441F91F25C96CBC00775559 /* SNAddressType+ViewModel.swift */; };
@@ -3611,6 +3610,8 @@
 		8409324E2347327B0013C871 /* SoraWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoraWindow.swift; sourceTree = "<group>"; };
 		84093250234752900013C871 /* NetworkAvailabilityLayerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkAvailabilityLayerService.swift; sourceTree = "<group>"; };
 		84146E1622AEFB1700F18F1C /* String+Video.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+Video.swift"; sourceTree = "<group>"; };
+		7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryFixtures.swift; sourceTree = "<group>"; };
+		1A673A0D652044E2B8035857 /* stage-repository-fixtures.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "stage-repository-fixtures.py"; sourceTree = "<group>"; };
 		84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreDataCacheTestFacade.swift; sourceTree = "<group>"; };
 		841985AF247694BA004D9E03 /* Decimal+Ethereum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Decimal+Ethereum.swift"; sourceTree = "<group>"; };
 		8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InMemoryKeychainManager.swift; sourceTree = "<group>"; };
@@ -3748,7 +3749,6 @@
 		9441F8DE25C9699400775559 /* AccountCreateError.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AccountCreateError.swift; sourceTree = "<group>"; };
 		9441F91925C96CB700775559 /* CryptoType+Utils.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "CryptoType+Utils.swift"; sourceTree = "<group>"; };
 		9441F91A25C96CB900775559 /* Chain+Info.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Chain+Info.swift"; sourceTree = "<group>"; };
-		9441F91B25C96CB900775559 /* CodableExtensions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CodableExtensions.swift; sourceTree = "<group>"; };
 		9441F91D25C96CBB00775559 /* CryptoType+Keystore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "CryptoType+Keystore.swift"; sourceTree = "<group>"; };
 		9441F91E25C96CBB00775559 /* Chain+ViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Chain+ViewModel.swift"; sourceTree = "<group>"; };
 		9441F91F25C96CBC00775559 /* SNAddressType+ViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "SNAddressType+ViewModel.swift"; sourceTree = "<group>"; };
@@ -5063,6 +5063,8 @@
 				945A574925DE8495003E4023 /* SubstrateStorageTestFacade.swift */,
 				02A0534A2225B34600CA290F /* DatabaseHelpers.swift */,
 				84E8DEBB225DC98200640754 /* IdentityGenerator.swift */,
+				7D2338D08DB14C14B9A8F281 /* RepositoryFixtures.swift */,
+				1A673A0D652044E2B8035857 /* stage-repository-fixtures.py */,
 				84146E2A22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift */,
 				8427C3BC2381D8F9003B0708 /* InMemoryKeychainManager.swift */,
 			);
@@ -6829,7 +6831,6 @@
 			children = (
 				9441F91A25C96CB900775559 /* Chain+Info.swift */,
 				9441F91E25C96CBB00775559 /* Chain+ViewModel.swift */,
-				9441F91B25C96CB900775559 /* CodableExtensions.swift */,
 				9441F92425C96CC100775559 /* CryptoType+Extrinsic.swift */,
 				9441F91D25C96CBB00775559 /* CryptoType+Keystore.swift */,
 				9441F91925C96CB700775559 /* CryptoType+Utils.swift */,
@@ -7726,6 +7727,7 @@
 				02623EC52178C0930011250E /* Sources */,
 				02623EC62178C0930011250E /* Frameworks */,
 				02623EC72178C0930011250E /* Resources */,
+				4B12B2E977884A6D8C18FABF /* Stage unit test fixtures */,
 			);
 			buildRules = (
 			);
@@ -8199,7 +8201,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$ACTION\" = \"indexbuild\" ]; then\n  echo \"Not running R.swift during indexing.\"\n  exit 0\nfi\n\nif [ \"${ENABLE_PREVIEWS}\" = \"YES\" ]; then\n  echo \"Not running R.swift during preview builds.\"\n  exit 0\nfi\n\nxcrun --sdk macosx swift run --package-path \"$PROJECT_DIR/VendorPackages/Rswift\" --scratch-path \"$DERIVED_FILE_DIR/RswiftBuild\" --configuration release --disable-automatic-resolution --skip-update rswift generate \"$PROJECT_DIR/R.generated.swift\"\n";
+			shellScript = "if [ \"$ACTION\" = \"indexbuild\" ]; then\n  echo \"Not running R.swift during indexing.\"\n  exit 0\nfi\n\nif [ \"${ENABLE_PREVIEWS}\" = \"YES\" ]; then\n  echo \"Not running R.swift during preview builds.\"\n  exit 0\nfi\n\nxcrun --sdk macosx swift run --package-path \"$PROJECT_DIR/VendorPackages/Rswift\" --scratch-path \"$DERIVED_FILE_DIR/RswiftBuild\" --configuration release --disable-automatic-resolution rswift generate \"$PROJECT_DIR/R.generated.swift\"\n";
 		};
 		0292033321977A4400D9BACD /* Verify Archive Distribution */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -8218,6 +8220,7 @@
 		};
 		400A05E54C0AA9125093623B /* Inject Google Sign-In Info.plist */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -8248,10 +8251,11 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$ACTION\" = \"indexbuild\" ]; then\n  echo \"Not running R.swift during indexing.\"\n  exit 0\nfi\n\nif [ \"${ENABLE_PREVIEWS}\" = \"YES\" ]; then\n  echo \"Not running R.swift during preview builds.\"\n  exit 0\nfi\n\nxcrun --sdk macosx swift run --package-path \"$PROJECT_DIR/VendorPackages/Rswift\" --scratch-path \"$DERIVED_FILE_DIR/RswiftBuild\" --configuration release --disable-automatic-resolution --skip-update rswift generate \"$PROJECT_DIR/R.generated.swift\"\n";
+			shellScript = "if [ \"$ACTION\" = \"indexbuild\" ]; then\n  echo \"Not running R.swift during indexing.\"\n  exit 0\nfi\n\nif [ \"${ENABLE_PREVIEWS}\" = \"YES\" ]; then\n  echo \"Not running R.swift during preview builds.\"\n  exit 0\nfi\n\nxcrun --sdk macosx swift run --package-path \"$PROJECT_DIR/VendorPackages/Rswift\" --scratch-path \"$DERIVED_FILE_DIR/RswiftBuild\" --configuration release --disable-automatic-resolution rswift generate \"$PROJECT_DIR/R.generated.swift\"\n";
 		};
 		C3B63270DEA7A9BCBC6D60A0 /* Inject Google Sign-In Info.plist */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -8268,6 +8272,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -e\n/bin/sh \"$PROJECT_DIR/SoraPassport/Scripts/inject-google-signin-info-plist.sh\"\n";
+		};
+		4B12B2E977884A6D8C18FABF /* Stage unit test fixtures */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(PROJECT_DIR)/SoraPassportTests/Helpers/stage-repository-fixtures.py",
+			);
+			name = "Stage unit test fixtures";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RepositoryFixtures",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -8981,7 +9001,6 @@
 				848A880B247C602B00B22C44 /* NSDecimalNumberHandler+Wallet.swift in Sources */,
 				02623EB92178C0910011250E /* AppDelegate.swift in Sources */,
 				5CE4E0010000000000000002 /* SceneDelegate.swift in Sources */,
-				9441F92925C96CC300775559 /* CodableExtensions.swift in Sources */,
 				3603A3972917E1FD00DF6EFE /* PoolViewModelFactory.swift in Sources */,
 				9441F8F825C9699400775559 /* ManagedConnectionItemMapper.swift in Sources */,
 				55063DB82901477B008782E1 /* MoreMenuCell.swift in Sources */,
@@ -9570,6 +9589,7 @@
 				0208CED2217EF8670043FCD7 /* RTests.swift in Sources */,
 				026AEA4F21B1237D002EEB67 /* IdentityVerifyOperationTests.swift in Sources */,
 				84324BAE240FB91200CA339A /* SecondaryIdentityCreateOperationTests.swift in Sources */,
+				9A0353C908EF421D86E8DDEE /* RepositoryFixtures.swift in Sources */,
 				84146E2B22B15ACC00F18F1C /* CoreDataCacheTestFacade.swift in Sources */,
 				026AEA5121B15E95002EEB67 /* IdentityLocalRemoveOperationTests.swift in Sources */,
 				843BBB0723B1F5370047100A /* LanguageGenerator.swift in Sources */,
@@ -10353,7 +10373,6 @@
 				6687FCAE57DED2DC97BEF9A4 /* NSDecimalNumberHandler+Wallet.swift in Sources */,
 				06F01FDAF8BF3CB016BD8F78 /* AppDelegate.swift in Sources */,
 				5CE4E0010000000000000003 /* SceneDelegate.swift in Sources */,
-				6A0BD6FFD0269069576CE232 /* CodableExtensions.swift in Sources */,
 				526B07828FEB903CD36D6029 /* PoolViewModelFactory.swift in Sources */,
 				29182A9E042AD2CFAD93311A /* ManagedConnectionItemMapper.swift in Sources */,
 				F8561131B73A851384F3B0C3 /* MoreMenuCell.swift in Sources */,
@@ -10932,6 +10951,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LM_FORCE_LINK_GENERATION = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -10984,6 +11004,8 @@
 				HEADER_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = SoraPassportTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11007,6 +11029,8 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = SoraPassportUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11069,6 +11093,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LM_FORCE_LINK_GENERATION = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -11119,6 +11144,8 @@
 				HEADER_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = SoraPassportTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11141,6 +11168,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11209,6 +11238,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LM_FORCE_LINK_GENERATION = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11266,6 +11296,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LM_FORCE_LINK_GENERATION = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -11350,6 +11381,8 @@
 				HEADER_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = SoraPassportTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11375,6 +11408,8 @@
 				HEADER_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = SoraPassportTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11397,6 +11432,8 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = SoraPassportUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11418,6 +11455,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11569,6 +11608,8 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = SoraPassportIntegrationTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11592,6 +11633,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportIntegrationTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11615,6 +11658,8 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = SoraPassportIntegrationTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11638,6 +11683,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportIntegrationTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11661,6 +11708,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportIntegrationTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11723,6 +11772,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LM_FORCE_LINK_GENERATION = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -11773,6 +11823,8 @@
 				HEADER_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = SoraPassportTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -11795,6 +11847,8 @@
 				DEVELOPMENT_TEAM = YLWWUD25VZ;
 				INFOPLIST_FILE = SoraPassportUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos27.*]" = 17.0;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator27.*]" = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

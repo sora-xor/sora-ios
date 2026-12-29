@@ -18,8 +18,12 @@
 import Foundation
 import RobinHood
 
-class LongrunOperation<T>: BaseOperation<T> {
-    let longrun: AnyLongrun<T>
+// The condition serializes the first completion with cancellation and wakes the waiting worker.
+final class LongrunOperation<T>: BaseOperation<T>, @unchecked Sendable {
+    private let longrun: AnyLongrun<T>
+    private let condition = NSCondition()
+    private var response: Result<T, Error>?
+    private var stopped = false
 
     init(longrun: AnyLongrun<T>) {
         self.longrun = longrun
@@ -27,37 +31,34 @@ class LongrunOperation<T>: BaseOperation<T> {
 
     override func main() {
         super.main()
+        guard !isCancelled, result == nil else { return }
 
-        if isCancelled {
-            return
+        longrun.start { [weak self] value in
+            guard let self else { return }
+            self.condition.lock()
+            defer { self.condition.unlock() }
+            guard !self.stopped, self.response == nil else { return }
+            self.response = value
+            self.condition.signal()
         }
 
-        if result != nil {
-            return
-        }
+        condition.lock()
+        while response == nil && !stopped { condition.wait() }
+        let value = response
+        response = nil
+        stopped = true
+        condition.unlock()
 
-        var longrunResult: Result<T, Error>?
-
-        let semaphore = DispatchSemaphore(value: 0)
-
-        longrun.start { result in
-            longrunResult = result
-
-            semaphore.signal()
-        }
-
-        semaphore.wait()
-
-        if isCancelled {
-            return
-        }
-
-        result = longrunResult
+        if !isCancelled { result = value }
     }
 
     override func cancel() {
         super.cancel()
-
-        longrun.cancel()
+        condition.lock()
+        let shouldCancel = !stopped
+        stopped = true
+        condition.broadcast()
+        condition.unlock()
+        if shouldCancel { longrun.cancel() }
     }
 }

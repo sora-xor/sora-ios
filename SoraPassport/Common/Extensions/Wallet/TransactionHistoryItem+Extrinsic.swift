@@ -64,7 +64,7 @@ extension TransactionHistoryItem {
                 callPath: result.processingResult.callPath,
                 call: encodedCall
             )
-        } catch let error {
+        } catch {
             return nil
         }
     }

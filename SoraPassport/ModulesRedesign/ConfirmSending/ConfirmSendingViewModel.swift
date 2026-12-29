@@ -615,8 +615,11 @@ extension ConfirmSendingViewModel {
         let status = Sora2SendStatus(amount: "\(amount) \(asset?.symbol ?? "")", tokenImage: image,
                                      recipient: recipientAddress, transactionHash: projection.transactionHash,
                                      status: projection.status, isUncertain: isUncertain)
-        wireframe?.showSendStatus(status, on: view?.controller, details: transaction, assetManager: assetManager) { [weak self] in
-            self?.view?.dismiss(competion: {})
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe?.showSendStatus(status, on: view?.controller, details: transaction, assetManager: assetManager) { [weak self] in
+                self?.view?.dismiss(competion: {})
+            }
         }
     }
 

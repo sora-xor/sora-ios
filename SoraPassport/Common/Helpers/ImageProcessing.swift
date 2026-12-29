@@ -21,7 +21,20 @@ import SVGKit
 
 enum TokenIconDecoder {
     static func data(from source: String) -> Data? {
-        guard let value = source.removingPercentEncoding, !value.isEmpty else { return nil }
+        // Raw SVG can contain percentages like width="100%". URL decoding those
+        // fails, and it can also change literal sequences such as "%20" in text.
+        if source.first(where: { !$0.isWhitespace }) == "<" {
+            return Data(source.utf8)
+        }
+        guard let value = source.removingPercentEncoding, !value.isEmpty else {
+            // Some token lists prefix unescaped SVG with a data URL header.
+            guard let comma = source.firstIndex(of: ",") else { return nil }
+            let fields = source[..<comma].lowercased().split(separator: ";")
+            let payload = source[source.index(after: comma)...]
+            guard fields.first == "data:image/svg+xml", fields.last != "base64",
+                  payload.first(where: { !$0.isWhitespace }) == "<" else { return nil }
+            return Data(payload.utf8)
+        }
         guard let comma = value.firstIndex(of: ","), !value[..<comma].contains("<") else {
             return Data(value.utf8)
         }

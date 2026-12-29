@@ -215,7 +215,7 @@ final class PolkaswapSubscriptionFlowTests: XCTestCase {
   func testReleasedInteractorCancelsItsSubscriptions() {
     let f = make()
     f.subject.subscribePoolTBC(assetId: f.val)
-    weak var old = f.subject
+    weak let old = f.subject
     f.subject = nil
     XCTAssertNil(old)
     XCTAssertEqual(f.engine.cancelled, [1])

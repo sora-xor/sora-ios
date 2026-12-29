@@ -132,17 +132,23 @@ final class AppAppearanceCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         choices = []
         for (index, choice) in item.choices.enumerated() {
             selector.insertSegment(withTitle: choice, at: index, animated: false)
-            let button = UIButton(type: .system)
+            var configuration = UIButton.Configuration.plain()
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+            configuration.titleLineBreakMode = .byWordWrapping
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var result = attributes
+                result.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
+                result.foregroundColor = NeonTokens.current.textPrimary
+                return result
+            }
+            let button = UIButton(configuration: configuration)
             button.tag = index
             button.tintColor = NeonTokens.current.cyan
-            button.setTitleColor(NeonTokens.current.textPrimary, for: .normal)
             button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 24, weight: .regular), forImageIn: .normal)
             button.setTitle(choice, for: .normal)
-            button.titleLabel?.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.titleLabel?.numberOfLines = 0
             button.contentHorizontalAlignment = .leading
-            button.contentEdgeInsets = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             button.accessibilityTraits = index == item.selectedIndex ? [.button, .selected] : .button
             button.setImage(index == item.selectedIndex ? UIImage(systemName: "checkmark.circle.fill") : UIImage(systemName: "circle"), for: .normal)

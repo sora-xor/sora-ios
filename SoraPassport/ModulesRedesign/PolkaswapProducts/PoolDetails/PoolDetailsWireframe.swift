@@ -22,6 +22,7 @@ import SoraUIKit
 import RobinHood
 
 protocol PoolDetailsWireframeProtocol: AlertPresentable {
+    @MainActor
     func showLiquidity(
         on controller: UIViewController?,
         poolInfo: PoolInfo,
@@ -33,6 +34,7 @@ protocol PoolDetailsWireframeProtocol: AlertPresentable {
         farmingService: DemeterFarmingServiceProtocol,
         completionHandler: (() -> Void)?)
     
+    @MainActor
     func showFarmDetails(
         on viewController: UIViewController?,
         poolsService: PoolsServiceInputProtocol?,

@@ -78,7 +78,7 @@ final class LiquidityViewFactory: LiquidityViewFactoryProtocol {
                                           marketCapService: MarketCapServiceProtocol,
                                           farmingService: DemeterFarmingServiceProtocol,
                                           completionHandler: (() -> Void)?) -> PolkaswapViewController? {
-        guard let engine = ChainRegistryFacade.sharedRegistry.getConnection(for: Chain.sora.genesisHash()) else { return nil }
+        guard ChainRegistryFacade.sharedRegistry.getConnection(for: Chain.sora.genesisHash()) != nil else { return nil }
         let viewModel = RemoveLiquidityViewModel(
             wireframe: LiquidityWireframe(),
             poolInfo: poolInfo,

@@ -211,7 +211,7 @@ extension CustomNodeInteractor: CustomNodeInteractorInputProtocol {
                     self.eventCenter.notify(with: event)
 
                     self.presenter?.didCompleteAdding(in: updatedChain)
-                case .failure(let error):
+                case .failure:
                     self.presenter?.didReceive(error: AddConnectionError.invalidConnection)
                 case .none:
                     break

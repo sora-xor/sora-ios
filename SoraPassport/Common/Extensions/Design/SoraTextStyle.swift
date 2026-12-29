@@ -185,11 +185,11 @@ extension SoraTextStyle {
 
     var fontFeatures: [[UIFontDescriptor.FeatureKey: Any]] {
         [
-            [UIFontDescriptor.FeatureKey.featureIdentifier: kNumberSpacingType,
-             UIFontDescriptor.FeatureKey.typeIdentifier: kMonospacedNumbersSelector
+            [UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+             UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector
             ],
-            [UIFontDescriptor.FeatureKey.featureIdentifier: kNumberCaseType,
-             UIFontDescriptor.FeatureKey.typeIdentifier: kUpperCaseNumbersSelector
+            [UIFontDescriptor.FeatureKey.type: kNumberCaseType,
+             UIFontDescriptor.FeatureKey.selector: kUpperCaseNumbersSelector
             ]
         ]
     }

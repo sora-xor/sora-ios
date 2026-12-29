@@ -62,7 +62,7 @@ final class RewardRawCell: SoramitsuTableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
 
-        var path = UIBezierPath()
+        let path = UIBezierPath()
 
         path.append(UIBezierPath(rect: CGRect(x: -3,
                                               y: 0,

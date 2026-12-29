@@ -22,6 +22,7 @@ import SoraUIKit
 protocol ProfileLoginPresenterProtocol: AnyObject {
     var view: ProfileLoginView? { get set }
 
+    @MainActor
     func reload()
 }
 
@@ -36,7 +37,7 @@ struct ProfileLoginEnvironment {
 
     static var live: ProfileLoginEnvironment {
         ProfileLoginEnvironment(settings: SettingsManager.shared,
-            presentingController: { UIApplication.shared.keyWindow?.rootViewController?.topModalViewController },
+            presentingController: { UIApplication.shared.soraWindowScene?.keyWindow?.rootViewController?.topModalViewController },
             authenticate: { pin in
                 let ownerPIN = WalletOwnerPIN(keystore: Keychain(), settings: SettingsManager.shared)
                 return try ownerPIN.authenticateCurrent(pin, currentAccounts: { try WalletAccountAddresses.accounts() })
@@ -125,14 +126,9 @@ final class ProfileLoginPresenter: ProfileLoginPresenterProtocol, AuthorizationP
     }
 }
 
-extension ProfileLoginPresenter: Localizable {
+extension ProfileLoginPresenter: LocalizedWalletPresenter {
     private var languages: [String]? {
         localizationManager?.preferredLocalizations
     }
 
-    @MainActor
-    func applyLocalization() {
-        let model = createModel()
-        view?.update(model: model)
-    }
 }

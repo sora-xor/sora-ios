@@ -253,8 +253,11 @@ extension EditFarmViewModel: EditFarmViewModelProtocol, AlertPresentable {
                                         type: submission.transaction == .deposit ? .add : .withdraw)
         
         EventCenter.shared.notify(with: NewTransactionCreatedEvent(item: transaction, accountAddress: submission.sender))
-        wireframe.showActivityDetails(on: view?.controller, model: transaction, assetManager: assetManager) { [weak self] in
-            self?.view?.dismiss(competion: {})
+        performWalletUI { [weak self] in
+            guard let self else { return }
+            wireframe.showActivityDetails(on: view?.controller, model: transaction, assetManager: assetManager) { [weak self] in
+                self?.view?.dismiss(competion: {})
+            }
         }
     }
 }

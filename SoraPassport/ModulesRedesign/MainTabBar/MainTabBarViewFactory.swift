@@ -414,7 +414,7 @@ extension MainTabBarViewFactory {
                                                marketCapService: MarketCapServiceProtocol = MarketCapService.shared,
         selectedAccount: AccountItem? = SelectedWalletSettings.shared.currentAccount,
                                                configureAPY: @escaping (PolkaswapNetworkOperationFactory) -> Void = { factory in
-                                                   Task { await APYService.shared.setup(factory: factory) }
+                                                   Task { APYService.shared.setup(factory: factory) }
                                                }) -> UIViewController? {
         guard let connection, let runtimeRegistry else {
             return nil
