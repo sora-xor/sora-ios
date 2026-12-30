@@ -30,7 +30,8 @@ final class RemoteSerializer: CacheSerializer {
     func image(with string: String) -> KFCrossPlatformImage? {
 
         guard var str = string.removingPercentEncoding else { return nil }
-        let base64: Bool = str.contains("base64")
+        // Only the part before the comma says how the rest is encoded: an SVG can hold a base64 picture of its own.
+        let base64: Bool = str.prefix { $0 != "," }.contains("base64")
         if let index = str.firstIndex(of: ",") {
             str.removeSubrange(...index)
         }

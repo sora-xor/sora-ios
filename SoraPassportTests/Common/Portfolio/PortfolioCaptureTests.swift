@@ -1042,6 +1042,11 @@ final class TokenIconDecoderTests: XCTestCase {
         let list = try JSONDecoder().decode([Whitelist].self, from: Data(contentsOf: XCTUnwrap(R.file.whitelistJson())))
         let pictures = list.filter { Self.data(from: $0.icon).flatMap(TokenIconDecoder.onlyPicture) != nil }
         XCTAssertEqual(pictures.map(\.symbol), ["RMRK"])
-        XCTAssertNotNil(PortfolioIconCache.image(for: pictures.first?.icon, size: 40))
+        let icon = try XCTUnwrap(pictures.first?.icon)
+        let logo = try XCTUnwrap(Self.data(from: icon).flatMap(TokenIconDecoder.onlyPicture))
+        let drawn = try XCTUnwrap(PortfolioIconCache.image(for: icon, size: 40))
+        let wanted = try XCTUnwrap(PortfolioIconCache.image(for: "data:image/png;base64," + logo.base64EncodedString(), size: 40))
+        XCTAssertEqual(drawn.pngData(), wanted.pngData(), "The coin shows the picture itself, not a black disc")
+        XCTAssertEqual(RemoteSerializer.shared.image(with: icon)?.pngData(), UIImage(data: logo)?.pngData())
     }
 }

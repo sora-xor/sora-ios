@@ -16,7 +16,8 @@ enum PortfolioIconCache {
         let key = "\(size)|\(source.hashValue)|\(source.count)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard var string = source.removingPercentEncoding else { return nil }
-        let isBase64 = string.contains("base64")
+        // Only the part before the comma says how the rest is encoded: an SVG can hold a base64 picture of its own.
+        let isBase64 = string.prefix { $0 != "," }.contains("base64")
         if let comma = string.firstIndex(of: ",") { string.removeSubrange(...comma) }
         guard let decoded = isBase64 ? Data(base64Encoded: string) : Data(string.utf8) else { return nil }
         let data = TokenIconDecoder.onlyPicture(in: decoded) ?? decoded
