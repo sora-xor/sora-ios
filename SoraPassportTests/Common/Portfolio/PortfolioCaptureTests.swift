@@ -1006,3 +1006,47 @@ final class RenderCostTests: XCTestCase {
 }
 
 #endif
+
+final class TokenIconDecoderTests: XCTestCase {
+    private let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0,0,24,24"><rect id="base64" width="24" height="24" fill="red"/></svg>"#
+
+    /// The artwork in one of the list's data URLs.
+    private static func data(from icon: String) -> Data? {
+        guard let value = icon.removingPercentEncoding, let comma = value.firstIndex(of: ",") else { return nil }
+        let payload = String(value[value.index(after: comma)...])
+        return value[..<comma].hasSuffix("base64") ? Data(base64Encoded: payload) : Data(payload.utf8)
+    }
+
+    /// RMRK's logo is a picture inside an SVG pattern, which SVGKit paints black.
+    func testAPictureInsideAnSVGPatternIsTheLogo() throws {
+        let size = CGSize(width: 16, height: 16)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        func pattern(_ extra: String) -> Data {
+            Data("""
+            <svg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>\
+            <rect width='48' height='48' fill='url(#a)'/>\(extra)<defs><pattern id='a' width='1' height='1'><use xlink:href='#b'/></pattern>\
+            <image id='b' width='16' height='16' xlink:href='data:image/png;base64,\(picture.base64EncodedString())'/></defs></svg>
+            """.utf8)
+        }
+        XCTAssertEqual(TokenIconDecoder.onlyPicture(in: pattern("")), picture)
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: pattern("<path d='M0,0h9v9z'/>")), "The picture is only a part of this logo")
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: Data(svg.utf8)))
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: picture))
+
+        // Of the wallet's own list only RMRK is drawn this way; every other logo goes on as before.
+        let list = try JSONDecoder().decode([Whitelist].self, from: Data(contentsOf: XCTUnwrap(R.file.whitelistJson())))
+        let pictures = list.filter { Self.data(from: $0.icon).flatMap(TokenIconDecoder.onlyPicture) != nil }
+        XCTAssertEqual(pictures.map(\.symbol), ["RMRK"])
+        let icon = try XCTUnwrap(pictures.first?.icon)
+        let logo = try XCTUnwrap(Self.data(from: icon).flatMap(TokenIconDecoder.onlyPicture))
+        let drawn = try XCTUnwrap(PortfolioIconCache.image(for: icon, size: 40))
+        let wanted = try XCTUnwrap(PortfolioIconCache.image(for: "data:image/png;base64," + logo.base64EncodedString(), size: 40))
+        XCTAssertEqual(drawn.pngData(), wanted.pngData(), "The coin shows the picture itself, not a black disc")
+        XCTAssertEqual(RemoteSerializer.shared.image(with: icon)?.pngData(), UIImage(data: logo)?.pngData())
+    }
+}

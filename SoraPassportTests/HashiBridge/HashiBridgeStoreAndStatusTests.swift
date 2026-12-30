@@ -324,6 +324,149 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
 
     // MARK: The screens (found on the real screens, 2026-11-27)
 
+    func testEmptyRegistryCanRecoverOnTheSameBridgeScreen() async throws {
+        let harness = HashiBridgeTestHarness()
+        let service = try harness.makeService()
+        harness.sora.assets = []
+        let empty = try await service.tokenOptions()
+        XCTAssertTrue(empty.isEmpty)
+        harness.sora.assets = World.assets
+        let options = try await service.tokenOptions()
+        XCTAssertEqual(options.map(\.assetId), World.assets.map(\.assetId))
+        XCTAssertEqual(harness.sora.calls.filter { $0 == "registeredAssets" }.count, 2)
+    }
+
+    @MainActor
+    func testPickerAppliesSearchEnteredBeforeTokensArriveAndDistinguishesNoMatches() throws {
+        var retries = 0
+        let picker = HashiBridgeTokenPickerViewController(list: .loading, onRetry: { retries += 1 }) { _ in
+            XCTFail("Loading and filtering should not select a token")
+        }
+        picker.loadViewIfNeeded()
+        let table = try XCTUnwrap(picker.tableView)
+        let search = try XCTUnwrap(picker.navigationItem.searchController)
+        let retry = try XCTUnwrap(find("hashi.tokens.retry", in: table) as? UIButton)
+        let message = try XCTUnwrap(find("hashi.tokens.loading", in: table) as? UILabel)
+        XCTAssertFalse(try XCTUnwrap(table.backgroundView).isHidden)
+        XCTAssertTrue(retry.isHidden)
+        search.searchBar.text = "  sWaP "
+        picker.list = .loaded([])
+        XCTAssertEqual(message.text, WalletUX.text("No tokens available"))
+        XCTAssertFalse(retry.isHidden)
+        retry.sendActions(for: .touchUpInside)
+        XCTAssertEqual(retries, 1)
+
+        picker.list = .loaded([World.option(World.xor), World.option(World.pswap)])
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
+        XCTAssertEqual(picker.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0)).accessibilityIdentifier, "hashi.token.PSWAP")
+        XCTAssertTrue(try XCTUnwrap(table.backgroundView).isHidden)
+        search.searchBar.text = "unknown"
+        picker.updateSearchResults(for: search)
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 0)
+        XCTAssertFalse(try XCTUnwrap(table.backgroundView).isHidden)
+        XCTAssertTrue(retry.isHidden)
+        XCTAssertEqual(message.text, R.string.localizable.searchEmptyState(preferredLanguages: .currentLocale))
+        search.searchBar.text = ""
+        picker.updateSearchResults(for: search)
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 2)
+    }
+
+    /// Every row carries its token's logo: the list once showed only symbols and names. A token without
+    /// artwork gets the lettered coin, and a row used again never shows the last token's logo.
+    @MainActor
+    func testPickerRowsShowTheirOwnTokensLogo() async throws {
+        let bundled = try Data(contentsOf: XCTUnwrap(R.file.whitelistJson()))
+        let list = try XCTUnwrap(AssetWhitelist.decode(bundled, source: .bundled))
+        func option(_ id: String, icon: String?) -> HashiBridgeTokenOption {
+            let plain = World.option(id)
+            return HashiBridgeTokenOption(asset: plain.asset, symbol: plain.symbol, name: plain.name, icon: icon)
+        }
+        let xorIcon = try XCTUnwrap(list.entry(for: World.xor)?.icon)
+        let pswapIcon = try XCTUnwrap(list.entry(for: World.pswap)?.icon)
+        let xor = option(World.xor, icon: xorIcon), pswap = option(World.pswap, icon: pswapIcon)
+        let picker = HashiBridgeTokenPickerViewController(list: .loaded([xor, pswap, option(World.usdt, icon: nil)]),
+                                                          onRetry: {}, onSelect: { _ in })
+        picker.loadViewIfNeeded()
+        let table = try XCTUnwrap(picker.tableView)
+        func row(_ index: Int) throws -> HashiBridgeTokenCell {
+            try XCTUnwrap(picker.tableView(table, cellForRowAt: IndexPath(row: index, section: 0)) as? HashiBridgeTokenCell)
+        }
+        func logo(_ cell: HashiBridgeTokenCell) throws -> PortfolioTokenIconView {
+            try XCTUnwrap(views(PortfolioTokenIconView.self, in: cell.contentView).first)
+        }
+        func image(_ cell: HashiBridgeTokenCell) throws -> UIImage? {
+            try views(UIImageView.self, in: logo(cell)).first { !$0.isHidden }?.image
+        }
+        func waitForLogo(_ cell: HashiBridgeTokenCell) async throws {
+            let deadline = Date().addingTimeInterval(20)
+            while try logo(cell).alpha == 0, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertEqual(try logo(cell).alpha, 1, cell.accessibilityIdentifier ?? "")
+        }
+
+        let first = try row(0), second = try row(1), third = try row(2)
+        XCTAssertEqual(try logo(first).alpha, 0, "The logo's place stays empty until it is drawn")
+        // The first row now shows PSWAP: XOR's logo, asked for above, arrives too late for it.
+        first.show(pswap, logoDrawn: false)
+        try await waitForLogo(second)
+        try await waitForLogo(third)
+        XCTAssertEqual(try logo(first).alpha, 0)
+
+        let size = HashiBridgeTokenCell.logoSize
+        XCTAssertEqual(try image(second)?.pngData(), try XCTUnwrap(PortfolioIconCache.image(for: pswapIcon, size: size)).pngData())
+        XCTAssertNil(try image(third))
+        XCTAssertEqual(try views(UILabel.self, in: logo(third)).first { !$0.isHidden }?.text, "USDT")
+        // Drawn once, a logo is there at once.
+        let again = try row(0)
+        XCTAssertEqual(try logo(again).alpha, 1)
+        XCTAssertEqual(try image(again)?.pngData(), try XCTUnwrap(PortfolioIconCache.image(for: xorIcon, size: size)).pngData())
+        XCTAssertEqual(again.accessibilityLabel, "XOR, XOR")
+    }
+
+    @MainActor
+    private func views<View: UIView>(_ type: View.Type, in view: UIView) -> [View] {
+        view.subviews.flatMap { subview in ((subview as? View).map { [$0] } ?? []) + views(type, in: subview) }
+    }
+
+    @MainActor
+    func testDefaultTokenLoadsBeforeStatusButCannotStartATransfer() async throws {
+        let harness = HashiBridgeTestHarness()
+        let status = TestGate()
+        harness.sora.beforeVerifyContracts = { await status.passed() }
+        defer { status.open() }
+        let screen = HashiBridgeViewController(service: try harness.makeService(), initialAssetId: World.usdt)
+        screen.loadViewIfNeeded()
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        defer {
+            screen.beginAppearanceTransition(false, animated: false)
+            screen.endAppearanceTransition()
+        }
+        let token = try XCTUnwrap(find("hashi.token", in: screen.view) as? UIButton)
+        let amount = try XCTUnwrap(find("hashi.amount", in: screen.view) as? UITextField)
+        let next = try XCTUnwrap(find("hashi.continue", in: screen.view) as? UIButton)
+        let deadline = Date().addingTimeInterval(10)
+        while token.currentTitle != "USDT", Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(token.currentTitle, "USDT")
+        amount.text = "10"
+        amount.sendActions(for: .editingChanged)
+        XCTAssertFalse(next.isEnabled)
+        status.open()
+        let quoted = Date().addingTimeInterval(10)
+        while !next.isEnabled, Date() < quoted { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(next.isEnabled, "The amount typed during the status read should now be quoted")
+        XCTAssertEqual(harness.submitter.prepared, 0)
+        XCTAssertTrue(harness.ethereum.sent.isEmpty)
+    }
+
+    @MainActor
+    private func find(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for subview in view.subviews {
+            if let match = find(identifier, in: subview) { return match }
+        }
+        return nil
+    }
+
     /// The history is built again only when a row changes: rebuilding it on every look at the chain moved
     /// VoiceOver off the row it read, and a tap could land on a row being replaced.
     @MainActor
@@ -371,13 +514,6 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
         defer {
             screen.beginAppearanceTransition(false, animated: false)
             screen.endAppearanceTransition()
-        }
-        func find(_ identifier: String, in view: UIView) -> UIView? {
-            if view.accessibilityIdentifier == identifier { return view }
-            for subview in view.subviews {
-                if let match = find(identifier, in: subview) { return match }
-            }
-            return nil
         }
         let button = try XCTUnwrap(find("hashi.max", in: screen.view) as? UIButton)
         let field = try XCTUnwrap(find("hashi.amount", in: screen.view) as? UITextField)

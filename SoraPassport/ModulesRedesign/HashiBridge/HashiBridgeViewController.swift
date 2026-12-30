@@ -46,12 +46,19 @@ final class HashiBridgeViewController: UIViewController {
     private let historyTitle = HashiBridgeUI.label(HashiBridgeL10n.history, FontType.headline2, .headline)
 
     private var overview: HashiBridgeOverview?
-    private var options: [HashiBridgeTokenOption] = []
+    private weak var tokenPicker: HashiBridgeTokenPickerViewController?
+    private var tokenList: HashiBridgeTokenList = .loading {
+        didSet {
+            tokenPicker?.list = tokenList
+            if selected == nil { balanceLabel.text = tokenList.message }
+        }
+    }
     private var selected: HashiBridgeTokenOption?
     private var token: HashiBridgeToken?
     private var sourceBalance: BigUInt?
     private var isOutgoing = true
     private var loadTask: Task<Void, Never>?
+    private var tokenTask: Task<Void, Never>?
     private var quoteTask: Task<Void, Never>?
     private(set) var maxTask: Task<Void, Never>?
     private var watchTask: Task<Void, Never>?
@@ -74,6 +81,7 @@ final class HashiBridgeViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        tokenTask?.cancel()
         maxTask?.cancel()
         quoteTask?.cancel()
         watchTask?.cancel()
@@ -91,12 +99,18 @@ final class HashiBridgeViewController: UIViewController {
         }
         _ = HashiBridgeUI.page(in: self, content: content)
         buildForm()
+        EventCenter.shared.add(observer: self, dispatchIn: .main)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Re-read on every open: the bridge's state and the contracts.
         reload()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if opensWithPicker { chooseToken() }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -222,30 +236,49 @@ final class HashiBridgeViewController: UIViewController {
 
     private func reload() {
         loadTask?.cancel()
+        loadTokensIfNeeded()
         renderHistory()
         // Until the wallet has been looked at again, no address is shown or offered (nor a transfer started),
         // and no balance of the one shown before.
         overview = nil
         showAccount(.of(nil))
+        if !isOutgoing, selected != nil {
+            sourceBalance = nil
+            balanceLabel.text = nil
+            balanceLabel.accessibilityLabel = nil
+        }
         updateContinue()
-        loadTask = Task { [weak self] in
-            guard let self else { return }
-            let overview = await self.service.overview()
-            guard !Task.isCancelled else { return }
+        loadTask = Task { [weak self, service] in
+            let overview = await service.overview()
+            guard let self, !Task.isCancelled else { return }
             self.overview = overview
             self.applyOverview()
-            if self.options.isEmpty, let options = try? await self.service.tokenOptions() {
-                self.options = options.sorted { $0.symbol < $1.symbol }
-                if let wanted = self.initialAssetId, let option = self.options.first(where: { $0.assetId == wanted }) {
-                    self.initialAssetId = nil
-                    await self.select(option)
-                } else if self.opensWithPicker, !self.options.isEmpty {
-                    self.opensWithPicker = false
-                    self.chooseToken()
-                }
-            }
             self.renderHistory()
             self.watchUnfinished()
+            if !self.isOutgoing { await self.loadBalance() }
+        }
+    }
+
+    /// The registry can answer while the bridge status and Ethereum account are still being checked.
+    /// An early tap and the automatic picker from More both follow this same request.
+    private func loadTokensIfNeeded() {
+        guard tokenList.options.isEmpty, tokenTask == nil else { return }
+        tokenList = .loading
+        tokenTask = Task { [weak self, service] in
+            do {
+                let options = try await service.tokenOptions().sorted { $0.symbol < $1.symbol }
+                guard let self, !Task.isCancelled else { return }
+                self.tokenTask = nil
+                self.tokenList = .loaded(options)
+                if let wanted = self.initialAssetId, let option = options.first(where: { $0.assetId == wanted }) {
+                    self.initialAssetId = nil
+                    await self.select(option)
+                }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.tokenTask = nil
+                self.tokenList = .failed
+            }
         }
     }
 
@@ -332,6 +365,7 @@ final class HashiBridgeViewController: UIViewController {
             guard selected == option else { return }
             self.token = token
             await loadBalance()
+            guard selected == option else { return }
         } catch {
             guard selected == option else { return }
             showError(error)
@@ -347,9 +381,10 @@ final class HashiBridgeViewController: UIViewController {
         if outgoing {
             balance = try? await service.soraBalance(option)
         } else {
+            guard overview?.ethereumAccount != nil else { return }
             balance = try? await service.ethereumBalance(token)
         }
-        guard selected == option, isOutgoing == outgoing else { return }
+        guard !Task.isCancelled, selected == option, isOutgoing == outgoing else { return }
         sourceBalance = balance
         balanceLabel.text = balance.map {
             HashiBridgeL10n.balance(HashiBridgeUI.amount($0, decimals: outgoing ? option.precision : token.ethDecimals, symbol: option.symbol))
@@ -374,7 +409,8 @@ final class HashiBridgeViewController: UIViewController {
         quoteTask?.cancel()
         outgoingQuote = nil
         incomingQuote = nil
-        balanceLabel.text = nil
+        balanceLabel.text = tokenList.message
+        balanceLabel.accessibilityLabel = nil
         sourceBalance = nil
         renderFees()
         updateContinue()
@@ -390,6 +426,7 @@ final class HashiBridgeViewController: UIViewController {
 
     /// The most that can go: the balance less the fee the same asset pays.
     private func fillMax() {
+        guard isOutgoing || overview?.ethereumAccount != nil else { return }
         guard let decimals = amountDecimals, let option = selected, let token else { return }
         let outgoing = isOutgoing
         maxTask?.cancel()
@@ -424,9 +461,14 @@ final class HashiBridgeViewController: UIViewController {
     }
 
     private func chooseToken() {
-        let picker = HashiBridgeTokenPickerViewController(options: options) { [weak self] option in
+        guard presentedViewController == nil else { return }
+        opensWithPicker = false
+        let picker = HashiBridgeTokenPickerViewController(list: tokenList, onRetry: { [weak self] in
+            self?.reload()
+        }) { [weak self] option in
             Task { await self?.select(option) }
         }
+        tokenPicker = picker
         NexusSora2Presentation.present(picker, from: self)
     }
 
@@ -525,6 +567,7 @@ final class HashiBridgeViewController: UIViewController {
 
     private func updateContinue() {
         let open = overview?.allowsNewTransfers == true
+        maxButton.isEnabled = isOutgoing || overview?.ethereumAccount != nil
         continueButton.isEnabled = open && !starting && (isOutgoing ? outgoingQuote != nil : incomingQuote != nil)
     }
 
@@ -656,6 +699,17 @@ final class HashiBridgeViewController: UIViewController {
             historyStack.addArrangedSubview(button)
         }
         return true
+    }
+}
+
+extension HashiBridgeViewController: EventVisitorProtocol {
+    nonisolated func processWalletAssetListArrived(event _: WalletAssetListArrived) {
+        Task { @MainActor [weak self] in
+            // The first catalog can arrive while tokenOptions is still filtering out unnamed assets.
+            await self?.tokenTask?.value
+            guard let self, case .loaded = self.tokenList else { return }
+            self.loadTokensIfNeeded()
+        }
     }
 }
 
