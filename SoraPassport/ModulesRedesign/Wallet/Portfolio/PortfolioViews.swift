@@ -18,7 +18,8 @@ enum PortfolioIconCache {
         guard var string = source.removingPercentEncoding else { return nil }
         let isBase64 = string.contains("base64")
         if let comma = string.firstIndex(of: ",") { string.removeSubrange(...comma) }
-        guard let data = isBase64 ? Data(base64Encoded: string) : Data(string.utf8) else { return nil }
+        guard let decoded = isBase64 ? Data(base64Encoded: string) : Data(string.utf8) else { return nil }
+        let data = TokenIconDecoder.onlyPicture(in: decoded) ?? decoded
         let target = CGSize(width: size, height: size)
         let image: UIImage?
         if let bitmap = UIImage(data: data) {

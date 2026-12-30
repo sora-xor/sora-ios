@@ -77,6 +77,10 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
         dai: ("DAI", "Dai"), eth: ("ETH", "Ether"), usdt: ("USDT", "Tether USD")
     ]
 
+    /// The token logos in the app's bundle, so the fixture's screens show the ones the live screens do.
+    private static let artwork = R.file.whitelistJson().flatMap { try? Data(contentsOf: $0) }
+        .flatMap { AssetWhitelist.decode($0, source: .bundled) } ?? .empty
+
     /// The ERC-20 of each asset on the fixture's Ethereum (zero for ETH).
     static let tokens: [String: EthereumAddress] = [
         xor: xorToken, pswap: pswapToken, val: valToken, dai: daiToken, eth: .zero, usdt: usdtToken
@@ -264,7 +268,9 @@ final class HashiBridgeFixtureChain: HashiBridgeSoraReading, HashiBridgeSoraSubm
             keys: HashiBridgeEthereumKeys(settings: InMemorySettingsManager(),
                                           phraseOverride: { [weak self] _ in self?.control.noPhrase == true ? nil : Self.phrase }),
             store: store, reports: self, pollInterval: pollInterval, activity: activity, refusedRelease: refusedRelease,
-            assetInfo: { id in Self.names[id.lowercased()].map { (symbol: $0.symbol, name: $0.name, icon: nil) } })
+            assetInfo: { id in
+                Self.names[id.lowercased()].map { (symbol: $0.symbol, name: $0.name, icon: Self.artwork.entry(for: id)?.icon) }
+            })
     }
 
     static func transfers(account: String) -> [HashiBridgeTransfer] {

@@ -51,13 +51,31 @@ final class RemoteSerializer: CacheSerializer {
         return image(with: data, options: KingfisherParsedOptionsInfo(options))
     }
 
-    func image(with data: Data, options _: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
+    func image(with source: Data, options _: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
+        let data = TokenIconDecoder.onlyPicture(in: source) ?? source
         if let uiImage = UIImage(data: data) {
             return uiImage
         } else {
             let imsvg = SVGKImage(data: data)
             return imsvg?.uiImage ?? UIImage()
         }
+    }
+}
+
+enum TokenIconDecoder {
+    /// A token icon is small inline artwork; anything larger is not searched.
+    private static let maximumBytes = 256 * 1024
+
+    /// SVGKit cannot paint patterns: an SVG that is only a picture filling a shape (RMRK's logo) comes out as a
+    /// black disc. In such a file the picture is the whole logo.
+    static func onlyPicture(in data: Data) -> Data? {
+        guard data.first == UInt8(ascii: "<"), data.count <= maximumBytes else { return nil }
+        let svg = String(decoding: data, as: UTF8.self)
+        guard svg.contains("<pattern"),
+              svg.range(of: "<(path|circle|ellipse|polygon|polyline|line|text)[ />]", options: .regularExpression) == nil,
+              let start = svg.range(of: "data:image/(png|jpeg);base64,", options: .regularExpression)?.upperBound,
+              let end = svg[start...].firstIndex(where: { $0 == "'" || $0 == "\"" }) else { return nil }
+        return Data(base64Encoded: String(svg[start..<end]), options: .ignoreUnknownCharacters)
     }
 }
 
