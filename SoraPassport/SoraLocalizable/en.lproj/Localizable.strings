@@ -1265,3 +1265,23 @@
 "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds." = "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "The PIN could not be checked just now. Your wallet keys are unchanged. Try again.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Price changes by token";
+"A dash means the estimate keeps this holding at its current price." = "A dash means the estimate keeps this holding at its current price.";
+"Value at past prices" = "Value at past prices";
+"Compare" = "Compare";
+"Compare tokens" = "Compare tokens";
+"Select two tokens" = "Select two tokens";
+"Price impact" = "Price impact";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Waiting for SORA to confirm the transfer. No action needed yet.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Waiting for the bridge to credit the SORA account. No action needed.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Review the Ethereum fee and confirm the claim to receive your tokens.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Waiting for Ethereum confirmation. Do not start a new transfer.";
+"Review the next Ethereum transaction to continue the deposit." = "Review the next Ethereum transaction to continue the deposit.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "The bridge must resume before this transfer can proceed. Do not send again.";
+"Check the transfer details before taking further action. Do not send again." = "Check the transfer details before taking further action. Do not send again.";
+"Transfer complete. No further action needed." = "Transfer complete. No further action needed.";
+"Clear filters" = "Clear filters";

@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Aquest compte té una transferència del pont HASHI sense acabar. Eliminar el compte eliminaria la clau que l'acaba. Acaba primer la transferència i torna-ho a provar. No s'ha eliminat res.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Ara no s'ha pogut comprovar el PIN. Les claus de la cartera no han canviat. Torna-ho a provar.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "No s'ha pogut desar la cartera en aquest iPhone. La frase de recuperació no ha canviat. Torna-ho a provar.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Canvis de preu per testimoni";
+"A dash means the estimate keeps this holding at its current price." = "Un guió indica que l’estimació manté el preu actual d’aquest actiu.";
+"Value at past prices" = "Valor a preus anteriors";
+"Compare" = "Compara";
+"Compare tokens" = "Compara testimonis";
+"Select two tokens" = "Tria dos testimonis";
+"Price impact" = "Impacte en el preu";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Canvi del tipus de canvi respecte a la mateixa cotització sense impacte. Un valor negatiu indica que reps menys per testimoni. Un guió indica que falta el tipus de referència.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "S’espera la confirmació de SORA. De moment no cal fer res.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Els signants del pont revisen la transferència. Un cop aprovada, podràs recollir els testimonis a Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "S’espera que el pont aboni l’import al compte de SORA. No cal fer res.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Revisa la comissió d’Ethereum i confirma la recepció dels testimonis.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "S’espera la confirmació d’Ethereum. No iniciïs una transferència nova.";
+"Review the next Ethereum transaction to continue the deposit." = "Revisa la transacció següent d’Ethereum per continuar l’ingrés.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "El pont ha de reprendre l’activitat. No tornis a enviar els fons.";
+"Check the transfer details before taking further action. Do not send again." = "Revisa els detalls de la transferència abans de continuar. No tornis a enviar els fons.";
+"Transfer complete. No further action needed." = "Transferència completada. No cal fer res més.";
+"Clear filters" = "Esborra els filtres";

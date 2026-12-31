@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Akun ini memiliki transfer jembatan HASHI yang belum selesai. Menghapus akun akan menghapus kunci yang menyelesaikannya. Selesaikan transfer terlebih dahulu, lalu coba lagi. Tidak ada yang dihapus.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN tidak dapat diperiksa saat ini. Kunci dompet Anda tidak berubah. Coba lagi.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Dompet tidak dapat disimpan di iPhone ini. Frasa pemulihan Anda tidak berubah. Coba lagi.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Perubahan harga per token";
+"A dash means the estimate keeps this holding at its current price." = "Tanda pisah berarti estimasi memakai harga aset saat ini untuk seluruh periode.";
+"Value at past prices" = "Nilai pada harga sebelumnya";
+"Compare" = "Bandingkan";
+"Compare tokens" = "Bandingkan token";
+"Select two tokens" = "Pilih dua token";
+"Price impact" = "Dampak harga";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Perubahan kurs dibandingkan dengan penawaran yang sama tanpa dampak harga. Nilai negatif berarti Anda menerima lebih sedikit per token. Tanda pisah berarti kurs acuan tidak tersedia.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Menunggu konfirmasi SORA. Belum perlu tindakan.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Penanda tangan jembatan memeriksa transfer. Setelah disetujui, Anda dapat mengklaim token di Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Menunggu jembatan mengkredit akun SORA. Tidak perlu tindakan.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Periksa biaya Ethereum dan konfirmasikan klaim untuk menerima token.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Menunggu konfirmasi Ethereum. Jangan mulai transfer baru.";
+"Review the next Ethereum transaction to continue the deposit." = "Periksa transaksi Ethereum berikutnya untuk melanjutkan setoran.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Jembatan harus aktif kembali agar transfer berlanjut. Jangan kirim ulang.";
+"Check the transfer details before taking further action. Do not send again." = "Periksa detail transfer sebelum melanjutkan. Jangan kirim ulang.";
+"Transfer complete. No further action needed." = "Transfer selesai. Tidak perlu tindakan lagi.";
+"Clear filters" = "Hapus filter";

@@ -1182,3 +1182,23 @@
 "This production address is too long for one QR code. Copy or share the full text. Wait for network support before sending funds." = "この本番用アドレスは長いため、1つのQRコードに収まりません。全文をコピーするかテキストで共有してください。ネットワークが対応するまで送金しないでください。";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "今はPINを確認できませんでした。ウォレットの鍵は変更されていません。もう一度お試しください。";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "このiPhoneにウォレットを保存できませんでした。リカバリーフレーズは変更されていません。もう一度お試しください。";
+
+/* Interactive wallet views */
+"Price changes by token" = "トークン別の価格変動";
+"A dash means the estimate keeps this holding at its current price." = "「—」は、期間を通して現在の価格で評価した保有分を示します。";
+"Value at past prices" = "過去の価格での評価額";
+"Compare" = "比較";
+"Compare tokens" = "トークンを比較";
+"Select two tokens" = "トークンを2つ選択";
+"Price impact" = "価格への影響";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "価格への影響がない場合と比較した交換レートの変化です。マイナスの場合、トークンあたりの受取額が少なくなります。「—」は基準レートがないことを示します。";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "SORAでの送金の確定を待っています。今のところ操作は不要です。";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "ブリッジの署名者が送金を確認しています。承認されるとEthereumで受け取れます。";
+"Waiting for the bridge to credit the SORA account. No action needed." = "SORAアカウントへの入金を待っています。操作は不要です。";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Ethereumの手数料を確認し、受け取りを確定してください。";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Ethereumでの確定を待っています。新たに送金しないでください。";
+"Review the next Ethereum transaction to continue the deposit." = "次のEthereum取引を確認して入金を続けてください。";
+"The bridge must resume before this transfer can proceed. Do not send again." = "処理を続けるにはブリッジの再開が必要です。再送しないでください。";
+"Check the transfer details before taking further action. Do not send again." = "次の操作を行う前に送金内容を確認してください。再送しないでください。";
+"Transfer complete. No further action needed." = "送金が完了しました。これ以上の操作は不要です。";
+"Clear filters" = "フィルターを解除";

@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Bu hesabın tamamlanmamış HASHI körpü köçürməsi var. Hesabı silmək onu tamamlayan açarı da silər. Əvvəlcə köçürməni tamamlayın, sonra yenidən cəhd edin. Heç nə silinmədi.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN-i hazırda yoxlamaq mümkün olmadı. Pulqabı açarlarınız dəyişməyib. Yenidən cəhd edin.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Pulqabını bu iPhone-da saxlamaq mümkün olmadı. Bərpa ifadəniz dəyişməyib. Yenidən cəhd edin.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Token üzrə qiymət dəyişikliyi";
+"A dash means the estimate keeps this holding at its current price." = "Tire bu aktivin cari qiymətinin hesablamada sabit saxlanıldığını göstərir.";
+"Value at past prices" = "Əvvəlki qiymətlərlə dəyər";
+"Compare" = "Müqayisə et";
+"Compare tokens" = "Tokenləri müqayisə et";
+"Select two tokens" = "İki token seçin";
+"Price impact" = "Qiymətə təsir";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Qiymətə təsir olmadan eyni təklifə nisbətən məzənnə dəyişikliyi. Mənfi dəyər hər token üçün daha az alacağınızı göstərir. Tire istinad məzənnəsinin olmadığını bildirir.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "SORA təsdiqi gözlənilir. Hələlik heç nə etmək lazım deyil.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Körpünün imzaçıları köçürməni yoxlayır. Təsdiqdən sonra tokenləri Ethereum şəbəkəsində ala bilərsiniz.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Körpünün vəsaiti SORA hesabına köçürməsi gözlənilir. Heç nə etmək lazım deyil.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Ethereum komissiyasını yoxlayıb tokenlərin alınmasını təsdiqləyin.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Ethereum təsdiqi gözlənilir. Yeni köçürmə başlatmayın.";
+"Review the next Ethereum transaction to continue the deposit." = "Depozitə davam etmək üçün növbəti Ethereum əməliyyatını yoxlayın.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Körpü yenidən işləməlidir. Təkrar göndərməyin.";
+"Check the transfer details before taking further action. Do not send again." = "Davam etməzdən əvvəl köçürmənin təfərrüatlarını yoxlayın. Təkrar göndərməyin.";
+"Transfer complete. No further action needed." = "Köçürmə tamamlandı. Əlavə əməliyyat tələb olunmur.";
+"Clear filters" = "Filtrləri sil";

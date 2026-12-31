@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Tài khoản này có một giao dịch cầu nối HASHI chưa hoàn tất. Xóa tài khoản sẽ xóa khóa dùng để hoàn tất giao dịch đó. Hãy hoàn tất giao dịch trước rồi thử lại. Chưa có gì bị xóa.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Không thể kiểm tra mã PIN lúc này. Khóa ví của bạn không thay đổi. Hãy thử lại.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Không thể lưu ví trên iPhone này. Cụm từ khôi phục của bạn không thay đổi. Hãy thử lại.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Thay đổi giá theo token";
+"A dash means the estimate keeps this holding at its current price." = "Dấu gạch ngang cho biết ước tính dùng giá hiện tại của tài sản này cho cả khoảng thời gian.";
+"Value at past prices" = "Giá trị theo giá trước đây";
+"Compare" = "So sánh";
+"Compare tokens" = "So sánh token";
+"Select two tokens" = "Chọn hai token";
+"Price impact" = "Tác động giá";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Thay đổi tỷ giá so với cùng báo giá khi không có tác động giá. Giá trị âm nghĩa là bạn nhận được ít hơn trên mỗi token. Dấu gạch ngang nghĩa là thiếu tỷ giá tham chiếu.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Đang chờ SORA xác nhận giao dịch. Bạn chưa cần thao tác.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Các bên ký của cầu nối đang kiểm tra giao dịch. Sau khi được duyệt, bạn có thể nhận token trên Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Đang chờ cầu nối ghi có vào tài khoản SORA. Bạn không cần thao tác.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Kiểm tra phí Ethereum và xác nhận nhận token.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Đang chờ Ethereum xác nhận. Không khởi tạo giao dịch chuyển mới.";
+"Review the next Ethereum transaction to continue the deposit." = "Kiểm tra giao dịch Ethereum tiếp theo để tiếp tục nạp.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Cầu nối phải hoạt động trở lại để tiếp tục. Không gửi lại.";
+"Check the transfer details before taking further action. Do not send again." = "Kiểm tra chi tiết giao dịch trước khi tiếp tục. Không gửi lại.";
+"Transfer complete. No further action needed." = "Đã chuyển xong. Bạn không cần làm gì thêm.";
+"Clear filters" = "Xóa bộ lọc";

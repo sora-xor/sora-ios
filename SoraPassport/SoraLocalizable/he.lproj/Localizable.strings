@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "לחשבון הזה יש העברה בגשר HASHI שלא הסתיימה. הסרת החשבון תסיר את המפתח שמסיים אותה. סיים קודם את ההעברה ואז נסה שוב. דבר לא הוסר.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "לא ניתן היה לבדוק את קוד ה-PIN כרגע. מפתחות הארנק לא השתנו. יש לנסות שוב.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "לא ניתן היה לשמור את הארנק ב-iPhone הזה. ביטוי השחזור לא השתנה. יש לנסות שוב.";
+
+/* Interactive wallet views */
+"Price changes by token" = "שינוי מחיר לפי אסימון";
+"A dash means the estimate keeps this holding at its current price." = "מקף מציין שהאומדן משתמש במחיר הנוכחי של הנכס הזה לאורך כל התקופה.";
+"Value at past prices" = "שווי לפי מחירי עבר";
+"Compare" = "השוואה";
+"Compare tokens" = "השוואת אסימונים";
+"Select two tokens" = "יש לבחור שני אסימונים";
+"Price impact" = "השפעה על המחיר";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "השינוי בשער לעומת אותה הצעה ללא השפעת המחיר. ערך שלילי מציין שמקבלים פחות לכל אסימון. מקף מציין שאין שער ייחוס.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "ממתינים לאישור ההעברה ברשת SORA. כרגע אין צורך בפעולה.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "החותמים בגשר בודקים את ההעברה. לאחר האישור ניתן לקבל את האסימונים ברשת Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "ממתינים לזיכוי חשבון SORA דרך הגשר. אין צורך בפעולה.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "יש לבדוק את עמלת Ethereum ולאשר את קבלת האסימונים.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "ממתינים לאישור Ethereum. אין להתחיל העברה חדשה.";
+"Review the next Ethereum transaction to continue the deposit." = "יש לבדוק את עסקת Ethereum הבאה כדי להמשיך בהפקדה.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "הגשר חייב לחזור לפעילות לפני המשך ההעברה. אין לשלוח שוב.";
+"Check the transfer details before taking further action. Do not send again." = "יש לבדוק את פרטי ההעברה לפני שממשיכים. אין לשלוח שוב.";
+"Transfer complete. No further action needed." = "ההעברה הושלמה. אין צורך בפעולה נוספת.";
+"Clear filters" = "ניקוי מסננים";

@@ -919,3 +919,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Questo account ha un trasferimento del bridge HASHI non concluso. Rimuovere l'account rimuoverebbe la chiave che lo conclude. Concludi prima il trasferimento, poi riprova. Non è stato rimosso nulla.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Al momento non è stato possibile verificare il PIN. Le chiavi del portafoglio sono invariate. Riprova.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Impossibile salvare il portafoglio su questo iPhone. La frase di recupero è invariata. Riprova.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Variazione per token";
+"A dash means the estimate keeps this holding at its current price." = "Un trattino indica che la stima mantiene il prezzo attuale di questi fondi.";
+"Value at past prices" = "Valore ai prezzi passati";
+"Compare" = "Confronta";
+"Compare tokens" = "Confronta token";
+"Select two tokens" = "Scegli due token";
+"Price impact" = "Impatto sul prezzo";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Variazione del cambio rispetto alla stessa quotazione senza impatto sul prezzo. Un valore negativo indica che ricevi meno per token. Il trattino indica che manca il cambio di riferimento.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "In attesa della conferma di SORA. Per ora non devi fare nulla.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "I firmatari del bridge verificano il trasferimento. Una volta approvato, potrai ritirare i token su Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "In attesa che il bridge accrediti il conto SORA. Non devi fare nulla.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Verifica la commissione di Ethereum e conferma il ritiro dei token.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "In attesa della conferma di Ethereum. Non avviare un nuovo trasferimento.";
+"Review the next Ethereum transaction to continue the deposit." = "Verifica la prossima transazione Ethereum per continuare il deposito.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Il bridge deve riprendere a funzionare. Non inviare di nuovo.";
+"Check the transfer details before taking further action. Do not send again." = "Verifica i dettagli del trasferimento prima di procedere. Non inviare di nuovo.";
+"Transfer complete. No further action needed." = "Trasferimento completato. Non devi fare altro.";
+"Clear filters" = "Cancella filtri";

@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Ta račun ima nedokončan prenos prek mostu HASHI. Odstranitev računa bi odstranila ključ, ki ga dokonča. Najprej dokončajte prenos, nato poskusite znova. Nič ni bilo odstranjeno.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN-a trenutno ni bilo mogoče preveriti. Ključi tvoje denarnice so nespremenjeni. Poskusi znova.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Denarnice ni bilo mogoče shraniti v ta iPhone. Tvoja obnovitvena fraza je nespremenjena. Poskusi znova.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Sprememba cene po žetonih";
+"A dash means the estimate keeps this holding at its current price." = "Pomišljaj pomeni, da ocena za to imetje uporablja trenutno ceno.";
+"Value at past prices" = "Vrednost po preteklih cenah";
+"Compare" = "Primerjaj";
+"Compare tokens" = "Primerjaj žetona";
+"Select two tokens" = "Izberite dva žetona";
+"Price impact" = "Vpliv na ceno";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Sprememba tečaja glede na enako ponudbo brez vpliva na ceno. Negativna vrednost pomeni, da za žeton prejmete manj. Pomišljaj pomeni, da ni referenčnega tečaja.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Čakanje na potrditev prenosa v omrežju SORA. Za zdaj ni treba ukrepati.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Podpisniki mostu preverjajo prenos. Po odobritvi lahko prevzamete žetone v omrežju Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Čakanje na nakazilo prek mostu na račun SORA. Ni treba ukrepati.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Preverite provizijo Ethereum in potrdite prevzem žetonov.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Čakanje na potrditev v omrežju Ethereum. Ne začnite novega prenosa.";
+"Review the next Ethereum transaction to continue the deposit." = "Za nadaljevanje pologa preverite naslednjo transakcijo Ethereum.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Most mora znova začeti delovati. Ne pošiljajte znova.";
+"Check the transfer details before taking further action. Do not send again." = "Pred nadaljevanjem preverite podrobnosti prenosa. Ne pošiljajte znova.";
+"Transfer complete. No further action needed." = "Prenos je končan. Ničesar več ni treba storiti.";
+"Clear filters" = "Počisti filtre";

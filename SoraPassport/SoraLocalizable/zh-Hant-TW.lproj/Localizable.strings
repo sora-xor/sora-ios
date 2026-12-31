@@ -924,3 +924,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "此帳戶有一筆尚未完成的 HASHI 跨鏈橋轉帳。移除帳戶會同時移除完成它所需的金鑰。請先完成轉帳，然後再試一次。未移除任何內容。";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "暫時無法驗證 PIN。您的錢包金鑰未被更改。請再試一次。";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "無法在此 iPhone 上儲存錢包。您的助記詞未被更改。請再試一次。";
+
+/* Interactive wallet views */
+"Price changes by token" = "各代幣價格變動";
+"A dash means the estimate keeps this holding at its current price." = "橫線表示整段期間均以此資產的目前價格估算。";
+"Value at past prices" = "按歷史價格計算的價值";
+"Compare" = "比較";
+"Compare tokens" = "比較代幣";
+"Select two tokens" = "選擇兩種代幣";
+"Price impact" = "價格影響";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "與同一報價在無價格影響時相比的匯率變化。負值表示每個代幣可換得的數量減少。橫線表示沒有參考匯率。";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "正在等待 SORA 確認轉帳，暫時無須操作。";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "跨鏈橋簽署者正在審核轉帳。核准後即可在以太坊領取代幣。";
+"Waiting for the bridge to credit the SORA account. No action needed." = "正在等待跨鏈橋將款項轉入 SORA 帳戶，無須操作。";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "請核對以太坊手續費並確認領取代幣。";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "正在等待以太坊確認。請勿發起新的轉帳。";
+"Review the next Ethereum transaction to continue the deposit." = "請核對下一筆以太坊交易以繼續存入。";
+"The bridge must resume before this transfer can proceed. Do not send again." = "須待跨鏈橋恢復運作才能繼續。請勿重複傳送。";
+"Check the transfer details before taking further action. Do not send again." = "請先核對轉帳詳情。請勿重複傳送。";
+"Transfer complete. No further action needed." = "轉帳完成，無須進一步操作。";
+"Clear filters" = "清除篩選條件";

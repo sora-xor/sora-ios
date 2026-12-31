@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "У этого аккаунта есть незавершённый перевод через мост HASHI. Удаление аккаунта удалит ключ, который его завершает. Сначала завершите перевод, затем повторите попытку. Ничего не удалено.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "Сейчас не удалось проверить PIN. Ключи кошелька не изменены. Повторите попытку.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Не удалось сохранить кошелёк на этом iPhone. Фраза восстановления не изменена. Повторите попытку.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Изменения цен по токенам";
+"A dash means the estimate keeps this holding at its current price." = "Прочерк означает, что для оценки за весь период используется текущая цена этого актива.";
+"Value at past prices" = "Стоимость по прежним ценам";
+"Compare" = "Сравнить";
+"Compare tokens" = "Сравнение токенов";
+"Select two tokens" = "Выберите два токена";
+"Price impact" = "Влияние на цену";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Изменение курса относительно той же котировки без влияния на цену. Минус означает, что вы получите меньше за токен. Прочерк означает, что базовый курс недоступен.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Ожидается подтверждение перевода в SORA. Пока ничего делать не нужно.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Участники моста проверяют перевод. После одобрения вы сможете получить токены в Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Ожидается зачисление на счёт SORA через мост. Ничего делать не нужно.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Проверьте комиссию Ethereum и подтвердите получение токенов.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Ожидается подтверждение Ethereum. Не начинайте новый перевод.";
+"Review the next Ethereum transaction to continue the deposit." = "Проверьте следующую транзакцию Ethereum, чтобы продолжить пополнение.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Дождитесь возобновления работы моста. Не отправляйте средства повторно.";
+"Check the transfer details before taking further action. Do not send again." = "Проверьте детали перевода перед продолжением. Не отправляйте средства повторно.";
+"Transfer complete. No further action needed." = "Перевод завершён. Больше ничего делать не нужно.";
+"Clear filters" = "Сбросить фильтры";

@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "Akaun ini mempunyai pemindahan jambatan HASHI yang belum selesai. Mengalih keluar akaun akan mengalih keluar kunci yang menyelesaikannya. Selesaikan pemindahan dahulu, kemudian cuba lagi. Tiada apa-apa yang dialih keluar.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "PIN tidak dapat disemak sekarang. Kunci dompet anda tidak berubah. Cuba lagi.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "Dompet tidak dapat disimpan pada iPhone ini. Frasa pemulihan anda tidak berubah. Cuba lagi.";
+
+/* Interactive wallet views */
+"Price changes by token" = "Perubahan harga setiap token";
+"A dash means the estimate keeps this holding at its current price." = "Tanda sengkang bermakna anggaran menggunakan harga semasa aset ini sepanjang tempoh tersebut.";
+"Value at past prices" = "Nilai pada harga dahulu";
+"Compare" = "Bandingkan";
+"Compare tokens" = "Bandingkan token";
+"Select two tokens" = "Pilih dua token";
+"Price impact" = "Kesan harga";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "Perubahan kadar tukaran berbanding sebut harga yang sama tanpa kesan harga. Nilai negatif bermakna anda menerima kurang bagi setiap token. Sengkang bermakna kadar rujukan tiada.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "Menunggu pengesahan SORA. Belum perlu bertindak.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "Penandatangan jambatan sedang menyemak pindahan. Selepas diluluskan, anda boleh menuntut token di Ethereum.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "Menunggu jambatan mengkreditkan akaun SORA. Tiada tindakan diperlukan.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "Semak fi Ethereum dan sahkan tuntutan untuk menerima token.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "Menunggu pengesahan Ethereum. Jangan mulakan pindahan baharu.";
+"Review the next Ethereum transaction to continue the deposit." = "Semak transaksi Ethereum seterusnya untuk meneruskan deposit.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "Jambatan perlu beroperasi semula. Jangan hantar lagi.";
+"Check the transfer details before taking further action. Do not send again." = "Semak butiran pindahan sebelum meneruskan. Jangan hantar lagi.";
+"Transfer complete. No further action needed." = "Pindahan selesai. Tiada tindakan lanjut diperlukan.";
+"Clear filters" = "Kosongkan penapis";

@@ -922,3 +922,23 @@
 "This account has a HASHI bridge transfer that isn't finished. Removing the account would remove the key that finishes it. Finish the transfer first, then try again. Nothing was removed." = "این حساب یک انتقال ناتمام پل HASHI دارد. حذف حساب کلیدی را که آن را تمام می‌کند حذف می‌کند. ابتدا انتقال را تمام کنید، سپس دوباره تلاش کنید. چیزی حذف نشد.";
 "The PIN could not be checked just now. Your wallet keys are unchanged. Try again." = "اکنون بررسی PIN ممکن نشد. کلیدهای کیف پول شما تغییر نکرده‌اند. دوباره تلاش کنید.";
 "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again." = "کیف پول در این iPhone ذخیره نشد. عبارت بازیابی شما تغییر نکرده است. دوباره تلاش کنید.";
+
+/* Interactive wallet views */
+"Price changes by token" = "تغییر قیمت هر توکن";
+"A dash means the estimate keeps this holding at its current price." = "خط تیره یعنی در این برآورد، قیمت فعلی این دارایی در تمام دوره ثابت در نظر گرفته شده است.";
+"Value at past prices" = "ارزش بر اساس قیمت‌های گذشته";
+"Compare" = "مقایسه";
+"Compare tokens" = "مقایسهٔ توکن‌ها";
+"Select two tokens" = "دو توکن انتخاب کنید";
+"Price impact" = "تأثیر بر قیمت";
+"The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate." = "تغییر نرخ تبدیل نسبت به همان پیشنهاد بدون تأثیر بر قیمت. مقدار منفی یعنی در ازای هر توکن کمتر دریافت می‌کنید. خط تیره یعنی نرخ مرجع موجود نیست.";
+"Waiting for SORA to confirm the transfer. No action needed yet." = "در انتظار تأیید انتقال در SORA. فعلاً نیازی به اقدام نیست.";
+"Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum." = "امضاکنندگان پل در حال بررسی انتقال هستند. پس از تأیید می‌توانید توکن‌ها را در اتریوم دریافت کنید.";
+"Waiting for the bridge to credit the SORA account. No action needed." = "منتظر واریز به حساب SORA از طریق پل هستیم. نیازی به اقدام نیست.";
+"Review the Ethereum fee and confirm the claim to receive your tokens." = "کارمزد اتریوم را بررسی و دریافت توکن‌ها را تأیید کنید.";
+"Waiting for Ethereum confirmation. Do not start a new transfer." = "در انتظار تأیید اتریوم. انتقال جدیدی شروع نکنید.";
+"Review the next Ethereum transaction to continue the deposit." = "برای ادامهٔ واریز، تراکنش بعدی اتریوم را بررسی کنید.";
+"The bridge must resume before this transfer can proceed. Do not send again." = "برای ادامهٔ انتقال، پل باید دوباره فعال شود. دوباره ارسال نکنید.";
+"Check the transfer details before taking further action. Do not send again." = "پیش از ادامه، جزئیات انتقال را بررسی کنید. دوباره ارسال نکنید.";
+"Transfer complete. No further action needed." = "انتقال انجام شد. نیازی به اقدام دیگری نیست.";
+"Clear filters" = "پاک کردن فیلترها";
