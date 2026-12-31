@@ -281,6 +281,80 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         XCTAssertTrue(texts(cell).contains("Validator"))
     }
 
+    func testLoadingPreviewGivesWayToTheWholeListWhenOneRowArrives() async {
+        let model = ExplorationPage(headers: false)
+        var rows = (1...5).map { rank in
+            ExplorePageSectionItem.pool(ExplorePoolItem(serialNumber: "", poolViewModel: ExplorePoolViewModel(serialNumber: String(rank))))
+        }
+        model.snapshot = snapshot([rows])
+        let page = ExplorePageView()
+        page.viewModel = model
+        await settle()
+        if LitMotion.allowed {
+            XCTAssertEqual(page.tableView.numberOfRows(inSection: 0), 3)
+        } else {
+            XCTAssertEqual(page.tableView.numberOfSections, 0)
+            XCTAssertFalse(page.emptyListLabel.isHidden)
+        }
+
+        rows[0] = .pool(ExplorePoolItem(serialNumber: "1", poolViewModel: pool))
+        model.snapshot = snapshot([rows])
+        await settle()
+        XCTAssertEqual(page.tableView.numberOfRows(inSection: 0), 5)
+        XCTAssertTrue(page.emptyListLabel.isHidden)
+    }
+
+    func testReusedFarmCellResetsRankRewardAndRate() throws {
+        let cell = ExploreFarmCell(style: .default, reuseIdentifier: nil)
+        let image = try XCTUnwrap(UIImage(systemName: "circle"))
+        var loaded = farm
+        loaded.rewardAssetIcon = image
+        cell.set(item: ExploreFarmItem(serialNumber: "3", farmViewModel: loaded))
+        let row = try XCTUnwrap(views(ExploreFarmView.self, in: cell).first)
+        XCTAssertEqual(row.serialNumber.text, "3")
+        XCTAssertEqual(row.amountUpLabel.text, "5% APR")
+        XCTAssertEqual(row.rewardImageView.image, image)
+
+        cell.set(item: ExploreFarmItem(serialNumber: "", farmViewModel: ExploreFarmViewModel(serialNumber: "")))
+        XCTAssertTrue(row.serialNumber.isHidden)
+        XCTAssertNil(row.rewardImageView.image)
+        XCTAssertNil(row.amountUpLabel.text)
+        XCTAssertEqual(row.rewardImageView.sora.loadingPlaceholder.type, LitMotion.allowed ? .shimmer : .none)
+
+        cell.set(item: ExploreFarmItem(serialNumber: "2", farmViewModel: farm))
+        XCTAssertFalse(row.serialNumber.isHidden)
+        XCTAssertEqual(row.serialNumber.text, "2")
+        XCTAssertEqual(row.rewardImageView.sora.loadingPlaceholder.type, .none)
+    }
+
+    func testSupplyKeepsItsRateColumnWithoutAnAPYWhileExploreReclaimsTheSpace() throws {
+        var unpriced = pool
+        unpriced.apy = ""
+        let supply = SupplyPoolView()
+        supply.set(item: SupplyPoolItem(poolViewModel: unpriced))
+        let row = try XCTUnwrap(views(ExplorePoolView.self, in: supply).first)
+        XCTAssertTrue(row.serialNumber.isHidden)
+        XCTAssertFalse(row.amountUpLabel.isHidden)
+        XCTAssertEqual(row.amountUpLabel.sora.loadingPlaceholder.type, .none)
+        row.configure(with: unpriced, rank: "1")
+        XCTAssertTrue(row.amountUpLabel.isHidden)
+    }
+
+    func testRewardBadgeStaysOnTheTrailingTokenInBothDirections() {
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+            let reward = SoramitsuImageView()
+            let icons = AssetPairIconView(reward: reward)
+            icons.semanticContentAttribute = direction
+            icons.frame = CGRect(x: 0, y: 0, width: 64, height: 40)
+            icons.layoutIfNeeded()
+            let badge = reward.convert(reward.bounds, to: icons)
+            XCTAssertEqual(icons.first.frame.width, 40)
+            XCTAssertEqual(icons.second.frame.width, 40)
+            XCTAssertEqual(icons.second.frame.minX, direction == .forceLeftToRight ? 24 : 0)
+            XCTAssertEqual(badge, CGRect(x: direction == .forceLeftToRight ? 46 : 0, y: 22, width: 18, height: 18))
+        }
+    }
+
     func testLoadingToUnavailableAssetStateHasDifferentDiffableIdentity() {
         var loading = xor; loading.marketCap = .loading
         var unavailable = loading; unavailable.marketCap = .error
