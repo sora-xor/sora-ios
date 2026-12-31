@@ -20,7 +20,8 @@ final class WalletFacadeFlowTests: XCTestCase {
         let done = expectation(description: "facade operation completes")
         wrapper.targetOperation.completionBlock = { done.fulfill() }
         wrapper.allOperations.forEach { queue.addOperation($0) }
-        await fulfillment(of: [done], timeout: 3)
+        // Only stops a hang: pool reads run at utility priority and can wait seconds on a busy Mac.
+        await fulfillment(of: [done], timeout: 60)
         return try XCTUnwrap(wrapper.targetOperation.result).get()
     }
     private func rows(_ f: FacadeFixture) async throws -> [TransactionHistoryItem] {
@@ -638,9 +639,12 @@ private final class FacadeAssets: AssetManagerProtocol {
     func setup(for accountSettings: SelectedWalletSettings) {}
 }
 private final class FacadeFarms: DemeterFarmingServiceProtocol {
-    var failure: Swift.Error?, reads = [Data]()
+    var failure: Swift.Error?
+    // The facade reads the farms of every pool at the same time.
+    private let lock = NSLock(); private var accounts = [Data]()
+    var reads: [Data] { lock.withLock { accounts } }
     func getUserFarmInfos(baseAssetId: String?, targetAssetId: String?) async -> [UserFarm] { [] }
-    func loadUserFarmInfos(baseAssetId: String?, targetAssetId: String?, accountId: Data) async throws -> [UserFarm] { reads.append(accountId); if let failure { throw failure }; return [] }
+    func loadUserFarmInfos(baseAssetId: String?, targetAssetId: String?, accountId: Data) async throws -> [UserFarm] { lock.withLock { accounts.append(accountId) }; if let failure { throw failure }; return [] }
     func getAllFarms() async throws -> [Farm] { [] }
     func getFarm(with id: String) -> Farm? { nil }
     func getFarmDetails(baseAssetId: String, poolAssetId: String, rewardAssetId: String) async throws -> [Farm] { [] }
