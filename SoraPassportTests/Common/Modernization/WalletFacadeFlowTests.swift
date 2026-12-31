@@ -55,6 +55,35 @@ final class WalletFacadeFlowTests: XCTestCase {
         equal(try await run(f.facade.searchOperation(""))?.count, 1)
         equal(try await run(f.facade.searchOperation("no match"))?.count, 0)
     }
+    func testContactSearchOnlyDecodesMatchesAndStillRejectsMalformedResults() async throws {
+        let f = try FacadeFixture()
+        let peer = try f.contact(1, name: "Savings account")
+        f.contacts.items = [
+            .init(peerAddress: "bad", peerName: "Broken record", targetAddress: f.address, updatedAt: 0),
+            peer
+        ]
+        equal(try await run(f.facade.searchOperation("SAVINGS"))?.map(\.firstName), [peer.peerAddress])
+        await expectFailure { try await run(f.facade.searchOperation("Broken record")) }
+        await expectFailure { try await run(f.facade.searchOperation("")) }
+    }
+
+    func testContactSearchKeepsLocalPriorityAndExcludesOtherWalletsPeers() async throws {
+        let f = try FacadeFixture()
+        let own = try f.account(1, name: "Shared wallet")
+        let peer = try f.contact(2, name: "Shared peer")
+        let other = try f.account(4, name: "Shared on another chain", network: 42)
+        try await seed(f, [own, other])
+        f.contacts.items = [
+            try f.contact(1, name: "Old alias"),
+            .init(peerAddress: try f.account(3).address, peerName: "Shared elsewhere",
+                  targetAddress: own.address, updatedAt: 0),
+            peer
+        ]
+        equal(try await run(f.facade.searchOperation("Old alias"))?.count, 0)
+        equal(try await run(f.facade.searchOperation("shArED"))?.map(\.firstName), [own.address, peer.peerAddress])
+        equal(try await run(f.facade.contactsOperation())?.map(\.lastName), ["Shared wallet", "Shared peer"])
+    }
+
     func testContactReadFailurePropagatesThroughSearch() async throws {
         let f = try FacadeFixture(); f.contacts.failure = FacadeFailure.offline
         await expectFailure { try await run(f.facade.searchOperation("Alice")) }
@@ -515,9 +544,12 @@ private final class FacadeFixture {
           requestFactory: StorageRequestFactory(remoteFactory: StorageKeyFactory(), operationManager: OperationManager()),
           engine: engine, demeterFarmingService: farms)
     }
-    func account(_ value: UInt8, name: String = "Fixture") throws -> AccountItem {
+    func account(_ value: UInt8, name: String = "Fixture",
+                 network: SNAddressType = SoraPassport.Chain.sora.addressType()) throws -> AccountItem {
         let key = Data(repeating: value, count: 32)
-        return AccountItem(address: try SS58AddressFactory().addressFromAccountId(data: key, type: SoraPassport.Chain.sora.addressType()), cryptoType: .sr25519, networkType: SoraPassport.Chain.sora.addressType(), username: name, publicKeyData: key, settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: false)
+        return AccountItem(address: try SS58AddressFactory().addressFromAccountId(data: key, type: network),
+                           cryptoType: .sr25519, networkType: network, username: name, publicKeyData: key,
+                           settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: false)
     }
     func contact(_ value: UInt8, name: String? = nil) throws -> ContactItem {
         ContactItem(peerAddress: try account(value).address, peerName: name, targetAddress: address, updatedAt: 0)
@@ -696,6 +728,69 @@ final class HistoryFilterBoundaryTests: XCTestCase {
     private func pendingTransfer(hash: String) -> TransferTransaction {
         TransferTransaction(base: TransactionBase(txHash: hash, blockHash: "", fee: .init(value: 0),
             status: .pending, timestamp: "99"), amount: .init(value: 1), peer: "peer", transferType: .outcoming, tokenId: val)
+    }
+    func testAssetHistoryReadsTheJournalOnlyForUnlistedMatchingTransfers() async throws {
+        let store = BoundaryHistoryStorage()
+        let listed = transferRow()
+        var reads = 0
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, _, filter in
+                .init(items: filter?(listed) == false ? [] : [listed], endReached: true)
+            }, readJournal: { reads += 1; return [] })
+        store.transactions["fixture"] = [pendingTransfer(hash: String(repeating: "AB", count: 32))]
+        _ = try await service.getHistory(count: 10, assetId: val)
+        _ = try await service.getHistory(count: 10, assetId: xor)
+        XCTAssertEqual(reads, 0)
+        store.transactions["fixture"] = [pendingTransfer(hash: String(repeating: "12", count: 32))]
+        _ = try await service.getHistory(count: 10, assetId: val)
+        XCTAssertEqual(reads, 1)
+        store.transactions = [:]
+        _ = try await service.getHistory(count: 10, assetId: nil)
+        XCTAssertEqual(reads, 2)
+    }
+    func testCancellationDuringJournalReadDoesNotPublishReceipts() async {
+        let receipt = transferRow()
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: BoundaryHistoryStorage(), readRemote: { _, _, _, _ in
+                .init(items: [receipt], endReached: true)
+            }, readJournal: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return []
+            })
+        let request = Task { try await service.getHistory(count: 10, assetId: nil) }
+        do {
+            _ = try await request.value
+            XCTFail("Cancelled history was returned")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertNil(service.getTransaction(by: receipt.id))
+    }
+    func testInvalidDuplicateCannotSupplyTheOutcomeForAValidJournalEntry() {
+        let now = Date(timeIntervalSince1970: 100)
+        let hash = String(repeating: "ab", count: 32)
+        let pending = Sora2PendingSubmission(id: UUID(), account: "fixture", extrinsicHash: hash,
+            createdAt: now, updatedAt: now, state: .submissionUnknown)
+        var invalid = pending
+        invalid.terminalResolution = .init(schemaVersion: 1, kind: .finalizedSuccess, blockNumber: 1,
+            blockHash: String(repeating: "22", count: 32), finalizedHeight: 10)
+        let result = SentTransactionJournalOverlay.apply(address: "fixture", journal: [pending, invalid],
+            local: [pendingTransfer(hash: "0x" + hash)], listedHashes: [], listsJournalRows: true,
+            oldestListedTimestamp: nil, endReached: true, now: now)
+        XCTAssertEqual(result.local.first?.base.status, .pending)
+        XCTAssertTrue(result.journalRows.isEmpty)
+    }
+    func testNonfiniteLocalTimestampsSortBehindRealDates() async throws {
+        let store = BoundaryHistoryStorage()
+        var invalid = pendingTransfer(hash: "bad-time")
+        invalid.base = TransactionBase(txHash: "bad-time", blockHash: "", fee: .init(value: 0),
+            status: .pending, timestamp: "nan")
+        store.transactions["fixture"] = [invalid, pendingTransfer(hash: "valid-time")]
+        let service = HistoryService(operationManager: OperationManager(), address: "fixture", assets: [],
+            localStorage: store, readRemote: { _, _, _, _ in .init(items: [], endReached: true) },
+            readJournal: { [] })
+        let rows = try await service.getHistory(count: 10, assetId: val)
+        XCTAssertEqual(rows.map { $0.base.txHash }, ["valid-time", "bad-time"])
     }
     func testRecentHistoryAdvancesPastAnOmittedTransferWithoutRememberingIt() async throws {
         let omitted = row(.adarTransfer, ["assetId": val, "from": "sender", "to": "other", "amount": "3"])

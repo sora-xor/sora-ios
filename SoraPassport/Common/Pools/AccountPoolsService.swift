@@ -74,6 +74,16 @@ extension WalletNetworkFacade: AccountPoolDetailsProviding {}
 
 final class AccountPoolsService {
     
+    private struct PoolPair: Hashable {
+        let base: String
+        let target: String
+    }
+
+    private enum RefreshError: Error {
+        case duplicatePool
+        case accountChanged
+    }
+
     struct PoolsChanges {
         let newOrUpdatedItems: [PoolInfo]
         let removedItems: [PoolInfo]
@@ -371,7 +381,8 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
     }
     
     func getAccountPools() -> [PoolInfo] {
-        return currentPools.sorted(by: orderSort)
+        guard currentPools.count > 1 else { return currentPools }
+        return Self.sortedPools(currentPools, order: currentOrder)
     }
     
     func loadAccountPools() {
@@ -380,36 +391,40 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
             let generation = UUID()
             loadGeneration = generation
             loadOperations.forEach { $0.cancel() }
-            var baseAssetIds = knownBaseAssetIds()
-            readBaseAssetIds = Set(baseAssetIds)
+            guard let detailsProvider else { return }
+            let accountId = detailsProvider.accountSettings.accountId
+            var bases = Set<String>()
+            var baseAssetIds = knownBaseAssetIds().filter { bases.insert($0).inserted }
+            readBaseAssetIds = bases
             let fetchOperation = poolRepository.fetchAllOperation(with: RepositoryFetchOptions())
             loadOperations = [fetchOperation]
             guard let localPools = try? await result(of: fetchOperation), loadGeneration == generation else { return }
 
             // A pool missing from this read is removed below, so every base asset of a saved
             // pool is read as well, also while the chain's DEX list is not known.
-            for pool in localPools where pool.accountId == detailsProvider?.accountSettings.accountId
-                && !baseAssetIds.contains(pool.baseAssetId) {
+            guard detailsProvider.accountSettings.accountId == accountId else { return }
+            let savedPools = localPools.filter { $0.accountId == accountId }
+            for pool in savedPools where readBaseAssetIds.insert(pool.baseAssetId).inserted {
                 baseAssetIds.append(pool.baseAssetId)
                 subscribeAccountPool(baseAssetId: pool.baseAssetId)
             }
-            readBaseAssetIds = Set(baseAssetIds)
-            guard let fetchRemotePoolsOperation = try? detailsProvider?.getAccountPoolsDetails(baseAssetIds: baseAssetIds) else { return }
-            let savedPools = localPools.filter { $0.accountId == detailsProvider?.accountSettings.accountId }
-            
-            let processingOperation: BaseOperation<PoolsChanges> = ClosureOperation { [weak self] in
-                guard let self = self else { return PoolsChanges(newOrUpdatedItems: [], removedItems: []) }
-                let remotePoolDetails = try fetchRemotePoolsOperation.targetOperation.extractNoCancellableResultData()
-                let accountId = self.detailsProvider?.accountSettings.accountId ?? ""
+            guard let fetchRemotePoolsOperation = try? detailsProvider.getAccountPoolsDetails(baseAssetIds: baseAssetIds) else { return }
 
+            let processingOperation: BaseOperation<PoolsChanges> = ClosureOperation {
+                let remotePoolDetails = try fetchRemotePoolsOperation.targetOperation.extractNoCancellableResultData()
+                guard detailsProvider.accountSettings.accountId == accountId else { throw RefreshError.accountChanged }
+                let savedByPair = Dictionary(savedPools.lazy.map {
+                    (PoolPair(base: $0.baseAssetId, target: $0.targetAssetId), $0)
+                }, uniquingKeysWith: { first, _ in first })
+                var remoteIds = Set<String>(minimumCapacity: remotePoolDetails.count)
                 var replacedIds = [String: String]()
                 let remotePoolInfo = try remotePoolDetails.map { poolDetail -> PoolInfo in
                     let identity = [accountId, poolDetail.baseAsset, poolDetail.targetAsset].joined(separator: "\0")
                     let poolId = try Data(identity.utf8).blake2b32().toHex()
-                    let previous = savedPools.first {
-                        $0.baseAssetId == poolDetail.baseAsset &&
-                        $0.targetAssetId == poolDetail.targetAsset
-                    }
+                    // A repeated pool would be counted twice on screen but
+                    // persisted once. Keep the last good list in that case.
+                    guard remoteIds.insert(poolId).inserted else { throw RefreshError.duplicatePool }
+                    let previous = savedByPair[PoolPair(base: poolDetail.baseAsset, target: poolDetail.targetAsset)]
                     if let previous, previous.poolId != poolId { replacedIds[previous.poolId] = poolId }
                     
                     return PoolInfo(baseAssetId: poolDetail.baseAsset,
@@ -431,7 +446,7 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 
                 let newOrUpdatedItems = remotePoolInfo
                 // The saved pools of the other wallets are not part of this read, and stay.
-                let removedItems = savedPools.filter { !remotePoolInfo.contains($0) }
+                let removedItems = savedPools.filter { !remoteIds.contains($0.poolId) }
                 
                 return PoolsChanges(newOrUpdatedItems: newOrUpdatedItems, removedItems: removedItems, replacedIds: replacedIds)
             }
@@ -452,13 +467,15 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
                 guard case .success = localSaveOperation?.result,
                       let changes = try? processingOperation.extractNoCancellableResultData() else { return }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadGeneration == generation else { return }
+                    guard let self, self.loadGeneration == generation,
+                          self.detailsProvider?.accountSettings.accountId == accountId else { return }
                     let remotePools = changes.newOrUpdatedItems
                     let poolIds = remotePools.map(\.poolId)
-                    var order = self.currentOrder.map { changes.replacedIds[$0] ?? $0 }
+                    let previousOrder = self.currentOrder
+                    var order = previousOrder.map { changes.replacedIds[$0] ?? $0 }
                     if Set(order).isDisjoint(with: poolIds) { order += poolIds }
-                    self.currentOrder = order
-                    let sortedPools = remotePools.sorted(by: self.orderSort)
+                    if order != previousOrder { self.currentOrder = order }
+                    let sortedPools = Self.sortedPools(remotePools, order: order)
                     self.currentPools = sortedPools
                     self.outputs.forEach { ($0.target as? PoolsServiceOutput)?.loaded(pools: sortedPools) }
                 }
@@ -477,10 +494,12 @@ extension AccountPoolsService: PoolsServiceInputProtocol {
         loadOperations.forEach { $0.cancel() }
         // The other wallets' pools are saved, and ordered, beside this wallet's.
         let poolIds = pools.sorted { $0.isFavorite && !$1.isFavorite }.map { $0.poolId }
-        let removedIds = Set(currentPools.map(\.poolId)).subtracting(poolIds)
-        currentOrder = poolIds + currentOrder.filter { !poolIds.contains($0) && !removedIds.contains($0) }
-        
-        let pools = pools.map { $0.replacingVisible($0) }
+        let selected = Set(poolIds)
+        let removedIds = Set(currentPools.lazy.map(\.poolId)).subtracting(selected)
+        let previousOrder = currentOrder
+        let order = poolIds + previousOrder.filter { !selected.contains($0) && !removedIds.contains($0) }
+        if order != previousOrder { currentOrder = order }
+
         let localSaveOperation = poolRepository.saveOperation({ pools }, { Array(removedIds) })
 
         currentPools = pools
@@ -498,12 +517,12 @@ extension AccountPoolsService {
     ) {
         let saved = repository.fetchAllOperation(with: RepositoryFetchOptions())
         let removal = repository.saveOperation({ [] }, {
-            let poolIds = try saved.extractNoCancellableResultData().filter { $0.accountId == accountId }.map(\.poolId)
+            let poolIds = Set(try saved.extractNoCancellableResultData().lazy.filter { $0.accountId == accountId }.map(\.poolId))
             let order = preferences.array(forKey: orderKey) as? [String] ?? []
-            if !Set(order).isDisjoint(with: poolIds) {
+            if !poolIds.isDisjoint(with: order) {
                 preferences.set(order.filter { !poolIds.contains($0) }, forKey: orderKey)
             }
-            return poolIds
+            return Array(poolIds)
         })
         removal.addDependency(saved)
         operationManager.enqueue(operations: [saved, removal], in: .transient)
@@ -556,10 +575,16 @@ extension AccountPoolsService {
         return try await result(of: operation)
     }
 
-    private func orderSort(_ asset0: PoolInfo, _ asset1: PoolInfo) -> Bool {
-        let index0 = currentOrder.firstIndex(of: asset0.poolId) ?? Int.max
-        let index1 = currentOrder.firstIndex(of: asset1.poolId) ?? Int.max
-        if index0 != index1 { return index0 < index1 }
-        return asset0.poolId < asset1.poolId
+    /// Read the preference once per sort. First occurrence wins for a
+    /// repeated saved ID, and unseen pools follow in identifier order.
+    private static func sortedPools(_ pools: [PoolInfo], order: [String]) -> [PoolInfo] {
+        guard pools.count > 1 else { return pools }
+        let rank = Dictionary(order.enumerated().lazy.map { ($0.element, $0.offset) },
+                              uniquingKeysWith: { first, _ in first })
+        return pools.sorted {
+            let left = rank[$0.poolId] ?? Int.max
+            let right = rank[$1.poolId] ?? Int.max
+            return left != right ? left < right : $0.poolId < $1.poolId
+        }
     }
 }

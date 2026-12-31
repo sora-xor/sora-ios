@@ -106,6 +106,58 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
         let f = try PoolServiceFixture(); f.service.updatePools([f.pool("a"), f.pool("b"), f.pool("c")]); f.service.currentOrder = ["b"]
         equal(f.service.getAccountPools().first?.poolId, "b")
     }
+    func testSavedOrderIsReadOnceAndUnchangedOrderIsNotRewritten() throws {
+        let f = try PoolServiceFixture()
+        let preferences = try XCTUnwrap(PoolOrderPreferences(suiteName: f.suite))
+        f.restart(using: preferences)
+        let pools = (0..<100).map { f.pool("pool-\($0)") }
+        f.service.updatePools(pools)
+        let writes = preferences.writes
+        f.service.updatePools(pools)
+        XCTAssertEqual(preferences.writes, writes)
+
+        f.service.currentOrder = ["pool-9", "pool-4", "pool-9", "other-wallet", "pool-0"]
+        let reads = preferences.reads
+        let ids = f.service.getAccountPools().map(\.poolId)
+        XCTAssertEqual(preferences.reads - reads, 1)
+        XCTAssertEqual(Array(ids.prefix(3)), ["pool-9", "pool-4", "pool-0"])
+        XCTAssertEqual(Array(ids.dropFirst(3)), ids.dropFirst(3).sorted())
+        // Do not cache ranks across a later preference change.
+        f.service.currentOrder = ["pool-3"]
+        XCTAssertEqual(f.service.getAccountPools().first?.poolId, "pool-3")
+    }
+
+    func testDuplicateRemotePoolKeepsThePreviousListAndSavedPreferences() async throws {
+        let f = try PoolServiceFixture()
+        f.provider.details = [f.details(), f.details(target: f.pswap)]
+        await load(f)
+        let order = f.service.currentOrder
+        let ids = Set(try saved(f).map(\.poolId))
+        f.provider.details = [f.details(), f.details()]
+        f.service.loadAccountPools()
+        await until { f.provider.reads == 2 }
+        await settle()
+        XCTAssertEqual(f.output.values.count, 1)
+        XCTAssertEqual(f.service.currentOrder, order)
+        XCTAssertEqual(Set(try saved(f).map(\.poolId)), ids)
+        XCTAssertEqual(f.service.getAccountPools().map(\.poolId), order)
+    }
+
+    func testAccountChangeDuringAReadDoesNotSaveRowsUnderAnotherWallet() async throws {
+        let f = try PoolServiceFixture()
+        let started = expectation(description: "remote read started")
+        let gate = DispatchSemaphore(value: 0)
+        f.provider.gate = gate
+        f.provider.onStart = { started.fulfill() }
+        f.provider.details = [f.details()]
+        f.service.loadAccountPools()
+        await fulfillment(of: [started], timeout: 3)
+        f.provider.accountSettings = otherWallet
+        gate.signal()
+        await settle()
+        XCTAssertTrue(f.output.values.isEmpty)
+        XCTAssertTrue(try saved(f).isEmpty)
+    }
     func testDuplicateDelegateRegistrationProducesOneRefreshNotification() async throws {
         let f = try PoolServiceFixture(); f.service.appendDelegate(delegate: f.output); f.provider.details = [f.details()]
         f.service.loadAccountPools(); await settle(); equal(f.output.values.count, 1)
@@ -356,6 +408,18 @@ final class AccountPoolsServiceFlowTests: XCTestCase {
         do { _ = try await f.service.loadPairState(baseAssetId: f.xor, targetAssetId: f.val); XCTFail("Expected unavailable pair state") } catch {}
     }
 }
+private final class PoolOrderPreferences: UserDefaults {
+    private(set) var reads = 0
+    private(set) var writes = 0
+    override func array(forKey defaultName: String) -> [Any]? {
+        if defaultName == "poolsOrder" { reads += 1 }
+        return super.array(forKey: defaultName)
+    }
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == "poolsOrder" { writes += 1 }
+        super.set(value, forKey: defaultName)
+    }
+}
 private enum PoolServiceFailure: Swift.Error { case offline }
 @MainActor private final class PoolServiceFixture {
     let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue, pswap = WalletAssetId.pswap.rawValue
@@ -369,8 +433,8 @@ private enum PoolServiceFailure: Swift.Error { case offline }
         self.runtime = runtime; restart()
     }
     /// The same saved pools and order, read by a new service.
-    func restart() {
-        let preferences = UserDefaults(suiteName: suite)!, dexes = dexes; let factory = PolkaswapNetworkOperationFactory(engine: engine)
+    func restart(using defaults: UserDefaults? = nil) {
+        let preferences = defaults ?? UserDefaults(suiteName: suite)!, dexes = dexes; let factory = PolkaswapNetworkOperationFactory(engine: engine)
         service = AccountPoolsService(operationManager: manager, networkFacade: nil, polkaswapNetworkFacade: factory, config: ApplicationConfig.shared, poolRepository: AnyDataProviderRepository(repository), detailsProvider: provider, runtimeService: runtime, polkaswapOperationFactory: factory, preferences: preferences, knownBaseAssetIds: { dexes.known }, chainBaseAssetIds: { await dexes.read() }, dexRetryDelay: { dexes.failures.append($0); return dexes.delay }, dexIdProvider: { _ in 0 }, startAutomatically: false)
         service.appendDelegate(delegate: output)
     }

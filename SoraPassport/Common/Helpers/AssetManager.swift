@@ -24,12 +24,20 @@ import sorawallet
 protocol AssetManagerProtocol: AnyObject {
     func assetInfo(for identifier: String) -> AssetInfo?
     func getAssetList() -> [AssetInfo]?
+    func assetsById() -> [String: AssetInfo]
     func updateAssetList(_ list: [AssetInfo])
     func saveAssetList(_ list: [AssetInfo])
     func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset]
     func visibleCount() -> UInt
     static var networkAssets: [AssetInfo] { get set }
     func setup(for accountSettings: SelectedWalletSettings)
+}
+
+extension AssetManagerProtocol {
+    /// A consistent view for callers resolving several assets in one update.
+    func assetsById() -> [String: AssetInfo] {
+        Dictionary((getAssetList() ?? []).lazy.map { ($0.assetId, $0) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
 final class AssetManager: AssetManagerProtocol {
@@ -59,20 +67,31 @@ final class AssetManager: AssetManagerProtocol {
     private let eventCenter: EventCenterProtocol
     private var chain: ChainModel?
     private var settings: AccountSettings?
-    private let queue = DispatchQueue(label: "co.jp.soramitsu.sora.asset.manager", attributes: .concurrent)
     private var accountSettings: SelectedWalletSettings? {
         didSet {
             settings = accountSettings?.value?.settings ?? AccountSettings()
         }
     }
 
-    // The signer and transport validator read the current precision off the main queue.
-    private let assetsLock = NSLock()
-    private var storedAssets: [AssetInfo]?
-    private var assets: [AssetInfo]? {
-        get { assetsLock.withLock { storedAssets } }
-        set { assetsLock.withLock { storedAssets = newValue } }
+    // Off-main balance reads need the same metadata, order and visibility throughout a sort.
+    private struct Catalog {
+        let assets: [AssetInfo]
+        let byId: [String: AssetInfo]
+        let order: [String: Int]
+        let visibleCount: UInt
+
+        init(assets: [AssetInfo], selection: (ordered: [String], visible: [String])) {
+            self.assets = assets
+            byId = Dictionary(assets.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+            order = Dictionary(selection.ordered.enumerated().lazy.map { ($0.element, $0.offset) },
+                               uniquingKeysWith: { first, _ in first })
+            visibleCount = UInt(max(1, selection.visible.count))
+        }
     }
+
+    private let assetsLock = NSLock()
+    private var storedCatalog: Catalog?
+    private var catalog: Catalog? { assetsLock.withLock { storedCatalog } }
 
     init(storage: AnyDataProviderRepository<AssetInfo>,
          chainProvider: StreamableProvider<ChainModel>,
@@ -122,7 +141,7 @@ final class AssetManager: AssetManagerProtocol {
                     return
                 }
                 self.updateChain(chain)
-            case let .delete(_):
+            case .delete:
                 break
             }
         }
@@ -143,7 +162,7 @@ final class AssetManager: AssetManagerProtocol {
             guard let self, self.accountSettings != nil else {
                 return
             }
-            let shownAssets = self.assets
+            let shownAssets = self.catalog?.assets
             let chainAssets = self.chain?.chainAssets.map { $0.asset } ?? []
             self.updateWhitelisted(chainAssets)
             if Self.needsWalletRebuild(shown: shownAssets, arrived: chainAssets) {
@@ -164,57 +183,38 @@ final class AssetManager: AssetManagerProtocol {
 
     func setup(for accountSettings: SelectedWalletSettings) {
         self.accountSettings = accountSettings
-        Logger.shared.info("ASSET MANAGER SETUP \(chain?.chainAssets)")
         let chainAssets = chain?.chainAssets.map { $0.asset } ?? []
         self.updateWhitelisted(chainAssets)
     }
 
     func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool = false) -> [WalletAsset] {
-        let sorted = list.sorted(by: orderSort)
-
-        if onlyVisible {
-            var visible =  sorted.filter { (asset) -> Bool in
-                if let info = assetInfo(for: asset.identifier) {
-                    if asset.isFeeAsset { return true }
-                    return info.visible
-                }
-                return true
-            }
-            if let topAsset = visible.first(where: { $0.isFeeAsset }),
-               let info = assetInfo(for: topAsset.identifier),
-               info.visible {
-                    visible.append(WalletAsset.dummyAsset)
-                    //fee asset should be always visible, but balance might be hidden, so we need to force reload in capital by altering the array
-            }
-            return visible
+        let snapshot = catalog
+        // Keep the saved order ahead of new symbols. Mixing symbol and position
+        // comparisons for a partially ordered list can make the sort non-transitive.
+        let sorted = list.sorted { lhs, rhs in
+            let left = snapshot?.order[lhs.identifier] ?? Int.max
+            let right = snapshot?.order[rhs.identifier] ?? Int.max
+            return left == right ? lhs.symbol < rhs.symbol : left < right
         }
-        return sorted
-    }
-
-    private func orderSort(_ asset0: WalletAsset, _ asset1: WalletAsset) -> Bool {
-        if let index0 = settings?.orderedAssetIds?.firstIndex(where: {$0 == asset0.identifier }),
-           let index1 = settings?.orderedAssetIds?.firstIndex(where: {$0 == asset1.identifier }) {
-            return index0 < index1
-        } else {
-            return asset0.symbol < asset1.symbol
+        guard onlyVisible else { return sorted }
+        var visible = sorted.filter { $0.isFeeAsset || snapshot?.byId[$0.identifier]?.visible != false }
+        if let fee = visible.first(where: { $0.isFeeAsset }), snapshot?.byId[fee.identifier]?.visible == true {
+            // Capital uses this marker to reload when the fee balance is shown.
+            visible.append(WalletAsset.dummyAsset)
         }
+        return visible
     }
 
     func assetInfo(for identifier: String) -> AssetInfo? {
-        if let assetInfo = assets?.first(where: { $0.assetId == identifier}) {
-            return assetInfo
-        } else {
-            return nil
-        }
+        catalog?.byId[identifier]
+    }
+
+    func assetsById() -> [String: AssetInfo] {
+        catalog?.byId ?? [:]
     }
 
     func visibleCount() -> UInt {
-        Logger.shared.info("VISIBLE COUNT \(settings?.visibleAssetIds?.count)")
-        guard let visibleAssets = settings?.visibleAssetIds,
-              visibleAssets.count > 0 else {
-            return 1
-        }
-        return UInt(visibleAssets.count)
+        catalog?.visibleCount ?? 1
     }
 
     private static func defaultSort(_ a0: AssetInfo, _ a1: AssetInfo) -> Bool {
@@ -233,9 +233,7 @@ final class AssetManager: AssetManagerProtocol {
     }
 
     private func updateWhitelisted(_ list: [AssetInfo]) {
-        let arranged = Self.arrangedAssets(list, settings: settings)
-        self.assets = arranged
-        updateAssetList(arranged)
+        saveAssetList(Self.arrangedAssets(list, settings: settings))
     }
 
     /// The asset list in the user's order and with their visibility. Assets the user has
@@ -249,17 +247,21 @@ final class AssetManager: AssetManagerProtocol {
                 return item
             }
         }
-        let ordered: [AssetInfo] = order.compactMap { identifier in
-            guard var asset = list.first(where: { $0.identifier == identifier }) else {
-                return nil
+        var remaining = Dictionary(list.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+        let visible = settings?.visibleAssetIds.map { Set($0) }
+        var ordered: [AssetInfo] = []
+        ordered.reserveCapacity(remaining.count)
+        for id in order {
+            guard var asset = remaining.removeValue(forKey: id) else { continue }
+            if let visible {
+                asset.visible = visible.contains(id)
             }
-            if let visibles = settings?.visibleAssetIds {
-                asset.visible = visibles.contains(asset.identifier)
-            }
-            return asset
+            ordered.append(asset)
         }
-        let orderedIds = ordered.map { $0.assetId }
-        return ordered + list.filter { !orderedIds.contains($0.identifier) }
+        for asset in list where remaining.removeValue(forKey: asset.identifier) != nil {
+            ordered.append(asset)
+        }
+        return ordered
     }
 
     /// The order and visibility to save for `assets`. Ids the user had saved that are not
@@ -270,26 +272,26 @@ final class AssetManager: AssetManagerProtocol {
         for assets: [AssetInfo],
         keeping previous: AccountSettings?
     ) -> (ordered: [String], visible: [String]) {
-        var ordered: [String] = []
         var placed = Set<String>()
-        for identifier in assets.map(\.identifier) where placed.insert(identifier).inserted {
-            ordered.append(identifier)
-        }
+        let current = assets.map(\.identifier).filter { placed.insert($0).inserted }
         let listed = placed
 
-        // Walk the saved order; a missing id goes right after the id before it there.
+        // Group missing runs by their last listed predecessor, then emit each run
+        // once. Repeated middle insertions were costly during a whitelist outage.
+        var missingAfter: [String?: [String]] = [:]
         var predecessor: String?
         for identifier in previous?.orderedAssetIds ?? [] {
             if listed.contains(identifier) {
                 predecessor = identifier
-                continue
+            } else if placed.insert(identifier).inserted {
+                missingAfter[predecessor, default: []].append(identifier)
             }
-            guard placed.insert(identifier).inserted else {
-                continue
-            }
-            let position = predecessor.flatMap { ordered.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
-            ordered.insert(identifier, at: position)
-            predecessor = identifier
+        }
+        var ordered = missingAfter[nil] ?? []
+        ordered.reserveCapacity(placed.count)
+        for id in current {
+            ordered.append(id)
+            if let missing = missingAfter[id] { ordered.append(contentsOf: missing) }
         }
 
         var visible = assets.filter(\.visible).map(\.identifier)
@@ -302,19 +304,13 @@ final class AssetManager: AssetManagerProtocol {
     }
 
     func updateAssetList(_ list: [AssetInfo]) {
-        Logger.shared.info("ASSETS UPDATE \(self.assets?.count)")
-        saveSelection(of: assets ?? [])
+        saveAssetList(catalog?.assets ?? [])
     }
 
     func saveAssetList(_ list: [AssetInfo]) {
-        self.assets = list
-
-        Logger.shared.info("ASSETS UPDATE \(self.assets?.count)")
-        saveSelection(of: list)
-    }
-
-    private func saveSelection(of assets: [AssetInfo]) {
-        let selection = Self.savedSelection(for: assets, keeping: settings)
+        let selection = Self.savedSelection(for: list, keeping: settings)
+        let updated = Catalog(assets: list, selection: selection)
+        assetsLock.withLock { storedCatalog = updated }
         settings?.orderedAssetIds = selection.ordered
         settings?.visibleAssetIds = selection.visible
         self.persistAssets()
@@ -338,6 +334,6 @@ final class AssetManager: AssetManagerProtocol {
     }
 
     func getAssetList() -> [AssetInfo]? {
-        assets
+        catalog?.assets
     }
 }

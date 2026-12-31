@@ -273,10 +273,17 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     equal(balances[f.pswap], Decimal(string: "0.8")!)
   }
   func testABalanceReadAsksOnceForEachRequestedAssetOfTheAccount() {
-    let rule = WalletNetworkFacade.balanceReadIdentifiers
-    equal(rule(["b", "a", "b", "c", "total"], ["a", "b", "total"], "total"), ["b", "a"])
+    let rule = WalletNetworkFacade.balanceReadAssets
+    let account = ["a", "b", "total", "b"].enumerated().map { index, id in
+      WalletAsset(identifier: id, name: LocalizableResource { _ in id }, symbol: id, precision: Int16(index))
+    }
+    let assets = rule(["b", "a", "b", "c", "total"], account, "total")
+    equal(assets.map(\.identifier), ["b", "a"])
+    equal(assets.map(\.precision), [1, 0])
+    equal(rule(["b"], account, nil).map(\.precision), [1])
+    equal(rule(["total"], account, "total"), [])
     equal(rule(["a"], [], nil), [])
-    equal(rule([], ["a"], nil), [])
+    equal(rule([], account, nil), [])
   }
   func testUnknownAssetRequestDoesNotReadUnrelatedBalances() async throws {
     let f = try FacadeBalanceFixture()

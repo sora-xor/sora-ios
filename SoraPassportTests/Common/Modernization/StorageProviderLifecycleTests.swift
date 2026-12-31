@@ -4,6 +4,7 @@ import Foundation
 import SoraFoundation
 import IrohaCrypto
 import RobinHood
+import SSFSingleValueCache
 import SSFUtils
 import XCTest
 
@@ -11,7 +12,7 @@ import XCTest
 
 private enum StorageSourceError: Error { case offline }
 
-/// Real in-memory Core Data stores exercise filtering and provider reuse without network access.
+/// Local Core Data stores exercise filtering and provider reuse without network access.
 final class StorageFactoryBoundaryTests: XCTestCase {
     private func run<T>(_ operation: BaseOperation<T>) async throws -> T {
         let completed = expectation(description: "repository operation")
@@ -27,6 +28,29 @@ final class StorageFactoryBoundaryTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 3)
         return try XCTUnwrap(result).get()
     }
+    func testConcurrentCacheReadersUseOneStoreAcrossProviderFactories() async throws {
+        let balances = SingleValueCacheRepositoryFactoryDefault().createSingleValueCacheRepository()
+        let contacts = SingleValueCacheRepositoryFactoryDefault().createSingleValueCacheRepository()
+        XCTAssertFalse(balances === contacts)
+        XCTAssertTrue((balances.databaseService as AnyObject) === (contacts.databaseService as AnyObject))
+
+        let key = UUID().uuidString
+        let reads = [balances, contacts].enumerated().map { index, repository in
+            repository.fetchOperation(by: { "\(key)-\(index)" }, options: RepositoryFetchOptions())
+        }
+        let finished = expectation(description: "Both cache reads finished")
+        finished.expectedFulfillmentCount = reads.count
+        let queue = OperationQueue()
+        for read in reads {
+            read.completionBlock = { finished.fulfill() }
+            queue.addOperation(read)
+        }
+        await fulfillment(of: [finished], timeout: 5)
+        for read in reads {
+            XCTAssertNil(try XCTUnwrap(read.result).get())
+        }
+    }
+
     func testStorageProviderReturnsOnlyItsExactKey() async throws {
         let facade = SubstrateStorageTestFacade()
         let repository: CoreDataRepository<ChainStorageItem, CDChainStorageItem> = facade.createRepository()
@@ -162,6 +186,32 @@ final class AssetManagerOrderingBoundaryTests: XCTestCase {
     func testUnorderedAssetsUseStableAlphabeticalFallback() {
         let m = manager(); let values = [wallet("z", symbol: "ZZZ"), wallet("a", symbol: "AAA")]
         XCTAssertEqual(m.sortedAssets(values).map(\.identifier), ["a", "z"])
+    }
+    func testNewSymbolsFollowTheSavedOrderEvenWhenTheInputIsInterleaved() {
+        let m = manager()
+        m.saveAssetList([asset(xor, symbol: "XOR"), asset(val, symbol: "VAL")])
+        let values = [wallet("new", symbol: "AAA"), wallet(val, symbol: "VAL"),
+                      wallet("other", symbol: "WWW"), wallet(xor, symbol: "XOR")]
+        XCTAssertEqual(m.sortedAssets(values).map(\.identifier), [xor, val, "new", "other"])
+        m.saveAssetList([asset(val, symbol: "changed", visible: false)])
+        XCTAssertNil(m.assetInfo(for: xor))
+        XCTAssertEqual(m.assetInfo(for: val)?.symbol, "changed")
+        XCTAssertEqual(m.sortedAssets(values, onlyVisible: true).map(\.identifier), [xor, "new", "other"])
+    }
+    func testRepeatedSavedIdsCannotCreateTwoRowsForOneAsset() {
+        let settings = AccountSettings(visibleAssetIds: [val], orderedAssetIds: [val, xor, val])
+        let values = [asset("new", symbol: "NEW"), asset(xor, symbol: "XOR"), asset(val, symbol: "VAL")]
+        let result = AssetManager.arrangedAssets(values, settings: settings)
+        XCTAssertEqual(result.map(\.identifier), [val, xor, "new"])
+        XCTAssertEqual(result.map(\.visible), [true, false, true])
+    }
+    func testMissingRunsFollowTheirSavedPredecessorWhenTheUserReordersAssets() {
+        let previous = AccountSettings(visibleAssetIds: [xor, "b", "d"],
+                                       orderedAssetIds: ["a", xor, "b", "c", val, "d"])
+        let edited = [asset(val, symbol: "VAL"), asset(xor, symbol: "XOR", visible: false)]
+        let selection = AssetManager.savedSelection(for: edited, keeping: previous)
+        XCTAssertEqual(selection.ordered, ["a", val, "d", xor, "b", "c"])
+        XCTAssertEqual(selection.visible, [val, "b", "d"])
     }
     func testHiddenTokensAreFilteredButTheFeeAssetAlwaysRemainsAvailable() {
         let m = manager(); m.saveAssetList([asset(xor, symbol: "XOR", visible: false), asset(val, symbol: "VAL", visible: false)])

@@ -4254,7 +4254,7 @@ final class Sora2LiveRuntimeTests: XCTestCase {
         // The very first read of a run: nothing was held before, so an
         // asset that got no answer has nothing to show.
         let merged = AssetProvider.merge(
-            previous: [],
+            previous: [:],
             items: [xor, BalanceData.unavailable(identifier: Self.valAssetId, notRead: true)]
         )
         XCTAssertEqual(merged.balances, [xor])
@@ -5271,6 +5271,64 @@ final class LocalTransactionHistoryTests: XCTestCase {
         XCTAssertEqual(store.transactions["A"]?.map { $0.base.status }, [.success, .failed, .pending])
     }
 
+    func testConflictingConfirmationsLeaveOnlyTheDisputedRowPending() {
+        let store = storage()
+        store.transactions = ["A": [transfer(1), transfer(2)]]
+        store.processNewTransaction(event: .init(items: [
+            confirmation(1), confirmation(1, success: false), confirmation(1), confirmation(2)
+        ]))
+        XCTAssertEqual(store.transactions["A"]?.map { $0.base.status }, [.pending, .success])
+        store.processNewTransaction(event: .init(items: [confirmation(1), confirmation(1)]))
+        XCTAssertEqual(store.status(forKey: "0x01", address: "A"), .success)
+    }
+
+    func testDisputedEarlyConfirmationIsNotAppliedToALaterCreation() {
+        let store = storage()
+        let hash = Data(repeating: 0xab, count: 32)
+        let results = [true, false].map { success in
+            TransactionSubscriptionResult(processingResult: confirmation(1, success: success).processingResult,
+                                          extrinsicHash: hash, blockNumber: 10, txIndex: 1)
+        }
+        store.processNewTransaction(event: .init(items: results))
+        var tx = transfer(1)
+        tx.base = TransactionBase(txHash: hash.toHex(includePrefix: true), blockHash: "", fee: Amount(value: 0),
+                                  status: .pending, timestamp: "1")
+        store.processNewTransactionCreated(event: .init(item: tx, accountAddress: "A"))
+        XCTAssertEqual(store.transactions["A"]?.first?.base.status, .pending)
+    }
+
+    func testReplacingWalletRowsRebuildsAllConfirmationLocations() {
+        let store = storage()
+        store.transactions = ["A": [transfer(1), transfer(2)], "B": [transfer(1)]]
+        store.processNewTransaction(event: .init(items: [confirmation(1)]))
+        XCTAssertEqual(store.status(forKey: "0x01", address: "A"), .success)
+        XCTAssertEqual(store.status(forKey: "0x01", address: "B"), .success)
+        store.transactions = ["A": [transfer(3)], "C": [transfer(2), transfer(1)]]
+        store.processNewTransaction(event: .init(items: [confirmation(1, success: false), confirmation(2)]))
+        XCTAssertNil(store.status(forKey: "0x01", address: "B"))
+        XCTAssertEqual(store.transactions["A"]?.map { $0.base.status }, [.pending])
+        XCTAssertEqual(store.transactions["C"]?.map { $0.base.status }, [.success, .failed])
+    }
+
+    func testConfirmationDoesNotReadUnrelatedTransactions() {
+        struct ObservedRow: Transaction {
+            var value: TransactionBase
+            let read: () -> Void
+            var base: TransactionBase {
+                get { read(); return value }
+                set { value = newValue }
+            }
+        }
+        let store = storage()
+        var reads = 0
+        let other = ObservedRow(value: base(2)) { reads += 1 }
+        store.transactions = ["A": [transfer(1), other], "B": [other]]
+        reads = 0
+        store.processNewTransaction(event: .init(items: [confirmation(1)]))
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(store.transactions["A"]?.first?.base.status, .success)
+    }
+
     func testConfirmationFindsOriginalWalletAfterSelectionChanges() {
         let store = storage()
         store.transactions = ["A": [transfer(1)], "B": [transfer(2)]]
@@ -5396,6 +5454,7 @@ final class LocalTransactionHistoryTests: XCTestCase {
         let store = storage()
         store.transactions = ["A": [transfer(1)]]
         store.processNewTransactionCreated(event: .init(item: transfer(2), accountAddress: nil))
+        store.processNewTransactionCreated(event: .init(item: transfer(3), accountAddress: ""))
         XCTAssertEqual(Set(store.transactions.keys), ["A"])
         XCTAssertEqual(store.transactions["A"]?.map { $0.base.txHash }, ["0x01"])
     }

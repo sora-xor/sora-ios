@@ -104,7 +104,56 @@ final class WalletHomeLoadingTests: XCTestCase {
 
     func testAProviderWithoutAReaderAwaitsNothing() {
         XCTAssertFalse(AssetProvider(refresh: {}, schedule: { _, _ in }).isAwaitingFirstRead)
-        XCTAssertFalse(AssetProvider(assetInfos: [], makeBalanceProvider: { _ in nil }).isAwaitingFirstRead)
+        let provider: AssetProviderProtocol = AssetProvider(assetInfos: [], makeBalanceProvider: { _ in nil })
+        XCTAssertFalse(provider.isAwaitingFirstRead)
+        XCTAssertNil(provider.availableBalance(for: homeXor, missingAsZero: true))
+    }
+
+    func testDuplicateBalancesAreUnavailableUntilAUniqueRead() {
+        let xor = balance(homeXor, 7)
+        let val = balance(homeVal, 3)
+        let missed = BalanceData.unavailable(identifier: homeXor, notRead: true)
+        for rows in [[xor, balance(homeXor, 9)], [xor, xor], [missed, xor], [xor, missed, xor]] {
+            var retries: [TimeInterval] = []
+            let provider = AssetProvider(refresh: {}, schedule: { delay, _ in retries.append(delay) })
+            let reader: AssetProviderProtocol = provider
+            provider.receive([xor, val])
+            provider.receive(rows + [val])
+            XCTAssertEqual(reader.getBalances(with: [homeXor, homeVal]), [val])
+            XCTAssertEqual(reader.unavailableBalanceAssetIds(among: [homeXor, homeVal]), [homeXor])
+            XCTAssertNil(reader.availableBalance(for: homeXor, missingAsZero: true))
+            XCTAssertEqual(retries, [AssetProvider.retryDelays[0]])
+
+            provider.receive([missed, val])
+            XCTAssertNil(reader.availableBalance(for: homeXor), "A timeout cannot restore an ambiguous amount")
+            provider.receive([xor])
+            XCTAssertEqual(reader.availableBalance(for: homeXor), xor)
+            XCTAssertTrue(reader.getBalances(with: [homeVal]).isEmpty)
+        }
+    }
+
+    func testInvalidCachedBalancesCannotBeReusedOrAssumedZero() {
+        for value in [Decimal.nan, -1] {
+            let provider = AssetProvider(refresh: {}, schedule: { _, _ in }, readsBalances: true)
+            provider.receiveSaved([BalanceData(identifier: homeXor, balance: AmountDecimal(value: value))])
+            XCTAssertTrue(provider.getBalances(with: [homeXor]).isEmpty)
+            XCTAssertEqual(provider.unavailableBalanceAssetIds(among: [homeXor]), [homeXor])
+            provider.receive([.unavailable(identifier: homeXor, notRead: true)])
+            XCTAssertNil(provider.availableBalance(for: homeXor, missingAsZero: true))
+        }
+    }
+
+    func testBalanceQueriesPreserveRequestOrderAndOnlyDefaultMissingTokensAfterSuccess() {
+        let provider = AssetProvider(refresh: {}, schedule: { _, _ in }, readsBalances: true)
+        let reader: AssetProviderProtocol = provider
+        let xor = balance(homeXor, 2), val = balance(homeVal, 5)
+        XCTAssertNil(reader.availableBalance(for: homeXor, missingAsZero: true))
+        provider.receiveReadFailure()
+        XCTAssertNil(reader.availableBalance(for: homeXor, missingAsZero: true))
+        provider.receive([xor, val])
+        XCTAssertEqual(reader.getBalances(with: [homeVal, "unknown", homeXor, homeVal]), [val, xor, val])
+        XCTAssertEqual(reader.availableBalance(for: "unknown", missingAsZero: true), balance("unknown", 0))
+        XCTAssertNil(reader.availableBalance(for: "unknown"))
     }
 
     // MARK: - Rows

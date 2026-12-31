@@ -16,33 +16,33 @@ public protocol SingleValueCacheRepositoryAssembly {
 }
 
 public final class SingleValueCacheRepositoryFactoryDefault: SingleValueCacheRepositoryAssembly {
+    // All factories use the same SQLite file. Share its setup lock and
+    // context, but keep repository instances and their keys independent.
+    private static let storage = CacheStorageFacade()
+
     public init() {}
 
     public func createAsyncSingleValueCacheRepository() -> AsyncSingleValueRepository {
-        let facade = CacheStorageFacade()
         let mapper = AnyCoreDataMapper(CodableCoreDataMapper<
             SingleValueProviderObject,
             CDSingleValue
         >())
-        let repository = facade.createAsyncRepository(
+        return Self.storage.createAsyncRepository(
             filter: nil,
             sortDescriptors: [],
             mapper: mapper
         )
-        return repository
     }
 
     public func createSingleValueCacheRepository() -> SingleValueRepository {
-        let facade = CacheStorageFacade()
         let mapper = AnyCoreDataMapper(CodableCoreDataMapper<
             SingleValueProviderObject,
             CDSingleValue
         >())
-        let repository = facade.createRepository(
+        return Self.storage.createRepository(
             filter: nil,
             sortDescriptors: [],
             mapper: mapper
         )
-        return repository
     }
 }
