@@ -16,9 +16,6 @@
 // limitations under the License.
 
 import Foundation
-import IrohaCrypto
-import RobinHood
-import sorawallet
 
 struct PriceInfo {
     let fiatData: [PIExactFiatData]
@@ -34,40 +31,33 @@ protocol PriceInfoServiceProtocol: AnyObject {
 
 actor PriceInfoService {
     static let shared = PriceInfoService()
-    private let fiatService: FiatService
-    private let marketCapService: MarketCapService
+    private let catalog: () async throws -> PICatalogSnapshot<PIAsset>
 
-    init(
-        fiatService: FiatService = .shared,
-        marketCapService: MarketCapService = .shared
-    ) {
-        self.fiatService = fiatService
-        self.marketCapService = marketCapService
-    }
-    
-    private func downloadInfo(for assetIds: [String]) async -> PriceInfo {
-        async let fiat = self.fiatService.getFiatSnapshot()
-        async let assetInfo = self.marketCapService.getMarketCap(for: assetIds)
-        
-        let prices = await fiat
-        return await PriceInfo(
-            fiatData: prices.data,
-            marketCapInfo: assetInfo,
-            pricesAsOf: prices.asOf
-        )
+    init(catalog: @escaping () async throws -> PICatalogSnapshot<PIAsset> = {
+        try await PICatalogs.assets.snapshot()
+    }) {
+        self.catalog = catalog
     }
 }
 
 extension PriceInfoService: PriceInfoServiceProtocol {
-
-    /// Prices and market data for the given assets. The shared PI asset
-    /// catalog behind both services does the caching (ten minutes), the
-    /// single flight and the backoff after a failure, so this neither keeps
-    /// a first answer for the rest of the session nor walks PI again on
-    /// every call while PI is failing. Neither service caches on top of
-    /// the catalog, so the prices and the 24-hour changes of one answer
-    /// are from the same catalog.
     func getPriceInfo(for assetIds: [String]) async -> PriceInfo {
-        await downloadInfo(for: assetIds)
+        let empty = PriceInfo(fiatData: [], marketCapInfo: [])
+        guard !Task.isCancelled else { return empty }
+        let request = try? PIMarketCapRequest(assetIDs: assetIds)
+
+        // A saved catalog can be replaced between reads. Use one snapshot
+        // for the fiat prices, their age and the requested daily changes.
+        guard let snapshot = try? await catalog(), !Task.isCancelled else { return empty }
+        // Callers also need fiat prices for related tokens outside the
+        // request. A bad market row must not hide those prices.
+        let fiat = snapshot.values.map(\.fiatData)
+        let market = try? request?.marketCap(in: snapshot.values)
+        guard !Task.isCancelled else { return empty }
+        return PriceInfo(
+            fiatData: fiat,
+            marketCapInfo: market ?? [],
+            pricesAsOf: snapshot.asOf
+        )
     }
 }

@@ -20,12 +20,11 @@ import Foundation
 
 enum PIMarketCapLiquidityValidator {
     static func validatedWireValue(_ quantity: PIQuantity?) throws -> String {
+        // PIQuantity already enforces canonical decimal syntax. Only
+        // unsigned, whole atomic units are valid here.
         guard
             let rawValue = quantity?.rawValue,
-            rawValue.range(
-                of: #"^(?:0|[1-9][0-9]*)$"#,
-                options: .regularExpression
-            ) != nil
+            rawValue.utf8.allSatisfy({ (48 ... 57).contains($0) })
         else {
             throw PIIndexerError.invalidQuantity
         }
@@ -42,24 +41,25 @@ enum PIMarketCapCatalogValidator {
     static func validatedRequestedAssetIDs(
         _ requestedAssetIDs: [String]
     ) throws -> Set<String> {
-        let requested = Set(requestedAssetIDs)
-        guard
-            (1 ... maximumRequestedAssetCount).contains(
-                requestedAssetIDs.count
-            ),
-            requested.count == requestedAssetIDs.count,
-            requestedAssetIDs.allSatisfy({ assetID in
-                !assetID.isEmpty &&
-                    assetID.utf8.count <= maximumAssetIDBytes &&
-                    assetID == assetID.trimmingCharacters(
-                        in: .whitespacesAndNewlines
-                    ) &&
-                    assetID.unicodeScalars.allSatisfy({
-                        !CharacterSet.controlCharacters.contains($0)
-                    })
-            })
-        else {
+        guard (1 ... maximumRequestedAssetCount).contains(requestedAssetIDs.count) else {
             throw PIIndexerError.invalidResponse
+        }
+        var requested = Set<String>(minimumCapacity: requestedAssetIDs.count)
+        for id in requestedAssetIDs {
+            guard !id.isEmpty, id.utf8.count <= maximumAssetIDBytes else {
+                throw PIIndexerError.invalidResponse
+            }
+            // Ordinary IDs contain only printable, non-space ASCII.
+            if !id.utf8.allSatisfy({ (0x21 ... 0x7E).contains($0) }) {
+                guard id == id.trimmingCharacters(in: .whitespacesAndNewlines),
+                      id.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+                else {
+                    throw PIIndexerError.invalidResponse
+                }
+            }
+            guard requested.insert(id).inserted else {
+                throw PIIndexerError.invalidResponse
+            }
         }
         return requested
     }
@@ -76,6 +76,34 @@ enum PIMarketCapCatalogValidator {
         else {
             throw PIIndexerError.invalidResponse
         }
+    }
+}
+
+/// Both the native services and the compatibility operation admit the
+/// same requests and return the same subset in catalog order.
+struct PIMarketCapRequest {
+    private let requested: Set<String>
+
+    init(assetIDs: [String], baseURL: URL = ConfigService.shared.config.subqueryURL) throws {
+        requested = try PIMarketCapCatalogValidator.validatedRequestedAssetIDs(assetIDs)
+        try PIIndexerClient.validateProductionEndpoint(baseURL)
+    }
+
+    func forEachMatch(
+        in assets: [PIAsset],
+        _ visit: (PIAsset, String) throws -> Void
+    ) throws {
+        var seen = Set<String>(minimumCapacity: min(requested.count, assets.count))
+        for asset in assets where requested.contains(asset.id) {
+            try Task.checkCancellation()
+            guard seen.insert(asset.id).inserted else { throw PIIndexerError.invalidResponse }
+            guard asset.priceChangeDay?.isFinite != false else { throw PIIndexerError.invalidQuantity }
+            let raw = try PIMarketCapLiquidityValidator.validatedWireValue(asset.liquidity)
+            try visit(asset, raw)
+        }
+        try Task.checkCancellation()
+        // PI can omit unpriced assets. Keep the matches that do exist.
+        guard !seen.isEmpty else { throw PIIndexerError.missingData }
     }
 }
 
@@ -104,32 +132,16 @@ public final class SubqueryMarketCapInfoOperation<ResultType>: PIAsyncOperation<
     }
 
     override public func execute() async throws -> ResultType {
-        // Admission must precede the catalog read: an empty, duplicate, or
-        // unbounded production request must never turn into a full-catalog
-        // network fetch.
-        let requested = try PIMarketCapCatalogValidator
-            .validatedRequestedAssetIDs(assetIds)
-        // The shared catalog reads the reviewed production PI only.
-        try PIIndexerClient.validateProductionEndpoint(baseUrl)
+        let request = try PIMarketCapRequest(assetIDs: assetIds, baseURL: baseUrl)
         let assets = try await catalog()
-            .filter { requested.contains($0.id) }
-        // The catalog holds the assets PI has a price for. One that is not in
-        // it has no market data; the others still have theirs.
-        guard !assets.isEmpty else { throw PIIndexerError.missingData }
-        // Filtering the validated request above limits results to a subset.
-        // Duplicate records within that subset still invalidate the answer.
-        guard Set(assets.map(\.id)).count == assets.count else {
-            throw PIIndexerError.invalidResponse
-        }
-        let values = try assets.map { asset in
-            AssetsInfo(
+        try Task.checkCancellation()
+        var values: [AssetsInfo] = []
+        try request.forEachMatch(in: assets) { asset, raw in
+            values.append(AssetsInfo(
                 tokenId: asset.id,
-                liquidity: try PIMarketCapLiquidityValidator
-                    .validatedWireValue(asset.liquidity),
-                hourDelta: asset.priceChangeDay.map {
-                    NSNumber(value: $0)
-                }
-            )
+                liquidity: raw,
+                hourDelta: asset.priceChangeDay.map { NSNumber(value: $0) }
+            ))
         }
         guard let result = values as? ResultType else {
             throw PIIndexerError.invalidResponse

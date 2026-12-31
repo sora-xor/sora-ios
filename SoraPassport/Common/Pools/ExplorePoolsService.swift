@@ -105,9 +105,11 @@ extension ExplorePoolsService: ExplorePoolsServiceInputProtocol {
     /// The pools, valued with `fiatData`. The reserves come from the scan
     /// kept for the session; only the valuation is done again on each call.
     func getPools(with fiatData: [PIExactFiatData]) async throws -> [ExplorePool] {
+        try Task.checkCancellation()
         let scanned = await reserveScan.pools { [weak self] in
             await self?.scanReserves() ?? []
         }
+        try Task.checkCancellation()
         return Self.value(scanned, with: fiatData)
     }
 
@@ -116,20 +118,27 @@ extension ExplorePoolsService: ExplorePoolsServiceInputProtocol {
     /// equal value (all of them while no price is known) stay in the order
     /// of the scan, so the list does not reshuffle each time it is valued.
     static func value(_ scanned: [ScannedPool], with fiatData: [PIExactFiatData]) -> [ExplorePool] {
+        guard !scanned.isEmpty else { return [] }
+        // Only base-token prices enter TVL. Stop as soon as all of them
+        // have a usable price, keeping the first price for each token.
+        var needed = Set(scanned.lazy.map(\.baseAssetId))
         var prices: [String: Decimal] = [:]
-        for item in fiatData where prices[item.id] == nil {
-            if let price = item.priceUsd?.decimalValue {
+        for item in fiatData where needed.contains(item.id) {
+            if let price = item.priceUsd?.decimalValue, !price.isNaN {
                 prices[item.id] = price
+                needed.remove(item.id)
+                if needed.isEmpty { break }
             }
         }
         return scanned
             .map { pool -> (pool: ExplorePool, order: Int) in
                 let knownPriceUsd = prices[pool.baseAssetId]
+                let tvl = (knownPriceUsd ?? .zero) * pool.reserves * 2
                 let valued = ExplorePool(id: pool.id,
                                          baseAssetId: pool.baseAssetId,
                                          targetAssetId: pool.targetAssetId,
-                                         tvl: (knownPriceUsd ?? .zero) * pool.reserves * 2,
-                                         tvlIsKnown: knownPriceUsd != nil,
+                                         tvl: tvl.isNaN ? .zero : tvl,
+                                         tvlIsKnown: knownPriceUsd != nil && !tvl.isNaN,
                                          baseReserves: pool.reserves,
                                          targetReserves: pool.targetReserves)
                 return (valued, pool.order)
