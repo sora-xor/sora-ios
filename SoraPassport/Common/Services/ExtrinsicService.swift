@@ -1138,12 +1138,14 @@ final class Sora2BoundedHTTPJSONRPCEngine: JSONRPCEngine,
         }
     }
 
-    static func validateExpectedResponseLength(_ value: Int64) throws {
-        guard
-            value < 0 || value <= Int64(maximumResponseBytes)
-        else {
-            throw Sora2BoundedHTTPJSONRPCError.responseTooLarge
-        }
+    @discardableResult
+    static func validateExpectedResponseLength(_ value: Int64) throws -> BoundedHTTPBody {
+        try BoundedHTTPBody(
+            expectedLength: value,
+            maximumBytes: maximumResponseBytes,
+            tooLarge: Sora2BoundedHTTPJSONRPCError.responseTooLarge,
+            invalidResponse: Sora2BoundedHTTPJSONRPCError.invalidResponse
+        )
     }
 
     private func perform<Parameters: Encodable, Value: Decodable>(
@@ -1180,6 +1182,8 @@ final class Sora2BoundedHTTPJSONRPCEngine: JSONRPCEngine,
         request.setValue("no-cache", forHTTPHeaderField: "Pragma")
 
         let (bytes, response) = try await session.bytes(for: request)
+        var bodyRead = false
+        defer { if !bodyRead { bytes.task.cancel() } }
         guard
             let http = response as? HTTPURLResponse,
             http.url == endpoint,
@@ -1206,19 +1210,9 @@ final class Sora2BoundedHTTPJSONRPCEngine: JSONRPCEngine,
             }
             throw Sora2BoundedHTTPJSONRPCError.invalidResponse
         }
-        try Self.validateExpectedResponseLength(
-            http.expectedContentLength
-        )
-        var data = Data()
-        if http.expectedContentLength > 0 {
-            data.reserveCapacity(Int(http.expectedContentLength))
-        }
-        for try await byte in bytes {
-            guard data.count < Self.maximumResponseBytes else {
-                throw Sora2BoundedHTTPJSONRPCError.responseTooLarge
-            }
-            data.append(byte)
-        }
+        let reader = try Self.validateExpectedResponseLength(http.expectedContentLength)
+        let data = try await reader.read(bytes)
+        bodyRead = true
         try PIStrictJSONAdmission.validate(
             data,
             maximumBytes: Self.maximumResponseBytes,

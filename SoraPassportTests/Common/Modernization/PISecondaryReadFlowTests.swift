@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import CryptoKit
 import Foundation
 import SoraKeystore
 import XCTest
@@ -449,6 +450,31 @@ extension PISecondaryReadFlowTests {
     }
 }
 
+final class PICacheFileTests: XCTestCase {
+    func testByteBudgetCountsReplacementsOnceAndEvictsOnlyTheOldest() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let cache = PICacheFiles(directory: folder, fileManager: manager, maximumEntryBytes: 5,
+                                 maximumTotalBytes: 8, maximumEntries: 3, maximumAge: nil)
+        let first = Data("1234".utf8)
+        let second = Data("5678".utf8)
+        cache.write(first, as: "first.json")
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)],
+                                  ofItemAtPath: folder.appendingPathComponent("first.json").path)
+        cache.write(first, as: "second.json")
+        cache.write(second, as: "second.json")
+        cache.write(Data("123456".utf8), as: "second.json")
+        XCTAssertEqual(cache.read("first.json"), first)
+        XCTAssertEqual(cache.read("second.json"), second)
+        cache.write(first, as: "third.json")
+        XCTAssertNil(cache.read("first.json"))
+        XCTAssertEqual(cache.read("second.json"), second)
+        XCTAssertEqual(cache.read("third.json"), first)
+    }
+}
+
 final class ValidatedHistoryCacheBoundaryTests: XCTestCase {
     private var directory: URL!
     private var cache: PIValidatedHistoryCache!
@@ -471,6 +497,55 @@ final class ValidatedHistoryCacheBoundaryTests: XCTestCase {
     }
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: directory.appendingPathComponent("PIValidatedHistoryV1"), includingPropertiesForKeys: nil)
+    }
+    func testHistoryFilenameAndEnvelopeRemainCompatibleWithVersionOne() async throws {
+        struct LegacyEnvelope: Codable {
+            let entry: PIValidatedHistoryCache.Entry
+            let digest: String
+        }
+        func legacyDigest(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        let address = #"wallet/"空""#
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        await cache.save(address: address, count: 10, page: 1, finalizedCheckpoint: 7,
+                         indexedCheckpointHash: fixtureHash, endCursor: nil, endReached: true,
+                         elements: [try element(address)], savedAt: now)
+        let file = try XCTUnwrap(files().first)
+        let key = "\(address.utf8.count):\(address)|10|1"
+        XCTAssertEqual(file.lastPathComponent, legacyDigest(Data(key.utf8)) + ".json")
+
+        let bytes = try Data(contentsOf: file)
+        var entry = try JSONDecoder().decode(LegacyEnvelope.self, from: bytes).entry
+        XCTAssertEqual(entry.elements.first?.address, address)
+        XCTAssertEqual(entry.coverage, .allRoles)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func legacyBytes() throws -> Data {
+            let digest = legacyDigest(try encoder.encode(entry))
+            return try encoder.encode(LegacyEnvelope(entry: entry, digest: digest))
+        }
+        XCTAssertEqual(bytes, try legacyBytes())
+        entry.coverage = nil
+        try legacyBytes().write(to: file)
+        let loaded = await cache.load(address: address, count: 10, page: 1, now: now)
+        XCTAssertEqual(loaded, entry)
+    }
+    func testInvalidFilesDoNotDisplaceValidPagesAtTheCountLimit() async throws {
+        try await save()
+        let first = try XCTUnwrap(files().first)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: first.path)
+        let folder = first.deletingLastPathComponent()
+        for index in 1...64 {
+            try Data().write(to: folder.appendingPathComponent("\(index).json"))
+        }
+        let oversized = try FileHandle(forWritingTo: folder.appendingPathComponent("1.json"))
+        try oversized.truncate(atOffset: 4 * 1_024 * 1_024 + 1)
+        try oversized.close()
+        try await save(address: "another")
+        XCTAssertEqual(try files().count, 2)
+        let loaded = await cache.load(address: "fixture", count: 10, page: 1)
+        XCTAssertNotNil(loaded)
     }
     func testCacheEvictionKeepsTheNewestSixtyFourQualifiedPages() async throws {
         try await save(address: "oldest")
@@ -534,11 +609,44 @@ final class ValidatedHistoryCacheBoundaryTests: XCTestCase {
     func testDuplicateTransactionsCannotBePersistedAsSeparateActivity() async throws {
         let item = try element(); try await save(elements: [item, item]); XCTAssertTrue(try files().isEmpty)
     }
-    func testCachedHistoryCannotBeWrittenOverADirectoryEntry() async throws {
+    func testCachedHistoryNeverOverwritesOrRecursivelyRemovesADirectoryEntry() async throws {
         try await save(); let file = try XCTUnwrap(files().first)
         try FileManager.default.removeItem(at: file); try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         let sentinel = file.appendingPathComponent("keep"); try Data("keep".utf8).write(to: sentinel)
         try await save(); XCTAssertEqual(try String(contentsOf: sentinel, encoding: .utf8), "keep")
+        let loaded = await cache.load(address: "fixture", count: 10, page: 1)
+        XCTAssertNil(loaded)
+        await cache.remove(address: "fixture")
+        XCTAssertEqual(try String(contentsOf: sentinel, encoding: .utf8), "keep")
+    }
+    func testHistoryEntrySymlinkIsNeverReadOverwrittenOrRemoved() async throws {
+        try await save()
+        let file = try XCTUnwrap(files().first)
+        let other = directory.appendingPathComponent("outside")
+        try FileManager.default.moveItem(at: file, to: other)
+        let original = try Data(contentsOf: other)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: other)
+        let loaded = await cache.load(address: "fixture", count: 10, page: 1)
+        XCTAssertNil(loaded)
+        try await save(elements: [])
+        await cache.remove(address: "fixture")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: file.path), other.path)
+        XCTAssertEqual(try Data(contentsOf: other), original)
+    }
+    func testReplacedHistoryFolderCannotRedirectReadsWritesOrRemoval() async throws {
+        try await save()
+        let file = try XCTUnwrap(files().first)
+        let folder = file.deletingLastPathComponent()
+        let other = directory.appendingPathComponent("outside")
+        let original = try Data(contentsOf: file)
+        try FileManager.default.moveItem(at: folder, to: other)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+        let loaded = await cache.load(address: "fixture", count: 10, page: 1)
+        XCTAssertNil(loaded)
+        try await save(address: "another")
+        await cache.remove(address: "fixture")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other.path), [file.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: other.appendingPathComponent(file.lastPathComponent)), original)
     }
     func testReplacingCacheDirectoryWithAFileFailsClosedWithoutChangingThatFile() async throws {
         let path = directory.appendingPathComponent("PIValidatedHistoryV1")
