@@ -31,9 +31,43 @@ struct TransactionSubscriptionResult {
 struct TransactionExtrinsicInfo {
     let object: Extrinsic
     let hex: String
+
+    // Submitted bytes and most node replies are already lower-case ASCII.
+    private static func matchKey(_ hex: String) -> String {
+        hex.utf8.contains { (65...70).contains($0) } ? hex.lowercased() : hex
+    }
+
+    /// Look up the wallet's submissions before decoding bytes. Positions refer
+    /// to the complete block, including the entries we skipped.
+    static func matches(in block: [String], pending: [Self]) throws -> [(index: UInt16, transaction: Self, data: Data)] {
+        guard !pending.isEmpty else { return [] }
+        var byHex = [String: Self](minimumCapacity: pending.count)
+        for transaction in pending {
+            byHex[matchKey(transaction.hex)] = transaction
+        }
+        var seen = Set<String>()
+        var matches: [(UInt16, Self, Data)] = []
+        for (index, hex) in block.enumerated() {
+            guard let transaction = byHex[matchKey(hex)],
+                  let data = Data(storageHex: hex) else { continue }
+            // Two positions for one submission give conflicting event identities.
+            guard seen.insert(transaction.hex).inserted else {
+                throw BaseOperationError.unexpectedDependentResult
+            }
+            guard let position = UInt16(exactly: index) else { continue }
+            matches.append((position, transaction, data))
+        }
+        return matches
+    }
 }
 
 final class TransactionSubscription {
+    private struct Confirmation {
+        let pendingHex: String
+        let item: TransactionSubscriptionResult
+        let row: TransactionHistoryItem
+    }
+
     let engine: JSONRPCEngine
     let address: String
     let chain: Chain
@@ -114,19 +148,16 @@ final class TransactionSubscription {
             parseOperation.addDependency(fetchBlockOperation)
             parseOperation.addDependency(eventsWrapper.targetOperation)
 
-            let txSaveOperation = createTxSaveOperation(
-                for: address,
-                dependingOn: parseOperation
-            )
-
-            let contactSaveWrapper = createContactSaveWrapper(
-                dependingOn: parseOperation,
-                contactOperationFactory: contactOperationFactory,
-                chain: chain
-            )
-
+            let txSaveOperation = txStorage.saveOperation({
+                try parseOperation.extractNoCancellableResultData().map(\.row)
+            }, { [] })
             txSaveOperation.addDependency(parseOperation)
-            contactSaveWrapper.allOperations.forEach { $0.addDependency(parseOperation) }
+
+            let contactOperation = createContactSaveOperation(
+                confirmations: parseOperation,
+                after: txSaveOperation,
+                contactOperationFactory: contactOperationFactory
+            )
 
             txSaveOperation.completionBlock = { [weak self, weak txSaveOperation] in
                 guard let self else { return }
@@ -135,20 +166,16 @@ final class TransactionSubscription {
                     return
                 }
                 switch parseOperation.result {
-                case let .success(items):
-                    let resolvedHashes = Set(items.map(\.extrinsicHash))
-                    self.pendingLock.lock()
-                    self.pendingTransactions.removeAll { transaction in
-                        guard let data = try? Data(hexStringSSF: transaction.hex),
-                              let hash = try? data.blake2b32() else { return false }
-                        return resolvedHashes.contains(hash)
-                    }
-                    self.pendingLock.unlock()
+                case let .success(confirmations):
                     self.logger.debug("Did complete block processing")
-                    if !items.isEmpty {
-                        DispatchQueue.main.async {
-                            self.eventCenter.notify(with: WalletNewTransactionInserted(items: items))
-                        }
+                    guard !confirmations.isEmpty else { return }
+                    let resolved = Set(confirmations.map(\.pendingHex))
+                    self.pendingLock.withLock {
+                        self.pendingTransactions.removeAll { resolved.contains($0.hex) }
+                    }
+                    let items = confirmations.map(\.item)
+                    DispatchQueue.main.async {
+                        self.eventCenter.notify(with: WalletNewTransactionInserted(items: items))
                     }
                 case .failure:
                     self.logger.error("Transfer block processing failed")
@@ -160,7 +187,7 @@ final class TransactionSubscription {
             let operations: [Operation] = {
                 var array = [Operation]()
                 array.append(contentsOf: eventsWrapper.allOperations)
-                array.append(contentsOf: contactSaveWrapper.allOperations)
+                array.append(contactOperation)
                 array.append(fetchBlockOperation)
                 array.append(coderFactoryOperation)
                 array.append(parseOperation)
@@ -176,72 +203,26 @@ final class TransactionSubscription {
 }
 
 extension TransactionSubscription {
-    private func createTxSaveOperation(
-        for address: String,
-        dependingOn processingOperaton: BaseOperation<[TransactionSubscriptionResult]>
-    ) -> BaseOperation<Void> {
-        txStorage.saveOperation({
-            let addressFactory = SS58AddressFactory()
-            return try processingOperaton.extractNoCancellableResultData().compactMap { result in
-                let fee = Decimal.fromSubstrateAmount(
-                    result.processingResult.fee ?? BigUInt(0),
-                    precision: 18
-                ) ?? .zero
-                return TransactionHistoryItem.createFromSubscriptionResult(
-                    result, fee: fee,
-                    address: address,
-                    addressFactory: addressFactory
-                )
-            }
-        }, { [] })
-    }
-
-    private func createContactSaveWrapper(
-        dependingOn processingOperaton: BaseOperation<[TransactionSubscriptionResult]>,
-        contactOperationFactory: WalletContactOperationFactoryProtocol,
-        chain: Chain
-    ) -> CompoundOperationWrapper<Void> {
-        let addressFactory = SS58AddressFactory()
-        let networkType = SNAddressType(chain: chain)
-        let extractionOperation = ClosureOperation<Set<Data>> {
-            try processingOperaton.extractNoCancellableResultData()
-                .reduce(into: Set<Data>()) { result, item in
-                    // The contacts are offered as recipients. Whoever sends this wallet something must not
-                    // become one: an address made to look like a known one would be a tap away.
-                    if item.processingResult.isSentByAccount, let peerId = item.processingResult.peerId {
-
-                        let address = try addressFactory.accountId(
-                            fromAddress: peerId,
-                            type: networkType
-                        )
-
-                        result.insert(address)
-                    }
-                }
-        }
-
+    private func createContactSaveOperation(
+        confirmations: BaseOperation<[Confirmation]>,
+        after write: BaseOperation<Void>,
+        contactOperationFactory: WalletContactOperationFactoryProtocol
+    ) -> Operation {
         let saveOperation = OperationCombiningService<Void>(operationManager: operationManager) {
-            try extractionOperation.extractNoCancellableResultData().map { peerId in
-                let address = try addressFactory.addressFromAccountId(data: peerId, type: networkType)
-                return contactOperationFactory.saveByAddressOperation(address)
+            _ = try write.extractNoCancellableResultData()
+            // Only addresses the wallet sent to can become suggested recipients.
+            let recipients = try confirmations.extractNoCancellableResultData().reduce(into: Set<String>()) {
+                addresses, confirmation in
+                let result = confirmation.item.processingResult
+                if result.isSentByAccount, let peer = result.peerId {
+                    addresses.insert(peer)
+                }
             }
+            return recipients.map { contactOperationFactory.saveByAddressOperation($0) }
         }.longrunOperation()
 
-        saveOperation.addDependency(extractionOperation)
-
-        let mapOperation = ClosureOperation<Void> {
-            _ = try saveOperation.extractNoCancellableResultData()
-            return
-        }
-
-        mapOperation.addDependency(saveOperation)
-
-        let dependencies = [extractionOperation, saveOperation]
-
-        return CompoundOperationWrapper(
-            targetOperation: mapOperation,
-            dependencies: dependencies
-        )
+        saveOperation.addDependency(write)
+        return saveOperation
     }
 
     private func createParseOperation(
@@ -249,8 +230,8 @@ extension TransactionSubscription {
         dependingOn fetchOperation: BaseOperation<SignedBlock>,
         eventsOperation: BaseOperation<[StorageResponse<[EventRecord]>]>,
         coderOperation: BaseOperation<RuntimeCoderFactoryProtocol>
-    ) -> BaseOperation<[TransactionSubscriptionResult]> {
-        ClosureOperation<[TransactionSubscriptionResult]> {
+    ) -> BaseOperation<[Confirmation]> {
+        ClosureOperation<[Confirmation]> {
             let block = try fetchOperation
                 .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
                 .block
@@ -264,37 +245,37 @@ extension TransactionSubscription {
 
             let coderFactory = try coderOperation.extractNoCancellableResultData()
 
-            let accountId = try SS58AddressFactory().accountId(from: address).toHex(includePrefix: true)
-            let extrinsicProcessor = ExtrinsicProcessor(accountId: accountId)
+            let matches = try TransactionExtrinsicInfo.matches(
+                in: block.extrinsics, pending: self.unhandledTransactions
+            )
+            guard !matches.isEmpty else { return [] }
+            let addressType = SNAddressType(chain: self.chain)
+            let accountId = try self.addressFactory.accountId(fromAddress: address, type: addressType)
+            let extrinsicProcessor = ExtrinsicProcessor(
+                accountId: accountId, addressFactory: self.addressFactory, addressType: addressType
+            )
+            let events = ExtrinsicEvents.collect(
+                for: matches.lazy.map { UInt32($0.index) },
+                from: eventRecords,
+                metadata: coderFactory.metadata
+            )
 
-            return block.extrinsics.enumerated().compactMap { index, hexExtrinsic in
-                do {
-                    let data = try Data(hexStringSSF: hexExtrinsic)
-                    let extrinsicHash = try data.blake2b32()
-                    
-                    guard let transaction = self.unhandledTransactions.first(where: { $0.hex == hexExtrinsic }) else {
-                        return nil
-                    }
-
-                    guard let txIndex = UInt16(exactly: index),
-                          let processingResult = extrinsicProcessor.process(
-                        extrinsicIndex: UInt32(index),
-                        extrinsic: transaction.object,
-                        eventRecords: eventRecords,
-                        coderFactory: coderFactory
-                    ) else {
-                        return nil
-                    }
-
-                    return TransactionSubscriptionResult(
-                        processingResult: processingResult,
-                        extrinsicHash: extrinsicHash,
-                        blockNumber: blockNumber,
-                        txIndex: txIndex
-                    )
-                } catch {
-                    return nil
-                }
+            return try matches.compactMap { match in
+                guard let own = events[UInt32(match.index)],
+                      let processingResult = extrinsicProcessor.process(
+                          extrinsic: match.transaction.object, events: own
+                      ) else { return nil }
+                let item = TransactionSubscriptionResult(
+                    processingResult: processingResult,
+                    extrinsicHash: try match.data.blake2b32(),
+                    blockNumber: blockNumber,
+                    txIndex: match.index
+                )
+                // Only a row included in the write can retire its pending submission.
+                guard let row = TransactionHistoryItem.createFromSubscriptionResult(
+                    item, address: address
+                ) else { return nil }
+                return Confirmation(pendingHex: match.transaction.hex, item: item, row: row)
             }
         }
     }

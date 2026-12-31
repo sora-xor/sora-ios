@@ -58,12 +58,25 @@ final class TransactionSubscriptionFlowTests: XCTestCase {
     func testFailedHistoryWritePreservesRetryAndDoesNotAnnounceAnInsertion() async throws {
         let f = try SubscriptionFixture(); try f.track(); f.rows.failWrites = true
         await process(f); equal(try rows(f).count, 0); equal(f.events.insertions, 0)
+        equal(f.contacts.addresses, [])
+        equal(f.subject.unhandledTransactions.count, 1)
+    }
+    func testMissingAuthorCannotRetireOrAnnounceAnUnpersistableTransfer() async throws {
+        let f = try SubscriptionFixture(incoming: true)
+        let transfer = try f.transfer()
+        let unsigned = Extrinsic(signature: nil, call: transfer.call)
+        f.subject.unhandledTransactions = [.init(object: unsigned, hex: f.hex)]
+        await process(f)
+        equal(try rows(f).count, 0)
+        equal(f.events.insertions, 0)
+        equal(f.contacts.addresses, [])
         equal(f.subject.unhandledTransactions.count, 1)
     }
     func testHistoryWriteCanRetryAfterPersistenceRecovers() async throws {
         let f = try SubscriptionFixture(); try f.track(); f.rows.failWrites = true
         await process(f); f.rows.failWrites = false; await process(f)
         equal(try rows(f).count, 1); equal(f.events.insertions, 1); equal(f.subject.unhandledTransactions.count, 0)
+        equal(f.contacts.addresses, [try f.address(f.bob)])
     }
     func testOversizedBlockNumberDoesNotTrapOrConsumeTheTransaction() async throws {
         let f = try SubscriptionFixture(); try f.track(); f.engine.number = "0x10000000000000000"
@@ -101,6 +114,77 @@ final class TransactionSubscriptionFlowTests: XCTestCase {
         let f = try SubscriptionFixture(); try f.track(); f.engine.extrinsics = ["0x0102", f.hex]
         f.storage.events = [try f.event(index: 1)]; await process(f)
         equal(try rows(f).first?.txIndex, 1)
+    }
+    func testOnlyConfirmedSubmissionIsRetiredWhenBlockUsesDifferentHexCase() async throws {
+        let f = try SubscriptionFixture()
+        try f.track(hex: "0xABcd")
+        try f.track(hex: "0x0102")
+        f.engine.extrinsics = ["invalid", "0x0000", "0xabCD"]
+        f.storage.events = [try f.event(index: 2)]
+        await process(f)
+        let persisted = try rows(f)
+        equal(persisted.count, 1)
+        equal(persisted.first?.txIndex, 2)
+        equal(persisted.first?.txHash, try Data([0xab, 0xcd]).blake2b32().toHex(includePrefix: true))
+        equal(f.subject.unhandledTransactions.map(\.hex), ["0x0102"])
+        equal(f.events.insertions, 1)
+    }
+    func testConflictingEventsDoNotAffectOtherSubmissionsInTheBlock() async throws {
+        let f = try SubscriptionFixture()
+        try f.track()
+        try f.track(hex: "0x0102")
+        try f.track(hex: "0x0304")
+        f.engine.extrinsics = [f.hex, "0x0102", "0x0304"]
+        f.storage.events = try [
+            f.event(), f.event("XorFee", "FeeWithdrawn", data: ["400"]),
+            f.event(index: 1), f.event("System", "ExtrinsicFailed"), f.event(),
+            f.event("XorFee", "FeeWithdrawn", index: 1, data: ["15"]), f.event(index: 2)
+        ]
+        await process(f)
+        let persisted = try rows(f)
+        equal(persisted.count, 2)
+        equal(persisted.first { $0.txIndex == 1 }?.fee, "15")
+        equal(persisted.first { $0.txIndex == 2 }?.fee, "0")
+        equal(f.subject.unhandledTransactions.map(\.hex), [f.hex])
+        equal(f.contacts.addresses, [try f.address(f.bob)])
+        equal(f.events.insertions, 1)
+    }
+    func testTransferShapedArgumentsOnAnotherCallCannotAddARecipient() async throws {
+        let f = try SubscriptionFixture()
+        let args = SoraTransferCall(
+            receiver: f.bob, amount: 100, assetId: AssetId(wrappedValue: WalletAssetId.val.rawValue))
+        let call = RuntimeCall(moduleName: "System", callName: "remark", args: args)
+        let tx = try Extrinsic(signature: f.signature(f.alice), call: call.subscriptionJSON())
+        f.subject.unhandledTransactions = [.init(object: tx, hex: f.hex)]
+        await process(f)
+        equal(try rows(f).first?.receiver, "")
+        equal(f.contacts.addresses, [])
+    }
+    func testAmbiguousBlockPositionsLeaveTheSubmissionRetryable() async throws {
+        let f = try SubscriptionFixture()
+        try f.track()
+        f.engine.extrinsics = [f.hex, "0x0102", f.hex]
+        await process(f)
+        equal(try rows(f).count, 0)
+        equal(f.subject.unhandledTransactions.count, 1)
+        equal(f.events.insertions, 0)
+        equal(f.contacts.addresses, [])
+
+        f.engine.extrinsics = [f.hex]
+        await process(f)
+        equal(try rows(f).count, 1)
+        equal(f.subject.unhandledTransactions.count, 0)
+        equal(f.events.insertions, 1)
+    }
+    func testMatchingSkipsUnrepresentablePositionsWithoutTruncatingThem() throws {
+        let f = try SubscriptionFixture()
+        try f.track()
+        var block = Array(repeating: "0x00", count: Int(UInt16.max))
+        block.append(f.hex)
+        let pending = f.subject.unhandledTransactions
+        equal(try TransactionExtrinsicInfo.matches(in: block, pending: pending).map(\.index), [.max])
+        block.insert("0x00", at: 0)
+        XCTAssertTrue(try TransactionExtrinsicInfo.matches(in: block, pending: pending).isEmpty)
     }
     func testDuplicateBlockDeliveryDoesNotRepeatContactsOrInsertions() async throws {
         let f = try SubscriptionFixture(); try f.track(); await process(f); await process(f)

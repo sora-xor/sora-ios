@@ -232,6 +232,76 @@ final class ExtrinsicProcessingBehaviorTests: XCTestCase {
         events: [event("System", "ExtrinsicFailed")]))
     XCTAssertFalse(result.isSuccess)
   }
+  func testCallsArgumentOnAnotherModuleCannotForwardItsSignature() throws {
+    let call = RuntimeCall(
+      moduleName: "System", callName: "remark", args: BatchArgs(calls: [try transfer().call]))
+    let tx = try Extrinsic(signature: signature(alice), call: call.processingFixtureJSON())
+    let result = try XCTUnwrap(process(tx))
+    XCTAssertEqual(result.callPath.moduleName, "System")
+    XCTAssertNil(result.peerId)
+    XCTAssertNil(try process(tx, owner: bob))
+  }
+  func testNestedBatchesKeepFirstMatchingCallInWireOrder() throws {
+    let inner = RuntimeCall(
+      moduleName: "Utility", callName: "batch_all", args: BatchArgs(calls: [try transfer().call]))
+    let outer = RuntimeCall(
+      moduleName: "Utility", callName: "batch",
+      args: BatchArgs(calls: [try inner.processingFixtureJSON(), try transfer(to: carol).call]))
+    let tx = try Extrinsic(signature: signature(alice), call: outer.processingFixtureJSON())
+    XCTAssertEqual(try process(tx)?.peerId, try address(bob))
+  }
+  func testMalformedKnownCallsCannotFallBackToGenericConfirmation() throws {
+    for (module, method) in [("Assets", "transfer"), ("IrohaMigration", "migrate"), ("Utility", "batch")] {
+      let call = RuntimeCall(moduleName: module, callName: method, args: ProcessingEmptyArgs())
+      let tx = try Extrinsic(signature: signature(alice), call: call.processingFixtureJSON())
+      XCTAssertNil(try process(tx))
+    }
+  }
+  func testTransferRequiresFullAccountIdsAndAnAuthor() throws {
+    let short = Data(repeating: 1, count: 31)
+    XCTAssertNil(try process(transfer(to: short)))
+    XCTAssertNil(try process(transfer(from: short), owner: bob))
+    XCTAssertNil(try process(transfer(from: short), owner: short))
+    XCTAssertNil(try process(Extrinsic(signature: nil, call: transfer().call), owner: bob))
+  }
+  func testAddress32SignerIdentifiesIncomingPeer() throws {
+    let original = try signature(alice)
+    let author = ExtrinsicSignature(
+      address: try MultiAddress.address32(alice).processingFixtureJSON(),
+      signature: original.signature, extra: original.extra, type: original.type)
+    let result = try XCTUnwrap(process(Extrinsic(signature: author, call: transfer().call), owner: bob))
+    XCTAssertEqual(result.peerId, try address(alice))
+    XCTAssertFalse(result.isSentByAccount)
+  }
+  func testAmbiguousOrMalformedSignerCannotIdentifyAnIncomingPeer() throws {
+    let original = try signature(alice)
+    let bytes = try alice.processingFixtureJSON()
+    let invalid: [JSON] = [
+      .arrayValue([.stringValue("Raw"), bytes]),
+      .arrayValue([.stringValue("Id"), bytes, .null]),
+      .arrayValue([.stringValue("Id"), .arrayValue(Array(repeating: .stringValue("256"), count: 32))]),
+    ]
+    for address in invalid {
+      let author = ExtrinsicSignature(
+        address: address, signature: original.signature, extra: original.extra, type: original.type)
+      XCTAssertNil(try process(Extrinsic(signature: author, call: transfer().call), owner: bob))
+    }
+  }
+  func testShortAssetCodeCannotConfirmATransfer() throws {
+    let args = SoraTransferCall(receiver: bob, amount: 100, assetId: AssetId(wrappedValue: "0x01"))
+    let call = RuntimeCall(moduleName: "Assets", callName: "transfer", args: args)
+    let tx = try Extrinsic(signature: signature(alice), call: call.processingFixtureJSON())
+    XCTAssertNil(try process(tx))
+  }
+  func testDedicatedFeesOverrideEarlierDepositsAndRequireEveryPart() throws {
+    let events = try [
+      event(), event("Balances", "Deposit", data: [alice.toHex(includePrefix: true), "100"]),
+      event("XorFee", "FeeWithdrawn", data: ["3"]), event("XorFee", "FeeWithdrawn", data: ["7"]),
+    ]
+    XCTAssertEqual(try process(transfer(), events: events)?.fee, 10)
+    let incomplete = events + [try event("XorFee", "FeeWithdrawn", data: ["invalid"])]
+    XCTAssertNil(try process(transfer(), events: incomplete)?.fee)
+  }
   func testMalformedRawExtrinsicIsRejected() throws {
     let processor = ExtrinsicProcessor(accountId: alice.toHex(includePrefix: true))
     XCTAssertNil(
