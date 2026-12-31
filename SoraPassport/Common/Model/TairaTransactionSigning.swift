@@ -34,22 +34,22 @@ actor TairaTransactionSigner: NexusTransactionSigning {
                        configuration: NexusNetworkConfiguration) async throws -> NexusTransferFeeQuote {
         guard isQualified(for: configuration), request.networkId == .taira,
               assetDefinitionID == TairaClient.xorDefinition else { throw NexusToriiError.wrongWalletOrNetwork }
-        let publicKey = request.senderPublicKey
-        guard try IrohaAddressCodec.encode(publicKey: publicKey, chainDiscriminant: configuration.i105Discriminant) == request.sender,
+        let (sender, receiver) = try algorithms(of: request, configuration: configuration)
+        guard let key = NexusPublicKey(request.senderPublicKey, sender),
+              try IrohaAddressCodec.encode(key, chainDiscriminant: configuration.i105Discriminant) == request.sender,
               let recipient = try IrohaAddressCodec.parse(request.receiver, expectedDiscriminant: configuration.i105Discriminant).accountID else {
             throw NexusToriiError.wrongWalletOrNetwork
         }
-        let (sender, receiver) = try algorithms(of: request, configuration: configuration)
         let policy = try await currentPolicy(for: request, sender: sender, receiver: receiver)
         let context = IrohaConnectWalletContext(walletId: request.walletId, networkId: request.networkId,
-                                              accountId: request.sender, publicKey: publicKey)
+                                              accountId: request.sender, publicKey: key.bytes)
         cached.removeAll { (try? $0.draft.requireFresh()) == nil }
         let draft: TairaClient.Draft
         if let prior = cached.first(where: { $0.request == request }) {
             draft = prior.draft
         } else {
             draft = try TairaClient.Draft(authority: request.sender,
-                authorityKey: publicKey, recipient: recipient, amount: request.amount.rawValue, policy: policy)
+                authorityKey: key, recipient: recipient, amount: request.amount.rawValue, policy: policy)
             if cached.count >= 8 { cached.removeFirst() }
             cached.append((request, draft, nil))
         }
@@ -74,9 +74,9 @@ actor TairaTransactionSigner: NexusTransactionSigning {
         }
         try entry.draft.requireFresh()
         let context = IrohaConnectWalletContext(walletId: request.walletId, networkId: request.networkId,
-            accountId: request.sender, publicKey: entry.draft.authorityKey)
+            accountId: request.sender, publicKey: entry.draft.authorityKey.bytes)
         let signature = try signMessage(NexusTransferCodec.signingMessage(result.payload), context)
-        let signed = try NexusTransferCodec.envelope(payload: result.payload, signature: signature, publicKey: entry.draft.authorityKey)
+        let signed = try NexusTransferCodec.envelope(payload: result.payload, signature: signature, key: entry.draft.authorityKey)
         cached.removeAll { $0.request == request }
         return NexusSignedTransaction(payload: signed, pipelineHash: NexusTransferCodec.transactionHash(result.payload).map { String(format: "%02x", $0) }.joined())
     }

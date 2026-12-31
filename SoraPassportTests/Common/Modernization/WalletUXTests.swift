@@ -51,7 +51,7 @@ final class TairaFaucetAppTests: XCTestCase {
     func testFaucetOnlyAcceptsMatchingCurrentTairaAccount() throws {
         let configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
         let valid = try account()
-        XCTAssertEqual(try TairaFaucetService.validatedPublicKey(account: valid, configuration: configuration), valid.publicKey)
+        XCTAssertEqual(try TairaFaucetService.validatedPublicKey(account: valid, configuration: configuration), valid.nexusKey)
         XCTAssertThrowsError(try TairaFaucetService.validatedPublicKey(account: valid, configuration: .minamoto))
         XCTAssertThrowsError(try TairaFaucetService.validatedPublicKey(account: account(network: .minamoto), configuration: configuration))
         XCTAssertThrowsError(try TairaFaucetService.validatedPublicKey(account: account(key: Data(repeating: 7, count: 32)), configuration: configuration))

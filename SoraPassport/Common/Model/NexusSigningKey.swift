@@ -14,7 +14,13 @@ extension NexusKeyAlgorithm {
         case .secp256k1: return 2
         case .mlDSA65: return 65
         case .mlDSA87: return 87
+        default: return 100 + Int(rawValue)
         }
+    }
+
+    init?(derivationVersion: Int) {
+        guard let algorithm = Self.allCases.first(where: { $0.derivationVersion == derivationVersion }) else { return nil }
+        self = algorithm
     }
 
     func path(in profile: NexusDerivationProfile) -> String {
@@ -22,12 +28,13 @@ extension NexusKeyAlgorithm {
     }
 
     /// Iroha's keypair_from_seed, applied to a separate hardened child for
-    /// each suite. CryptoKit imports the resulting FIPS 204 seed directly.
+    /// each suite. CryptoKit imports the resulting FIPS 204 seed directly. The
+    /// signing library takes the child itself.
     func signingSeed(from child: Data) throws -> Data {
         guard child.count == 32, child.contains(where: { $0 != 0 }) else {
             throw WalletNetworkMigrationError.invalidPrivateKey
         }
-        if self == .ed25519 || self == .secp256k1 { return child }
+        guard isPostQuantum, !usesSigningLibrary else { return child }
         let info = self == .mlDSA65 ? "iroha:ml-dsa:fips204:keypair" : "iroha:ml-dsa-87:fips204:keypair"
         let seed = HKDF<SHA512>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: child),
@@ -47,12 +54,17 @@ extension NexusKeyAlgorithm {
                 try HashiBridgeOwnedKeys.publicKey(of: bytes.bindMemory(to: UInt8.self).baseAddress!).compressed
             }
         case .mlDSA65:
-            guard #available(iOS 26, *) else { throw NexusKeyChangeError.unsupported }
-            return try MLDSA65.PrivateKey(seedRepresentation: seed, publicKey: nil).publicKey.rawRepresentation
+            if #available(iOS 26, *) {
+                return try MLDSA65.PrivateKey(seedRepresentation: seed, publicKey: nil).publicKey.rawRepresentation
+            }
         case .mlDSA87:
-            guard #available(iOS 26, *) else { throw NexusKeyChangeError.unsupported }
-            return try MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: nil).publicKey.rawRepresentation
+            if #available(iOS 26, *) {
+                return try MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: nil).publicKey.rawRepresentation
+            }
+        default:
+            break
         }
+        return try NexusSigningLibrary.publicKey(self, secret: seed)
     }
 
     func sign(_ message: Data, seed: Data, publicKey: Data) throws -> Data {
@@ -63,11 +75,19 @@ extension NexusKeyAlgorithm {
         case .secp256k1:
             signature = try HashiBridgeOwnedKeys.sign(hash: Data(SHA256.hash(data: message)), privateKey: seed).rs
         case .mlDSA65:
-            guard #available(iOS 26, *) else { throw NexusKeyChangeError.unsupported }
-            signature = try MLDSA65.PrivateKey(seedRepresentation: seed, publicKey: nil).signature(for: message)
+            if #available(iOS 26, *) {
+                signature = try MLDSA65.PrivateKey(seedRepresentation: seed, publicKey: nil).signature(for: message)
+            } else {
+                signature = try NexusSigningLibrary.sign(message, self, secret: seed)
+            }
         case .mlDSA87:
-            guard #available(iOS 26, *) else { throw NexusKeyChangeError.unsupported }
-            signature = try MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: nil).signature(for: message)
+            if #available(iOS 26, *) {
+                signature = try MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: nil).signature(for: message)
+            } else {
+                signature = try NexusSigningLibrary.sign(message, self, secret: seed)
+            }
+        default:
+            signature = try NexusSigningLibrary.sign(message, self, secret: seed)
         }
         guard verifies(signature, for: message, publicKey: publicKey) else {
             throw WalletNetworkMigrationError.invalidPrivateKey
@@ -77,16 +97,19 @@ extension NexusKeyAlgorithm {
 }
 
 extension NetworkAccount {
+    /// Several algorithms share one key size, so only the saved derivation names the algorithm.
     var nexusAlgorithm: NexusKeyAlgorithm? {
         guard networkId != .sora2,
-              let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              derivationVersion == algorithm.derivationVersion else { return nil }
+              let algorithm = NexusKeyAlgorithm(derivationVersion: derivationVersion),
+              publicKey.count == algorithm.publicKeySize else { return nil }
         return algorithm
     }
+
+    var nexusKey: NexusPublicKey? { nexusAlgorithm.flatMap { NexusPublicKey(publicKey, $0) } }
 }
 
 enum NexusKeyChangeError: Error {
-    case unsupported, unavailable, pending
+    case unavailable, pending
 }
 
 /// Fetch a fresh policy before each sensitive operation. Only MCP schema
@@ -112,7 +135,7 @@ struct TairaKeyAdmission: Sendable {
 
     @discardableResult
     func require(_ algorithms: NexusKeyAlgorithm...) async throws -> TairaSigningPolicy {
-        guard algorithms.contains(where: { $0.isPostQuantum }) else { return .baseline }
+        guard algorithms.contains(where: { !TairaSigningPolicy.baseline.allows($0) }) else { return .baseline }
         let current: TairaSigningPolicy
         do {
             current = try await load()
@@ -163,13 +186,7 @@ struct TairaKeyAdmission: Sendable {
         let allowed = try strings(policy[field])
         if id == modern {
             // V1 is a strictly ordered subset of Iroha's canonical tag registry.
-            // It includes algorithms the wallet does not generate.
-            let registry = [
-                "ed25519", "secp256k1", "bls_normal", "bls_small", "ml-dsa",
-                "gost3410-2012-256-paramset-a", "gost3410-2012-256-paramset-b",
-                "gost3410-2012-256-paramset-c", "gost3410-2012-512-paramset-a",
-                "gost3410-2012-512-paramset-b", "sm2", "ml-dsa-87", "aigis-sig2-sm3"
-            ]
+            let registry = NexusKeyAlgorithm.allCases.sorted { $0.rawValue < $1.rawValue }.map(\.signingName)
             let canonical = registry.filter(allowed.contains).map(NexusJSONValue.string)
             guard policy[field] == .array(canonical) else { throw invalid }
         }

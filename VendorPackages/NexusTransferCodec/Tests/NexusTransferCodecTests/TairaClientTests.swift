@@ -5,9 +5,9 @@ import XCTest
 
 final class TairaClientTests: XCTestCase {
     private let authority = "testQﾌﾆﾋｽﾊｼNｴmﾓｲbRDﾇﾜｲﾖｦimﾅMｸﾒRﾚVﾚCsQﾇｳobe614mﾈEｶCxﾘqVｳfﾄｱｴｲﾘﾓﾘYEQ51U"
-    private func recipient() throws -> NexusAccountID { try NexusAccountID(publicKey: Data(repeating: 2, count: 32)) }
+    private func recipient() throws -> NexusAccountID { NexusAccountID(NexusPublicKey(Data(repeating: 2, count: 32), .ed25519)!) }
     private func draft(time: UInt64 = TairaClient.now()) throws -> TairaClient.Draft {
-        try .init(authority: authority, authorityKey: Data(repeating: 1, count: 32),
+        try .init(authority: authority, authorityKey: NexusPublicKey(Data(repeating: 1, count: 32), .ed25519)!,
                   recipient: recipient(), amount: "1.25", createdAt: time, nonce: 1)
     }
     private func response(maximum: String? = "0.000000001") -> [String: Any] {
@@ -50,7 +50,7 @@ final class TairaClientTests: XCTestCase {
     func testSlowQuoteCannotPublishAnExpiredDraft() async throws {
         let key = Curve25519.Signing.PrivateKey()
         let draft = try TairaClient.Draft(authority: authority,
-            authorityKey: key.publicKey.rawRepresentation, recipient: recipient(),
+            authorityKey: NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!, recipient: recipient(),
             amount: "1", createdAt: TairaClient.now() - 79_000, nonce: 1)
         let client = TairaClient(transport: { _, _ in
             try await Task.sleep(nanoseconds: 1_100_000_000)
@@ -156,7 +156,7 @@ final class TairaClientTests: XCTestCase {
     /// The account header no longer holds the key, so the key has a header of its own.
     func testQuoteNamesTheAccountIDAndItsKey() async throws {
         let key = Curve25519.Signing.PrivateKey()
-        let draft = try TairaClient.Draft(authority: authority, authorityKey: key.publicKey.rawRepresentation,
+        let draft = try TairaClient.Draft(authority: authority, authorityKey: NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!,
                                           recipient: recipient(), amount: "1", nonce: 1)
         let headers = LockedPaths()
         let client = TairaClient(transport: { request, _ in
@@ -167,15 +167,15 @@ final class TairaClientTests: XCTestCase {
         })
         do { _ = try await client.quote(draft) { try key.signature(for: $0) }; XCTFail("a refused quote was returned") } catch { }
         XCTAssertEqual(headers.values.count, 3)
-        XCTAssertEqual(headers.values[0], "0x" + (try NexusAccountID(publicKey: key.publicKey.rawRepresentation)).bytes.hexadecimal)
+        XCTAssertEqual(headers.values[0], "0x" + NexusAccountID(NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!).bytes.hexadecimal)
         XCTAssertEqual(headers.values[1], key.publicKey.rawRepresentation.base64EncodedString())
         XCTAssertEqual(Data(base64Encoded: headers.values[2])?.count, 64)
     }
 
     func testDraftRefusesARecipientNoAdmittedKeyCanOwn() throws {
-        let key = Data(repeating: 1, count: 32), digest = Data(repeating: 5, count: 48)
-        // Multisig, protocol-owned, and a curve the wallet does not know.
-        for prefix in [Data([0x0C, 0]), Data([0x14, 0]), Data([0x04, 3]), Data([0x04, 2])] {
+        let key = NexusPublicKey(Data(repeating: 1, count: 32), .ed25519)!, digest = Data(repeating: 5, count: 48)
+        // Multisig, protocol-owned, a curve the wallet does not know, and two it does but Taira was not seen to admit.
+        for prefix in [Data([0x0C, 0]), Data([0x14, 0]), Data([0x04, 6]), Data([0x04, 3]), Data([0x04, 2])] {
             let recipient = try NexusAccountID(bytes: prefix + digest)
             XCTAssertThrowsError(try TairaClient.Draft(authority: authority, authorityKey: key, recipient: recipient, amount: "1"))
         }

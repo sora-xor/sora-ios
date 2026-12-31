@@ -147,9 +147,9 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(picker.choice, .ed25519)
         for algorithm in NexusKeyAlgorithm.allCases {
             let row = try XCTUnwrap(find(picker.view, "nexus.key." + algorithm.name) as? UIControl)
-            XCTAssertEqual(row.isEnabled, algorithm.isSupported)
+            XCTAssertTrue(row.isEnabled)
             XCTAssertTrue(row.accessibilityLabel?.contains("signature") == true)
-            guard algorithm.isSupported, !algorithm.isPostQuantum else { continue }
+            guard TairaSigningPolicy.baseline.allows(algorithm) else { continue }
             row.sendActions(for: .touchUpInside)
             XCTAssertEqual(picker.choice, algorithm)
             XCTAssertTrue(row.accessibilityTraits.contains(.selected))
@@ -160,8 +160,34 @@ final class NexusScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(controller.balanceItem?.signingKey, .ed25519)
     }
 
+    func testEveryAlgorithmTheNetworkAdmitsCanBeReviewed() async throws {
+        let algorithms = NexusKeyAlgorithm.allCases
+        XCTAssertEqual(algorithms.count, 13)
+        XCTAssertEqual(Set(algorithms.map(\.name)).count, 13)
+        let names = Set(algorithms.map(\.signingName)), curves = Set(algorithms.map(\.curveID))
+        let admission = TairaKeyAdmission(load: {
+            TairaSigningPolicy(nodeSigning: names, nodeCurves: curves, chainSigning: names, chainCurves: nil)
+        })
+        var requested: [NexusKeyAlgorithm] = []
+        let picker = NexusKeyPicker(current: .ed25519, networkId: .taira, admission: admission) { algorithm, _ in
+            requested.append(algorithm)
+            throw NexusKeyChangeError.pending
+        } activated: { _ in XCTFail("Unexpected activation") }
+        try open().present(picker, animated: false)
+        let action = try XCTUnwrap(find(picker.view, "nexus.key.apply") as? UIButton)
+        for algorithm in algorithms.dropFirst() {
+            let row = try XCTUnwrap(find(picker.view, "nexus.key." + algorithm.name) as? UIControl)
+            row.sendActions(for: .touchUpInside)
+            await waitUntil { action.configuration?.title == "Review " + algorithm.name }
+            XCTAssertTrue(action.isEnabled, algorithm.name)
+        }
+        XCTAssertEqual(picker.choice, algorithms.last)
+        action.sendActions(for: .touchUpInside)
+        await waitUntil { !requested.isEmpty }
+        XCTAssertEqual(requested, [picker.choice])
+    }
+
     func testTairaPickerOnlyReviewsTheMLDSAVariantAcceptedByTheNetwork() async throws {
-        guard NexusKeyAlgorithm.mlDSA65.isSupported else { throw XCTSkip("Requires CryptoKit ML-DSA") }
         let admission = TairaKeyAdmission(load: {
             TairaSigningPolicy(nodeSigning: ["ml-dsa", "ml-dsa-87"], nodeCurves: [2, 16],
                                chainSigning: ["ml-dsa"], chainCurves: nil)
@@ -220,13 +246,12 @@ final class NexusScreenBehaviorTests: XCTestCase {
     }
 
     func testProductionMLDSADisplaysCompactAddressAndCopiesTheWholeValue() async throws {
-        guard NexusKeyAlgorithm.mlDSA65.isSupported else { throw XCTSkip("Requires CryptoKit ML-DSA") }
         let controller = try open(.minamoto)
         controller.balanceItem?.chooseKey?()
         let picker = try XCTUnwrap(controller.presentedViewController as? NexusKeyPicker)
         picker.select(.mlDSA65)
         XCTAssertEqual(picker.choice, .mlDSA65)
-        let address = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "03", count: 1952),
+        let address = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "03", count: 1952), algorithm: .mlDSA65,
                                                     chainDiscriminant: IrohaAddressCodec.minamotoDiscriminant)
         let model = NexusReceiveViewModel(address: address, name: "SORA Nexus", notice: nil,
                                           avatar: nil, isCurrent: { true })

@@ -2571,6 +2571,10 @@
 		94A2C17AE84C65E20E9C0576 /* StatsIndexerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7374CDBDAA177B53986E2D /* StatsIndexerTests.swift */; };
 		2F66E6DD16FEDF5590EA58B8 /* StatsScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B468533B86D3BDA1FC4BA8B5 /* StatsScreenTests.swift */; };
 		498E536878AA76F68E248065 /* StatsCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48CDD47F073D5C486A54C496 /* StatsCaptureTests.swift */; };
+		A10000320000000000000010 /* register.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000032000000000000000A /* register.c */; };
+		A10000320000000000000020 /* libnexus_signing.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A1000032000000000000000B /* libnexus_signing.a */; };
+		A10000320000000000000011 /* register.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000032000000000000000A /* register.c */; };
+		A10000320000000000000021 /* libnexus_signing.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A1000032000000000000000B /* libnexus_signing.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -4072,6 +4076,8 @@
 		1F7374CDBDAA177B53986E2D /* StatsIndexerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsIndexerTests.swift; sourceTree = "<group>"; };
 		B468533B86D3BDA1FC4BA8B5 /* StatsScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsScreenTests.swift; sourceTree = "<group>"; };
 		48CDD47F073D5C486A54C496 /* StatsCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsCaptureTests.swift; sourceTree = "<group>"; };
+		A1000032000000000000000A /* register.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = register.c; path = VendorPackages/NexusTransferCodec/Sources/NexusSigningRegistration/register.c; sourceTree = SOURCE_ROOT; };
+		A1000032000000000000000B /* libnexus_signing.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libnexus_signing.a; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -4079,6 +4085,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000320000000000000020 /* libnexus_signing.a in Frameworks */,
 				A77A00000000000000000001 /* NexusTransferCodec in Frameworks */,
 				36CEAD832B948A0B00D532E0 /* SSFUtils in Frameworks */,
 				369E10BB2B91DAEC0097DB61 /* IrohaCrypto in Frameworks */,
@@ -4155,6 +4162,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000320000000000000021 /* libnexus_signing.a in Frameworks */,
 				A77A00000000000000000001 /* NexusTransferCodec in Frameworks */,
 				997C9227D81670D037C059A7 /* SSFUtils in Frameworks */,
 				A421862AD533FF087C98F404 /* IrohaCrypto in Frameworks */,
@@ -5015,6 +5023,8 @@
 				A10000110000000000000001 /* IrohaAddressCodec.swift */,
 				A10000120000000000000001 /* WalletNetworkModel.swift */,
 				D8A300120000000000000001 /* NexusSigningKey.swift */,
+				A1000032000000000000000A /* register.c */,
+				A1000032000000000000000B /* libnexus_signing.a */,
 				9481B484286EFE6000A472E2 /* ChainRegistry */,
 				9441F8DE25C9699400775559 /* AccountCreateError.swift */,
 				9441F8DD25C9699300775559 /* AccountImportSource.swift */,
@@ -7678,6 +7688,7 @@
 			buildConfigurationList = 02623EDD2178C0930011250E /* Build configuration list for PBXNativeTarget "SoraPassport" */;
 			buildPhases = (
 				A10000300000000000000001 /* Verify production modernization dependencies */,
+				A10000320000000000000001 /* Build the signing library from source */,
 				02623F072179DCD20011250E /* R.swift */,
 				02623EB12178C0910011250E /* Sources */,
 				02623EB22178C0910011250E /* Frameworks */,
@@ -7838,6 +7849,7 @@
 			buildConfigurationList = 45F0D71C7E3BA236C78D011F /* Build configuration list for PBXNativeTarget "SoraPassportDev" */;
 			buildPhases = (
 				A10000310000000000000001 /* Verify production modernization dependencies */,
+				A10000320000000000000002 /* Build the signing library from source */,
 				5F91C0BC049A27D6337875B7 /* R.swift */,
 				8B57AD25632A35C3CE446E7C /* Sources */,
 				71EEB59B262183D4175AFDEC /* Frameworks */,
@@ -8272,6 +8284,84 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\n/bin/sh \"$PROJECT_DIR/SoraPassport/Scripts/inject-google-signin-info-plist.sh\"\n";
 		};
+		A10000320000000000000001 /* Build the signing library from source */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/SoraPassport/Scripts/build-nexus-signing.sh",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/Cargo.lock",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/Cargo.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/Cargo.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/lib.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/math.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/sampling.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/signature.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/rust-toolchain.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/algorithm.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/bls.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/c.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/java.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/lattice.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/lib.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/rng.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/field.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/verification.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/verification/tests.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/parameters.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/mod.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/sm2.rs",
+			);
+			name = "Build the signing library from source";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/libnexus_signing.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"${PROJECT_DIR}/SoraPassport/Scripts/build-nexus-signing.sh\"\n";
+		};
+		A10000320000000000000002 /* Build the signing library from source */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/SoraPassport/Scripts/build-nexus-signing.sh",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/Cargo.lock",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/Cargo.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/Cargo.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/lib.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/math.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/sampling.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/iroha_aigis/src/signature.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/rust-toolchain.toml",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/algorithm.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/bls.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/c.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/java.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/lattice.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/lib.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/rng.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/field.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/verification.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/constant_time/verification/tests.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/gost/parameters.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/signature/mod.rs",
+				"$(PROJECT_DIR)/VendorPackages/NexusSigning/src/sm2.rs",
+			);
+			name = "Build the signing library from source";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/libnexus_signing.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"${PROJECT_DIR}/SoraPassport/Scripts/build-nexus-signing.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -8279,6 +8369,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000320000000000000010 /* register.c in Sources */,
 				0A4FF41DCF2E8FB4B3D92B45 /* PortfolioOtherNetworksCell.swift in Sources */,
 				17FCB60240CFDB552E7571CB /* PortfolioWalletIntegration.swift in Sources */,
 				9A697CF4C27A9B8717E39D73 /* PortfolioCoordinator.swift in Sources */,
@@ -9652,6 +9743,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000320000000000000011 /* register.c in Sources */,
 				7F9DC04C1847C4FCBEAA6F5D /* PortfolioOtherNetworksCell.swift in Sources */,
 				8E4FA9AD7AA902DA316271ED /* PortfolioWalletIntegration.swift in Sources */,
 				70B06A668048C3F9985BFB1E /* PortfolioCoordinator.swift in Sources */,

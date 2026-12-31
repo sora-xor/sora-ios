@@ -12,6 +12,15 @@ extension NexusKeyAlgorithm {
         case .secp256k1: return "secp256k1"
         case .mlDSA65: return "ML-DSA-65"
         case .mlDSA87: return "ML-DSA-87"
+        case .aigis: return "Aigis-Sig2"
+        case .blsNormal: return "BLS normal"
+        case .blsSmall: return "BLS small"
+        case .sm2: return "SM2"
+        case .gost256A: return "GOST 256 A"
+        case .gost256B: return "GOST 256 B"
+        case .gost256C: return "GOST 256 C"
+        case .gost512A: return "GOST 512 A"
+        case .gost512B: return "GOST 512 B"
         }
     }
 
@@ -25,6 +34,16 @@ extension NexusKeyAlgorithm {
             return WalletUX.text("Post-quantum signatures smaller than ML-DSA-87. Limited app support.")
         case .mlDSA87:
             return WalletUX.text("Higher post-quantum security category. Largest keys and signatures.")
+        case .aigis:
+            return WalletUX.text("Post-quantum signatures with China’s SM3 hash. Limited app support.")
+        case .blsNormal:
+            return WalletUX.text("BLS12-381 with the smaller key. No post-quantum protection.")
+        case .blsSmall:
+            return WalletUX.text("BLS12-381 with the smaller signature. No post-quantum protection.")
+        case .sm2:
+            return WalletUX.text("China’s national standard. No post-quantum protection.")
+        case .gost256A, .gost256B, .gost256C, .gost512A, .gost512B:
+            return WalletUX.text("Russia’s national standard. No post-quantum protection.")
         }
     }
 }
@@ -75,18 +94,13 @@ private final class NexusKeyOption: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func display(selected: Bool, supported: Bool) {
-        isEnabled = supported
+    func display(selected: Bool) {
         heading.textColor = selected ? Lit.lacquerText : Lit.ink
         mark.tintColor = selected ? Lit.lacquerRed : Lit.outline
-        let symbol = supported ? (selected ? "checkmark.circle.fill" : "circle") : "lock"
+        let symbol = selected ? "checkmark.circle.fill" : "circle"
         mark.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
         backgroundColor = selected ? Lit.lacquerRed.withAlphaComponent(0.05) : .clear
         accessibilityTraits = selected ? [.button, .selected] : .button
-        if !supported {
-            accessibilityTraits.insert(.notEnabled)
-            accessibilityHint = WalletUX.text("ML-DSA requires iOS 26 or later.")
-        }
     }
 }
 
@@ -224,12 +238,12 @@ final class NexusKeyPicker: UIViewController {
     }
 
     func select(_ algorithm: NexusKeyAlgorithm) {
-        guard !busy, algorithm.isSupported, choice != algorithm else { return }
+        guard !busy, choice != algorithm else { return }
         policyTask?.cancel()
         policyMessage = nil
         checking = false
         choice = algorithm
-        if networkId == .taira && choice.isPostQuantum && choice != current {
+        if networkId == .taira && !TairaSigningPolicy.baseline.allows(choice) && choice != current {
             checkPolicy()
         }
         render()
@@ -261,17 +275,14 @@ final class NexusKeyPicker: UIViewController {
         isModalInPresentation = busy
         close.isEnabled = !busy
         for (algorithm, row) in rows {
-            row.display(selected: algorithm == choice, supported: algorithm.isSupported)
+            row.display(selected: algorithm == choice)
         }
         var notes = [String]()
         notes.append(WalletUX.text("Switching changes your address. Funds stay at the old one. To see them after recovery, select the original key type."))
-        if choice.isPostQuantum {
+        if !TairaSigningPolicy.baseline.allows(choice) {
             notes.append(networkId == .taira
-                ? WalletUX.text("ML-DSA uses text sharing. Connect requires Ed25519.")
-                : WalletUX.text("Production support is unconfirmed. ML-DSA addresses require text sharing. Iroha Connect needs Ed25519."))
-        }
-        if !NexusKeyAlgorithm.mlDSA65.isSupported {
-            notes.append(WalletUX.text("ML-DSA requires iOS 26 or later."))
+                ? WalletUX.text("Iroha Connect needs Ed25519.")
+                : WalletUX.text("Production support is unconfirmed. Iroha Connect needs Ed25519."))
         }
         guidance.text = notes.joined(separator: "\n")
         var button = UIButton.Configuration.filled()
@@ -339,8 +350,6 @@ final class NexusKeyPicker: UIViewController {
                 switch error {
                 case NexusKeyChangeError.pending:
                     message = WalletUX.text("Wait for pending transfers and faucet requests to finish, then try again.")
-                case NexusKeyChangeError.unsupported:
-                    message = WalletUX.text("ML-DSA requires iOS 26 or later.")
                 default:
                     message = WalletUX.text("Check that this wallet is selected and its recovery phrase is available on this device.")
                 }

@@ -4,7 +4,7 @@ import Foundation
 extension TairaFaucetClient {
     /// The prepared JSON is retained unchanged for submission, but trust is in
     /// the checked signed wire, not the server's descriptive JSON fields.
-    static func validatePrepared(_ data: Data, account: String, publicKey: Data,
+    static func validatePrepared(_ data: Data, account: String, publicKey: NexusPublicKey,
                                  claim: [String: Any], binding: [String: Any], semantic: String,
                                  now: UInt64, authority: Data) throws -> String {
         let root = try object(data)
@@ -23,14 +23,10 @@ extension TairaFaucetClient {
               let expires = TairaClient.integer(binding["execution_expires_at_unix_ms"]), now < expires else { throw Failure.invalidResponse }
         let signed = try signedPayload(wire), payload = signed.payload
         // The claim brings the faucet's key; only the key its pinned account commits to counts.
-        // iOS before 26 cannot check an ML-DSA signature. The claim spends the faucet's test XOR,
-        // never the user's, and a node refuses a wrong signature, so there the node decides.
         guard NexusTransferCodec.transactionHash(payload).hexadecimal == hash,
-              let faucet = try? NexusAccountID(publicKey: signed.publicKey), faucet.bytes == authority,
-              let algorithm = faucet.algorithm, signed.signature.count == algorithm.signatureSize,
-              !algorithm.isSupported || algorithm.verifies(signed.signature, for: NexusTransferCodec.signingMessage(payload),
-                                                           publicKey: signed.publicKey) else { throw Failure.invalidResponse }
-        let recipient = try NexusAccountID(publicKey: publicKey)
+              NexusAccountID(signed.publicKey).bytes == authority,
+              signed.publicKey.verifies(signed.signature, for: NexusTransferCodec.signingMessage(payload)) else { throw Failure.invalidResponse }
+        let faucet = NexusAccountID(signed.publicKey), recipient = NexusAccountID(publicKey)
         let f = NexusTransferCodec.field
         var fields = FaucetReader(payload)
         guard try fields.field() == NexusTransferCodec.u32(0) + f(TairaClient.networkBytes) else { throw Failure.wrongNetwork }
@@ -58,7 +54,7 @@ extension TairaFaucetClient {
         return hash
     }
 
-    static func signedPayload(_ wire: Data) throws -> (payload: Data, signature: Data, publicKey: Data) {
+    static func signedPayload(_ wire: Data) throws -> (payload: Data, signature: Data, publicKey: NexusPublicKey) {
         var reader = FaucetReader(wire)
         guard try reader.byte() == 1 else { throw Failure.invalidResponse }
         var wrapper = FaucetReader(try reader.field())
@@ -71,9 +67,12 @@ extension TairaFaucetClient {
         let payload = try reader.field()
         guard try reader.field() == Data([0]) else { throw Failure.invalidResponse }
         let witness = try reader.field(); try reader.end()
-        // Every key the wallet knows has its own size, so the key alone fixes the witness.
-        guard let key = NexusKeyAlgorithm.allCases.map({ Data(witness.suffix($0.publicKeySize)) })
-            .first(where: { (try? NexusTransferCodec.witness($0)) == witness }) else { throw Failure.invalidResponse }
+        // Kind 0 is a single key: its algorithm tag, then the key.
+        var single = FaucetReader(witness)
+        _ = try single.bytes(4)
+        guard let algorithm = NexusKeyAlgorithm(rawValue: try single.field().first ?? .max),
+              let key = NexusPublicKey(Data(witness.suffix(algorithm.publicKeySize)), algorithm),
+              NexusTransferCodec.witness(key) == witness else { throw Failure.invalidResponse }
         return (payload, bytes, key)
     }
 

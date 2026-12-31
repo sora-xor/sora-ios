@@ -1275,8 +1275,8 @@ final class TairaTransactionSigningCoverageTests: XCTestCase {
         func decodedQuote() throws -> TairaClient.Quote {
             let request = try XCTUnwrap(requests.last)
             let payload = try body(request)
-            let draft = try TairaClient.Draft(authority: sender, authorityKey: key.publicKey.rawRepresentation,
-                recipient: NexusAccountID(publicKey: recipientKey.publicKey.rawRepresentation),
+            let draft = try TairaClient.Draft(authority: sender, authorityKey: XCTUnwrap(NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)),
+                recipient: NexusAccountID(XCTUnwrap(NexusPublicKey(recipientKey.publicKey.rawRepresentation, .ed25519))),
                 amount: "1.25", createdAt: XCTUnwrap(payload["creation_time_ms"] as? UInt64), nonce: XCTUnwrap(payload["nonce"] as? UInt32))
             return try TairaClient.decodeQuote(response(request), draft: draft)
         }
@@ -1369,7 +1369,7 @@ final class TairaTransactionSigningCoverageTests: XCTestCase {
         // CryptoKit may randomize valid Ed25519 signatures; verify the exact result used by the signer.
         let signature = try XCTUnwrap(f.signatures.last)
         XCTAssertTrue(f.key.publicKey.isValidSignature(signature, for: message))
-        let expected = try NexusTransferCodec.envelope(payload: decoded.payload, signature: signature, publicKey: f.key.publicKey.rawRepresentation)
+        let expected = try NexusTransferCodec.envelope(payload: decoded.payload, signature: signature, key: XCTUnwrap(NexusPublicKey(f.key.publicKey.rawRepresentation, .ed25519)))
         XCTAssertEqual(signed.payload, expected)
         XCTAssertEqual(signed.pipelineHash, NexusTransferCodec.transactionHash(decoded.payload).map { String(format: "%02x", $0) }.joined())
         XCTAssertEqual(f.messages.last?.0, message); XCTAssertEqual(f.messages.last?.1.accountId, f.sender)

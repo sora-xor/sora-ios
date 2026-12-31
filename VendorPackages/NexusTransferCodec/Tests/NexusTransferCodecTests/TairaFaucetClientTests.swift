@@ -8,7 +8,7 @@ final class TairaFaucetClientTests: XCTestCase {
     private let account = "testQｹﾙwdﾋﾉYﾑC8ﾀｵヰﾎdｳb6QｷﾈKewﾐｴｽPKWCJL3vｲﾄｱU6pqLJﾚﾙﾘYzﾗｼDpXoﾎqﾆTH8RV8"
     private let faucet = "testQｴtｵ9ｳKvﾑkﾔﾀuwiﾕn7ｼYｼYﾅfSﾙﾊSEﾑｼmrﾈHﾍVﾂwﾃﾓ2ﾙｸwzﾌFﾁﾌ5ｶ5ﾗﾘ8csｱVWPPTR"
     private let faucetID = Data(hexadecimal: "0402737bb51a549662bd982a3436d827d984cbd81961681602aa4d1aff1a61f61b92072cd1ea75d9d3ea352a9645505bd737")!
-    private let publicKey = Data(hexadecimal: "076247e3e97ab20c74cb766d948d0cb19b8f3b529112e4f80d06d32681937f5d")!
+    private let publicKey = NexusPublicKey(Data(hexadecimal: "076247e3e97ab20c74cb766d948d0cb19b8f3b529112e4f80d06d32681937f5d")!, .ed25519)!
     private let now: UInt64 = 1_793_578_885_193
     private let requestID = "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4"
     private func fixture() throws -> Data { try Data(contentsOf: Bundle.module.url(forResource: "faucet-prepared", withExtension: "json")!) }
@@ -20,7 +20,7 @@ final class TairaFaucetClientTests: XCTestCase {
     private func policy() -> [String: Any] { ["schema_version": 1, "network_id": TairaClient.networkLiteral,
         "network_prefix": 369, "authority": faucet,
         "asset_definition_id": TairaClient.xorDefinition, "amount": TairaFaucetClient.amount] }
-    private func validate(_ data: Data, key: Data? = nil, target: String? = nil, authority: Data? = nil) throws -> String {
+    private func validate(_ data: Data, key: NexusPublicKey? = nil, target: String? = nil, authority: Data? = nil) throws -> String {
         let original = try TairaFaucetClient.object(fixture())
         return try TairaFaucetClient.validatePrepared(data, account: target ?? account, publicKey: key ?? publicKey,
             claim: original["claim"] as! [String: Any], binding: original["binding"] as! [String: Any],
@@ -44,11 +44,11 @@ final class TairaFaucetClientTests: XCTestCase {
         var changed = try TairaFaucetClient.object(data)
         let wire = Data(hexadecimal: changed["signed_transaction_wire_hex"] as! String)!
         let payload = try TairaFaucetClient.signedPayload(wire).payload
-        let other = try MLDSA65.PrivateKey(), key = other.publicKey.rawRepresentation
+        let other = try MLDSA65.PrivateKey(), key = NexusPublicKey(other.publicKey.rawRepresentation, .mlDSA65)!
         let signature = try other.signature(for: NexusTransferCodec.signingMessage(payload))
         let f = NexusTransferCodec.field
         let framed = NexusTransferCodec.u64(UInt64(signature.count)) + Data(signature.flatMap { [UInt8(1), $0] })
-        let forged = Data([1]) + f(f(framed)) + f(payload) + f(Data([0])) + f(try NexusTransferCodec.witness(key))
+        let forged = Data([1]) + f(f(framed)) + f(payload) + f(Data([0])) + f(NexusTransferCodec.witness(key))
         changed["signed_transaction_wire_hex"] = forged.hexadecimal
         changed["signed_transaction_wire_sha256"] = Data(SHA256.hash(data: forged)).hexadecimal
         XCTAssertThrowsError(try validate(TairaFaucetClient.json(changed)))
@@ -58,7 +58,7 @@ final class TairaFaucetClientTests: XCTestCase {
     }
     func testPreparedRejectsAddressKeyAmountBindingAndWireSubstitution() throws {
         let data = try fixture()
-        XCTAssertThrowsError(try validate(data, key: Data(repeating: 3, count: 32)))
+        XCTAssertThrowsError(try validate(data, key: NexusPublicKey(Data(repeating: 3, count: 32), .ed25519)!))
         XCTAssertThrowsError(try validate(data, target: "different"))
         for field in ["account_id", "asset_definition_id", "asset_id", "amount", "transaction_hash_hex", "semantic_hash_hex", "signed_transaction_wire_sha256"] {
             var changed = try TairaFaucetClient.object(data); changed[field] = "wrong"

@@ -96,31 +96,23 @@ enum IrohaAddressCodec {
         uniqueKeysWithValues: alphabet.enumerated().map { ($0.element, $0.offset) }
     )
 
-    static func canonicalHex(publicKeyHex: String, chainDiscriminant: Int) throws -> String {
-        try canonicalBytes(publicKey(publicKeyHex), chainDiscriminant: chainDiscriminant).hexString()
-    }
-
-    static func encode(publicKeyHex: String, chainDiscriminant: Int) throws -> String {
-        try encode(publicKey: publicKey(publicKeyHex), chainDiscriminant: chainDiscriminant)
-    }
-
     /// The address Taira takes now for the account that a Taira address from before
     /// 2026-12-11 names. Both belong to the same key. Nil when `address` is not such an address.
     static func replacement(forRetired address: String) -> String? {
         guard isPlainText(address), let decoded = try? decodeLiteral(address),
               decoded.chainDiscriminant == tairaDiscriminant,
-              let (_, publicKeyHex) = try? decodeCanonicalKey(decoded.canonicalBytes),
+              let (algorithm, publicKeyHex) = try? decodeCanonicalKey(decoded.canonicalBytes),
+              let key = (try? normalizeHexBytes(publicKeyHex)).flatMap({ NexusPublicKey(Data($0), algorithm) }),
               (try? encodeLiteral(chainDiscriminant: tairaDiscriminant,
                                   canonicalBytes: decoded.canonicalBytes)) == address else { return nil }
-        return try? encode(publicKeyHex: publicKeyHex, chainDiscriminant: tairaDiscriminant)
+        return try? encode(key, chainDiscriminant: tairaDiscriminant)
     }
 
     /// The current address of a saved Taira account. Only the retired address of this very key
     /// is replaced; every other text stays as it is, for the checks that follow.
-    static func currentTairaAddress(_ address: String, publicKey: Data) -> String {
-        guard let current = try? encode(publicKey: publicKey, chainDiscriminant: tairaDiscriminant), address != current,
-              let bytes = try? embeddedKeyBytes(Array(publicKey)),
-              (try? literal(tairaDiscriminant, bytes)) == address else { return address }
+    static func currentTairaAddress(_ address: String, key: NexusPublicKey) -> String {
+        guard let current = try? encode(key, chainDiscriminant: tairaDiscriminant), address != current,
+              (try? literal(tairaDiscriminant, embeddedKeyBytes(key))) == address else { return address }
         return current
     }
 
@@ -138,9 +130,9 @@ enum IrohaAddressCodec {
         return cache
     }()
 
-    static func encode(publicKey: Data, chainDiscriminant: Int) throws -> String {
+    static func encode(_ key: NexusPublicKey, chainDiscriminant: Int) throws -> String {
         let network = try resolveDiscriminant(chainDiscriminant)
-        return try literal(network, canonicalBytes(publicKey, chainDiscriminant: network))
+        return try literal(network, holdsAccountID(network) ? Array(NexusAccountID(key).bytes) : embeddedKeyBytes(key))
     }
 
     private static func literal(_ network: Int, _ bytes: [UInt8]) throws -> String {
@@ -448,29 +440,23 @@ enum IrohaAddressCodec {
         guard bytes.count >= 4 else {
             throw IrohaAddressError(code: .invalidLength)
         }
-        let algorithm: NexusKeyAlgorithm
         let offset: Int
         let length: Int
         switch bytes[1] {
         case 0:
-            switch bytes[2] {
-            case 1: algorithm = .ed25519
-            case 4: algorithm = .secp256k1
-            default: throw IrohaAddressError(code: .unknownCurve)
-            }
             length = Int(bytes[3])
             offset = 4
         case extendedKeyTag:
             guard bytes.count >= 5 else { throw IrohaAddressError(code: .invalidLength) }
-            switch bytes[2] {
-            case 2: algorithm = .mlDSA65
-            case 16: algorithm = .mlDSA87
-            default: throw IrohaAddressError(code: .unknownCurve)
-            }
             length = Int(bytes[3]) << 8 | Int(bytes[4])
             offset = 5
         default:
             throw IrohaAddressError(code: .unknownControllerTag)
+        }
+        // Keys of up to 255 bytes have only the short form, longer keys only the other.
+        guard let algorithm = NexusKeyAlgorithm(curveID: bytes[2]),
+              (algorithm.publicKeySize > 255) == (bytes[1] == extendedKeyTag) else {
+            throw IrohaAddressError(code: .unknownCurve)
         }
         guard length == algorithm.publicKeySize, bytes.count >= offset + length else {
             throw IrohaAddressError(code: .invalidLength)
@@ -485,35 +471,8 @@ enum IrohaAddressCodec {
         return (algorithm, String(key.hexString().dropFirst(2)))
     }
 
-    private static func publicKey(_ hex: String) throws -> Data {
-        guard hex.utf8.count <= 2 * NexusKeyAlgorithm.mlDSA87.publicKeySize + 2 else {
-            throw IrohaAddressError(code: .invalidLength)
-        }
-        return try Data(normalizeHexBytes(hex))
-    }
-
-    private static func canonicalBytes(_ key: Data, chainDiscriminant: Int) throws -> [UInt8] {
-        let bytes = try embeddedKeyBytes(Array(key))
-        guard holdsAccountID(chainDiscriminant) else { return bytes }
-        guard let id = try? NexusAccountID(publicKey: key) else { throw IrohaAddressError(code: .invalidHexAddress) }
-        return Array(id.bytes)
-    }
-
-    private static func embeddedKeyBytes(_ key: [UInt8]) throws -> [UInt8] {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: key.count) else {
-            throw IrohaAddressError(code: .invalidLength)
-        }
-        switch algorithm {
-        case .ed25519:
-            return [0x02, 0, 1, UInt8(key.count)] + key
-        case .secp256k1:
-            guard algorithm.accepts(Data(key)) else { throw IrohaAddressError(code: .invalidHexAddress) }
-            return [0x02, 0, 4, UInt8(key.count)] + key
-        case .mlDSA65, .mlDSA87:
-            guard algorithm.accepts(Data(key)) else { throw IrohaAddressError(code: .invalidHexAddress) }
-            let curve: UInt8 = algorithm == .mlDSA65 ? 2 : 16
-            return [0x02, extendedKeyTag, curve, UInt8(key.count >> 8), UInt8(key.count & 255)] + key
-        }
+    private static func embeddedKeyBytes(_ key: NexusPublicKey) -> [UInt8] {
+        [0x02] + key.algorithm.controllerHeader + key.bytes
     }
 
     private static func normalizeHexBytes(

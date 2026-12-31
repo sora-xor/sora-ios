@@ -2288,11 +2288,13 @@ extension NetworkAccount {
         let networkId = try values.decode(NetworkId.self, forKey: .networkId)
         let publicKey = try values.decode(Data.self, forKey: .publicKey)
         let address = try values.decode(String.self, forKey: .address)
+        let version = try values.decode(Int.self, forKey: .derivationVersion)
+        let key = networkId == .taira
+            ? NexusKeyAlgorithm(derivationVersion: version).flatMap { NexusPublicKey(publicKey, $0) } : nil
         self.init(
             walletId: try values.decode(String.self, forKey: .walletId), networkId: networkId,
-            derivationVersion: try values.decode(Int.self, forKey: .derivationVersion), publicKey: publicKey,
-            address: networkId == .taira
-                ? IrohaAddressCodec.currentTairaAddress(address, publicKey: publicKey) : address
+            derivationVersion: version, publicKey: publicKey,
+            address: key.map { IrohaAddressCodec.currentTairaAddress(address, key: $0) } ?? address
         )
     }
 }
@@ -4589,10 +4591,8 @@ enum NexusKeyDerivation {
         var signingSeed = try algorithm.signingSeed(from: privateKey)
         defer { signingSeed.resetBytes(in: signingSeed.startIndex ..< signingSeed.endIndex) }
         let publicKey = try algorithm.publicKey(seed: signingSeed)
-        let address = try IrohaAddressCodec.encode(
-            publicKey: publicKey,
-            chainDiscriminant: profile.i105Discriminant
-        )
+        guard let key = NexusPublicKey(publicKey, algorithm) else { throw WalletNetworkMigrationError.invalidPrivateKey }
+        let address = try IrohaAddressCodec.encode(key, chainDiscriminant: profile.i105Discriminant)
 
         return NexusDerivedAccount(
             derivationPath: path,
@@ -4703,7 +4703,6 @@ struct NexusKeyChange {
         guard let previous = account.nexusAlgorithm, previous != algorithm,
               let profile = NexusDerivationProfile.persisted(networkId: account.networkId)
         else { throw NexusKeyChangeError.unavailable }
-        guard previous.isSupported, algorithm.isSupported else { throw NexusKeyChangeError.unsupported }
         // Both the initial address review and the later confirmation require
         // current admission. Never hold a wallet lease during policy discovery.
         if account.networkId == .taira { try await admission.require(algorithm) }
@@ -5971,10 +5970,8 @@ final class WalletNetworkStore {
                 let profile = NexusDerivationProfile.persisted(
                     networkId: account.networkId
                 ),
-                let address = try? IrohaAddressCodec.encode(
-                    publicKey: account.publicKey,
-                    chainDiscriminant: profile.i105Discriminant
-                ),
+                let key = account.nexusKey,
+                let address = try? IrohaAddressCodec.encode(key, chainDiscriminant: profile.i105Discriminant),
                 address == account.address
             else {
                 throw WalletNetworkMigrationError.snapshotVerificationFailed
@@ -6575,12 +6572,6 @@ final class WalletNetworkModelMigrator {
             for profile in derivationProfiles {
                 let existing = storedChildren.first { $0.networkId == profile.networkId }
                 let algorithm = existing?.nexusAlgorithm ?? .ed25519
-                if !algorithm.isSupported, let existing {
-                    // A snapshot restored on an older OS remains readable.
-                    // Never silently replace its ML-DSA address with Ed25519.
-                    networkAccounts.append(existing)
-                    continue
-                }
                 var child = try NexusKeyDerivation.derive(
                     mnemonic: phrase, profile: profile, algorithm: algorithm
                 )

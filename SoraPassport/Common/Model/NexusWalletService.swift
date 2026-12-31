@@ -4625,7 +4625,9 @@ extension NexusTransactionSigning {
         guard configuration.networkId == .taira else { return }
         for address in [request.sender, request.receiver] {
             let parsed = try IrohaAddressCodec.parse(address, expectedDiscriminant: configuration.i105Discriminant)
-            if parsed.algorithm?.isPostQuantum != false { throw TairaKeyAdmission.Failure.unavailable }
+            guard let algorithm = parsed.algorithm, TairaSigningPolicy.baseline.allows(algorithm) else {
+                throw TairaKeyAdmission.Failure.unavailable
+            }
         }
     }
 }

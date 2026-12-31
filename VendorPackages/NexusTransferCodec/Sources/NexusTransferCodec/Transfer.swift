@@ -51,12 +51,11 @@ public enum NexusTransferCodec {
 
     /// The payload names its account by ID only, so the envelope also carries the key.
     /// The network checks that the key belongs to that ID before it checks the signature.
-    public static func envelope(payload: Data, signature: Data, publicKey: Data) throws -> Data {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              try authorityField(of: payload) == account(NexusAccountID(publicKey: publicKey)),
-              algorithm.verifies(signature, for: signingMessage(payload), publicKey: publicKey) else { throw Error.invalidSignature }
+    public static func envelope(payload: Data, signature: Data, key: NexusPublicKey) throws -> Data {
+        guard authorityField(of: payload) == account(NexusAccountID(key)),
+              key.verifies(signature, for: signingMessage(payload)) else { throw Error.invalidSignature }
         let signatureBytes = u64(UInt64(signature.count)) + byteFields(signature)
-        return Data([1]) + field(field(signatureBytes)) + field(payload) + field(Data([0])) + field(try witness(publicKey))
+        return Data([1]) + field(field(signatureBytes)) + field(payload) + field(Data([0])) + field(witness(key))
     }
 
     /// The account in the second field of a payload, after the 38-byte network domain.
@@ -65,17 +64,13 @@ public enum NexusTransferCodec {
     }
 
     /// What proves that a key belongs to an account ID: `AuthorityWitness::Single`.
-    static func witness(_ publicKey: Data) throws -> Data {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              algorithm.accepts(publicKey) else { throw Error.invalidKey }
-        return u32(0) + field(u32(UInt32(algorithm.rawValue))) + field(u64(UInt64(publicKey.count)) + publicKey)
+    static func witness(_ key: NexusPublicKey) -> Data {
+        u32(0) + field(u32(UInt32(key.algorithm.rawValue))) + field(u64(UInt64(key.bytes.count)) + key.bytes)
     }
 
     /// The same witness as Torii's fee quote takes it.
-    static func witnessJSON(_ publicKey: Data) throws -> [String: String] {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              algorithm.accepts(publicKey) else { throw Error.invalidKey }
-        return ["kind": "Single", "payload": algorithm.text(publicKey)]
+    static func witnessJSON(_ key: NexusPublicKey) -> [String: String] {
+        ["kind": "Single", "payload": key.algorithm.text(key.bytes)]
     }
 
     /// Dynamic instruction payload used in Torii's exact unsigned fee quote.

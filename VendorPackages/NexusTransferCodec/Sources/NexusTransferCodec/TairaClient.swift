@@ -26,18 +26,18 @@ public final class TairaClient {
     public struct Draft {
         /// The sender's address. `authorityKey` signs for it.
         public let authority: String
-        public let authorityKey: Data
+        public let authorityKey: NexusPublicKey
         public let authorityID: NexusAccountID
         public let recipient: NexusAccountID
         public let amount: String
         public let createdAt: UInt64
         public let nonce: UInt32
-        public init(authority: String, authorityKey: Data, recipient: NexusAccountID, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max),
+        public init(authority: String, authorityKey: NexusPublicKey, recipient: NexusAccountID, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max),
                     policy: TairaSigningPolicy = .baseline) throws {
-            guard NexusKeyAlgorithm.admitsTairaKey(authorityKey, policy: policy),
+            guard policy.allows(authorityKey.algorithm),
                   recipient.algorithm.map(policy.allows) == true else { throw Failure.invalidResponse }
             self.authority = authority; self.authorityKey = authorityKey
-            self.authorityID = try NexusAccountID(publicKey: authorityKey); self.recipient = recipient
+            self.authorityID = NexusAccountID(authorityKey); self.recipient = recipient
             self.amount = try NexusTransferCodec.canonicalQuantity(amount)
             self.createdAt = createdAt; self.nonce = nonce
         }
@@ -81,11 +81,10 @@ public final class TairaClient {
         let timestamp = Self.now(), nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let message = Self.authMessage(body: body, timestamp: timestamp, nonce: nonce)
         let signature = try sign(message)
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: draft.authorityKey.count),
-              algorithm.verifies(signature, for: message, publicKey: draft.authorityKey) else { throw Failure.invalidResponse }
+        guard draft.authorityKey.verifies(signature, for: message) else { throw Failure.invalidResponse }
         // The account is a commitment, so the node also needs the key to check the signature.
         request.setValue("0x" + draft.authorityID.bytes.hexadecimal, forHTTPHeaderField: "X-Iroha-Account")
-        request.setValue(draft.authorityKey.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Public-Key")
+        request.setValue(draft.authorityKey.bytes.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Public-Key")
         request.setValue(signature.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Signature")
         request.setValue(String(timestamp), forHTTPHeaderField: "X-Iroha-Timestamp-Ms")
         request.setValue(nonce, forHTTPHeaderField: "X-Iroha-Nonce")

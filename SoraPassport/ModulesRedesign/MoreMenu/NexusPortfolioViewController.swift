@@ -1691,7 +1691,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         perform: @escaping @MainActor () -> Void
     ) {
         guard account.networkId == .taira, let algorithm = account.nexusAlgorithm,
-              algorithm.isPostQuantum else { perform(); return }
+              !TairaSigningPolicy.baseline.allows(algorithm) else { perform(); return }
         Task { [weak presenter] in
             do {
                 try await TairaKeyAdmission().require(algorithm)

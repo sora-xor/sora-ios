@@ -66,7 +66,7 @@ actor TairaFaucetService: TairaFaucetServing {
 
     nonisolated static func validatedPublicKey(
         account: NetworkAccount, configuration: NexusNetworkConfiguration
-    ) throws -> Data {
+    ) throws -> NexusPublicKey {
         guard account.networkId == .taira, configuration.networkId == .taira,
               configuration.isLive, configuration.satisfiesCurrentTairaContract else {
             throw Failure.wrongAccount
@@ -74,12 +74,11 @@ actor TairaFaucetService: TairaFaucetServing {
         let address = try IrohaAddressCodec.parse(
             account.address, expectedDiscriminant: configuration.i105Discriminant
         )
-        guard address.algorithm == account.nexusAlgorithm,
-              try IrohaAddressCodec.encode(publicKey: account.publicKey,
-                                           chainDiscriminant: configuration.i105Discriminant) == account.address else {
+        guard let key = account.nexusKey, address.algorithm == key.algorithm,
+              try IrohaAddressCodec.encode(key, chainDiscriminant: configuration.i105Discriminant) == account.address else {
             throw Failure.wrongAccount
         }
-        return account.publicKey
+        return key
     }
 
     func hasPending(account: String) throws -> Bool {

@@ -1163,10 +1163,15 @@
 "Works with QR codes and Iroha Connect. No post-quantum protection." = "QRコードとIroha Connectに対応。耐量子性はありません。";
 "For apps that require ECDSA. No Iroha Connect or post-quantum protection." = "ECDSAが必要なアプリ向けです。Iroha Connect非対応で、耐量子性はありません。";
 "Post-quantum signatures smaller than ML-DSA-87. Limited app support." = "耐量子性があり、署名はML-DSA-87より小さめです。対応アプリは限られます。";
+"Post-quantum signatures with China’s SM3 hash. Limited app support." = "耐量子性があり、中国のSM3ハッシュを使います。対応アプリは限られます。";
+"BLS12-381 with the smaller key. No post-quantum protection." = "鍵が小さいほうのBLS12-381です。耐量子性はありません。";
+"BLS12-381 with the smaller signature. No post-quantum protection." = "署名が小さいほうのBLS12-381です。耐量子性はありません。";
+"China’s national standard. No post-quantum protection." = "中国の国家標準です。耐量子性はありません。";
+"Russia’s national standard. No post-quantum protection." = "ロシアの国家標準です。耐量子性はありません。";
+"Iroha Connect needs Ed25519." = "Iroha ConnectにはEd25519が必要です。";
+"Production support is unconfirmed. Iroha Connect needs Ed25519." = "本番ネットワークでの対応は未定です。Iroha ConnectにはEd25519が必要です。";
 "Higher post-quantum security category. Largest keys and signatures." = "耐量子セキュリティの区分がより高く、鍵と署名は最大です。";
-"ML-DSA requires iOS 26 or later." = "ML-DSAにはiOS 26以降が必要です。";
 "Switching changes your address. Funds stay at the old one. To see them after recovery, select the original key type." = "鍵を切り替えるとアドレスが変わります。資産は元のアドレスに残ります。復元後も元の鍵の種類を選ぶと残高を確認できます。";
-"Production support is unconfirmed. ML-DSA addresses require text sharing. Iroha Connect needs Ed25519." = "本番ネットワークでの対応は未定です。ML-DSAアドレスはテキストで共有してください。Iroha ConnectにはEd25519が必要です。";
 "Review %@" = "%@を確認";
 "New %@ address" = "%@の新しいアドレス";
 "Use %@" = "%@を使う";
@@ -1175,7 +1180,6 @@
 "Iroha Connect requires Ed25519. Open Taira, choose Signing key, then switch to Ed25519 before connecting." = "Iroha Connect には Ed25519 が必要です。Taira を開き、「署名鍵」で Ed25519 に切り替えてから接続してください。";
 "Taira does not currently accept %@." = "現在 Taira では %@ を利用できません。";
 "Couldn’t verify Taira’s signing policy. Check your connection and try again." = "Taira の署名ポリシーを確認できませんでした。接続を確認して再試行してください。";
-"ML-DSA uses text sharing. Connect requires Ed25519." = "ML-DSA はテキストで共有します。Connect には Ed25519 が必要です。";
 "Checking Taira…" = "Taira に確認中…";
 "This Taira address is too long for one QR code. Copy or share the full text with a sender on Taira." = "この Taira アドレスは長いため、1つの QR コードに収まりません。全文をコピーするか、Taira の送金者と共有してください。";
 "Key unavailable" = "鍵を利用できません";

@@ -27,16 +27,10 @@ public struct NexusAccountID: Hashable, Sendable {
     public let bytes: Data
 
     /// The account of a single key.
-    public init(publicKey: Data) throws {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              algorithm.accepts(publicKey) else { throw NexusTransferCodec.Error.invalidKey }
+    public init(_ key: NexusPublicKey) {
         let header = Data([0x04])
-        let size = publicKey.count
-        let controller = size <= 255
-            ? Data([0, algorithm.curveID, UInt8(size)])
-            : Data([2, algorithm.curveID, UInt8(size >> 8), UInt8(size & 255)])
-        bytes = header + [algorithm.curveID]
-            + Blake2b.hash384(header + controller + publicKey, personal: Self.personalization)
+        bytes = header + [key.algorithm.curveID]
+            + Blake2b.hash384(header + key.algorithm.controllerHeader + key.bytes, personal: Self.personalization)
     }
 
     public init(bytes: Data) throws {
@@ -63,6 +57,6 @@ public struct NexusAccountID: Hashable, Sendable {
     /// curve is in the ID, so a recipient's algorithm is known without its key.
     public var algorithm: NexusKeyAlgorithm? {
         guard case let .singleKey(curve) = controller else { return nil }
-        return NexusKeyAlgorithm.allCases.first { $0.curveID == curve }
+        return NexusKeyAlgorithm(curveID: curve)
     }
 }

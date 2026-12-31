@@ -5,6 +5,17 @@ import SoraKeystore
 import XCTest
 @testable import SoraPassport
 
+extension IrohaAddressCodec {
+    /// Tests name keys by their bytes. The bytes alone do not tell the algorithm.
+    static func encode(publicKey: Data, algorithm: NexusKeyAlgorithm = .ed25519, chainDiscriminant: Int) throws -> String {
+        try encode(XCTUnwrap(NexusPublicKey(publicKey, algorithm)), chainDiscriminant: chainDiscriminant)
+    }
+
+    static func encode(publicKeyHex: String, algorithm: NexusKeyAlgorithm = .ed25519, chainDiscriminant: Int) throws -> String {
+        try encode(publicKey: Data(hex: publicKeyHex), algorithm: algorithm, chainDiscriminant: chainDiscriminant)
+    }
+}
+
 /// Taira addresses commit to a key since 2026-12-11. Everything saved before that holds the
 /// address that contains the key, which the network now refuses.
 final class TairaAddressFormatTests: XCTestCase {
@@ -23,7 +34,7 @@ final class TairaAddressFormatTests: XCTestCase {
     func testAnAddressBelongsToItsNetworksOwnFormat() throws {
         let taira = try IrohaAddressCodec.parse(current, expectedDiscriminant: 369)
         XCTAssertEqual(try IrohaAddressCodec.encode(publicKeyHex: key, chainDiscriminant: 369), current)
-        XCTAssertEqual(taira.accountID, try NexusAccountID(publicKey: Data(hex: key)))
+        XCTAssertEqual(taira.accountID, NexusAccountID(try XCTUnwrap(NexusPublicKey(Data(hex: key), .ed25519))))
         XCTAssertEqual(taira.algorithm, .ed25519)
         XCTAssertNil(taira.publicKeyHex)
         // Minamoto still takes the key itself, and refuses the new form.
@@ -41,10 +52,13 @@ final class TairaAddressFormatTests: XCTestCase {
     }
 
     func testEveryKeyTypeHasAShortAddress() throws {
-        for size in [32, 1952, 2592] {
-            let address = try IrohaAddressCodec.encode(publicKey: Data(repeating: 0x42, count: size), chainDiscriminant: 369)
-            XCTAssertTrue(address.hasPrefix("test"))
-            XCTAssertEqual(address.count, 69)
+        let phrase = Array(repeating: "abandon", count: 11).joined(separator: " ") + " about"
+        for algorithm in NexusKeyAlgorithm.allCases {
+            var child = try NexusKeyDerivation.derive(mnemonic: phrase, profile: .taira, algorithm: algorithm)
+            defer { child.wipe() }
+            XCTAssertTrue(child.address.hasPrefix("test"), algorithm.name)
+            XCTAssertEqual(child.address.count, 69, algorithm.name)
+            XCTAssertEqual(try IrohaAddressCodec.parse(child.address).algorithm, algorithm)
         }
     }
 
@@ -52,10 +66,10 @@ final class TairaAddressFormatTests: XCTestCase {
         XCTAssertTrue(retired.hasPrefix("testu"))
         XCTAssertEqual(IrohaAddressCodec.replacement(forRetired: retired), current)
         XCTAssertEqual(IrohaAddressCodec.current(retired), current)
-        for size in [1952, 2592] {
-            let long = Data(repeating: 0x42, count: size)
+        for algorithm in [NexusKeyAlgorithm.mlDSA65, .mlDSA87] {
+            let long = Data(repeating: 0x42, count: algorithm.publicKeySize)
             XCTAssertEqual(IrohaAddressCodec.replacement(forRetired: try retiredAddress(long)),
-                           try IrohaAddressCodec.encode(publicKey: long, chainDiscriminant: 369))
+                           try IrohaAddressCodec.encode(publicKey: long, algorithm: algorithm, chainDiscriminant: 369))
         }
         // Everything else stays exactly as it was typed, so the ordinary checks still judge it.
         var damaged = Array(retired); damaged.swapAt(10, 11)
@@ -69,8 +83,8 @@ final class TairaAddressFormatTests: XCTestCase {
 
     func testAccountsNoWalletKeyOwnsAreReadButNeverPaid() throws {
         let configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
-        // Multisig, protocol-owned, and a BLS key account.
-        for prefix in ["0c00", "1400", "0403"] {
+        // Multisig, protocol-owned, and a curve Iroha has not assigned.
+        for prefix in ["0c00", "1400", "0406"] {
             let address = try IrohaAddressCodec.encodeCanonicalHex(prefix + String(repeating: "5a", count: 48), chainDiscriminant: 369)
             XCTAssertEqual(try IrohaAddressCodec.parse(address, expectedDiscriminant: 369).i105, address)
             XCTAssertNil(try IrohaAddressCodec.parse(address).algorithm)
@@ -226,11 +240,12 @@ final class TairaAddressFormatTests: XCTestCase {
                                                         assetDefinitionID: TairaClient.xorDefinition)
         }
         var addresses = [current]
-        for size in [33, 1952, 2592] {
-            // The generator point of secp256k1, and public test bytes for the post-quantum keys.
-            let key = try size == 33 ? Data(hex: "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
-                : Data(repeating: 0x42, count: size)
-            addresses.append(try IrohaAddressCodec.encode(publicKey: key, chainDiscriminant: 369))
+        // Only the addresses of the public test phrase go out.
+        let phrase = Array(repeating: "abandon", count: 11).joined(separator: " ") + " about"
+        for algorithm in NexusKeyAlgorithm.allCases where algorithm != .ed25519 {
+            var child = try NexusKeyDerivation.derive(mnemonic: phrase, profile: .taira, algorithm: algorithm)
+            addresses.append(child.address)
+            child.wipe()
         }
         for address in addresses {
             print("live Taira balance", address, try await balance(address).rawValue)

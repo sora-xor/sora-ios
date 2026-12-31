@@ -49,13 +49,27 @@ final class NexusSigningKeyTests: XCTestCase {
             (.minamoto, .mlDSA65, "358b5609d507c52aab6fefb2544be4b2194d6468c7581f7710a382a02bc0804a", "62bb946e5d21c4de600188b34cb8434fff6ee58c00c51f662b1b78c3201f9337"),
             (.taira, .mlDSA65, "1dcb9d980324d83ae058d80292e1c90cd111011888abe24f479026255ebf2130", "63e8d62a2984564661f580d8b0f762f87e338aeea60cad4491e8f7841f4fae7a"),
             (.minamoto, .mlDSA87, "14977ca5f5c8ba92f2278bfe63cb02c7f10094f568b97fbfec393c22dde41142", "44eefc2c17be3c0ad8b23ba6ed3576d76d3ac712f89ee5167f749ffed2c4cb56"),
-            (.taira, .mlDSA87, "30b0cf90fc4c5997f0cad4644f84eb70561b6af9316beb9a026296874a1671ec", "8fa509cdab13b6350f17cbb87eb06e9337405e4333d5e6c39fa55a2fe3e19848")
+            (.taira, .mlDSA87, "30b0cf90fc4c5997f0cad4644f84eb70561b6af9316beb9a026296874a1671ec", "8fa509cdab13b6350f17cbb87eb06e9337405e4333d5e6c39fa55a2fe3e19848"),
+            (.minamoto, .blsNormal, "0f5d3325a1af1cd2677ee0e2c7d40b0fffb882776740a805dc92186a430844d0", "3683e252205bc1a6d4e27674b66ed6d4c4223b28ec93d56af3606be5eb8c52af"),
+            (.taira, .blsNormal, "7e2f93d075ed4bb2767c062c3e3fbf17f9a5633d4269e54b57c70f37a574907b", "39a52e45930cf2061a20cf54cff752c368f00bec1565e82dc26a7a0f9b975976"),
+            (.minamoto, .blsSmall, "72421cc8719e9104fe72158b161dc80557b6faa13cc261a37563c275f79de10d", "1431d9ae19541535f05a27a53bd9f870647034012bb021d8f46794093e764ce4"),
+            (.taira, .blsSmall, "c75f0865b61dcdc8270777b6769a91ee81e1b283c764a1e45f0733a2e76d1416", "293fddf1e1b7ae411a50c1e3406d5497791ef5ecf7ba16fea2ee0ee3913f2fd5"),
+            (.minamoto, .gost256A, "cc20bfea3fd560a294e77f77c661b2770fe81d888ec7182c6b15bae8ccc4cb41", "3486a505940a155926c35b6c4bbc9832c706e8efeb1d9c9b86c54a2de0ff8738"),
+            (.taira, .gost256A, "94c31fb5fa96a50f6aff70247b000d90638593fd962a3a1d25f7190388bd0f69", "688cbfb66fe5b225c2000b0892b03bc15c922989a2d0572e5be07e341ef745cd"),
+            (.minamoto, .gost256B, "33226d2fcb7ad0784edc23f6e79812c8975ccbd180719cb889396fa3142b6925", "a596b17aeae1a332e84cf82fe829bbb0704a2d2aba98e487442dccfc041986d1"),
+            (.taira, .gost256B, "515ad33298c13b580eee4040760f12b02c93b810c5fdc791dfdea9180bd3352f", "b44f3a2d24c47c8748b9207067ebe4a2a71360c878045fea9bf4276d8653506f"),
+            (.minamoto, .gost256C, "a26c230be7e251c79f1bc894a4d099a3ed6b0f3bb5cae6a651a0aaef5c292558", "b63f13879f2cfe90c27fa6db11ac694b061931f927a6c963c923199d71b57d69"),
+            (.taira, .gost256C, "2a05ab85a529dfc2919b876f4f0108d83cd00b7a7efe83288e459a736f4fd246", "674f3369c56eee6a6a8bda4d614090097d2220222d1a35a2a51312fd3138aa58"),
+            (.minamoto, .gost512A, "d5f35126ac7260fc8c6af7df05793d924af0d9b01010f240cca8b1ea21fa4b27", "700bf5a8ddbbede996b066cffa763af6ca547010aedc95ea59b4838ea79d16bc"),
+            (.taira, .gost512A, "a3811a1ac223f723cbd479754efabbfada8ac78dd043b718522e3e05d2a8391a", "ce995e7ab80e8cbeb76a8806f6fb6e206fe27f7da9ed82ac1e20bc175fb9bd03"),
+            (.minamoto, .gost512B, "19e68bd52f800b1258bfa062ad8b8dcbb99d5db669a055b37493318633740e97", "6fa2c5785b80f61e3cdd0e458c092b44462c616d5ed3c3325c95a9627b49842f"),
+            (.taira, .gost512B, "69a65ccd8a0771341a2ec32ad9ed2bad8fc6e4a4b8cab9104e7b4ab3005b0521", "453d5aabbff530c46286e234db02ca24120d74dfacf43e0ea664475c67d65494"),
+            (.minamoto, .sm2, "6a2fd370a0dd9b7eb80c5cd5566de85ae0de5d2ec01cf4083ac9985fd2f91adf", "d6dc729dbe8fb2417a48f097731824925b7542aba570d138eb7828ea3733ff2c"),
+            (.taira, .sm2, "3fcece8b7998167356e12a98640c4cc8f02b9caac6502b38192348c6056bcf1b", "4ef025a11f612dd55b1bda7ed0050504c4b1ecf923d703c52fbec27730d1a63a"),
+            (.minamoto, .aigis, "734ea231846bcb3c43f13016ccfe2fe49cc8aef67918791aa8ed37b526a71af9", "1e7ed80c5bded2cecd461db16fe43c8ea20138e49f41260d20da5990bfe9cc4f"),
+            (.taira, .aigis, "babf3cfde6f2a8425dbb52f7fa30b640caac881f066d183832cc510e7df10348", "c746ba244affef0aad5008520a20b1a113f35eb8130d0d0ae4e83c993e2c1868")
         ]
         for (profile, algorithm, keyHash, addressHash) in vectors {
-            if !algorithm.isSupported {
-                XCTAssertThrowsError(try NexusKeyDerivation.derive(mnemonic: mnemonic12, profile: profile, algorithm: algorithm))
-                continue
-            }
             var child = try NexusKeyDerivation.derive(mnemonic: mnemonic12, profile: profile, algorithm: algorithm)
             defer { child.wipe() }
             XCTAssertEqual(Data(SHA256.hash(data: child.publicKey)).soraHex.lowercased(), keyHash)
@@ -64,7 +78,7 @@ final class NexusSigningKeyTests: XCTestCase {
             XCTAssertEqual(parsed.algorithm, algorithm)
             // Taira's address commits to the key; the others still hold it.
             XCTAssertEqual(parsed.publicKeyHex, profile == .taira ? nil : child.publicKey.soraHex.lowercased())
-            XCTAssertEqual(parsed.accountID, profile == .taira ? try NexusAccountID(publicKey: child.publicKey) : nil)
+            XCTAssertEqual(parsed.accountID, profile == .taira ? NexusAccountID(try XCTUnwrap(NexusPublicKey(child.publicKey, algorithm))) : nil)
             XCTAssertThrowsError(try IrohaAddressCodec.parse(child.address, expectedDiscriminant: 0))
             XCTAssertThrowsError(try IrohaAddressCodec.parse(child.address + "1"))
             let message = Data("Nexus".utf8)
@@ -117,9 +131,9 @@ final class NexusSigningKeyTests: XCTestCase {
                                               admission: TairaKeyAdmission(load: { .baseline }))
         do { _ = try await blockedByCurrent.apply(.secp256k1, to: taira, matching: target); XCTFail("Pending send") }
         catch NexusKeyChangeError.pending {}
-        if NexusKeyAlgorithm.mlDSA65.isSupported {
-            do { _ = try await change.preview(.mlDSA65, for: taira); XCTFail("Unsupported live algorithm") }
-            catch TairaKeyAdmission.Failure.notAdmitted(.mlDSA65) {}
+        for choice in NexusKeyAlgorithm.allCases where !TairaSigningPolicy.baseline.allows(choice) {
+            do { _ = try await change.preview(choice, for: taira); XCTFail("Not admitted: \(choice.name)") }
+            catch TairaKeyAdmission.Failure.notAdmitted(let denied) { XCTAssertEqual(denied, choice) }
         }
         XCTAssertEqual(try store.load(), original)
         // A send from before a testnet reset can never settle, so it does not keep the key for good.
@@ -149,7 +163,7 @@ final class NexusSigningKeyTests: XCTestCase {
         do { _ = try await change.apply(.secp256k1, to: taira, matching: target); XCTFail("Stale identity") }
         catch NexusKeyChangeError.unavailable {}
         var active = production
-        for choice in [NexusKeyAlgorithm.mlDSA65, .mlDSA87, .ed25519] where choice.isSupported && active.nexusAlgorithm != choice {
+        for choice in NexusKeyAlgorithm.allCases.dropFirst() + [.ed25519] {
             let next = try await change.preview(choice, for: active)
             active = try await change.apply(choice, to: active, matching: next)
             try migrator.migrate(accounts: [account], selectedAddress: account.address)
@@ -161,7 +175,7 @@ final class NexusSigningKeyTests: XCTestCase {
         let restored = try await change.apply(.ed25519, to: switched, matching: taira)
         XCTAssertEqual(restored, taira)
         let network = try XCTUnwrap(NexusNetworkConfiguration.taira)
-        for choice in [NexusKeyAlgorithm.mlDSA65, .mlDSA87] where choice.isSupported {
+        for choice in NexusKeyAlgorithm.allCases where !TairaSigningPolicy.baseline.allows(choice) {
             var enabled = change
             enabled.admission = TairaKeyAdmission(load: {
                 TairaSigningPolicy(nodeSigning: ["ed25519", choice.signingName], nodeCurves: [1, choice.curveID],
@@ -204,9 +218,9 @@ final class NexusSigningKeyTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let hash = String(repeating: "a", count: 64)
         let asset = TairaClient.xorDefinition
-        let first = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "42", count: 2592),
+        let first = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "42", count: 2592), algorithm: .mlDSA87,
                                                  chainDiscriminant: network.i105Discriminant)
-        let second = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "12", count: 1952),
+        let second = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "12", count: 1952), algorithm: .mlDSA65,
                                                   chainDiscriminant: network.i105Discriminant)
         let request = try NexusTairaMCPToolContract.accountHistoryRequest(
             id: "history", account: first, assetDefinitionID: asset, cursor: "more")
@@ -244,13 +258,12 @@ final class NexusSigningKeyTests: XCTestCase {
     /// refuse it up front instead of failing late with a generic error.
     func testAddressValidationRefusesAnAllZeroEd25519Key() throws {
         let taira = try XCTUnwrap(NexusNetworkConfiguration.taira)
-        // Where the address only commits to a key, such a key gets no address at all.
-        XCTAssertThrowsError(try IrohaAddressCodec.encode(publicKey: Data(count: 32),
-                                                          chainDiscriminant: taira.i105Discriminant))
+        // Such a key gets no address from this wallet.
+        XCTAssertNil(NexusPublicKey(Data(count: 32), .ed25519))
         for network in [taira, NexusNetworkConfiguration.minamoto] {
             if network.networkId != .taira {
-                let zero = try IrohaAddressCodec.encode(publicKey: Data(count: 32),
-                                                        chainDiscriminant: network.i105Discriminant)
+                let zero = try IrohaAddressCodec.encodeCanonicalHex("02000120" + String(repeating: "00", count: 32),
+                                                                    chainDiscriminant: network.i105Discriminant)
                 XCTAssertEqual(try IrohaAddressCodec.parse(zero, expectedDiscriminant: network.i105Discriminant).algorithm,
                                .ed25519)
                 XCTAssertThrowsError(try network.validate(address: zero), network.displayName)
@@ -258,7 +271,7 @@ final class NexusSigningKeyTests: XCTestCase {
             let real = try IrohaAddressCodec.encode(publicKey: Data(repeating: 0x42, count: 32),
                                                     chainDiscriminant: network.i105Discriminant)
             XCTAssertNoThrow(try network.validate(address: real), network.displayName)
-            let longKey = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "12", count: 1952),
+            let longKey = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "12", count: 1952), algorithm: .mlDSA65,
                                                        chainDiscriminant: network.i105Discriminant)
             XCTAssertNoThrow(try network.validate(address: longKey), network.displayName)
         }
@@ -317,21 +330,19 @@ final class NexusSigningKeyTests: XCTestCase {
             throw XCTSkip("Opt in with TEST_RUNNER_SORA_LIVE_TAIRA_READS=1 for the public Taira read")
         }
         let policy = try await NexusToriiClient().signingPolicy()
-        XCTAssertTrue(policy.allows(.ed25519))
-        XCTAssertTrue(policy.allows(.secp256k1))
-        XCTAssertTrue(policy.allows(.mlDSA65), "Taira must admit ml-dsa and advertise curve 2")
-        XCTAssertTrue(policy.allows(.mlDSA87), "Taira must admit ml-dsa-87 and advertise curve 16")
+        for algorithm in NexusKeyAlgorithm.allCases {
+            XCTAssertTrue(policy.allows(algorithm), "Taira must admit \(algorithm.signingName) and advertise curve \(algorithm.curveID)")
+        }
         print("Taira signing algorithms", NexusKeyAlgorithm.allCases.filter(policy.allows).map { $0.name })
     }
 
-    func testLiveTairaMLDSAAccountReads() async throws {
+    func testLiveTairaAccountReadsForEveryAlgorithm() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SORA_LIVE_TAIRA_READS"] == "1",
                           "Opt in to public Taira reads with TEST_RUNNER_SORA_LIVE_TAIRA_READS=1")
         let configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
         let client = NexusToriiClient()
         let xor = NexusAssetDefinitionIdentity.tairaXorDefinitionID
-        for algorithm in [NexusKeyAlgorithm.mlDSA65, .mlDSA87] {
-            try XCTSkipUnless(algorithm.isSupported, "ML-DSA requires iOS 26 or later")
+        for algorithm in NexusKeyAlgorithm.allCases {
             // Only the I105 address from the public test vector goes to Torii.
             var key = try NexusKeyDerivation.derive(mnemonic: mnemonic12, profile: .taira, algorithm: algorithm)
             let address = key.address
@@ -357,7 +368,7 @@ final class NexusSigningKeyTests: XCTestCase {
         admission: TairaKeyAdmission = TairaKeyAdmission(load: { .baseline })
     ) async throws {
         let network = try XCTUnwrap(NexusNetworkConfiguration.taira)
-        XCTAssertEqual(try TairaFaucetService.validatedPublicKey(account: sender, configuration: network), sender.publicKey)
+        XCTAssertEqual(try TairaFaucetService.validatedPublicKey(account: sender, configuration: network), sender.nexusKey)
         let header = try IrohaAddressCodec.parse(sender.address).canonicalHex
         let algorithm = try XCTUnwrap(sender.nexusAlgorithm)
         let client = TairaClient(transport: { request, _ in
@@ -390,7 +401,7 @@ final class NexusSigningKeyTests: XCTestCase {
         let request = NexusTransferRequest(walletId: sender.walletId, networkId: .taira,
             sender: sender.address, senderPublicKey: sender.publicKey, receiver: recipient.address, amount: try PIQuantity("1"))
         let asset = TairaClient.xorDefinition
-        if algorithm.isPostQuantum {
+        if !TairaSigningPolicy.baseline.allows(algorithm) {
             let previous = try await signer.quoteTransfer(request, assetDefinitionID: asset, configuration: network)
             await policy.setActive(false)
             do {
