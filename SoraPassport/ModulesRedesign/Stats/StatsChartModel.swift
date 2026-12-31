@@ -56,30 +56,39 @@ extension StatsRange {
 
 /// Dates and figures as the charts write them.
 enum StatsFormat {
-    private static func date(_ time: TimeInterval, template: String, locale: Locale, timeZone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter.string(from: Date(timeIntervalSince1970: time))
+    private static func date(_ time: TimeInterval, locale: Locale, timeZone: TimeZone = .current,
+                             fields: (Date.FormatStyle) -> Date.FormatStyle) -> String {
+        guard time.isFinite else { return "—" }
+        let style = Date.FormatStyle(locale: locale, calendar: locale.calendar, timeZone: timeZone)
+        return Date(timeIntervalSince1970: time).formatted(fields(style))
     }
 
     /// The moment under the finger.
     static func moment(_ time: TimeInterval, range: StatsRange, locale: Locale = PortfolioFormat.locale) -> String {
-        date(time, template: range.bucket == .hour ? "MMMdjmm" : "yMMMd", locale: locale)
+        date(time, locale: locale) { style in
+            let day = style.month(.abbreviated).day()
+            return range.bucket == .hour ? day.hour().minute() : day.year()
+        }
     }
 
     /// Where the line begins.
     static func start(_ time: TimeInterval, range: StatsRange, locale: Locale = PortfolioFormat.locale) -> String {
-        date(time, template: range == .day ? "jmm" : range == .year ? "yMMMd" : "MMMd", locale: locale)
+        date(time, locale: locale) { style in
+            switch range {
+            case .day: return style.hour().minute()
+            case .year: return style.year().month(.abbreviated).day()
+            case .week, .month: return style.month(.abbreviated).day()
+            }
+        }
     }
 
     static func day(_ time: TimeInterval, timeZone: TimeZone = .current, locale: Locale = PortfolioFormat.locale) -> String {
-        date(time, template: "MMMd", locale: locale, timeZone: timeZone)
+        date(time, locale: locale, timeZone: timeZone) { $0.month(.abbreviated).day() }
     }
 
     /// "$2.4K", "$1.32M": for figures that are read at a glance.
     static func compactFiat(_ value: Double) -> String {
+        guard value.isFinite else { return "—" }
         let (part, unit): (Double, String)
         switch abs(value) {
         case 1_000_000_000...: (part, unit) = (value / 1_000_000_000, "B")
@@ -87,14 +96,20 @@ enum StatsFormat {
         case 10_000...: (part, unit) = (value / 1_000, "K")
         default: return PortfolioFormat.fiat(Decimal(value))
         }
-        return "$" + PortfolioFormat.string(Decimal(part), minFraction: 0, maxFraction: abs(part) < 100 ? 2 : 1) + unit
+        let amount = Decimal(part)
+        guard !amount.isNaN else { return "—" }
+        return "$" + PortfolioFormat.string(amount, minFraction: 0, maxFraction: abs(part) < 100 ? 2 : 1) + unit
     }
 
     static func count(_ value: Int) -> String {
         PortfolioFormat.string(Decimal(value), minFraction: 0, maxFraction: 0)
     }
 
-    static func percent(_ relative: Double) -> String { PortfolioFormat.signedPercent(Decimal(relative * 100)) }
+    static func percent(_ relative: Double) -> String {
+        let percent = relative * 100
+        guard percent.isFinite else { return "—" }
+        return PortfolioFormat.signedPercent(Decimal(percent))
+    }
 }
 
 /// What a line says without being seen.
@@ -114,7 +129,7 @@ enum StatsSpeech {
     static func graph(_ title: String, _ model: StatsChartModel, value: @escaping (Double) -> String) -> AXChartDescriptor? {
         let points = model.series.points
         guard points.count > 1, let first = points.first, let last = points.last,
-              let low = model.series.low, let high = model.series.high else { return nil }
+              let low = model.series.low, let high = model.series.high, low.nextUp.isFinite else { return nil }
         let range = model.range
         let time = AXNumericDataAxisDescriptor(title: range.spoken(), range: first.time ... last.time, gridlinePositions: []) {
             StatsFormat.moment($0, range: range)
@@ -130,11 +145,19 @@ enum StatsSpeech {
     /// Bars as VoiceOver's audio graph plays them, one series for each kind.
     static func bars(title: String, days: [String], series: [(name: String, values: [Double])],
                      value: @escaping (Double) -> String) -> AXChartDescriptor? {
-        guard days.count > 1, let highest = series.flatMap(\.values).max() else { return nil }
+        guard days.count > 1, !series.isEmpty else { return nil }
+        var highest = 0.0
+        for entry in series {
+            guard entry.values.count == days.count else { return nil }
+            for point in entry.values {
+                guard point.isFinite, point >= 0 else { return nil }
+                highest = max(highest, point)
+            }
+        }
         let time = AXNumericDataAxisDescriptor(title: StatsRange.month.spoken(), range: 0 ... Double(days.count - 1),
                                                gridlinePositions: []) { place in
-            let index = Int(place.rounded())
-            return days.indices.contains(index) ? days[index] : ""
+            guard let index = Int(exactly: place.rounded()), days.indices.contains(index) else { return "" }
+            return days[index]
         }
         let amount = AXNumericDataAxisDescriptor(title: title, range: 0 ... max(highest, 1), gridlinePositions: [],
                                                  valueDescriptionProvider: value)

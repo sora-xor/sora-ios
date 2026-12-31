@@ -44,31 +44,89 @@ struct PriceHistory: Codable, Equatable {
     let points: [PricePoint]
     let readAt: Date
 
-    /// The points PI's buckets give: a bucket without a usable price, from
-    /// the future, or out of order is left out.
-    static func points(
-        from rows: [PIAssetSnapshot],
-        now: Date
-    ) -> [PricePoint] {
-        let latest = now.timeIntervalSince1970
+    /// Disk entries bypass the checks applied to fresh indexer rows. One bad
+    /// entry must not invalidate a chart or prevent a new read for that token.
+    var isUsable: Bool {
+        let latest = readAt.timeIntervalSince1970
+        guard latest.isFinite, points.count <= PIAssetSnapshotWindow.maximumBuckets * PIIndexerClient.maximumSnapshotWindows else {
+            return false
+        }
+        var previous = 0.0
+        for point in points {
+            guard point.time > previous, point.time <= latest,
+                  point.low > 0, point.low <= point.close, point.close <= point.high, point.high.isFinite else {
+                return false
+            }
+            if let volume = point.volumeUSD, !volume.isFinite || volume < 0 { return false }
+            previous = point.time
+        }
+        return true
+    }
+
+    /// Same carry-forward rule as the portfolio line. For a later listing
+    /// use its first observed price, never a quote from after this read.
+    func openingPrice(at time: TimeInterval) -> Double? {
+        guard time.isFinite, !points.isEmpty else { return nil }
+        var lower = 0
+        var upper = points.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if points[middle].time <= time {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        let point = points[max(0, lower - 1)]
+        guard point.time <= readAt.timeIntervalSince1970, point.close.isFinite, point.close > 0 else { return nil }
+        return point.close
+    }
+
+    /// Loose rows can arrive in any order. At a repeated timestamp keep
+    /// the first usable close.
+    static func points(from rows: [PIAssetSnapshot], now: Date) -> [PricePoint] {
         var points: [PricePoint] = []
         for row in rows.sorted(by: { $0.timestamp < $1.timestamp }) {
-            let time = TimeInterval(row.timestamp)
-            guard
-                time <= latest, time > points.last?.time ?? 0,
-                let close = number(row.priceUSD?.close), close > 0
-            else { continue }
-            let low = number(row.priceUSD?.low).flatMap { $0 > 0 ? $0 : nil }
-            let high = number(row.priceUSD?.high).flatMap { $0 > 0 ? $0 : nil }
-            points.append(PricePoint(
-                time: time,
-                close: close,
-                low: min(low ?? close, close),
-                high: max(high ?? close, close),
-                volumeUSD: number(row.volume?.amountUSD).flatMap { $0 >= 0 ? $0 : nil }
-            ))
+            if let point = point(from: row, through: now.timeIntervalSince1970),
+               point.time > (points.last?.time ?? 0) {
+                points.append(point)
+            }
         }
         return points
+    }
+
+    /// The client returns disjoint windows oldest first. Consume each reply
+    /// directly and reject incomplete or misordered reads before caching.
+    static func points(
+        in windows: [PIAssetSnapshotWindow],
+        answer: [PIAssetSnapshotWindow: [PIAssetSnapshot]],
+        now: Date
+    ) -> [PricePoint]? {
+        let latest = now.timeIntervalSince1970
+        var points: [PricePoint] = []
+        var previous = -1
+        for window in windows {
+            guard let rows = answer[window], rows.count <= PIAssetSnapshotWindow.maximumBuckets else { return nil }
+            for row in rows {
+                guard row.timestamp >= window.from, row.timestamp < window.to,
+                      row.timestamp > previous else { return nil }
+                previous = row.timestamp
+                if let point = point(from: row, through: latest) { points.append(point) }
+            }
+        }
+        return points
+    }
+
+    private static func point(from row: PIAssetSnapshot, through latest: TimeInterval) -> PricePoint? {
+        let time = TimeInterval(row.timestamp)
+        guard time > 0, time <= latest, let close = number(row.priceUSD?.close), close > 0 else { return nil }
+        let low = number(row.priceUSD?.low).flatMap { $0 > 0 ? $0 : nil }
+        let high = number(row.priceUSD?.high).flatMap { $0 > 0 ? $0 : nil }
+        return PricePoint(
+            time: time, close: close,
+            low: min(low ?? close, close), high: max(high ?? close, close),
+            volumeUSD: number(row.volume?.amountUSD).flatMap { $0 >= 0 ? $0 : nil }
+        )
     }
 
     static func number(_ quantity: PIQuantity?) -> Double? {
@@ -98,27 +156,50 @@ struct ValueSeries: Equatable {
 
     var change: Double? {
         guard let first = points.first?.value, let last = points.last?.value, first > 0 else { return nil }
-        return last - first
+        let difference = last - first
+        return difference.isFinite ? difference : nil
     }
 
-    /// 0.05 is +5 %.
+    /// 0.05 is +5 %. The labels display this ratio scaled by 100.
     var relativeChange: Double? {
         guard let change, let first = points.first?.value else { return nil }
-        return change / first
+        let ratio = change / first
+        return (ratio * 100).isFinite ? ratio : nil
     }
 
-    var low: Double? { points.map(\.value).min() }
-    var high: Double? { points.map(\.value).max() }
+    let low: Double?
+    let high: Double?
 
-    init(points: [Point]) { self.points = points }
+    init(points: [Point]) {
+        // The line, its summary and its accessibility graph share the same
+        // bounds. Reject broken time axes before constructing a closed range.
+        var minimum = Double.infinity
+        var maximum = -Double.infinity
+        var previous = -Double.infinity
+        for point in points {
+            guard point.time.isFinite, point.time > previous, point.value.isFinite else {
+                self.points = []
+                low = nil
+                high = nil
+                return
+            }
+            minimum = min(minimum, point.value)
+            maximum = max(maximum, point.value)
+            previous = point.time
+        }
+        self.points = points
+        low = points.isEmpty ? nil : minimum
+        high = points.isEmpty ? nil : maximum
+    }
 
     init(_ values: [(time: TimeInterval, value: Double)], longestStep: TimeInterval) {
         var points: [Point] = []
+        points.reserveCapacity(values.count)
         for entry in values {
             let hole = points.last.map { entry.time - $0.time > longestStep } ?? false
             points.append(Point(time: entry.time, value: entry.value, followsHole: hole))
         }
-        self.points = points
+        self.init(points: points)
     }
 
     /// A token's price over `range`, ending at the price shown next to it.
@@ -129,9 +210,12 @@ struct ValueSeries: Equatable {
         now: Date
     ) -> ValueSeries {
         let end = now.timeIntervalSince1970
-        var values = points
-            .filter { $0.time >= end - TimeInterval(range.seconds) && $0.time <= end }
-            .map { (time: $0.time, value: $0.close) }
+        let start = end - TimeInterval(range.seconds)
+        var values: [(time: TimeInterval, value: Double)] = []
+        for point in points where point.time >= start && point.time <= end {
+            guard point.close.isFinite, point.close > 0 else { continue }
+            values.append((point.time, point.close))
+        }
         if let current, current > 0, current.isFinite, !values.isEmpty {
             if values.last?.time == end { values.removeLast() }
             values.append((time: end, value: current))
@@ -160,35 +244,60 @@ struct ValueSeries: Equatable {
         let end = now.timeIntervalSince1970
         let start = end - TimeInterval(range.seconds)
         let step = TimeInterval(range.bucket.seconds)
-        guard total > 0, total.isFinite, holdings.contains(where: { !$0.history.isEmpty }) else { return .empty }
-        // One moment per bucket in which any of the tokens has a price.
-        let slots = Set(holdings.flatMap { holding in
-            holding.history.filter { $0.time >= start && $0.time <= end }.map { Int(($0.time / step).rounded(.down)) }
-        }).sorted()
-        guard !slots.isEmpty else { return .empty }
+        guard end.isFinite, start < end, total > 0, total.isFinite else { return .empty }
+        // Every range spans at most 366 buckets, including the partial end
+        // buckets. Mark each once and visit in time order without hashing.
+        let firstSlot = (start / step).rounded(.down)
+        var slots = [Bool](repeating: false, count: range.seconds / range.bucket.seconds + 1)
+        var hasPrices = false
+        var known = 0.0
+        for holding in holdings {
+            guard holding.amount >= 0, holding.price > 0 else { return .empty }
+            known += holding.amount * holding.price
+            guard known.isFinite else { return .empty }
+            var previous = -Double.infinity
+            for point in holding.history {
+                guard point.time.isFinite, point.time > previous,
+                      point.close.isFinite, point.close > 0 else { return .empty }
+                previous = point.time
+                if point.time >= start && point.time <= end {
+                    let offset = (point.time / step).rounded(.down) - firstSlot
+                    guard let index = Int(exactly: offset), slots.indices.contains(index) else { return .empty }
+                    slots[index] = true
+                    hasPrices = true
+                }
+            }
+        }
+        guard hasPrices else { return .empty }
+        // Tokens beyond the history limit keep their current contribution.
+        let rest = max(total - known, 0)
         var cursors = [Int](repeating: 0, count: holdings.count)
         var values: [(time: TimeInterval, value: Double)] = []
-        for slot in slots {
+        values.reserveCapacity(slots.count + 1)
+        for index in slots.indices where slots[index] {
+            let slot = firstSlot + Double(index)
             // A close exactly on the boundary belongs to the next bucket.
-            let time = min((TimeInterval(slot + 1) * step).nextDown, end)
+            let time = ((slot + 1) * step).nextDown
+            guard time < end else { break } // The current total owns this instant.
             var sum = 0.0
             for (index, holding) in holdings.enumerated() {
                 while cursors[index] < holding.history.count, holding.history[cursors[index]].time <= time {
                     cursors[index] += 1
                 }
-                let price = cursors[index] > 0 ? holding.history[cursors[index] - 1].close
-                    : holding.history.first?.close ?? holding.price
+                let price: Double
+                if cursors[index] > 0 {
+                    price = holding.history[cursors[index] - 1].close
+                } else if let first = holding.history.first, first.time <= end {
+                    price = first.close
+                } else {
+                    price = holding.price
+                }
                 sum += holding.amount * price
             }
+            sum += rest
             guard sum.isFinite else { return .empty }
             values.append((time: time, value: sum))
         }
-        if let last = values.last, last.time >= end { values.removeLast() }
-        // What the card counts and the history cannot (tokens past the most valuable ones) is in the total: it
-        // is carried through the whole line as it is now.
-        let known = holdings.reduce(0) { $0 + $1.amount * $1.price }
-        let rest = max(total - known, 0)
-        values = values.map { (time: $0.time, value: $0.value + rest) }
         values.append((time: end, value: total))
         return ValueSeries(values, longestStep: range.longestStep)
     }
@@ -220,14 +329,30 @@ struct PriceDay: Equatable {
     /// Needs most of the day to be there: a low of three hours is not the day's.
     init?(_ points: [PricePoint], current: Double?, now: Date) {
         let end = now.timeIntervalSince1970
-        let day = points.filter { $0.time > end - 86_400 && $0.time <= end }
-        guard day.count >= 12, let last = day.last else { return nil }
+        var count = 0
+        var minimum = Double.infinity
+        var maximum = -Double.infinity
+        var last: PricePoint?
+        var volume: Double? = 0
+        for point in points where point.time > end - 86_400 && point.time <= end {
+            guard point.close.isFinite, point.close > 0, point.low.isFinite, point.high.isFinite,
+                  point.low > 0, point.low <= point.close, point.close <= point.high else { continue }
+            count += 1
+            minimum = min(minimum, point.low)
+            maximum = max(maximum, point.high)
+            if point.time > (last?.time ?? -.infinity) { last = point }
+            if let subtotal = volume, let amount = point.volumeUSD, amount >= 0 {
+                let total = subtotal + amount
+                volume = total.isFinite ? total : nil
+            } else {
+                volume = nil
+            }
+        }
+        guard count >= 12, let last else { return nil }
         let price = current.flatMap { $0 > 0 && $0.isFinite ? $0 : nil } ?? last.close
-        low = min(day.map(\.low).min() ?? price, price)
-        high = max(day.map(\.high).max() ?? price, price)
+        low = min(minimum, price)
+        high = max(maximum, price)
         position = high > low ? (price - low) / (high - low) : 0.5
-        let volumes = day.compactMap(\.volumeUSD)
-        let total = volumes.reduce(0, +)
-        volumeUSD = volumes.count == day.count && total.isFinite ? total : nil
+        volumeUSD = volume
     }
 }

@@ -57,16 +57,19 @@ struct PIAssetSnapshotWindow: Hashable {
         from: Int,
         to: Int
     ) -> [PIAssetSnapshotWindow] {
-        guard from < to else { return [] }
         let length = maximumBuckets * bucket.seconds
-        return stride(from: from, to: to, by: length).map {
-            PIAssetSnapshotWindow(
-                assetId: assetId,
-                bucket: bucket,
-                from: $0,
-                to: min($0 + length, to)
-            )
+        // A token's history must fit in one request. Bound the count before
+        // allocating and clamp the final step before adding it to the start.
+        guard from >= 0, from < to,
+              to - from <= PIIndexerClient.maximumSnapshotWindows * length else { return [] }
+        var windows: [PIAssetSnapshotWindow] = []
+        var start = from
+        while start < to {
+            let end = start + min(length, to - start)
+            windows.append(.init(assetId: assetId, bucket: bucket, from: start, to: end))
+            start = end
         }
+        return windows
     }
 }
 
@@ -174,33 +177,49 @@ extension PIIndexerClient {
     }
 
     static func isAssetIdentifier(_ value: String) -> Bool {
-        value.range(
-            of: #"^0x[0-9a-f]{64}$"#,
-            options: .regularExpression
-        ) == value.startIndex ..< value.endIndex
+        let bytes = value.utf8
+        return bytes.count == 66 && bytes.starts(with: "0x".utf8) &&
+            bytes.dropFirst(2).allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    /// The rows must be this asset's buckets of this window, newest first
-    /// and each once. What a bucket holds may be missing; the series leaves
-    /// such a bucket out.
+    /// PI names a bucket by its start, while some snapshots use the
+    /// observation time itself. Both the ID and the time must move backwards.
+    private static func validateSnapshots<Row>(
+        _ rows: [Row], prefix: String, bucket: PIBucket,
+        fields: (Row) -> (id: String, time: Int)?
+    ) throws {
+        var previous: (id: Int, time: Int)?
+        for row in rows {
+            guard let (id, time) = fields(row), time >= 0 else {
+                throw PIIndexerError.invalidResponse
+            }
+            let start = time - time % bucket.seconds
+            let stamp: Int
+            if id == prefix + String(start) {
+                stamp = start
+            } else if time != start, id == prefix + String(time) {
+                stamp = time
+            } else {
+                throw PIIndexerError.invalidResponse
+            }
+            if let previous, time >= previous.time || stamp >= previous.id {
+                throw PIIndexerError.invalidResponse
+            }
+            previous = (stamp, time)
+        }
+    }
+
     static func validate(
         _ rows: [PIAssetSnapshot]?,
         of window: PIAssetSnapshotWindow
     ) throws {
-        let prefix = "asset-\(window.assetId)-\(window.bucket.rawValue)-"
-        guard
-            let rows,
-            rows.count <= PIAssetSnapshotWindow.maximumBuckets,
-            Set(rows.map(\.id)).count == rows.count,
-            rows.allSatisfy({
-                $0.id.hasPrefix(prefix) &&
-                    $0.timestamp >= window.from && $0.timestamp < window.to
-            }),
-            zip(rows, rows.dropFirst()).allSatisfy({
-                $0.timestamp >= $1.timestamp
-            })
-        else {
+        guard let rows, rows.count <= PIAssetSnapshotWindow.maximumBuckets else {
             throw PIIndexerError.invalidResponse
+        }
+        let prefix = "asset-\(window.assetId)-\(window.bucket.rawValue)-"
+        try validateSnapshots(rows, prefix: prefix, bucket: window.bucket) { row in
+            guard row.timestamp >= window.from, row.timestamp < window.to else { return nil }
+            return (row.id, row.timestamp)
         }
     }
 
@@ -209,18 +228,10 @@ extension PIIndexerClient {
         atMost limit: Int,
         bucket: PIBucket
     ) throws {
-        guard
-            rows.count <= limit,
-            Set(rows.map(\.id)).count == rows.count,
-            rows.allSatisfy({
-                $0.id.hasPrefix("network-all-\(bucket.rawValue)-") &&
-                    $0.timestamp > 0 && ($0.transactions ?? 0) >= 0
-            }),
-            zip(rows, rows.dropFirst()).allSatisfy({
-                $0.timestamp >= $1.timestamp
-            })
-        else {
-            throw PIIndexerError.invalidResponse
+        guard rows.count <= limit else { throw PIIndexerError.invalidResponse }
+        try validateSnapshots(rows, prefix: "network-all-\(bucket.rawValue)-", bucket: bucket) { row in
+            guard row.timestamp > 0, (row.transactions ?? 0) >= 0 else { return nil }
+            return (row.id, row.timestamp)
         }
     }
 }
