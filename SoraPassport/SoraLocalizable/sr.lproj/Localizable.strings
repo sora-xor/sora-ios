@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Проверите детаље преноса пре наставка. Не шаљите поново.";
 "Transfer complete. No further action needed." = "Пренос је завршен. Нема додатних корака.";
 "Clear filters" = "Обриши филтере";
+"Request approval for bridge transfers" = "Затражи одобрење за преносе преко моста";
+"Review bridge transfer" = "Преглед преноса преко моста";
+"Approve this bridge transfer?" = "Одобрити овај пренос преко моста?";
+"To network" = "На мрежу";
+"Maximum fee" = "Највиша накнада";
+"Transfer limit" = "Ограничење преноса";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Ово је више од 1.000 %@. Мост почиње са тим ограничењем по преносу и одбија веће износе док га SORA парламент не повећа.";
+"Verify the amount, destination network, recipient and fee before signing." = "Пре потписивања проверите износ, одредишну мрежу, примаоца и накнаду.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Ова трансакција је истекла, неважећа је или није подржан пренос преко моста. Ништа није потписано.";
+"Bridge route revision" = "Ревизија руте моста";

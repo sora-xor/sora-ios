@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Než budete pokračovat, zkontrolujte podrobnosti převodu. Neposílejte prostředky znovu.";
 "Transfer complete. No further action needed." = "Převod je dokončen. Nic dalšího nemusíte dělat.";
 "Clear filters" = "Zrušit filtry";
+"Request approval for bridge transfers" = "Žádat o schválení převodů přes most";
+"Review bridge transfer" = "Kontrola převodu přes most";
+"Approve this bridge transfer?" = "Schválit tento převod přes most?";
+"To network" = "Do sítě";
+"Maximum fee" = "Maximální poplatek";
+"Transfer limit" = "Limit převodu";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "To je více než 1 000 %@. Most začíná s tímto limitem na jeden převod a vyšší částky odmítá, dokud limit nezvýší parlament SORA.";
+"Verify the amount, destination network, recipient and fee before signing." = "Před podpisem ověřte částku, cílovou síť, příjemce a poplatek.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Platnost této transakce vypršela, transakce je neplatná nebo nejde o podporovaný převod přes most. Nic nebylo podepsáno.";
+"Bridge route revision" = "Revize trasy mostu";

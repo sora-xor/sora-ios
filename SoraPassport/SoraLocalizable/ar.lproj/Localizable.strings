@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "راجع تفاصيل التحويل قبل المتابعة. لا تعد الإرسال.";
 "Transfer complete. No further action needed." = "اكتمل التحويل. لا يلزم إجراء آخر.";
 "Clear filters" = "مسح عوامل التصفية";
+"Request approval for bridge transfers" = "طلب الموافقة على تحويلات الجسر";
+"Review bridge transfer" = "مراجعة التحويل عبر الجسر";
+"Approve this bridge transfer?" = "هل توافق على هذا التحويل عبر الجسر؟";
+"To network" = "إلى الشبكة";
+"Maximum fee" = "الحد الأقصى للرسوم";
+"Transfer limit" = "حد التحويل";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "هذا أكثر من 1,000 %@. يبدأ الجسر بهذا الحد للتحويل الواحد ويرفض ما يزيد عليه إلى أن يرفعه برلمان SORA.";
+"Verify the amount, destination network, recipient and fee before signing." = "تحقق من المبلغ وشبكة الوجهة والمستلم والرسوم قبل التوقيع.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "هذه المعاملة منتهية الصلاحية أو غير صالحة أو ليست تحويلًا مدعومًا عبر الجسر. لم يُوقَّع أي شيء.";
+"Bridge route revision" = "إصدار مسار الجسر";

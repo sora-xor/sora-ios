@@ -944,3 +944,13 @@
 "Check the transfer details before taking further action. Do not send again." = "請先核對轉帳詳情。請勿重複傳送。";
 "Transfer complete. No further action needed." = "轉帳完成，無須進一步操作。";
 "Clear filters" = "清除篩選條件";
+"Request approval for bridge transfers" = "要求核准跨鏈橋轉帳";
+"Review bridge transfer" = "審核跨鏈橋轉帳";
+"Approve this bridge transfer?" = "要核准這筆跨鏈橋轉帳嗎？";
+"To network" = "目標網路";
+"Maximum fee" = "最高費用";
+"Transfer limit" = "轉帳上限";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "超過 1,000 %@。跨鏈橋最初的單筆上限就是這個數額，在 SORA 議會提高之前會拒絕更大的轉帳。";
+"Verify the amount, destination network, recipient and fee before signing." = "簽名前請核對數量、目標網路、接收者和費用。";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "此交易已過期、無效或不是支援的跨鏈橋轉帳。未簽署任何內容。";
+"Bridge route revision" = "跨鏈橋路由修訂版";

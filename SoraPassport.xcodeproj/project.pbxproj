@@ -165,6 +165,8 @@
 		CD101226D006000000000002 /* WalletOrphanCredentialRepairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226D006000000000001 /* WalletOrphanCredentialRepairTests.swift */; };
 		CD101226C005000000000002 /* WalletAccountCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD101226C005000000000001 /* WalletAccountCapabilityTests.swift */; };
 		A66B00012F5B000000000001 /* IrohaConnectProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B000000000101 /* IrohaConnectProtocol.swift */; };
+		A66B00012F5B0000000001B2 /* IrohaConnectBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B0000000001B1 /* IrohaConnectBridge.swift */; };
+		A66B00012F5B0000000001B3 /* IrohaConnectBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B0000000001B1 /* IrohaConnectBridge.swift */; };
 		A66B00012F5B000000000002 /* IrohaConnectProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B000000000101 /* IrohaConnectProtocol.swift */; };
 		A66B00012F5B000000000003 /* IrohaConnectSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B000000000102 /* IrohaConnectSession.swift */; };
 		A66B00012F5B000000000004 /* IrohaConnectSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B000000000102 /* IrohaConnectSession.swift */; };
@@ -175,6 +177,7 @@
 		B66B00012F5B000000000006 /* WalletUX.swift in Sources */ = {isa = PBXBuildFile; fileRef = B66B00012F5B000000000103 /* WalletUX.swift */; };
 		46C479DCB6FD7D7EBDB4F583 /* WalletDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51CFA39FB8C3E314CF5DEEF5 /* WalletDisplay.swift */; };
 		A66B00012F5B000000000010 /* IrohaConnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B000000000110 /* IrohaConnectTests.swift */; };
+		A66B00012F5B0000000001B5 /* IrohaConnectBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66B00012F5B0000000001B4 /* IrohaConnectBridgeTests.swift */; };
 		B66B00012F5B000000000010 /* WalletUXTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B66B00012F5B000000000110 /* WalletUXTests.swift */; };
 		A66F00012F5D000000000001 /* NotoSansEgyptianHieroglyphs-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A66F00012F5D000000000101 /* NotoSansEgyptianHieroglyphs-Regular.ttf */; };
 		A66F00012F5D000000000002 /* NotoSansEgyptianHieroglyphs-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A66F00012F5D000000000101 /* NotoSansEgyptianHieroglyphs-Regular.ttf */; };
@@ -2701,11 +2704,13 @@
 		CD101226D006000000000001 /* WalletOrphanCredentialRepairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletOrphanCredentialRepairTests.swift; sourceTree = "<group>"; };
 		CD101226C005000000000001 /* WalletAccountCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletAccountCapabilityTests.swift; sourceTree = "<group>"; };
 		A66B00012F5B000000000101 /* IrohaConnectProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectProtocol.swift; sourceTree = "<group>"; };
+		A66B00012F5B0000000001B1 /* IrohaConnectBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectBridge.swift; sourceTree = "<group>"; };
 		A66B00012F5B000000000102 /* IrohaConnectSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectSession.swift; sourceTree = "<group>"; };
 		A66B00012F5B000000000103 /* IrohaConnectUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectUI.swift; sourceTree = "<group>"; };
 		B66B00012F5B000000000103 /* WalletUX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletUX.swift; sourceTree = "<group>"; };
 		51CFA39FB8C3E314CF5DEEF5 /* WalletDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletDisplay.swift; sourceTree = "<group>"; };
 		A66B00012F5B000000000110 /* IrohaConnectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectTests.swift; sourceTree = "<group>"; };
+		A66B00012F5B0000000001B4 /* IrohaConnectBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohaConnectBridgeTests.swift; sourceTree = "<group>"; };
 		B66B00012F5B000000000110 /* WalletUXTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletUXTests.swift; sourceTree = "<group>"; };
 		B466099ADD8FA5F04A3CA016 /* WalletKeySafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletKeySafetyTests.swift; sourceTree = "<group>"; };
 		8CE8FB983A68D89525303632 /* WalletSecretSealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletSecretSealTests.swift; sourceTree = "<group>"; };
@@ -4390,6 +4395,7 @@
 			children = (
 				C0DEDF4CF9CA9B475582994F /* WalletNetworkDirectoryTests.swift */,
 				A66B00012F5B000000000110 /* IrohaConnectTests.swift */,
+				A66B00012F5B0000000001B4 /* IrohaConnectBridgeTests.swift */,
 				B66B00012F5B000000000110 /* WalletUXTests.swift */,
 				CD101226F004000000000001 /* SimulatorReleased23AccountMapper.swift */,
 				CD101226F001000000000002 /* WalletSimulatorUpgradeFixtureTests.swift */,
@@ -4807,6 +4813,7 @@
 			isa = PBXGroup;
 			children = (
 				A66B00012F5B000000000101 /* IrohaConnectProtocol.swift */,
+				A66B00012F5B0000000001B1 /* IrohaConnectBridge.swift */,
 				A66B00012F5B000000000102 /* IrohaConnectSession.swift */,
 				A66B00012F5B000000000103 /* IrohaConnectUI.swift */,
 				B66B00012F5B000000000103 /* WalletUX.swift */,
@@ -8413,6 +8420,7 @@
 				C0DEA03F512288C06CDE6E09 /* WalletNetworkDirectory.swift in Sources */,
 				C0DEA3D98CD8BE1FB4E11F4E /* WalletNetworkPickerViewController.swift in Sources */,
 				A66B00012F5B000000000001 /* IrohaConnectProtocol.swift in Sources */,
+				A66B00012F5B0000000001B2 /* IrohaConnectBridge.swift in Sources */,
 				A66B00012F5B000000000003 /* IrohaConnectSession.swift in Sources */,
 				A66B00012F5B000000000005 /* IrohaConnectUI.swift in Sources */,
 				B66B00012F5B000000000005 /* WalletUX.swift in Sources */,
@@ -9457,6 +9465,7 @@
 				2B63DE59EADC00727644FBAC /* PortfolioTiltMathTests.swift in Sources */,
 				C0DE0B6FAB536CF768E63227 /* WalletNetworkDirectoryTests.swift in Sources */,
 				A66B00012F5B000000000010 /* IrohaConnectTests.swift in Sources */,
+				A66B00012F5B0000000001B5 /* IrohaConnectBridgeTests.swift in Sources */,
 				A10000F00000000000000003 /* SceneLifecycleTests.swift in Sources */,
 				B66B00012F5B000000000010 /* WalletUXTests.swift in Sources */,
 				CD101226F004000000000002 /* SimulatorReleased23AccountMapper.swift in Sources */,
@@ -9787,6 +9796,7 @@
 				C0DEB6069DE37CC47595A758 /* WalletNetworkDirectory.swift in Sources */,
 				C0DE1ACE08630D1D9E9A60B3 /* WalletNetworkPickerViewController.swift in Sources */,
 				A66B00012F5B000000000002 /* IrohaConnectProtocol.swift in Sources */,
+				A66B00012F5B0000000001B3 /* IrohaConnectBridge.swift in Sources */,
 				A66B00012F5B000000000004 /* IrohaConnectSession.swift in Sources */,
 				A66B00012F5B000000000006 /* IrohaConnectUI.swift in Sources */,
 				B66B00012F5B000000000006 /* WalletUX.swift in Sources */,

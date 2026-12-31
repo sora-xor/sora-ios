@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Проверьте детали перевода перед продолжением. Не отправляйте средства повторно.";
 "Transfer complete. No further action needed." = "Перевод завершён. Больше ничего делать не нужно.";
 "Clear filters" = "Сбросить фильтры";
+"Request approval for bridge transfers" = "Запросить подтверждение переводов через мост";
+"Review bridge transfer" = "Проверьте перевод через мост";
+"Approve this bridge transfer?" = "Подтвердить этот перевод через мост?";
+"To network" = "В сеть";
+"Maximum fee" = "Максимальная комиссия";
+"Transfer limit" = "Лимит перевода";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Это больше 1 000 %@. Сначала мост принимает за один перевод не больше этого лимита и отклоняет остальное, пока парламент SORA его не повысит.";
+"Verify the amount, destination network, recipient and fee before signing." = "Перед подписанием проверьте сумму, сеть назначения, получателя и комиссию.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Срок действия этой транзакции истёк, она недействительна или не является поддерживаемым переводом через мост. Ничего не подписано.";
+"Bridge route revision" = "Ревизия маршрута моста";

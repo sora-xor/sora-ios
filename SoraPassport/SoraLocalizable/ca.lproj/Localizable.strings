@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Revisa els detalls de la transferència abans de continuar. No tornis a enviar els fons.";
 "Transfer complete. No further action needed." = "Transferència completada. No cal fer res més.";
 "Clear filters" = "Esborra els filtres";
+"Request approval for bridge transfers" = "Sol·licita aprovació per a transferències pel pont";
+"Review bridge transfer" = "Revisa la transferència pel pont";
+"Approve this bridge transfer?" = "Vols aprovar aquesta transferència pel pont?";
+"To network" = "A la xarxa";
+"Maximum fee" = "Comissió màxima";
+"Transfer limit" = "Límit de transferència";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Això és més de 1.000 %@. El pont comença amb aquest límit per transferència i rebutja imports superiors fins que el Parlament de SORA l’apugi.";
+"Verify the amount, destination network, recipient and fee before signing." = "Comprova l’import, la xarxa de destinació, el destinatari i la comissió abans de signar.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Aquesta transacció ha caducat, no és vàlida o no és una transferència pel pont compatible. No s’ha signat res.";
+"Bridge route revision" = "Revisió de la ruta del pont";

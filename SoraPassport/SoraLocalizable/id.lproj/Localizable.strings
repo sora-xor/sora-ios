@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Periksa detail transfer sebelum melanjutkan. Jangan kirim ulang.";
 "Transfer complete. No further action needed." = "Transfer selesai. Tidak perlu tindakan lagi.";
 "Clear filters" = "Hapus filter";
+"Request approval for bridge transfers" = "Minta persetujuan untuk transfer lewat jembatan";
+"Review bridge transfer" = "Tinjau transfer lewat jembatan";
+"Approve this bridge transfer?" = "Setujui transfer lewat jembatan ini?";
+"To network" = "Ke jaringan";
+"Maximum fee" = "Biaya maksimum";
+"Transfer limit" = "Batas transfer";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Ini lebih dari 1.000 %@. Jembatan dimulai dengan batas itu untuk satu transfer dan menolak jumlah yang lebih besar sampai Parlemen SORA menaikkannya.";
+"Verify the amount, destination network, recipient and fee before signing." = "Periksa jumlah, jaringan tujuan, penerima, dan biaya sebelum menandatangani.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Transaksi ini kedaluwarsa, tidak valid, atau bukan transfer jembatan yang didukung. Tidak ada yang ditandatangani.";
+"Bridge route revision" = "Revisi rute jembatan";

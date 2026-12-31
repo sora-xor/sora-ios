@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Sprawdź szczegóły przelewu przed kontynuacją. Nie wysyłaj środków ponownie.";
 "Transfer complete. No further action needed." = "Przelew zakończony. Nie musisz już nic robić.";
 "Clear filters" = "Wyczyść filtry";
+"Request approval for bridge transfers" = "Prośby o zatwierdzenie przelewów przez most";
+"Review bridge transfer" = "Sprawdź przelew przez most";
+"Approve this bridge transfer?" = "Zatwierdzić ten przelew przez most?";
+"To network" = "Do sieci";
+"Maximum fee" = "Maksymalna opłata";
+"Transfer limit" = "Limit przelewu";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "To więcej niż 1000 %@. Most zaczyna z takim limitem na jeden przelew i odrzuca większe kwoty, dopóki Parlament SORA go nie podniesie.";
+"Verify the amount, destination network, recipient and fee before signing." = "Przed podpisaniem sprawdź kwotę, sieć docelową, odbiorcę i opłatę.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Ta transakcja wygasła, jest nieprawidłowa lub nie jest obsługiwanym przelewem przez most. Nic nie zostało podpisane.";
+"Bridge route revision" = "Wersja trasy mostu";

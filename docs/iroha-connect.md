@@ -64,6 +64,36 @@ canonical batch binding before requesting approval.
 Orders preserve the full positive signed 512-bit range for shares and
 minimum proceeds. A purchase still caps the XOR input at 2^53 − 1.
 
+## Bridge transfers
+
+The TONSWAP bridge locks XOR and KUSD on a second Taira network, planned at
+`https://taira.sora.org:9445`. That network is not founded yet, so `IrohaConnectBridgeLedger.networkId` in
+`SoraPassport/Common/IrohaConnectBridge.swift`
+is empty and the wallet refuses every link that names it. Set the id there once the
+network exists. The address stands next to it. Nothing else changes: the wallet uses
+its Taira account for both networks, and only Connect knows the second one.
+
+On that network the wallet signs bridge transfers and nothing else. On the present
+Taira it never signs one. A site can ask there only for `sign_transaction`.
+
+A bridge transfer is a transaction with exactly one `RecordSccpMessage`. The route's
+tag decides the token and the destination, so no request can show another one:
+
+| Tag | Token | Destination | Recipient |
+| --- | --- | --- | --- |
+| 69 | XOR | TON Testnet | workchain 0, not bounceable |
+| 70 | KUSD | TON Testnet | workchain 0, not bounceable |
+| 71 | XOR | Solana Testnet | Base58 |
+| 72 | XOR | Ethereum Sepolia Testnet | EIP-55 |
+
+The wallet decodes the bytes that it signs and shows the amount, token, destination,
+recipient and largest fee. It refuses every other tag, a second instruction, metadata,
+a sponsor, a wrong checksum, any missing or extra byte, an amount that the
+destination cannot count in 10^-9 and a recipient that the bridge cannot pay. The first
+limit of 1,000 for one transfer is only mentioned, because the SORA Parliament can change it.
+`bridge-transfer.json` in the codec's tests holds transfers from the website's own encoder with
+a made-up network id.
+
 ## Offline tests
 
 With the pinned packages installed, set `SIMULATOR_ID` to an available
@@ -75,6 +105,7 @@ xcodebuild test -project SoraPassport.xcodeproj -scheme SoraPassportTests \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
   -only-testing:SoraPassportTests/IrohaConnectTests \
   -only-testing:SoraPassportTests/IrohaConnectScreenFlowTests \
+  -only-testing:SoraPassportTests/IrohaConnectBridgeTests \
   -only-testing:SoraPassportTests/IrohaConnectSessionBoundaryTests \
   -only-testing:SoraPassportTests/IrohaConnectTransportBoundaryTests \
   CODE_SIGNING_ALLOWED=NO

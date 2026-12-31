@@ -367,7 +367,7 @@ final class IrohaConnectViewController: UIViewController {
         ) { [weak self] _ in
             self?.expirePendingSignature(sequence: sequence)
         }
-        let review = IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now())
+        let review = IrohaConnectSigningReview(request: request, launch: launch, key: account.publicKey, now: now())
         let appDetails = "\(WalletUX.text("App")): \(connectedApp?.name ?? WalletUX.text("Unknown app"))" +
             (connectedApp?.url.map { "\n\(WalletUX.text("Website")): \($0)" } ?? "")
         let accountDetails = "\(appDetails)\n\n\(WalletUX.text("Network")): \(networkName)\n\(WalletUX.text("Account")): \(account.connectID)"
@@ -378,6 +378,12 @@ final class IrohaConnectViewController: UIViewController {
             securityLabel.text = WalletUX.text(order.side == .buy
                 ? "Verify the contract, market, outcome index, transfer and fee before signing."
                 : "Verify the contract, market, outcome index, shares, minimum proceeds and fee before signing.")
+            setAction(.sign, title: WalletUX.text("Sign transaction"))
+        } else if let transfer = review.bridgeTransfer {
+            titleLabel.text = WalletUX.text("Review bridge transfer")
+            statusLabel.text = WalletUX.text("Approve this bridge transfer?")
+            detailView.text = accountDetails + "\n\n" + transfer.review
+            securityLabel.text = WalletUX.text("Verify the amount, destination network, recipient and fee before signing.")
             setAction(.sign, title: WalletUX.text("Sign transaction"))
         } else if case let .raw(domain, _) = request, let message = review.readableMessage {
             titleLabel.text = WalletUX.text("Review message")
@@ -392,7 +398,8 @@ final class IrohaConnectViewController: UIViewController {
             securityLabel.text = WalletUX.text("Nothing has been signed. Decline this request and return to the app.")
             setAction(.none, title: WalletUX.text("Cannot sign this request"))
         }
-        diagnosticView.text = requestDetails(request.bytes).joined(separator: "\n")
+        let revision = review.bridgeTransfer.map { ["\(WalletUX.text("Bridge route revision")): \($0.routeRevision)"] } ?? []
+        diagnosticView.text = (revision + requestDetails(request.bytes)).joined(separator: "\n")
         diagnosticView.isHidden = true
         detailsButton.isHidden = false
         detailsButton.accessibilityValue = WalletUX.text("Collapsed")
@@ -482,7 +489,7 @@ final class IrohaConnectViewController: UIViewController {
     private func authenticateAndSign() {
         guard let sequence = engine.pendingRequestSequence,
               let request = engine.pendingRequest,
-              IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now()).canSign,
+              IrohaConnectSigningReview(request: request, launch: launch, key: account.publicKey, now: now()).canSign,
               let attempt = beginAuthentication(title: "Authenticating signature…") else { return }
         authenticator.authenticate(
             reason: WalletUX.text("Sign the reviewed IrohaConnect request with your SORA 3 account")
@@ -636,6 +643,7 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     private var networkName: String {
+        if launch.isBridge { return "SORA Taira Testnet · " + launch.node.absoluteString }
         switch launch.networkId {
         case .taira: return "SORA Taira Testnet"
         case .minamoto: return "SORA Minamoto"
@@ -650,7 +658,7 @@ final class IrohaConnectViewController: UIViewController {
             labels.append(WalletUX.format("Message signatures for %@", permissions.resources?.joined(separator: ", ") ?? WalletUX.text("No domains")))
         }
         if permissions.methods.contains("sign_transaction") {
-            labels.append(WalletUX.text("Uranai buy and sell approvals"))
+            labels.append(WalletUX.text(launch.isBridge ? "Request approval for bridge transfers" : "Uranai buy and sell approvals"))
         }
         return labels.isEmpty ? WalletUX.text("Connect only (no signing)") : labels.joined(separator: "; ")
     }

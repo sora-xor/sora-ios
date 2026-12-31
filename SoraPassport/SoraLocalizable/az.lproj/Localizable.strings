@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Davam etməzdən əvvəl köçürmənin təfərrüatlarını yoxlayın. Təkrar göndərməyin.";
 "Transfer complete. No further action needed." = "Köçürmə tamamlandı. Əlavə əməliyyat tələb olunmur.";
 "Clear filters" = "Filtrləri sil";
+"Request approval for bridge transfers" = "Körpü köçürmələri üçün təsdiq istə";
+"Review bridge transfer" = "Körpü köçürməsini yoxlayın";
+"Approve this bridge transfer?" = "Bu körpü köçürməsi təsdiqlənsin?";
+"To network" = "Təyinat şəbəkəsi";
+"Maximum fee" = "Maksimum haqq";
+"Transfer limit" = "Köçürmə limiti";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Bu, 1.000 %@ həddindən çoxdur. Körpü bir köçürmə üçün bu limitlə başlayır və SORA Parlamenti onu artırana qədər daha çoxunu rədd edir.";
+"Verify the amount, destination network, recipient and fee before signing." = "İmzalamadan əvvəl məbləği, təyinat şəbəkəsini, alıcını və haqqı yoxlayın.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Bu əməliyyatın vaxtı bitib, etibarsızdır və ya dəstəklənən körpü köçürməsi deyil. Heç nə imzalanmayıb.";
+"Bridge route revision" = "Körpü marşrutunun versiyası";

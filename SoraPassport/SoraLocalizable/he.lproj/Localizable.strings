@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "יש לבדוק את פרטי ההעברה לפני שממשיכים. אין לשלוח שוב.";
 "Transfer complete. No further action needed." = "ההעברה הושלמה. אין צורך בפעולה נוספת.";
 "Clear filters" = "ניקוי מסננים";
+"Request approval for bridge transfers" = "בקשת אישור להעברות דרך הגשר";
+"Review bridge transfer" = "בדיקת ההעברה דרך הגשר";
+"Approve this bridge transfer?" = "לאשר העברה זו דרך הגשר?";
+"To network" = "לרשת";
+"Maximum fee" = "עמלה מרבית";
+"Transfer limit" = "מגבלת העברה";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "זה יותר מ-1,000 %@. הגשר מתחיל במגבלה זו להעברה אחת ודוחה סכומים גבוהים יותר עד שהפרלמנט של SORA יעלה אותה.";
+"Verify the amount, destination network, recipient and fee before signing." = "יש לבדוק את הסכום, רשת היעד, הנמען והעמלה לפני החתימה.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "תוקפה של עסקה זו פג, היא אינה תקינה או שאינה העברה נתמכת דרך הגשר. דבר לא נחתם.";
+"Bridge route revision" = "גרסת נתיב הגשר";

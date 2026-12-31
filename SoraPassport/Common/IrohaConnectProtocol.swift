@@ -113,6 +113,8 @@ struct IrohaConnectLaunch: Equatable {
     let token: String
     let relayToken: String
     let receivedAt: Date
+    /// The network of the TONSWAP bridge: the wallet signs bridge transfers there and nothing else.
+    var isBridge = false
 
     /// Whether the sid is the hash of the network, this key and the nonce. No other key has that hash, so a relay
     /// cannot put in one of its own.
@@ -149,6 +151,7 @@ struct IrohaConnectLaunch: Equatable {
     static func parse(
         _ url: URL,
         bundle: Bundle = .main,
+        bridgeNetworkId: String? = IrohaConnectBridgeLedger.networkId,
         receivedAt: Date = Date()
     ) throws -> IrohaConnectLaunch {
         guard url.absoluteString == url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -217,7 +220,12 @@ struct IrohaConnectLaunch: Equatable {
 
         let resolvedNetwork: NetworkId
         let expectedNetworkLiteral: String
+        // The id decides, not the address: the bridge's network may take over the plain address later.
+        let isBridge = network.literal == bridgeNetworkId
         switch node.absoluteString {
+        case IrohaConnectBridgeLedger.node where isBridge:
+            resolvedNetwork = .taira
+            expectedNetworkLiteral = network.literal
         case "https://taira.sora.org":
             resolvedNetwork = .taira
             expectedNetworkLiteral = tairaNetworkId
@@ -252,7 +260,8 @@ struct IrohaConnectLaunch: Equatable {
             networkId: resolvedNetwork,
             token: token,
             relayToken: relayToken,
-            receivedAt: receivedAt
+            receivedAt: receivedAt,
+            isBridge: isBridge
         )
         if let appPublicKey, !launch.binds(appPublicKey: appPublicKey) {
             throw IrohaConnectError.invalidURI("sid does not bind the advertised session")
@@ -276,7 +285,7 @@ struct IrohaConnectLaunch: Equatable {
             components.scheme == "https",
             components.user == nil,
             components.password == nil,
-            components.port == nil,
+            components.port == nil || value == IrohaConnectBridgeLedger.node,
             components.path.isEmpty,
             components.query == nil,
             components.fragment == nil,
@@ -384,11 +393,28 @@ struct IrohaConnectSigningReview {
     let request: IrohaConnectSigningRequest
     static let maximumMessageBytes = 4096
     let order: ConnectOrder?
+    let bridgeTransfer: ConnectBridgeTransfer?
     let toriiMessage: String?
+    private let isBridge: Bool
 
-    init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), now: Date = Date()) {
+    init(request: IrohaConnectSigningRequest, launch: IrohaConnectLaunch, key: Data, now: Date) {
+        self.init(request: request, key: key, network: launch.network.bytes, isBridge: launch.isBridge, now: now)
+    }
+
+    /// The bridge's network signs bridge transfers only, and the other network everything but them.
+    init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), isBridge: Bool = false, now: Date = Date()) {
         self.request = request
+        self.isBridge = isBridge
         let time = UInt64(exactly: (now.timeIntervalSince1970 * 1000).rounded(.down))
+        if isBridge {
+            order = nil
+            toriiMessage = nil
+            if case let .transaction(bytes) = request, let time {
+                bridgeTransfer = try? ConnectBridgeTransfer(payload: bytes, controllerKey: key, network: network, now: time)
+            } else { bridgeTransfer = nil }
+            return
+        }
+        bridgeTransfer = nil
         if case let .transaction(bytes) = request, let time {
             order = try? ConnectOrder(payload: bytes, controllerKey: key, network: network, now: time)
         } else { order = nil }
@@ -428,7 +454,7 @@ struct IrohaConnectSigningReview {
     }
 
     var readableMessage: String? {
-        guard case let .raw(domain, bytes) = request else { return nil }
+        guard !isBridge, case let .raw(domain, bytes) = request else { return nil }
         if domain == IrohaConnectPermissions.torii { return toriiMessage }
         guard !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
               !isTransactionDigestLength,
@@ -442,9 +468,13 @@ struct IrohaConnectSigningReview {
         return text
     }
 
-    var canSign: Bool { order != nil || readableMessage != nil }
+    /// What the account key signs for a transaction that the wallet can show.
+    var transactionDigest: Data? { order?.signingDigest ?? bridgeTransfer?.signingDigest }
+    var canSign: Bool { transactionDigest != nil || readableMessage != nil }
     var unavailableReason: String {
         switch request {
+        case .transaction where isBridge:
+            return "This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed."
         case .transaction:
             return "This transaction is expired, invalid or outside the supported Uranai buy and sell flows. Nothing has been signed."
         case .raw where isTransactionDigestLength:
@@ -1203,6 +1233,15 @@ enum IrohaConnectCrypto {
     }
 }
 
+extension Data {
+    var base64URLString: String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
 private extension Data {
     init?(strictHex value: String) {
         self.init()
@@ -1234,13 +1273,6 @@ private extension Data {
             throw IrohaConnectError.invalidURI("\(label) has the wrong length or encoding")
         }
         self = decoded
-    }
-
-    var base64URLString: String {
-        base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
     }
 
     var hexString: String { map { String(format: "%02x", $0) }.joined() }

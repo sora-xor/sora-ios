@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Folytatás előtt ellenőrizd az átutalás adatait. Ne küldd el újra.";
 "Transfer complete. No further action needed." = "Az átutalás befejeződött. Nincs több teendőd.";
 "Clear filters" = "Szűrők törlése";
+"Request approval for bridge transfers" = "Jóváhagyás kérése a hídon át küldött utalásokhoz";
+"Review bridge transfer" = "Hídon át küldött utalás ellenőrzése";
+"Approve this bridge transfer?" = "Jóváhagyja ezt a hídon át küldött utalást?";
+"To network" = "Célhálózat";
+"Maximum fee" = "Maximális díj";
+"Transfer limit" = "Utalási korlát";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Ez több mint 1000 %@. A híd kezdetben ezzel az utalásonkénti korláttal működik, és a nagyobb összeget elutasítja, amíg a SORA Parlament meg nem emeli.";
+"Verify the amount, destination network, recipient and fee before signing." = "Aláírás előtt ellenőrizze az összeget, a célhálózatot, a címzettet és a díjat.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Ez a tranzakció lejárt, érvénytelen vagy nem támogatott hídutalás. Semmi sem lett aláírva.";
+"Bridge route revision" = "A hídútvonal verziója";

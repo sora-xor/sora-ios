@@ -356,7 +356,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
 
 @MainActor
 @available(iOS 26, macOS 26, *)
-private final class ConnectScreenFixture {
+final class ConnectScreenFixture {
     let launch: IrohaConnectLaunch
     let appPrivate: MLKEM768.PrivateKey
     let signingKey: Curve25519.Signing.PrivateKey
@@ -393,7 +393,8 @@ private final class ConnectScreenFixture {
             }, now: { [unowned self] in self.now }
         )
     }()
-    init(age: TimeInterval, version: Int = 1) throws {
+    init(age: TimeInterval, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
+         node: String = "https://taira.sora.org", bridgeNetworkId: String? = nil) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appPrivate = try MLKEM768.PrivateKey.generate()
@@ -401,13 +402,13 @@ private final class ConnectScreenFixture {
         signingKey = try Curve25519.Signing.PrivateKey(rawRepresentation:
             XCTUnwrap(Data(base64Encoded: "zPMdheOzKkvqWZh84MeOO44tuTiBRoqyQ1/kXVydzVM=")))
         account = IrohaConnectWalletContext(walletId: "fixture-wallet", networkId: .taira, accountId: "fixture-account-i105", publicKey: signingKey.publicKey.rawRepresentation)
-        let network = try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId), nonce = Data((0..<16).map { UInt8($0) })
+        let network = try IrohaConnectNetworkLiteral(networkId), nonce = Data((0..<16).map { UInt8($0) })
         let sid = try (Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
         var url = URLComponents(); url.scheme = "irohaconnect"; url.host = "connect"
-        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: "https://taira.sora.org"), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)].filter { version == 1 || $0.name != "app_pk" }
+        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: node), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)].filter { version == 1 || $0.name != "app_pk" }
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         now = start
-        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), receivedAt: start.addingTimeInterval(-age))
+        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), bridgeNetworkId: bridgeNetworkId, receivedAt: start.addingTimeInterval(-age))
         window.rootViewController = UIViewController()
     }
     deinit { keys?.wipe(); try? FileManager.default.removeItem(at: directory) }
@@ -443,7 +444,7 @@ private final class ConnectScreenFixture {
     var text: String { descendants(screen.view).compactMap { ($0 as? UILabel)?.text ?? ($0 as? UITextView)?.text }.joined(separator: "\n") }
     var visibleText: String { descendants(screen.view).filter { !$0.isHidden }.compactMap { ($0 as? UILabel)?.text ?? ($0 as? UITextView)?.text }.joined(separator: "\n") }
 }
-private final class ConnectScreenAuth: IrohaConnectAuthenticating {
+final class ConnectScreenAuth: IrohaConnectAuthenticating {
     var completions: [(Result<Void, Error>) -> Void] = []; var reasons: [String] = []
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void) { reasons.append(reason); completions.append(completion) }
     func finish(_ result: Result<Void, Error>) { completions.removeFirst()(result) }
@@ -454,7 +455,7 @@ private final class ConnectScreenAuth: IrohaConnectAuthenticating {
         return completion
     }
 }
-private final class ConnectScreenSocket: IrohaConnectTransport {
+final class ConnectScreenSocket: IrohaConnectTransport {
     var onOpen: (() -> Void)?, onData: ((Data) -> Void)?, onClosed: ((String) -> Void)?, onFailure: ((Error) -> Void)?
     var connects = 0, cancels = 0; var sent: [Data] = []
     func connect() { connects += 1 }; func send(_ data: Data) { sent.append(data) }; func cancel() { cancels += 1 }

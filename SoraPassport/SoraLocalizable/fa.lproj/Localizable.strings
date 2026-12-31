@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "پیش از ادامه، جزئیات انتقال را بررسی کنید. دوباره ارسال نکنید.";
 "Transfer complete. No further action needed." = "انتقال انجام شد. نیازی به اقدام دیگری نیست.";
 "Clear filters" = "پاک کردن فیلترها";
+"Request approval for bridge transfers" = "درخواست تأیید انتقال از طریق پل";
+"Review bridge transfer" = "بررسی انتقال از طریق پل";
+"Approve this bridge transfer?" = "این انتقال از طریق پل تأیید شود؟";
+"To network" = "به شبکه";
+"Maximum fee" = "حداکثر کارمزد";
+"Transfer limit" = "سقف انتقال";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "این بیش از 1,000 %@ است. پل با همین سقف برای هر انتقال آغاز می‌کند و تا زمانی که پارلمان SORA آن را بالا ببرد، مقدار بیشتر را رد می‌کند.";
+"Verify the amount, destination network, recipient and fee before signing." = "پیش از امضا، مقدار، شبکهٔ مقصد، گیرنده و کارمزد را بررسی کنید.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "این تراکنش منقضی شده، نامعتبر است یا انتقال پشتیبانی‌شده از طریق پل نیست. چیزی امضا نشده است.";
+"Bridge route revision" = "نسخهٔ مسیر پل";

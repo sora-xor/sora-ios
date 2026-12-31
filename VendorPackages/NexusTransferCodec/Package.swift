@@ -21,6 +21,7 @@ let package = Package(
                 linkerSettings: [.linkedLibrary("nexus_signing")]),
         .testTarget(name: "NexusTransferCodecTests", dependencies: ["NexusTransferCodec", "NexusSigningRegistration"],
                     resources: [.copy("transfer.json"), .copy("transfer-ml-dsa.json"), .copy("taira-transfers.json"),
-                                .copy("account-ids.json"), .copy("faucet-prepared.json"), .copy("faucet-prepared-existing.json"), .copy("iroha-signatures.json")])
+                                .copy("account-ids.json"), .copy("faucet-prepared.json"), .copy("faucet-prepared-existing.json"), .copy("iroha-signatures.json"),
+                                .copy("bridge-transfer.json")])
     ]
 )

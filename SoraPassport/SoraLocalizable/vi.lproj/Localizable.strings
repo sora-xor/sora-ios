@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Kiểm tra chi tiết giao dịch trước khi tiếp tục. Không gửi lại.";
 "Transfer complete. No further action needed." = "Đã chuyển xong. Bạn không cần làm gì thêm.";
 "Clear filters" = "Xóa bộ lọc";
+"Request approval for bridge transfers" = "Yêu cầu phê duyệt chuyển tiền qua cầu";
+"Review bridge transfer" = "Xem lại giao dịch chuyển qua cầu";
+"Approve this bridge transfer?" = "Phê duyệt giao dịch chuyển qua cầu này?";
+"To network" = "Đến mạng";
+"Maximum fee" = "Phí tối đa";
+"Transfer limit" = "Giới hạn chuyển";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Số này lớn hơn 1.000 %@. Ban đầu cầu giới hạn mỗi lần chuyển ở mức đó và từ chối số lớn hơn cho đến khi Nghị viện SORA nâng lên.";
+"Verify the amount, destination network, recipient and fee before signing." = "Kiểm tra số lượng, mạng đích, người nhận và phí trước khi ký.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Giao dịch này đã hết hạn, không hợp lệ hoặc không phải là giao dịch chuyển qua cầu được hỗ trợ. Chưa có gì được ký.";
+"Bridge route revision" = "Phiên bản tuyến cầu";

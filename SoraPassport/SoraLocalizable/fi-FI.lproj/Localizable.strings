@@ -942,3 +942,13 @@
 "Check the transfer details before taking further action. Do not send again." = "Tarkista siirron tiedot ennen jatkamista. Älä lähetä uudelleen.";
 "Transfer complete. No further action needed." = "Siirto on valmis. Sinun ei tarvitse tehdä muuta.";
 "Clear filters" = "Tyhjennä suodattimet";
+"Request approval for bridge transfers" = "Pyydä hyväksyntää siltasiirroille";
+"Review bridge transfer" = "Tarkista siltasiirto";
+"Approve this bridge transfer?" = "Hyväksytäänkö tämä siltasiirto?";
+"To network" = "Verkkoon";
+"Maximum fee" = "Enimmäismaksu";
+"Transfer limit" = "Siirtoraja";
+"This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Tämä on enemmän kuin 1 000 %@. Silta aloittaa tällä siirtokohtaisella rajalla ja hylkää suuremmat siirrot, kunnes SORA-parlamentti nostaa rajaa.";
+"Verify the amount, destination network, recipient and fee before signing." = "Tarkista määrä, kohdeverkko, vastaanottaja ja maksu ennen allekirjoittamista.";
+"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu siltasiirto. Mitään ei ole allekirjoitettu.";
+"Bridge route revision" = "Siltareitin versio";

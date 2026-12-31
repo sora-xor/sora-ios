@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
-private enum Invalid: Error { case payload }
-private func require(_ ok: Bool) throws {
+enum Invalid: Error { case payload }
+func require(_ ok: Bool) throws {
     guard ok else { throw Invalid.payload }
 }
 
@@ -70,7 +70,7 @@ public enum ConnectIdentity {
 }
 
 // Bounded reader for compact Norito. Every sub-reader must be exhausted.
-private final class Archive {
+final class Archive {
     private var data: Data
     init(_ data: Data) { self.data = data }
     func take(_ n: Int) throws -> Data {
@@ -172,7 +172,7 @@ private final class Archive {
     }
 }
 
-private extension Data {
+extension Data {
     var hexValue: String { map { String(format: "%02x", $0) }.joined() }
     var markedDigest: Data {
         var hash = Blake2b.hash256(self)
@@ -198,20 +198,12 @@ public struct ConnectOrder {
     public let signingDigest: Data
     public static let codeHash = "11ce5227443125c771356e8e2f62f48d73ef023becb419ce22cf0dcb8fd15181"
     public static let abiHash = "53704f53d8ca5eef21077f3f678b89dcd3d248a7ad25eb5e33514743dcd72ca5"
-    private static let asset = "0187015a010d01fb0159019801410167019201b1016e0130018201950137012d"
 
     public init(payload: Data, controllerKey: Data, network: Data, now: UInt64) throws {
         try require(payload.count <= 16384 && network == TairaClient.networkBytes)
-        let tx = try Archive(payload).fields(9)
-        try require(tx[0] == Data([0,0,0,0,32]) + network)
-        try require(try Archive(tx[1]).vec() == ConnectIdentity.controller(controllerKey))
-        let created = try tx[2].uint(8)
-        let expiry = Archive(tx[4])
-        try expiry.match([1])
-        let ttl = try expiry.one().uint(8)
-        try require(ttl > 0 && ttl <= 900000 && created <= UInt64.max - ttl)
-        try require(created > 0 && (created <= now || created - now <= 15000) && now < created + ttl && tx[5] == Data([0]) && tx[8] == Data([0]))
-        let exec = Archive(tx[3])
+        let header = try ConnectHeader(payload: payload, controllerKey: controllerKey, network: network, now: now)
+        try require(header.nonce == nil)
+        let exec = Archive(header.executable)
         try exec.match([4,0,0,0])
         let batch = try Archive(exec.one())
         let count = try batch.le(8)
@@ -258,7 +250,7 @@ public struct ConnectOrder {
             try wire.match([2,0,0,0])
             let payment = try Archive(wire.one()).fields(3)
             let source = try Archive(payment[0]).fields(3)
-            try require(source[0] == tx[1] && source[1].hexValue == Self.asset && source[2] == Data(count: 4))
+            try require(source[0] == header.authority && source[1].hexValue == ConnectFees.xor && source[2] == Data(count: 4))
             let amount = try Archive(payment[1]).fields(2)
             try require(try Archive(amount[0]).number() == cash && amount[1] == Data(count: 4))
             try require(try Archive(payment[2]).vec() == vault)
@@ -272,8 +264,8 @@ public struct ConnectOrder {
             payloadJSON = #"{"market_id":"\#(market)","min_collateral_out":"\#(minimum)","outcome_index":"\#(outcome)","shares_in":"\#(shares)"}"#
             details = "Shares to sell: \(shares)\nMinimum proceeds: \(minimum) XOR before fees"
         }
-        let fee = try Self.fee(tx[6])
-        let sourceLabel = try Self.metadata(tx[7], address: address, instruction: instruction, record: record, payload: payloadJSON)
+        let fee = try Self.fee(header.fees)
+        let sourceLabel = try Self.metadata(header.metadata, address: address, instruction: instruction, record: record, payload: payloadJSON)
         signingDigest = payload.markedDigest
         message = """
         Uranai · \(side == .buy ? "Buy" : "Sell") on Taira
@@ -285,39 +277,17 @@ public struct ConnectOrder {
         Contract: \(address)
         Code: \(Self.codeHash)
         ABI: \(Self.abiHash)
-        Expires (Unix ms): \(created + ttl)
+        Expires (Unix ms): \(header.expires)
         Transaction digest: \(signingDigest.hexValue)\(sourceLabel)
         """
     }
 
     private static func fee(_ bytes: Data) throws -> String {
-        let policy = Archive(bytes)
-        try policy.match([0,0,0,0])
-        let payment = try Archive(policy.one()).fields(2)
-        let fees = Archive(payment[0])
-        let count = try fees.le(8)
-        try require(count <= 2)
-        var caps = [String]()
-        var previous = -1
-        for _ in 0..<count {
-            let item = try Archive(fees.field()).fields(3)
-            let kind = try item[0].uint(4)
-            try require(kind <= 1 && Int(kind) > previous && item[1].hexValue == asset)
-            previous = Int(kind)
-            let quantity = try Archive(item[2]).fields(2)
-            let scale = try quantity[1].uint(4)
-            try require(scale <= 9) // XOR_QUANTITY_SCALE in iroha_primitives.
-            let value = try Archive(quantity[0]).decimal(scale: scale)
-            try require(value != "0")
-            caps.append((kind == 0 ? "Nexus fee cap: " : "Pipeline gas fee cap: ") + value)
-        }
-        try fees.end()
+        let fees = try ConnectFees(bytes)
+        guard let gas = fees.gas else { throw Invalid.payload }
+        var caps = fees.caps.map { ($0.isNexus ? "Nexus fee cap: " : "Pipeline gas fee cap: ") + $0.amount }
         if caps.isEmpty { caps.append("Fee cap: 0") }
-        let gas = Archive(payment[1])
-        try gas.match([1])
-        let limit = try gas.one().uint(8)
-        try require(limit > 0 && limit <= 9_007_199_254_740_991)
-        caps.append("Gas limit: \(limit)")
+        caps.append("Gas limit: \(gas)")
         return caps.joined(separator: "\n")
     }
 

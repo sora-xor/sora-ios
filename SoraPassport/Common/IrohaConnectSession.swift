@@ -257,6 +257,9 @@ final class IrohaConnectSessionEngine {
                 throw closeWithViolation("first frame is not the bound Open request")
             }
             try permissions?.validate()
+            guard !launch.isBridge || permissions?.methods.contains("sign_raw") != true else {
+                throw closeWithViolation("the bridge network signs transactions only")
+            }
             if let metadata {
                 try validate(metadata: metadata)
             }
@@ -406,7 +409,7 @@ final class IrohaConnectSessionEngine {
         guard pending.isFresh(at: now) else { return try expiredSignature() }
 
         let request = pending.request
-        let review = IrohaConnectSigningReview(request: request, key: account.publicKey, network: launch.network.bytes, now: now)
+        let review = IrohaConnectSigningReview(request: request, launch: launch, key: account.publicKey, now: now)
         guard review.canSign else {
             return try IrohaConnectSignatureResponse(
                 frame: encryptedOutbound(.signError(code: "UNREADABLE_REQUEST", message: review.unavailableReason)),
@@ -416,8 +419,8 @@ final class IrohaConnectSessionEngine {
         let input: Data, verificationKey: Data
         switch request {
         case .transaction:
-            guard let order = review.order, registration == nil else { throw closeWithViolation("invalid order") }
-            input = order.signingDigest
+            guard let digest = review.transactionDigest, registration == nil else { throw closeWithViolation("invalid order") }
+            input = digest
             verificationKey = account.publicKey
         case let .raw(domain, bytes):
             guard let registration else { throw closeWithViolation("missing registered signing key") }
