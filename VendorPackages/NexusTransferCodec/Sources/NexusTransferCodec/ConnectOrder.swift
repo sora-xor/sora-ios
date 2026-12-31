@@ -196,7 +196,7 @@ public struct ConnectOrder {
     public let side: Side
     public let message: String
     public let signingDigest: Data
-    public static let codeHash = "fd78c0f81f73f064327957839b7fc23dd231a6073f901e2c21c2620600bc7f2d"
+    public static let codeHash = "11ce5227443125c771356e8e2f62f48d73ef023becb419ce22cf0dcb8fd15181"
     public static let abiHash = "53704f53d8ca5eef21077f3f678b89dcd3d248a7ad25eb5e33514743dcd72ca5"
     private static let asset = "0187015a010d01fb0159019801410167019201b1016e0130018201950137012d"
 
