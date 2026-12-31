@@ -441,6 +441,17 @@ final class HashiBridgeServiceTests: XCTestCase {
         XCTAssertEqual(HashiBridgeStatusKind.kind(for: transfer), .readyToClaim)
         XCTAssertEqual(HashiBridgeProgressViewController.action(for: transfer, isRunning: false), .claim)
 
+        let guidance = HashiBridgeProgressViewController.guidanceText(for: transfer, kind: .readyToClaim, action: .claim)
+        XCTAssertEqual(guidance, WalletUX.text("Review the Ethereum fee and confirm the claim to receive your tokens."))
+        XCTAssertNotEqual(guidance, HashiBridgeProgressViewController.guidanceText(for: transfer, kind: .pausedByBridge, action: .none))
+        var failed = transfer
+        for reason in ["replaced", "notIncluded", "depositReverted", "notSent"] {
+            failed.error = reason
+            XCTAssertNil(HashiBridgeProgressViewController.guidanceText(for: failed, kind: .failed, action: .none), reason)
+        }
+        failed.error = "bridgeFailed"
+        XCTAssertNotNil(HashiBridgeProgressViewController.guidanceText(for: failed, kind: .failed, action: .none))
+
         // A third launch still offers the claim, and still has signed nothing.
         let again = try harness.makeService()
         let waiting = try await again.refresh(started.id)

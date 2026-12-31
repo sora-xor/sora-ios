@@ -71,6 +71,7 @@ final class HashiBridgeProgressViewController: UIViewController {
     private let routeLabel = HashiBridgeUI.label("", FontType.textBoldS, .subheadline, color: Lit.lacquerText)
     private let statusLabel = HashiBridgeUI.label("", FontType.headline2, .headline)
     private let stepsStack = HashiBridgeUI.stack([], spacing: 16)
+    private let guidance = HashiBridgeUI.label("", FontType.textM, .body, color: PortfolioTheme.textSecondary)
     private let messageLabel = HashiBridgeUI.label("", FontType.textS, .footnote, color: PortfolioTheme.textSecondary)
     private lazy var actionButton: UIButton = WalletUX.button(HashiBridgeL10n.receiveOnEthereum, primary: true) { [weak self] in
         self?.performAction()
@@ -103,6 +104,8 @@ final class HashiBridgeProgressViewController: UIViewController {
         statusLabel.accessibilityIdentifier = "hashi.progress.status"
         messageLabel.accessibilityIdentifier = "hashi.progress.message"
         content.addArrangedSubview(HashiBridgeUI.stack([amountLabel, routeLabel, statusLabel], spacing: 4))
+        guidance.accessibilityIdentifier = "hashi.progress.guidance"
+        content.addArrangedSubview(guidance)
         content.addArrangedSubview(HashiBridgeUI.card(stepsStack))
         content.addArrangedSubview(messageLabel)
         actionButton.accessibilityIdentifier = "hashi.progress.action"
@@ -148,6 +151,8 @@ final class HashiBridgeProgressViewController: UIViewController {
         messageLabel.isHidden = reason == nil
         messageLabel.textColor = (transfer.state == .failed || message != nil) ? Lit.lacquerText : PortfolioTheme.textSecondary
         action = Self.action(for: transfer, isRunning: running)
+        guidance.text = Self.guidanceText(for: transfer, kind: kind, action: action)
+        guidance.isHidden = guidance.text == nil
         switch action {
         case .none:
             actionButton.isHidden = !transfer.state.isTerminal
@@ -275,6 +280,37 @@ final class HashiBridgeProgressViewController: UIViewController {
             return .speedUp
         }
         return .none
+    }
+
+    /// Reflect the action offered by the service. Never prompt a second send while a request is watched.
+    nonisolated static func guidanceText(for transfer: HashiBridgeTransfer, kind: HashiBridgeStatusKind,
+                                         action: HashiBridgeProgressAction) -> String? {
+        switch kind {
+        case .pausedByBridge, .needsOperators:
+            return WalletUX.text("The bridge must resume before this transfer can proceed. Do not send again.")
+        case .failed:
+            // The reason on the same page already says whether to try again. Only the bridge's own failure leaves it open.
+            guard transfer.error == nil || transfer.error == "bridgeFailed" else { return nil }
+            return WalletUX.text("Check the transfer details before taking further action. Do not send again.")
+        case .notSentWatched:
+            return transfer.error == nil ? HashiBridgeL10n.watchedUntilEraEnds : nil
+        case .claimed, .alreadyClaimed, .receivedOnSora:
+            return WalletUX.text("Transfer complete. No further action needed.")
+        case .readyToClaim where action == .claim:
+            return WalletUX.text("Review the Ethereum fee and confirm the claim to receive your tokens.")
+        case .waitingForOwner where action == .continueIncoming:
+            return WalletUX.text("Review the next Ethereum transaction to continue the deposit.")
+        case .waitingSigners:
+            return transfer.direction == .outgoing
+                ? WalletUX.text("Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum.")
+                : WalletUX.text("Waiting for the bridge to credit the SORA account. No action needed.")
+        case .submitted, .waitingConfirmations, .claiming, .approving:
+            return transfer.state == .soraSubmitted
+                ? WalletUX.text("Waiting for SORA to confirm the transfer. No action needed yet.")
+                : WalletUX.text("Waiting for Ethereum confirmation. Do not start a new transfer.")
+        default:
+            return WalletUX.text("Check the transfer details before taking further action. Do not send again.")
+        }
     }
 
     nonisolated static func statusText(_ transfer: HashiBridgeTransfer, isRunning: Bool = false) -> String {
