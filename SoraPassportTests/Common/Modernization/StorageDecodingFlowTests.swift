@@ -216,6 +216,113 @@ extension StorageDecodingFlowTests {
         XCTAssertEqual(engine.pages.map(\.count), [1_000, 1]); XCTAssertEqual(rows.map(\.key), keys)
         XCTAssertEqual(rows.compactMap(\.value).map(\.value), Array(repeating: BigUInt(17), count: 1_001))
     }
+    func testRemoteReadSnapshotsKeysOnceAndRestoresRepeatedPositionsAndNulls() async throws {
+        let engine = StorageQueryFixtureEngine()
+        let first = Data([0xab]), second = Data([0xcd]), third = Data([0xef])
+        let requested = [first, second, third, first, second]
+        let a = bytes(3), b = bytes(7)
+        engine.changes = { _ in
+            [["EF", b.toHex()], ["0xCD", NSNull()], ["0xab", a.toHex(includePrefix: true)]]
+        }
+        var reads = 0
+        let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+            engine: engine, keys: {
+                reads += 1
+                return requested
+            }, factory: { try Self.coder.get() }, storagePath: .totalIssuance, at: Data(repeating: 9, count: 32)
+        )
+
+        let rows = try await run(wrapper)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(engine.pages, [["0xab", "0xcd", "0xef"]])
+        XCTAssertEqual(rows.map(\.key), requested)
+        XCTAssertEqual(rows.map(\.data), [a, nil, b, a, nil])
+        XCTAssertEqual(rows.map { $0.value?.value }, [3, 0, 7, 3, 0])
+    }
+    func testRemoteReadRejectsAmbiguousOrCorruptChangesBeforeRuntimeDecoding() async throws {
+        let valid = bytes(3).toHex(includePrefix: true)
+        let malformed: [[[Any]]] = [
+            [],
+            [["0xaa", valid]],
+            [["0xaa", valid], ["0xbb", valid], ["0xaa", NSNull()]],
+            [["0xaa", valid], ["AA", NSNull()]],
+            [["0xaa", valid], ["0xcc", valid]],
+            [["0xaa", valid], ["0xbb"]],
+            [["0xaa", valid], ["0xbb", "0xgg"]],
+            [["0xaa", valid], ["0xbb", "0x001"]],
+            [["0xaa", valid], [NSNull(), valid]],
+        ]
+        for changes in malformed {
+            let engine = StorageQueryFixtureEngine()
+            engine.changes = { _ in changes }
+            let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+                engine: engine, keys: { [Data([0xaa]), Data([0xbb])] },
+                factory: { XCTFail("Invalid changes reached the decoder"); return try Self.coder.get() },
+                storagePath: .totalIssuance
+            )
+            do { _ = try await run(wrapper); XCTFail("Invalid storage read succeeded") }
+            catch StorageReadError.invalidResponse {}
+            XCTAssertEqual(engine.pages.count, 1)
+        }
+    }
+    func testRemoteReadRequiresOneChangeSetWithAValidBlock() async throws {
+        let changes = [["0xaa", bytes(1).toHex()]]
+        let block = "0x" + String(repeating: "09", count: 32)
+        let invalid: [[[String: Any]]] = [
+            [],
+            [["changes": changes]],
+            [["block": "0x09", "changes": changes]],
+            [["block": block]],
+            [["block": block, "changes": changes], ["block": block, "changes": []]],
+        ]
+        for response in invalid {
+            let engine = StorageQueryFixtureEngine()
+            engine.response = response
+            let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+                engine: engine, keys: { [Data([0xaa])] }, factory: { try Self.coder.get() },
+                storagePath: .totalIssuance
+            )
+            do { _ = try await run(wrapper); XCTFail("Invalid change set succeeded") }
+            catch StorageReadError.invalidResponse {}
+            XCTAssertEqual(engine.pages.count, 1)
+        }
+    }
+    func testRemoteReadRejectsKeysSwappedBetweenPages() async throws {
+        let engine = StorageQueryFixtureEngine()
+        let keys = (0..<1_001).map { Data([UInt8($0 & 255), UInt8($0 >> 8)]) }
+        let first = keys[0].toHex(includePrefix: true)
+        let last = keys[1_000].toHex(includePrefix: true)
+        engine.changes = { page in
+            page.map { key in [key == first ? last : (key == last ? first : key), NSNull()] }
+        }
+        let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+            engine: engine, keys: { keys }, factory: { try Self.coder.get() }, storagePath: .totalIssuance
+        )
+        do { _ = try await run(wrapper); XCTFail("Accepted a response from the wrong page") }
+        catch StorageReadError.invalidResponse {}
+        XCTAssertEqual(engine.pages.map(\.count), [1_000, 1])
+    }
+    func testRemoteReadRejectsAnAnswerFromADifferentBlock() async throws {
+        let engine = StorageQueryFixtureEngine()
+        engine.value = bytes(7)
+        let block = Data(repeating: 8, count: 32)
+        let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+            engine: engine, keys: { [Data([1])] }, factory: { try Self.coder.get() },
+            storagePath: .totalIssuance, at: block
+        )
+        do { _ = try await run(wrapper); XCTFail("Accepted storage from another block") }
+        catch StorageReadError.invalidResponse {}
+        XCTAssertEqual(engine.blocks, [block.toHex(includePrefix: true)])
+    }
+    func testRemoteReadWithNoKeysSkipsRPC() async throws {
+        let engine = StorageQueryFixtureEngine()
+        let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(
+            engine: engine, keys: { [] }, factory: { try Self.coder.get() }, storagePath: .totalIssuance
+        )
+        let rows = try await run(wrapper)
+        XCTAssertTrue(rows.isEmpty)
+        XCTAssertTrue(engine.pages.isEmpty)
+    }
     func testRemoteStorageFailureCannotBecomeAnEmptySuccessfulRead() async {
         let engine = StorageQueryFixtureEngine(); engine.failure = LocalStorageFailure.offline
         let wrapper: CompoundOperationWrapper<[StorageResponse<Value>]> = remoteFactory().queryItems(engine: engine,
@@ -228,6 +335,8 @@ private final class StorageQueryFixtureEngine: JSONRPCEngine {
     var url: URL? = URL(string: "wss://storage-query.fixture.invalid")
     var pendingEngineRequests: [JSONRPCRequest] { [] }
     var value = Data(), failure: Error?
+    var changes: (([String]) -> [[Any]])?
+    var response: [[String: Any]]?
     private(set) var pages = [[String]](), blocks = [String?]()
     func callMethod<P: Codable, T: Decodable>(_ method: String, params: P?, options: JSONRPCOptions, completion closure: ((Result<T, Error>) -> Void)?) throws -> UInt16 {
         XCTAssertEqual(method, SoraPassport.RPCMethod.queryStorageAt)
@@ -237,8 +346,8 @@ private final class StorageQueryFixtureEngine: JSONRPCEngine {
         pages.append(keys); blocks.append(request.count > 1 ? request[1] as? String : nil)
         let result = Result<T, Error> {
             if let failure { throw failure }
-            let changes = keys.reversed().map { [$0, value.toHex(includePrefix: true)] }
-            let response: [[String: Any]] = [["block": "0x" + String(repeating: "09", count: 32), "changes": changes]]
+            let changes = self.changes?(keys) ?? keys.reversed().map { [$0, value.toHex(includePrefix: true)] }
+            let response = self.response ?? [["block": "0x" + String(repeating: "09", count: 32), "changes": changes]]
             return try JSONDecoder.scaleCompatible(snakeCase: false).decode(T.self, from: JSONSerialization.data(withJSONObject: response))
         }
         closure?(result)
@@ -249,4 +358,136 @@ private final class StorageQueryFixtureEngine: JSONRPCEngine {
     func generateRequestId() -> UInt16 { 1 }
     func addSubscription(_ subscription: JSONRPCSubscribing) { XCTFail("Storage queries must not subscribe") }
     func connectIfNeeded() {}; func disconnectIfNeeded() {}; func unsubsribe(_ identifier: UInt16) throws {}
+}
+
+final class StorageBatchLifecycleTests: XCTestCase {
+    private final class Manager: OperationManagerProtocol {
+        var enqueue: ([Operation]) -> Void = { _ in XCTFail("Unexpected work") }
+
+        func enqueue(operations: [Operation], in mode: OperationMode) {
+            enqueue(operations)
+        }
+    }
+
+    func testEmptyBatchReturnsImmediatelyWithoutEnqueuingAnOperation() {
+        let batch = OperationCombiningService<Int>(operationManager: Manager()) { [] }
+        var rows: [Int]?
+        batch.start { rows = try? $0.get() }
+        XCTAssertEqual(rows, [])
+        XCTAssertEqual(batch.state, .finished)
+    }
+
+    func testOneChildNeedsNoJoinAndCannotBeSubmittedTwice() {
+        let manager = Manager()
+        var submitted = [Operation]()
+        manager.enqueue = { submitted += $0 }
+        let target = ClosureOperation { 17 }
+        let batch = OperationCombiningService(operationManager: manager) {
+            [CompoundOperationWrapper(targetOperation: target)]
+        }
+        let done = expectation(description: "single result")
+        batch.start { result in
+            XCTAssertEqual(try? result.get(), [17])
+            done.fulfill()
+        }
+        XCTAssertEqual(batch.state, .running)
+        batch.start { result in
+            guard case .failure(OperationCombiningServiceError.alreadyRunningOrFinished) = result else {
+                return XCTFail("A second start must fail")
+            }
+        }
+        XCTAssertEqual(submitted.count, 1)
+        XCTAssertTrue(submitted.first === target)
+        target.start()
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(batch.state, .finished)
+    }
+
+    func testExistingCompletionAndInputOrderSurviveTheJoin() {
+        let first = ClosureOperation { 1 }
+        let second = ClosureOperation { 2 }
+        first.addDependency(second)
+        let original = expectation(description: "original completion")
+        first.completionBlock = { original.fulfill() }
+        let batch = OperationCombiningService(operationManager: OperationManager()) {
+            [CompoundOperationWrapper(targetOperation: first), CompoundOperationWrapper(targetOperation: second)]
+        }
+        let done = expectation(description: "both values")
+        batch.start { result in
+            XCTAssertEqual(try? result.get(), [1, 2])
+            done.fulfill()
+        }
+        wait(for: [original, done], timeout: 3)
+    }
+
+    func testSetupFailureIsTerminalAndPreservesTheError() {
+        let batch = OperationCombiningService<Int>(operationManager: Manager()) {
+            throw LocalStorageFailure.offline
+        }
+        batch.start { result in
+            guard case .failure(LocalStorageFailure.offline) = result else { return XCTFail("Lost setup error") }
+        }
+        XCTAssertEqual(batch.state, .finished)
+        batch.start { result in
+            guard case .failure(OperationCombiningServiceError.alreadyRunningOrFinished) = result else {
+                return XCTFail("Retried a finished batch")
+            }
+        }
+    }
+
+    func testCancellationDuringSetupDiscardsTheUnsubmittedBatch() {
+        let child = ClosureOperation { 3 }
+        weak var assembling: OperationCombiningService<Int>?
+        let batch = OperationCombiningService(operationManager: Manager()) {
+            assembling?.cancel()
+            return [CompoundOperationWrapper(targetOperation: child)]
+        }
+        assembling = batch
+        var calls = 0
+        batch.start { result in
+            calls += 1
+            guard case .failure(is CancellationError) = result else { return XCTFail("Lost cancellation") }
+            assembling?.cancel()
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(child.isCancelled)
+        XCTAssertEqual(batch.state, .finished)
+    }
+
+    func testAsyncParentReturnsBeforeChildrenFinishAndCancelsTheWholeGraph() {
+        let manager = Manager()
+        let queue = OperationQueue()
+        queue.isSuspended = true
+        defer { queue.isSuspended = false }
+        let submitted = expectation(description: "children queued")
+        manager.enqueue = { operations in
+            queue.addOperations(operations, waitUntilFinished: false)
+            submitted.fulfill()
+        }
+        let dependency = BlockOperation { XCTFail("Cancelled dependency ran") }
+        let target = ClosureOperation { XCTFail("Cancelled target ran"); return 1 }
+        target.addDependency(dependency)
+        let batch = OperationCombiningService(operationManager: manager) {
+            [CompoundOperationWrapper(targetOperation: target, dependencies: [dependency])]
+        }
+        let parent = batch.longrunOperation()
+        guard parent.isAsynchronous else { return XCTFail("A batch must not block the calling thread") }
+        let finished = expectation(description: "parent cancelled")
+        parent.completionBlock = { finished.fulfill() }
+        let returned = expectation(description: "start returned")
+        DispatchQueue.global().async {
+            parent.start()
+            returned.fulfill()
+        }
+        wait(for: [submitted, returned], timeout: 3)
+        XCTAssertTrue(parent.isExecuting)
+        parent.cancel()
+        wait(for: [finished], timeout: 3)
+        XCTAssertTrue(target.isCancelled)
+        XCTAssertTrue(dependency.isCancelled)
+        XCTAssertEqual(batch.state, .finished)
+        queue.isSuspended = false
+        queue.waitUntilAllOperationsAreFinished()
+        XCTAssertNil(parent.result)
+    }
 }

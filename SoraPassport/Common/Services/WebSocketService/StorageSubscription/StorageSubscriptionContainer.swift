@@ -16,7 +16,6 @@
 // limitations under the License.
 
 import Foundation
-import RobinHood
 import SSFUtils
 import SSFStorageQueryKitFixed
 
@@ -25,6 +24,8 @@ final class StorageSubscriptionContainer: WebSocketSubscribing {
     let engine: JSONRPCEngine
     let logger: LoggerProtocol
 
+    private let childrenByKey: [Data: [StorageChildSubscribing]]
+    private let longestKey: Int
     private var subscriptionId: UInt16?
 
     init(
@@ -36,16 +37,26 @@ final class StorageSubscriptionContainer: WebSocketSubscribing {
         self.engine = engine
         self.logger = logger
 
-        subscribe()
+        var groups: [Data: [StorageChildSubscribing]] = [:]
+        var keys: [Data] = []
+        for child in children {
+            let key = child.remoteStorageKey
+            guard !key.isEmpty else { continue }
+            if groups[key] == nil { keys.append(key) }
+            groups[key, default: []].append(child)
+        }
+        childrenByKey = groups
+        longestKey = keys.lazy.map(\.count).max() ?? 0
+        if !keys.isEmpty { subscribe(to: keys) }
     }
 
     deinit {
         unsubscribe()
     }
 
-    private func subscribe() {
+    private func subscribe(to keys: [Data]) {
         do {
-            let storageKeys = children.map { $0.remoteStorageKey.toHex(includePrefix: true) }
+            let storageKeys = keys.map { $0.toHex(includePrefix: true) }
 
             let updateClosure: (StorageSubscriptionUpdate) -> Void = { [weak self] update in
                 self?.handleUpdate(update.params.result)
@@ -73,20 +84,57 @@ final class StorageSubscriptionContainer: WebSocketSubscribing {
     }
 
     private func handleUpdate(_ update: StorageUpdate) {
-        let updateData = StorageUpdateData(update: update)
+        guard let notification = StorageNotification(update, longestKey: longestKey, includes: {
+            childrenByKey[$0] != nil
+        }) else { return }
 
-        for rawChange in update.changes ?? [] {
-            guard rawChange.count == 2,
-                  let rawKey = rawChange[0],
-                  let key = try? Data(hexStringSSF: rawKey) else { continue }
-            let value: Data?
-            if let rawValue = rawChange[1] {
-                guard let decoded = try? Data(hexStringSSF: rawValue) else { continue }
-                value = decoded
-            } else { value = nil }
-            children.filter { $0.remoteStorageKey == key }.forEach {
-                $0.processUpdate(value, blockHash: updateData.blockHash)
+        for change in notification.changes {
+            for child in childrenByKey[change.key] ?? [] {
+                child.processUpdate(change.value, blockHash: notification.blockHash)
             }
         }
+    }
+}
+
+/// Decode only subscribed rows. A missing row means no update, while a
+/// matching row with an explicit null means the stored value was removed.
+struct StorageNotification {
+    struct Change {
+        let key: Data
+        let value: Data?
+    }
+
+    let blockHash: Data?
+    let changes: [Change]
+
+    init?(_ update: StorageUpdate, longestKey: Int, includes: (Data) -> Bool) {
+        if let block = update.blockHash {
+            guard let hash = Data(storageHex: block, count: 32) else { return nil }
+            blockHash = hash
+        } else {
+            blockHash = nil
+        }
+
+        var seen = Set<Data>()
+        var repeated = Set<Data>()
+        var decoded: [Change] = []
+        for row in update.changes ?? [] {
+            guard !row.isEmpty, let text = row[0], text.utf8.count <= longestKey * 2 + 2,
+                  let key = Data(storageHex: text), includes(key) else { continue }
+            // One snapshot cannot supply two authoritative values for a key.
+            guard seen.insert(key).inserted else {
+                repeated.insert(key)
+                continue
+            }
+            guard row.count == 2 else { continue }
+            if let encoded = row[1] {
+                guard let value = encoded == "0x" ? Data() : Data(storageHex: encoded) else { continue }
+                decoded.append(Change(key: key, value: value))
+            } else {
+                decoded.append(Change(key: key, value: nil))
+            }
+        }
+        if !repeated.isEmpty { decoded.removeAll { repeated.contains($0.key) } }
+        changes = decoded
     }
 }

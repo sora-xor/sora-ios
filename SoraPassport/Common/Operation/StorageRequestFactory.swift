@@ -56,6 +56,81 @@ protocol StorageRequestFactoryProtocol {
         -> CompoundOperationWrapper<[StorageResponse<T>]> where T: Decodable
 }
 
+/// A single snapshot of the caller's keys. Read and decode each unique key
+/// once, then project the result back to every requested position.
+private struct StorageReadPlan {
+    static let pageSize = 1_000
+    let keys: [Data]
+    private let positions: [Data: Int]
+    private let requested: [Int]
+    private let longestKey: Int
+
+    init(_ input: [Data]) {
+        var keys = [Data]()
+        keys.reserveCapacity(input.count)
+        var positions = [Data: Int](minimumCapacity: input.count)
+        var requested = [Int]()
+        requested.reserveCapacity(input.count)
+        var longestKey = 0
+        for key in input {
+            if let index = positions[key] {
+                requested.append(index)
+            } else {
+                positions[key] = keys.count
+                requested.append(keys.count)
+                keys.append(key)
+                longestKey = max(longestKey, key.count)
+            }
+        }
+        self.keys = keys
+        self.positions = positions
+        self.requested = requested
+        self.longestKey = longestKey
+    }
+
+    /// Only an explicit null can select the runtime default. An omitted,
+    /// malformed or repeated change invalidates the whole read.
+    func values(from pages: [[StorageUpdate]], at blockHash: Data?) throws -> [Data?] {
+        var values = [Data?](repeating: nil, count: keys.count)
+        var seen = [Bool](repeating: false, count: keys.count)
+        var start = 0
+        for page in pages {
+            let end = min(start + Self.pageSize, keys.count)
+            guard start < end, page.count == 1, let update = page.first,
+                  let block = update.blockHash, let hash = Data(storageHex: block, count: 32),
+                  blockHash == nil || hash == blockHash,
+                  let changes = update.changes, changes.count == end - start else {
+                throw StorageReadError.invalidResponse
+            }
+            // The exact count and one use per position guarantee coverage, even for nulls.
+            for change in changes {
+                guard change.count == 2, let text = change[0], text.utf8.count <= longestKey * 2 + 2,
+                      let key = Data(storageHex: text), let index = positions[key],
+                      (start..<end).contains(index), !seen[index] else {
+                    throw StorageReadError.invalidResponse
+                }
+                seen[index] = true
+                if let encoded = change[1] {
+                    guard let data = Data(storageHex: encoded) else { throw StorageReadError.invalidResponse }
+                    values[index] = data
+                }
+            }
+            start = end
+        }
+        guard start == keys.count else { throw StorageReadError.invalidResponse }
+        return values
+    }
+
+    func responses<T>(data: [Data?], items: [T?]) throws -> [StorageResponse<T>] {
+        guard data.count == keys.count, items.count == keys.count else { throw StorageReadError.invalidResponse }
+        return requested.map { StorageResponse(key: keys[$0], data: data[$0], value: items[$0]) }
+    }
+}
+
+enum StorageReadError: Error {
+    case invalidResponse
+}
+
 final class StorageRequestFactory: StorageRequestFactoryProtocol {
     let remoteFactory: StorageKeyFactoryProtocol
     let operationManager: OperationManagerProtocol
@@ -65,68 +140,18 @@ final class StorageRequestFactory: StorageRequestFactoryProtocol {
         self.operationManager = operationManager
     }
 
-    private func createMergeOperation<T>(
-        dependingOn queryOperation: BaseOperation<[[StorageUpdate]]>,
-        decodingOperation: BaseOperation<[T?]>,
-        keys: @escaping () throws -> [Data]
-    ) -> ClosureOperation<[StorageResponse<T>]> {
-        ClosureOperation<[StorageResponse<T>]> {
-            let result = try queryOperation.extractNoCancellableResultData().flatMap { $0 }
-
-            let resultChangesData = result.flatMap { StorageUpdateData(update: $0).changes }
-
-            let keyedEncodedItems = resultChangesData.reduce(into: [Data: Data]()) { result, change in
-                if let data = change.value {
-                    result[change.key] = data
-                }
-            }
-
-            let allKeys = resultChangesData.map(\.key)
-
-            let items = try decodingOperation.extractNoCancellableResultData()
-
-            let keyedItems = zip(allKeys, items).reduce(into: [Data: T]()) { result, item in
-                result[item.0] = item.1
-            }
-
-            let originalIndexedKeys = try keys().enumerated().reduce(into: [Data: Int]()) { result, item in
-                result[item.element] = item.offset
-            }
-
-            return allKeys.map { key in
-                StorageResponse(key: key, data: keyedEncodedItems[key], value: keyedItems[key])
-            }.sorted { response1, response2 in
-                guard
-                    let index1 = originalIndexedKeys[response1.key],
-                    let index2 = originalIndexedKeys[response2.key] else {
-                    return false
-                }
-
-                return index1 < index2
-            }
-        }
-    }
-
     private func createQueryOperation(
-        for keys: @escaping () throws -> [Data],
+        for plan: BaseOperation<StorageReadPlan>,
         at blockHash: Data?,
         engine: JSONRPCEngine
     ) -> BaseOperation<[[StorageUpdate]]> {
         OperationCombiningService<[StorageUpdate]>(
             operationManager: operationManager) {
-            let keys = try keys()
-
-            let itemsPerPage = 1000
-            let pageCount = (keys.count % itemsPerPage == 0) ?
-                keys.count / itemsPerPage : (keys.count / itemsPerPage + 1)
-
-            let wrappers: [CompoundOperationWrapper<[StorageUpdate]>] = (0 ..< pageCount).map { pageIndex in
-                let pageStart = pageIndex * itemsPerPage
-                let pageEnd = pageStart + itemsPerPage
-                let subkeys = (pageEnd < keys.count) ?
-                    Array(keys[pageStart ..< pageEnd]) :
-                    Array(keys.suffix(from: pageStart))
-
+            let keys = try plan.extractNoCancellableResultData().keys
+            let size = StorageReadPlan.pageSize
+            let starts = stride(from: 0, to: keys.count, by: size)
+            let wrappers: [CompoundOperationWrapper<[StorageUpdate]>] = starts.map { start in
+                let subkeys = Array(keys[start...].prefix(size))
                 let params = StorageQuery(keys: subkeys, blockHash: blockHash)
                 let queryOperation = JSONRPCQueryOperation(
                     engine: engine,
@@ -155,39 +180,34 @@ final class StorageRequestFactory: StorageRequestFactoryProtocol {
         storagePath: StorageCodingPath,
         at blockHash: Data?
     ) -> CompoundOperationWrapper<[StorageResponse<T>]> where T: Decodable {
-        let queryOperation = createQueryOperation(for: keys, at: blockHash, engine: engine)
+        let plan = ClosureOperation { try StorageReadPlan(keys()) }
+        let queryOperation = createQueryOperation(for: plan, at: blockHash, engine: engine)
+        queryOperation.addDependency(plan)
 
         let decodingOperation = StorageFallbackDecodingListOperation<T>(path: storagePath)
-        decodingOperation.configurationBlock = {
+        decodingOperation.configurationBlock = { [weak decodingOperation] in
+            guard let decodingOperation else { return }
             do {
-                
-                let result = try queryOperation.extractNoCancellableResultData().flatMap { $0 }
-
+                let pages = try queryOperation.extractNoCancellableResultData()
+                let request = try plan.extractNoCancellableResultData()
+                decodingOperation.dataList = try request.values(from: pages, at: blockHash)
                 decodingOperation.codingFactory = try factory()
-
-                decodingOperation.dataList = result
-                    .flatMap { StorageUpdateData(update: $0).changes }
-                    .map(\.value)
             } catch {
                 decodingOperation.result = .failure(error)
             }
         }
-
         decodingOperation.addDependency(queryOperation)
 
-        let mergeOperation = createMergeOperation(
-            dependingOn: queryOperation,
-            decodingOperation: decodingOperation,
-            keys: keys
-        )
-
+        let mergeOperation = ClosureOperation<[StorageResponse<T>]> {
+            let items = try decodingOperation.extractNoCancellableResultData()
+            guard let data = decodingOperation.dataList else { throw StorageReadError.invalidResponse }
+            return try plan.extractNoCancellableResultData().responses(data: data, items: items)
+        }
         mergeOperation.addDependency(decodingOperation)
-
-        let dependencies = [queryOperation, decodingOperation]
 
         return CompoundOperationWrapper(
             targetOperation: mergeOperation,
-            dependencies: dependencies
+            dependencies: [plan, queryOperation, decodingOperation]
         )
     }
 

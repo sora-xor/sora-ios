@@ -20,6 +20,7 @@ import Foundation
 protocol Longrunable {
     associatedtype ResultType
 
+    /// Complete exactly once, including when cancellation races startup.
     func start(with completionClosure: @escaping (Result<ResultType, Error>) -> Void)
     func cancel()
 }
