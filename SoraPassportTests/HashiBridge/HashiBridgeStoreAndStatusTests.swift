@@ -586,12 +586,64 @@ final class HashiBridgeStoreAndStatusTests: XCTestCase {
     func testTheBridgePageEndsWhereTheKeyboardBegins() throws {
         let controller = UIViewController()
         let scroll = HashiBridgeUI.page(in: controller, content: HashiBridgeUI.stack([]))
-        let bottom = controller.view.constraints.first { constraint in
-            (constraint.firstItem as? UIScrollView) === scroll && constraint.firstAttribute == .bottom
+        let bottoms = controller.view.constraints.filter {
+            ($0.firstItem as? UIScrollView) === scroll && $0.firstAttribute == .bottom
         }
-        XCTAssertTrue(try XCTUnwrap(bottom).secondItem === controller.view.keyboardLayoutGuide)
-        XCTAssertEqual(bottom?.secondAttribute, .top)
+        let keyboard = try XCTUnwrap(bottoms.first { $0.secondItem === controller.view.keyboardLayoutGuide })
+        XCTAssertEqual(keyboard.secondAttribute, .top)
+        XCTAssertEqual(keyboard.relation, .lessThanOrEqual, "The keyboard may only shorten the page")
+        XCTAssertEqual(keyboard.priority, .required)
+        let fill = try XCTUnwrap(bottoms.first { $0.secondItem === controller.view })
+        XCTAssertEqual(fill.secondAttribute, .bottom)
+        XCTAssertEqual(fill.priority, .required - 1)
         if #available(iOS 17.0, *) { XCTAssertFalse(controller.view.keyboardLayoutGuide.usesBottomSafeArea) }
+    }
+
+    /// iOS 27 sometimes leaves a page's keyboard guide without a position after the token sheet closes. The form
+    /// then had no height: an empty page with only its title. Here the guide loses its position on purpose.
+    @MainActor
+    func testTheBridgePageStaysWhenTheKeyboardGuideHasNoPosition() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func height(_ add: (UIViewController) -> UIScrollView) -> (before: CGFloat, after: CGFloat, page: CGFloat, removed: Int) {
+            let window = UIWindow(windowScene: scene), controller = UIViewController()
+            window.rootViewController = UINavigationController(rootViewController: controller)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let scroll = add(controller), guide = controller.view.keyboardLayoutGuide
+            window.layoutIfNeeded()
+            let before = scroll.frame.height
+            var removed = 0, next: UIView? = controller.view
+            while let view = next {
+                let own = view.constraints.filter {
+                    ($0.firstItem === guide || $0.secondItem === guide) && $0.firstItem !== scroll && $0.secondItem !== scroll
+                }
+                NSLayoutConstraint.deactivate(own); removed += own.count
+                next = view.superview
+            }
+            controller.view.setNeedsLayout()
+            window.layoutIfNeeded()
+            return (before, scroll.frame.height, controller.view.bounds.height - controller.view.safeAreaInsets.top, removed)
+        }
+        // The old layout, to show that this really is the fault.
+        let old = height { controller in
+            let scroll = UIScrollView()
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            controller.view.addSubview(scroll)
+            NSLayoutConstraint.activate([
+                scroll.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
+                scroll.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: controller.view.keyboardLayoutGuide.topAnchor)
+            ])
+            if #available(iOS 17.0, *) { controller.view.keyboardLayoutGuide.usesBottomSafeArea = false }
+            return scroll
+        }
+        let new = height { HashiBridgeUI.page(in: $0, content: HashiBridgeUI.stack([])) }
+        print("GUIDE old=\(old) new=\(new)")
+        XCTAssertGreaterThan(old.removed, 0, "The guide's own constraints were found")
+        XCTAssertLessThan(old.after, 1, "The old layout collapses")
+        XCTAssertEqual(new.before, new.page, accuracy: 1)
+        XCTAssertEqual(new.after, new.page, accuracy: 1, "The page still fills the screen")
     }
 
     /// The recipient is shown whole: the address wraps instead of being cut off, grows with Dynamic Type, and

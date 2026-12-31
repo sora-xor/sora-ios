@@ -376,6 +376,8 @@ enum HashiBridgeUI {
         content.isLayoutMarginsRelativeArrangement = true
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 32, trailing: 16)
         scroll.addSubview(content)
+        let fill = scroll.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor)
+        fill.priority = .required - 1
         NSLayoutConstraint.activate([
             aurora.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
             aurora.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
@@ -385,8 +387,11 @@ enum HashiBridgeUI {
             scroll.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
             // The page ends where the keyboard begins, so Continue can be scrolled into view above it (the
-            // amount's decimal pad has no key that closes it).
-            scroll.bottomAnchor.constraint(equalTo: controller.view.keyboardLayoutGuide.topAnchor),
+            // amount's decimal pad has no key that closes it). iOS can leave the keyboard guide without a
+            // position after a sheet closes, so the guide only ever shortens the page: with an equal constraint
+            // the page then had no height and showed nothing.
+            fill,
+            scroll.bottomAnchor.constraint(lessThanOrEqualTo: controller.view.keyboardLayoutGuide.topAnchor),
             content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor)
         ])
