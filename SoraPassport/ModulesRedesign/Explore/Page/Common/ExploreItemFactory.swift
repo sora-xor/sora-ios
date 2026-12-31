@@ -55,16 +55,24 @@ extension ExploreItemFactory {
             marketCap: marketCap,
             icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
             deltaPrice: deltaPrice,
-            liquidityUSD: liquidityUSD
+            liquidityUSD: liquidityUSD,
+            priceUSD: price
         )
     }
 
-    /// Whether Explore lists a pool: not when either token is on the Polkaswap token blacklist.
-    /// Liquidity the wallet already holds in such a pool stays in the wallet's own pool list,
-    /// where it can be managed and withdrawn.
-    func listsPool(baseAssetId: String, targetAssetId: String) -> Bool {
+    /// One blacklist snapshot covers both tokens of every pool in a refresh.
+    func poolFilter() -> (String, String) -> Bool {
         let blacklist = assetBlacklist.current()
-        return !blacklist.hides(assetId: baseAssetId) && !blacklist.hides(assetId: targetAssetId)
+        return { base, target in
+            !blacklist.hides(assetId: base) && !blacklist.hides(assetId: target)
+        }
+    }
+
+    func apyText(_ rate: Decimal?) -> String {
+        guard let rate, rate > 0 else { return "" }
+        let percent = rate * 100
+        guard !percent.isNaN, let text = NumberFormatter.percent.stringFromDecimal(percent) else { return "" }
+        return localizationManager.isRightToLeft ? "%\(text) APY" : "\(text)% APY"
     }
 
     /// - Parameter apyLoaded: The APY read has finished. Without a rate to
@@ -78,9 +86,8 @@ extension ExploreItemFactory {
         // a price the value is unknown: the cell shows nothing there, neither
         // "$0" nor a loading placeholder that never ends.
         let tvl: String? = pool.tvlIsKnown ? "$" + pool.tvl.formatNumber() : ""
-        let apyString = localizationManager.isRightToLeft ? "%\(NumberFormatter.percent.stringFromDecimal((apy ?? .zero) * 100) ?? "") APY" : "\(NumberFormatter.percent.stringFromDecimal((apy ?? .zero) * 100) ?? "")% APY"
-        let apyText: String? = apy != nil ? apyString : (apyLoaded ? "" : nil)
-        
+        let apyText = apyLoaded || apy != nil ? self.apyText(apy) : nil
+
         let title = localizationManager.isRightToLeft ? "\(targetAssetInfo?.symbol ?? "??")-\(baseAssetInfo?.symbol ?? "??")" : "\(baseAssetInfo?.symbol ?? "??")-\(targetAssetInfo?.symbol ?? "??")"
         
         return ExplorePoolViewModel(poolId: pool.id.description,

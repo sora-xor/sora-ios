@@ -61,13 +61,18 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         XCTAssertNil(screen.navigationItem.rightBarButtonItem)
     }
     func testSearchPresentationRestoresThePageWhenDismissed() throws {
-        let (screen, _, _, _) = screen()
+        let (screen, _, model, _) = screen()
+        XCTAssertEqual(model.visibility, [false])
         let search = try XCTUnwrap(screen.navigationItem.searchController)
         let results = try XCTUnwrap(views(ExplorePageView.self, in: screen.view).first)
+        search.searchBar.text = "VAL"
         screen.willPresentSearchController(search)
+        XCTAssertEqual(model.visibility, [false, true])
+        XCTAssertEqual(model.queries.last, "VAL")
         XCTAssertFalse(results.isHidden)
         XCTAssertTrue(screen.homeView.isHidden)
         screen.willDismissSearchController(search)
+        XCTAssertEqual(model.visibility, [false, true, false])
         XCTAssertTrue(results.isHidden)
         XCTAssertFalse(screen.homeView.isHidden)
     }
@@ -157,6 +162,53 @@ final class ExploreFlowBehaviorTests: XCTestCase {
         XCTAssertFalse(rows.arePriced)
         XCTAssertTrue(rows.allSatisfy { $0.price == "" && $0.marketCap.value == nil && $0.deltaPrice.value == nil })
     }
+    func testPoolRatesFillTheExistingRowsInOrderWithOneBatch() async throws {
+        let assets = ExploreFlowAssets()
+        let factory = ExploreItemFactory(assetManager: assets)
+        let rates = ExploreFlowRates()
+        let service = ExplorePoolsViewModelService(
+            itemFactory: factory, poolsService: ExploreFlowPools(), apyService: rates,
+            fiatService: FiatService(assets: { [] })
+        )
+        var lists: [[ExplorePoolViewModel]] = []
+        let subscription = service.$viewModels.dropFirst().sink { rows in
+            XCTAssertTrue(Thread.isMainThread)
+            lists.append(rows)
+        }
+        service.setup()
+        for _ in 0..<200 where lists.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        withExtendedLifetime(subscription) {}
+        XCTAssertEqual(lists.count, 2)
+        XCTAssertEqual(lists.first?.map(\.poolId), ["first", "second"])
+        XCTAssertTrue(lists.first?.allSatisfy { $0.apy == nil } == true)
+        XCTAssertEqual(lists.last?.map(\.poolId), ["first", "second"])
+        XCTAssertEqual(lists.last?.map(\.serialNumber), ["1", "2"])
+        XCTAssertEqual(lists.last?.map(\.apy), ["", factory.apyText(Decimal(string: "0.125"))])
+        XCTAssertFalse(lists.last?.last?.apy?.isEmpty ?? true)
+        let batches = await rates.batches
+        XCTAssertEqual(batches, 1)
+        XCTAssertEqual(assets.lookups, 4)
+        XCTAssertEqual(factory.apyText(.greatestFiniteMagnitude), "")
+    }
+
+    func testValuationKeepsFirstUsableBasePriceAndTreatsOverflowAsUnknown() throws {
+        let pools = [
+            ExplorePoolsService.ScannedPool(id: "a", baseAssetId: "xor", targetAssetId: "val", reserves: 10),
+            ExplorePoolsService.ScannedPool(id: "b", baseAssetId: "val", targetAssetId: "xor", reserves: .greatestFiniteMagnitude),
+            ExplorePoolsService.ScannedPool(id: "c", baseAssetId: "other", targetAssetId: "xor", reserves: 4),
+        ]
+        let prices = [
+            PIExactFiatData(id: "xor", priceUsd: nil),
+            PIExactFiatData(id: "xor", priceUsd: try PIQuantity("2")),
+            PIExactFiatData(id: "xor", priceUsd: try PIQuantity("99")),
+            PIExactFiatData(id: "val", priceUsd: try PIQuantity("2")),
+        ]
+        let valued = ExplorePoolsService.value(pools, with: prices)
+        XCTAssertEqual(valued.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(valued.map(\.tvl), [40, 0, 0])
+        XCTAssertEqual(valued.map(\.tvlIsKnown), [true, false, false])
+    }
+
     func testFarmListSortsByValueAndPreservesUnknownPricing() async throws {
         let source = ExploreFlowFarms()
         let manager = ExploreFlowAssets()
@@ -212,6 +264,8 @@ private final class ExploreFlowPage: ExplorePageViewModelProtocol {
     var isNeedHeaders: Bool { false }
     var setups = 0
     var queries: [String] = []
+    var visibility: [Bool] = []
+    func setSearchActive(_ active: Bool) { visibility.append(active) }
     func setup() { setups += 1 }
     func didSelect(with item: ExplorePageSectionItem?) {}
     func searchTextChanged(with text: String) { queries.append(text) }
@@ -227,7 +281,11 @@ private final class ExploreFlowAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
     let assets = [AssetInfo(id: "val", symbol: "VAL", chainId: "", precision: 18, icon: nil, displayName: "Validator", visible: true),
                   AssetInfo(id: "xor", symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true)]
-    func assetInfo(for identifier: String) -> AssetInfo? { assets.first { $0.assetId == identifier } }
+    private(set) var lookups = 0
+    func assetInfo(for identifier: String) -> AssetInfo? {
+        lookups += 1
+        return assets.first { $0.assetId == identifier }
+    }
     func getAssetList() -> [AssetInfo]? { assets }
     func updateAssetList(_ list: [AssetInfo]) {}
     func saveAssetList(_ list: [AssetInfo]) {}
@@ -252,4 +310,26 @@ private final class ExploreFlowFarms: DemeterFarmingServiceProtocol {
     func getFarm(with id: String) -> Farm? { farms.first { $0.id == id } }
     func getFarmDetails(baseAssetId: String, poolAssetId: String, rewardAssetId: String) async throws -> [Farm] { [] }
     func getSingleSidedXorFarmedPools(completion: @escaping ([UserFarmInfo]) -> Void) { completion([]) }
+}
+
+private final class ExploreFlowPools: ExplorePoolsServiceInputProtocol {
+    func getPools(with fiatData: [PIExactFiatData]) async throws -> [ExplorePool] {
+        [
+            ExplorePool(id: "first", baseAssetId: "xor", targetAssetId: "val", tvl: 20),
+            ExplorePool(id: "second", baseAssetId: "val", targetAssetId: "xor", tvl: 15),
+        ]
+    }
+}
+
+private actor ExploreFlowRates: APYServiceProtocol {
+    private(set) var batches = 0
+    func rates(for pairs: [APYPoolPair]) async -> [APYPoolPair: Decimal] {
+        batches += 1
+        return [APYPoolPair(baseAssetId: "val", targetAssetId: "xor"): Decimal(0.125)]
+    }
+    func getApy(for baseAssetId: String, targetAssetId: String) async -> Decimal? {
+        XCTFail("Explore requested a rate per pool")
+        return nil
+    }
+    func setup(factory: PolkaswapNetworkOperationFactoryProtocol) {}
 }

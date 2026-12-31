@@ -150,6 +150,132 @@ final class ProductListBehaviorTests: XCTestCase {
             XCTAssertEqual(identifiers, [manager.assets[1].identifier], query)
         }
     }
+    func testNarrowingSearchPreservesCatalogOrderWhenAnExactMatchBecomesPartial() {
+        let assets = [
+            AssetInfo(id: "one", symbol: "WVAL", chainId: "", precision: 18, icon: nil, displayName: "Wrapped", visible: true),
+            AssetInfo(id: "two", symbol: "V", chainId: "", precision: 18, icon: nil, displayName: "Validator", visible: true),
+            AssetInfo(id: "three", symbol: "VAL", chainId: "", precision: 18, icon: nil, displayName: "Validator", visible: true)
+        ]
+        let model = selection()
+        model.assetItems = assets.map { item($0) }
+        model.isActiveSearch = true
+        model.searchText = "v"
+        XCTAssertEqual(identifiers, ["two", "one", "three"])
+        model.searchText = " va "
+        XCTAssertEqual(identifiers, ["one", "two", "three"])
+        model.searchText = "VAL"
+        XCTAssertEqual(identifiers, ["three", "one", "two"])
+        model.searchText = "validato"
+        XCTAssertEqual(identifiers, ["two", "three"])
+        model.searchText = "v"
+        XCTAssertEqual(identifiers, ["two", "one", "three"])
+        model.searchText = "wrapped"
+        XCTAssertEqual(identifiers, ["one"])
+        model.searchText = "absent"
+        XCTAssertTrue(identifiers.isEmpty)
+        model.assetItems = [item(AssetInfo(id: "new", symbol: "ABSENT", chainId: "", precision: 18,
+                                           icon: nil, displayName: nil, visible: true))]
+        XCTAssertEqual(identifiers, ["new"])
+    }
+
+    func testEquivalentQueriesDoNotRepublishAndLeavingSearchClearsIDHighlights() throws {
+        let model = selection()
+        model.assetItems = manager.assets.map { item($0) }
+        model.isActiveSearch = true
+        var publishes = 0
+        model.setupItems = { _ in publishes += 1 }
+        model.searchText = "0x"
+        let first = try XCTUnwrap(model.filteredAssetItems.first)
+        XCTAssertTrue(first.matchingAssetId)
+        model.searchText = "  0X\n"
+        XCTAssertEqual(publishes, 1)
+        model.isActiveSearch = false
+        XCTAssertFalse(first.matchingAssetId)
+        model.isActiveSearch = true
+        XCTAssertEqual(model.filteredAssetItems.count, manager.assets.count)
+    }
+
+    func testOldFilteredOrMismatchedPickerActionsCannotChooseAnotherToken() async throws {
+        let model = selection()
+        model.assetBlacklist = FixedAssetBlacklist(.empty)
+        var picked: [String] = []
+        var dismissals = 0
+        model.selectionCompletion = { picked.append($0) }
+        model.dismiss = { _ in dismissals += 1 }
+        model.viewDidLoad()
+        await settleRows(model)
+        let old = try XCTUnwrap(model.assetItems.first)
+        let id = old.assetInfo.identifier
+        old.assetHandler?(manager.assets[1].identifier)
+        model.isActiveSearch = true
+        model.searchText = "VAL"
+        old.itemActionTap(with: nil)
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 7))])
+        await until { model.assetItems.first?.balance == 7 }
+        model.searchText = ""
+        old.itemActionTap(with: nil)
+        XCTAssertTrue(picked.isEmpty)
+        XCTAssertEqual(dismissals, 0)
+        let live = try XCTUnwrap(model.assetItems.first)
+        live.itemActionTap(with: nil)
+        XCTAssertEqual(picked, [id])
+        XCTAssertEqual(dismissals, 1)
+    }
+
+    func testClosingPickerCancelsTheReadAndIgnoresFurtherCallbacks() async throws {
+        let started = expectation(description: "Picker read started")
+        let cancelled = expectation(description: "Picker read cancelled")
+        let (pending, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        prices.reply = { _ in
+            started.fulfill()
+            for await _ in pending {}
+            if Task.isCancelled { cancelled.fulfill() }
+            return PriceInfo(fiatData: [], marketCapInfo: [])
+        }
+        let model = selection()
+        model.viewDidLoad()
+        model.viewDidLoad()
+        await fulfillment(of: [started], timeout: 3)
+        let row = try XCTUnwrap(model.assetItems.first)
+        model.setupItems = { _ in XCTFail("Closed picker published rows") }
+        model.reloadItems = { _ in XCTFail("Closed picker published prices") }
+        model.selectionCompletion = { _ in XCTFail("Closed picker selected a token") }
+        model.viewdismissed()
+        model.processBalance(data: [])
+        model.isActiveSearch = true
+        model.searchText = "late edit"
+        model.isActiveSearch = false
+        row.itemActionTap(with: nil)
+        await fulfillment(of: [cancelled], timeout: 3)
+        await Task.yield()
+        XCTAssertEqual(prices.calls, 1)
+        XCTAssertEqual(provider.additions, 1)
+        XCTAssertEqual(provider.removals, 1)
+    }
+
+    func testPickerReplacesPricesAndHidesInvalidProductsWithoutHidingRealZero() throws {
+        let model = selection()
+        let asset = manager.assets[1]
+        let row = item(asset, balance: 3)
+        model.assetItems = [row]
+        func quote(_ text: String) throws -> PIExactFiatData {
+            PIExactFiatData(id: asset.identifier, priceUsd: try PIQuantity(text))
+        }
+        model.priceInfo = PriceInfo(fiatData: [try quote("2"), try quote("5")], marketCapInfo: [])
+        XCTAssertEqual(row.assetViewModel.fiatText, "$6")
+        model.priceInfo = PriceInfo(fiatData: [try quote("-2")], marketCapInfo: [])
+        XCTAssertEqual(row.assetViewModel.fiatText, "")
+        row.balance = Decimal.greatestFiniteMagnitude
+        model.priceInfo = PriceInfo(fiatData: [try quote("10")], marketCapInfo: [])
+        XCTAssertEqual(row.assetViewModel.fiatText, "")
+        row.balance = 0
+        model.priceInfo = PriceInfo(fiatData: [try quote("2")], marketCapInfo: [])
+        XCTAssertEqual(row.assetViewModel.fiatText, "$0")
+        model.priceInfo = nil
+        XCTAssertEqual(row.assetViewModel.fiatText, "")
+    }
+
     func testSelectionStartsSearchWithTheCurrentCatalog() {
         let model = selection(); model.assetItems = manager.assets.map { item($0) }; model.isActiveSearch = true
         XCTAssertEqual(identifiers, manager.assets.map(\.identifier))
@@ -416,6 +542,66 @@ final class ProductListBehaviorTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(prices.calls, 1); XCTAssertEqual(provider.additions, 1)
         XCTAssertFalse(model.assetItems.isEmpty)
+    }
+    func testManagedPriceRefreshKeepsSubCentValuesAndClearsMissingPrices() throws {
+        let model = manage()
+        let xor = item(manager.assets[0]), val = item(manager.assets[1], balance: 3)
+        let missing = item(manager.assets[2], unavailable: true)
+        model.assetItems = [xor, val, missing]
+        model.updatePrices(PriceInfo(fiatData: [
+            PIExactFiatData(id: val.assetInfo.identifier, priceUsd: try PIQuantity("2")),
+            PIExactFiatData(id: xor.assetInfo.identifier, priceUsd: try PIQuantity("0.001")),
+            PIExactFiatData(id: val.assetInfo.identifier, priceUsd: try PIQuantity("5")),
+            PIExactFiatData(id: missing.assetInfo.identifier, priceUsd: try PIQuantity("7")),
+        ], marketCapInfo: [MarketCapInfo(assetId: val.assetInfo.identifier, hourDelta: 3)]))
+        XCTAssertEqual(xor.assetViewModel.fiatText, "<$0.01")
+        XCTAssertEqual(val.assetViewModel.fiatText, "$6")
+        XCTAssertEqual(val.assetViewModel.deltaPriceText?.attributedString.string, "+3%")
+        XCTAssertEqual(missing.assetViewModel.fiatText, WalletUX.balanceUnavailableText)
+        model.updatePrices(PriceInfo(fiatData: [], marketCapInfo: []))
+        XCTAssertEqual(val.assetViewModel.fiatText, "")
+        XCTAssertNil(val.assetViewModel.deltaPriceText)
+    }
+    func testManagedListDoesNotShowAnAmountInvalidatedSinceDelivery() async throws {
+        let id = manager.assets[1].identifier
+        provider.unavailable = [id]
+        let model = manage()
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 42))])
+        await until { !model.assetItems.isEmpty }
+        let row = try XCTUnwrap(model.assetItems.first)
+        XCTAssertTrue(row.balanceUnavailable)
+        XCTAssertEqual(row.assetViewModel.amountText, "")
+        XCTAssertEqual(row.assetViewModel.fiatText, "")
+    }
+    func testManagedBalanceChangeCancelsThePreviousPriceRead() async throws {
+        let id = manager.assets[0].identifier
+        let started = expectation(description: "Initial price read started")
+        let cancelled = expectation(description: "Superseded price read cancelled")
+        let (pending, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let old = PIExactFiatData(id: id, priceUsd: try PIQuantity("8"))
+        let current = PIExactFiatData(id: id, priceUsd: try PIQuantity("2"))
+        prices.reply = { call in
+            if call == 1 {
+                started.fulfill()
+                for await _ in pending {}
+                if Task.isCancelled { cancelled.fulfill() }
+                return PriceInfo(fiatData: [old], marketCapInfo: [])
+            }
+            return PriceInfo(fiatData: [current], marketCapInfo: [])
+        }
+        provider.balances = [BalanceData(identifier: id, balance: AmountDecimal(value: 1))]
+        let model = manage()
+        var values: [String] = []
+        model.reloadItems = { rows in
+            if let row = rows.first as? AssetListItem { values.append(row.assetViewModel.fiatText) }
+        }
+        model.viewDidLoad()
+        await fulfillment(of: [started], timeout: 3)
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 3))])
+        await fulfillment(of: [cancelled], timeout: 3)
+        await until { values.contains("$6") }
+        XCTAssertEqual(values, ["$6"])
     }
     func testManagedBalanceObserverRetainsCurrentSearchAndIgnoresOtherWalletAssets() async {
         provider.balances = [BalanceData(identifier: manager.assets[1].identifier, balance: AmountDecimal(value: 3))]
@@ -1048,8 +1234,12 @@ private actor ProductFiat: FiatServiceProtocol { func getFiat() async -> [PIExac
 private final class ProductMarket: MarketCapServiceProtocol { func getMarketCap(for assets: [String]) async -> Set<MarketCapInfo> { [] } }
 private final class ProductPrices: PriceInfoServiceProtocol {
     private let lock = NSLock(); private var count = 0
+    var reply: ((Int) async -> PriceInfo)?
     var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func getPriceInfo(for assets: [String]) async -> PriceInfo { lock.lock(); count += 1; lock.unlock(); return PriceInfo(fiatData: [], marketCapInfo: []) }
+    func getPriceInfo(for assets: [String]) async -> PriceInfo {
+        let call = lock.withLock { count += 1; return count }
+        return await reply?(call) ?? PriceInfo(fiatData: [], marketCapInfo: [])
+    }
 }
 private final class ProductBalances: AssetProviderProtocol, PriceInfoServiceProtocol {
     var isAwaitingFirstRead = false
@@ -1057,11 +1247,11 @@ private final class ProductBalances: AssetProviderProtocol, PriceInfoServiceProt
         let prices = assetIds.prefix(3).map { PIExactFiatData(id: $0, priceUsd: try? PIQuantity("0.1")) }
         return PriceInfo(fiatData: prices, marketCapInfo: [])
     }
-    var balances: [BalanceData] = []; var unavailable: Set<String> = []; var additions = 0
+    var balances: [BalanceData] = []; var unavailable: Set<String> = []; var additions = 0; var removals = 0
     func getBalances(with assetIds: [String]) -> [BalanceData] { balances.filter { assetIds.contains($0.identifier) } }
     func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> { unavailable.intersection(assetIds) }
     func add(observer: AssetProviderObserverProtocol) { additions += 1 }
-    func remove(observer: AssetProviderObserverProtocol) {}
+    func remove(observer: AssetProviderObserverProtocol) { removals += 1 }
 }
 private final class ProductScreenModel: Produtable {
     var searchBarPlaceholder: String { "Search assets" }; var navigationTitle: String { "Choose asset" }
@@ -1165,6 +1355,106 @@ final class PoolListLoadingCoverageTests: XCTestCase {
     private func wait(_ predicate: () -> Bool) async {
         for _ in 0..<200 { if predicate() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }; XCTAssertTrue(predicate())
     }
+    func testPoolListUsesOnePriceSnapshotAndPublishesOnMain() async throws {
+        let rows = (0..<100).map { pool("pool-\($0)") }
+        let f = make(rows)
+        let reads = Counter()
+        f.model.fiatService = FiatService(assets: {
+            reads.increment()
+            return try [WalletAssetId.xor, .val].map {
+                PIAsset(id: $0.rawValue, priceUSD: try PIQuantity("2"), liquidity: nil, priceChangeDay: nil)
+            }
+        })
+        f.model.setupItems = { _ in XCTAssertTrue(Thread.isMainThread) }
+        f.model.viewDidLoad()
+        await wait { f.model.poolItems.count == rows.count }
+        XCTAssertEqual(reads.value, 1)
+        XCTAssertEqual(f.model.poolItems.map(\.poolInfo.poolId), rows.map(\.poolId))
+        XCTAssertTrue(f.model.poolItems.allSatisfy { $0.poolViewModel.fiatText == "$10" })
+    }
+
+    func testNewPoolListWinsWhenAnOlderQuoteFinishesLast() async throws {
+        let f = make([pool("old")])
+        let reads = Counter(), gate = TestGate()
+        f.model.fiatService = FiatService(assets: {
+            reads.increment()
+            await gate.passed()
+            return []
+        })
+        f.model.viewDidLoad()
+        await wait { reads.value == 1 }
+        f.model.fiatService = ProductFiat()
+        f.model.loaded(pools: [pool("new")])
+        await wait { f.model.poolItems.first?.poolInfo.poolId == "new" }
+        gate.open()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(f.model.poolItems.map(\.poolInfo.poolId), ["new"])
+    }
+
+    func testSavingFavoriteRetainsPositionsWithoutMetadata() async throws {
+        let f = make([pool("missing", target: "unknown"), pool("visible")])
+        f.model.viewDidLoad()
+        await wait { f.model.poolItems.count == 1 }
+        f.model.mode = .edit
+        let row = try XCTUnwrap(f.model.poolItems.first)
+        row.favoriteHandle?(row)
+        f.model.mode = .view
+        XCTAssertEqual(f.pools.saved.last?.map(\.poolId), ["missing", "visible"])
+        XCTAssertEqual(f.pools.saved.last?.map(\.isFavorite), [true, false])
+    }
+
+    func testSavingDuringARefreshKeepsNewPositionsAndDoesNotRestoreOldAmounts() async throws {
+        let f = make([pool("existing"), pool("removed")])
+        f.model.viewDidLoad()
+        await wait { f.model.poolItems.count == 2 }
+        let reads = Counter(), gate = TestGate()
+        f.model.fiatService = FiatService(assets: {
+            reads.increment()
+            await gate.passed()
+            return []
+        })
+        var existing = pool("existing")
+        existing.baseAssetPooledByAccount = 42
+        f.model.loaded(pools: [existing, pool("added")])
+        await wait { reads.value == 1 }
+        f.model.mode = .edit
+        let row = try XCTUnwrap(f.model.poolItems.first)
+        row.favoriteHandle?(row)
+        f.model.mode = .view
+        gate.open()
+        XCTAssertEqual(f.pools.saved.last?.map(\.poolId), ["existing", "added"])
+        XCTAssertEqual(f.pools.saved.last?.first?.baseAssetPooledByAccount, 42)
+        await wait { f.model.poolItems.first?.poolInfo.poolId == "added" }
+        XCTAssertEqual(f.model.poolItems.last?.poolInfo.isFavorite, false)
+        XCTAssertEqual(f.model.poolItems.last?.poolInfo.baseAssetPooledByAccount, 42)
+    }
+
+    func testPriceRefreshWaitsForSearchToFinishAndThenUsesFreshPrices() async throws {
+        let f = make([pool()])
+        f.model.viewDidLoad()
+        await wait { f.model.poolItems.count == 1 }
+        let original = try XCTUnwrap(f.model.poolItems.first)
+        let reads = Counter(), gate = TestGate()
+        f.model.fiatService = FiatService(assets: {
+            reads.increment()
+            await gate.passed()
+            return []
+        })
+        NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil)
+        await wait { reads.value == 1 }
+        f.model.isActiveSearch = true
+        f.model.fiatService = FiatService(assets: {
+            return try [WalletAssetId.xor, .val].map {
+                PIAsset(id: $0.rawValue, priceUSD: try PIQuantity("3"), liquidity: nil, priceChangeDay: nil)
+            }
+        })
+        gate.open()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(f.model.poolItems.first === original)
+        f.model.isActiveSearch = false
+        await wait { f.model.poolItems.first?.poolViewModel.fiatText == "$15" }
+    }
+
     func testLoadingCreatesRowsFromTheActualPoolAmounts() async throws {
         let f = make([pool()]); f.model.viewDidLoad(); await wait { f.model.poolItems.count == 1 }
         let item = try XCTUnwrap(f.model.poolItems.first)
@@ -1382,6 +1672,66 @@ final class AssetFactoryFiatBoundaryTests: XCTestCase {
         XCTAssertEqual(dust.fiatText, "<$0.01")
         XCTAssertEqual(try pool("0", "0").fiatText, "$0")
         XCTAssertEqual(try pool("1", "1").fiatText, "$2.2")
+    }
+
+    func testPercentFollowsTheCurrentLanguageWithoutChangingAnEarlierSnapshot() throws {
+        let value = try XCTUnwrap(Decimal(string: "1234.5678"))
+        let english = NumberFormatter.percent
+        XCTAssertEqual(english.stringFromDecimal(value), "1,234.56")
+        LocalizationManager.shared.selectedLocalization = "de-DE"
+        let german = NumberFormatter.percent
+        XCTAssertEqual(german.stringFromDecimal(value), "1.234,56")
+        XCTAssertEqual(english.stringFromDecimal(value), "1,234.56")
+        LocalizationManager.shared.selectedLocalization = "en"
+        XCTAssertEqual(NumberFormatter.percent.stringFromDecimal(value), "1,234.56")
+        XCTAssertEqual(german.stringFromDecimal(value), "1.234,56")
+    }
+
+    func testDisplayPresetsKeepDistinctSeparatorsPrecisionAndThresholds() throws {
+        let value = try XCTUnwrap(Decimal(string: "1234.567898769"))
+        let dust = try XCTUnwrap(Decimal(string: "0.000000001"))
+        LocalizationManager.shared.selectedLocalization = "de-DE"
+        XCTAssertEqual(NumberFormatter.holdingAmounts.holdingAmountString(value), "1.234,567")
+        XCTAssertEqual(NumberFormatter.cryptoAmounts.holdingAmountString(value), "1,234.567")
+        XCTAssertEqual(NumberFormatter.polkaswapBalance.holdingAmountString(dust), AmountThreshold.written(step: "0,001"))
+        XCTAssertEqual(NumberFormatter.cryptoAmounts.holdingAmountString(dust), AmountThreshold.written(step: "0.001"))
+        XCTAssertEqual(NumberFormatter.apy.stringFromDecimal(value), "1.234,5678987")
+        XCTAssertEqual(NumberFormatter.cryptoAssets.stringFromDecimal(value), "1.234,56789876")
+        XCTAssertEqual(NumberFormatter.cryptoAssets.holdingAmountString(dust), AmountThreshold.written(step: "0,00000001"))
+        XCTAssertEqual(NumberFormatter.fiat.stringFromDecimal(-value), "-1.234,57")
+        let history = NumberFormatter.historyAmount.stringFromDecimal(value)
+        LocalizationManager.shared.selectedLocalization = "en"
+        XCTAssertEqual(NumberFormatter.historyAmount.stringFromDecimal(value), history)
+        XCTAssertEqual(NumberFormatter.holdingAmounts.holdingAmountString(dust), AmountThreshold.written(step: "0.001"))
+    }
+
+    func testConcurrentDisplayReadsKeepThePrecisionAndLocaleOfTheirSnapshot() throws {
+        let value = try XCTUnwrap(Decimal(string: "9007199254740993.123456789"))
+        let english = NumberFormatter.holdingAmounts
+        LocalizationManager.shared.selectedLocalization = "de-DE"
+        let german = NumberFormatter.holdingAmounts
+        DispatchQueue.concurrentPerform(iterations: 64) { index in
+            if index.isMultiple(of: 2) {
+                XCTAssertEqual(english.holdingAmountString(value), "9,007,199,254,740,993.123")
+            } else {
+                XCTAssertEqual(german.holdingAmountString(value), "9.007.199.254.740.993,123")
+            }
+        }
+    }
+
+    func testFiatRowsFollowLanguageChangesAndKeepLargeBalanceDigitsWhenRoundingDown() throws {
+        let large = try XCTUnwrap(Decimal(string: "9007199254740993.129999"))
+        XCTAssertEqual(large.priceText(), "$9,007,199,254,740,993.12")
+        XCTAssertEqual(Decimal.nan.priceText(), "")
+        for language in ["de-DE", "fa", "ar", "ja", "en"] {
+            LocalizationManager.shared.selectedLocalization = language
+            let reference = NumberFormatter.fiat
+            for raw in ["0.01", "0.01999", "2.50", "12345.6789", "-1.236"] {
+                let value = try XCTUnwrap(Decimal(string: raw))
+                let text = try XCTUnwrap(reference.string(from: value as NSNumber))
+                XCTAssertEqual(value.priceText(), "$" + text, language + " " + raw)
+            }
+        }
     }
 
     /// Below one cent by value, in every language's digits: Persian writes zero as "۰", still a value below a cent.

@@ -21,6 +21,8 @@ import UIKit
 final class ExploreHomeView: UIView {
     var openPredictionMarkets: (() -> Void)?
     var createPool: (() -> Void)?
+    var compare: (() -> Void)?
+    private let compareButton = UIButton(type: .system)
     var selectToken: ((ExploreAssetViewModel) -> Void)?
     var selectPool: ((ExplorePoolViewModel) -> Void)?
 
@@ -87,6 +89,7 @@ final class ExploreHomeView: UIView {
 
     func show(_ content: ExploreHomeContent) {
         priceNote.isHidden = !content.pricesAreMissing
+        compareButton.isHidden = compare == nil || !content.canCompare
         let hadNetwork = !networkCard.isHidden
         networkCard.isHidden = content.network == .hidden
         networkCard.show(content.network, animated: window != nil)
@@ -103,6 +106,7 @@ final class ExploreHomeView: UIView {
     }
 
     func updateTexts() {
+        compareButton.setTitle(WalletUX.text("Compare"), for: .normal)
         networkCard.updateTexts()
         let markets = marketsRow.content
         markets.titleLabel.sora.text = R.string.localizable.predictionMarkets(preferredLanguages: .currentLocale)
@@ -133,7 +137,15 @@ final class ExploreHomeView: UIView {
         marketsRow.isEnabled = true
         marketsRow.onTap = { [weak self] in self?.openPredictionMarkets?() }
         createPoolButton.sora.addHandler(for: .touchUpInside) { [weak self] in self?.createPool?() }
-        tokensCard.setAccessory(priceNote)
+        compareButton.tintColor = Lit.lacquerText
+        compareButton.titleLabel?.font = PortfolioTheme.font(FontType.textBoldS, .subheadline, maximum: 22)
+        compareButton.accessibilityIdentifier = "explore.compare"
+        compareButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        compareButton.addAction(UIAction { [weak self] _ in self?.compare?() }, for: .touchUpInside)
+        let actions = UIStackView(arrangedSubviews: [priceNote, compareButton])
+        actions.axis = .vertical
+        actions.alignment = .trailing
+        tokensCard.setAccessory(actions)
         poolsCard.setAccessory(createPoolButton)
 
         addSubview(scrollView)

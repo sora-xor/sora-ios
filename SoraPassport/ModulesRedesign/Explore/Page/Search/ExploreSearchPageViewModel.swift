@@ -16,13 +16,7 @@
 // limitations under the License.
 
 import UIKit
-import SoraUIKit
-
-import RobinHood
-import BigInt
-import IrohaCrypto
 import Combine
-
 
 final class ExploreSearchPageViewModel {
     @Published var snapshot: ExplorePageSnapshot = ExplorePageSnapshot()
@@ -30,6 +24,15 @@ final class ExploreSearchPageViewModel {
     
     private var cancellables: Set<AnyCancellable> = []
     private var searchQuery = ""
+    private var isActive = true
+    private var assets: [ExploreAssetViewModel] = [] {
+        didSet { unpricedPools = nil }
+    }
+    private var pools: [ExplorePoolViewModel] = [] {
+        didSet { unpricedPools = nil }
+    }
+    private var farms: [ExploreFarmViewModel] = []
+    private var unpricedPools: [ExplorePoolViewModel]?
     
     var wireframe: ExploreWireframeProtocol
     weak var view: ControllerBackedProtocol?
@@ -59,13 +62,8 @@ final class ExploreSearchPageViewModel {
     }
 
     private func createPoolsSection(poolViewModels: [ExplorePoolViewModel], ranked: Bool) -> ExplorePageSection {
-        let assetManager = poolViewModelsService.itemFactory.assetManager
-        return ExplorePageSection(items: poolViewModels.enumerated().map { index, element in
-            guard !ranked, element.poolId != nil else {
-                return .pool(ExplorePoolItem(serialNumber: ranked ? String(index + 1) : "", poolViewModel: element))
-            }
-            let symbol = assetManager.assetInfo(for: element.baseAssetId ?? "")?.symbol
-            return .pool(ExplorePoolItem(serialNumber: "", poolViewModel: element.unpriced(baseSymbol: symbol)))
+        ExplorePageSection(items: poolViewModels.enumerated().map { index, element in
+            .pool(ExplorePoolItem(serialNumber: ranked ? String(index + 1) : "", poolViewModel: element))
         })
     }
 
@@ -92,93 +90,125 @@ final class ExploreSearchPageViewModel {
         return snapshot
     }
     
-    private func setupSubscription() {
-        // The services finish on threads of their own. Combined there, an older set of lists could be delivered
-        // after the newest one and stay: each list goes to the main queue first.
-        Publishers.CombineLatest3(
-            assetViewModelsService.$viewModels.receive(on: DispatchQueue.main),
-            poolViewModelsService.$viewModels.receive(on: DispatchQueue.main),
-            farmsViewModelsService.$viewModels.receive(on: DispatchQueue.main)
-        )
-        .sink(
-            receiveValue: { [weak self] assets, pools, farms in
-                guard let self else { return }
-                self.snapshot = self.filteredSnapshot(assets: assets, pools: pools, farms: farms)
+    /// Subscribe before reading the initial lists. Each publisher sends its current value
+    /// immediately, so only subsequent changes need a trip through the main queue.
+    private func observe<Row>(_ publisher: Published<[Row]>.Publisher,
+                              at keyPath: ReferenceWritableKeyPath<ExploreSearchPageViewModel, [Row]>) {
+        publisher.dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] rows in
+                guard let self, self.isActive else { return }
+                self[keyPath: keyPath] = rows
+                self.showResults()
             }
-        ).store(in: &cancellables)
+            .store(in: &cancellables)
     }
 }
 
 extension ExploreSearchPageViewModel: ExplorePageViewModelProtocol {
-    var isNeedHeaders: Bool {
-        return true
-    }
-    
+    var isNeedHeaders: Bool { true }
+
     func setup() {
         cancellables.removeAll()
-        showCurrentLists()
-        setupSubscription()
+        guard isActive else { return }
+        observe(assetViewModelsService.$viewModels, at: \.assets)
+        observe(poolViewModelsService.$viewModels, at: \.pools)
+        observe(farmsViewModelsService.$viewModels, at: \.farms)
+        assets = assetViewModelsService.viewModels
+        pools = poolViewModelsService.viewModels
+        farms = farmsViewModelsService.viewModels
+        showResults()
     }
-    
+
+    func setSearchActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        if active {
+            setup()
+        } else {
+            cancellables.removeAll()
+            assets = []
+            pools = []
+            farms = []
+            if snapshot.numberOfItems > 0 { snapshot = ExplorePageSnapshot() }
+        }
+    }
+
     func didSelect(with item: ExplorePageSectionItem?) {
+        guard isActive, let item else { return }
+        // UIKit may still be displaying the preceding snapshot when a new query or list arrives.
+        guard cancellables.isEmpty || snapshot.indexOfItem(item) != nil else { return }
         switch item {
         case .asset(let item):
-            guard let id = item.assetViewModel.assetId else { return }
+            guard let id = item.assetViewModel.assetId, !id.isEmpty else { return }
             wireframe.showAssetDetails(on: view?.controller, assetId: id)
         case .pool(let item):
             wireframe.showPool(item.poolViewModel, accountPools: accountPoolsService, on: view?.controller)
         case .farm(let item):
             guard let id = item.farmViewModel.farmId, let farm = farmsViewModelsService.getFarm(with: id) else { return }
             wireframe.showFarmDetails(on: view?.controller, farm: farm)
-        case nil: break
         }
     }
     
     func searchTextChanged(with text: String) {
-        searchQuery = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        showCurrentLists()
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard query != searchQuery else { return }
+        searchQuery = query
+        if isActive { showResults() }
     }
 
-    private func showCurrentLists() {
-        snapshot = filteredSnapshot(assets: assetViewModelsService.viewModels,
-                                    pools: poolViewModelsService.viewModels,
-                                    farms: farmsViewModelsService.viewModels)
-    }
-
-    /// Without prices the pools have no value to be sorted by, and the first ones would often be close to empty.
-    private static func byDepth(_ pools: [ExplorePoolViewModel]) -> [ExplorePoolViewModel] {
-        guard pools.allSatisfy({ $0.poolId != nil }) else { return pools }
-        return ExploreHighlights.byDepth(pools.map(\.reserves), xor: WalletAssetId.xor.rawValue).map { pools[$0] }
+    /// Pool order depends on the entire reserve list, including pools outside the query.
+    /// Keep the order and reserve labels until the pools or token metadata change.
+    private func poolsByDepth() -> [ExplorePoolViewModel] {
+        if let unpricedPools { return unpricedPools }
+        // While placeholders remain, preserve the service order but still remove stale
+        // dollar values from the pools that have already loaded.
+        let order = pools.allSatisfy { $0.poolId != nil }
+            ? ExploreHighlights.byDepth(pools.map(\.reserves), xor: WalletAssetId.xor.rawValue)
+            : Array(pools.indices)
+        let manager = poolViewModelsService.itemFactory.assetManager
+        var symbols: [String: String] = [:]
+        let rows = order.map { index in
+            let pool = pools[index]
+            guard pool.poolId != nil else { return pool }
+            guard let id = pool.baseAssetId, !id.isEmpty else { return pool.unpriced(baseSymbol: nil) }
+            if symbols[id] == nil { symbols[id] = manager.assetInfo(for: id)?.symbol ?? "" }
+            return pool.unpriced(baseSymbol: symbols[id])
+        }
+        unpricedPools = rows
+        return rows
     }
 
     /// A pool or a farm is found by the symbol and the name of each of its tokens, also the one a farm pays.
     private func tokenIds(matching query: String) -> Set<String> {
         let listed = poolViewModelsService.itemFactory.assetManager.getAssetList() ?? []
-        return Set(listed.filter {
-            $0.symbol.lowercased().contains(query) || $0.name.lowercased().contains(query)
-        }.map(\.assetId))
+        var matches = Set<String>()
+        for token in listed where token.symbol.lowercased().contains(query) || token.name.lowercased().contains(query) {
+            matches.insert(token.assetId)
+        }
+        return matches
     }
 
-    private func filteredSnapshot(assets: [ExploreAssetViewModel], pools: [ExplorePoolViewModel],
-                                  farms: [ExploreFarmViewModel]) -> ExplorePageSnapshot {
+    private func showResults() {
         let query = searchQuery
-        let pools = assets.arePriced ? pools : Self.byDepth(pools)
+        let ranked = assets.arePriced
+        let pools = ranked ? self.pools : poolsByDepth()
         let tokens = query.isEmpty ? [] : tokenIds(matching: query)
         let filteredAssets = query.isEmpty ? assets : assets.filter {
             ($0.symbol ?? "").lowercased().contains(query) || ($0.title ?? "").lowercased().contains(query)
         }
         let filteredPools = query.isEmpty ? pools : pools.filter {
             ($0.poolId ?? "").lowercased().contains(query) || ($0.title ?? "").lowercased().contains(query)
-                || tokens.containsAny([$0.baseAssetId, $0.targetAssetId])
+                || tokens.matches($0.baseAssetId) || tokens.matches($0.targetAssetId)
         }
         let filteredFarms = query.isEmpty ? farms : farms.filter {
             ($0.title ?? "").lowercased().contains(query) || ($0.farmId ?? "").lowercased().contains(query)
-                || tokens.containsAny([$0.baseAssetId, $0.poolAssetId, $0.rewardAssetId])
+                || tokens.matches($0.baseAssetId) || tokens.matches($0.poolAssetId) || tokens.matches($0.rewardAssetId)
         }
-        return createSnapshot(assets: filteredAssets, pools: filteredPools, farms: filteredFarms, ranked: assets.arePriced)
+        snapshot = createSnapshot(assets: filteredAssets, pools: filteredPools, farms: filteredFarms, ranked: ranked)
     }
 }
 
 private extension Set where Element == String {
-    func containsAny(_ ids: [String?]) -> Bool { ids.contains { id in id.map { contains($0) } == true } }
+    func matches(_ id: String?) -> Bool { id.map { contains($0) } ?? false }
 }

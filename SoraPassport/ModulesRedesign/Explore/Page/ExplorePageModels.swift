@@ -22,8 +22,13 @@ protocol ExplorePageViewModelProtocol {
     var snapshotPublisher: Published<ExplorePageSnapshot>.Publisher { get }
     var isNeedHeaders: Bool { get }
     func setup()
+    func setSearchActive(_ active: Bool)
     func didSelect(with item: ExplorePageSectionItem?)
     func searchTextChanged(with text: String)
+}
+
+extension ExplorePageViewModelProtocol {
+    func setSearchActive(_ active: Bool) {}
 }
 
 final class ExplorePageSection {

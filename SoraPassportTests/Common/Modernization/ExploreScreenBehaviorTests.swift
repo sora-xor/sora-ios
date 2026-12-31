@@ -24,8 +24,8 @@ final class ExploreScreenBehaviorTests: XCTestCase {
     private var farm: ExploreFarmViewModel {
         ExploreFarmViewModel(farmId: "xor-demeter", title: "XOR Demeter", tvl: "$500 TVL", serialNumber: "1", apr: "5% APR")
     }
-    private func search() -> (ExploreSearchPageViewModel, ExplorationRoute) {
-        let factory = ExploreItemFactory(assetManager: ExplorationAssets())
+    private func search(manager: ExplorationAssets = ExplorationAssets()) -> (ExploreSearchPageViewModel, ExplorationRoute) {
+        let factory = ExploreItemFactory(assetManager: manager)
         let assets = ExploreAssetViewModelService(marketCapService: ExplorationMarket(), fiatService: nil, itemFactory: factory, assetInfos: [])
         let pools = ExplorePoolsViewModelService(itemFactory: factory, poolsService: ExplorationPools(), apyService: ExplorationAPY())
         let farms = ExploreFarmsViewModelService(demeterFarmingService: ExplorationFarms())
@@ -54,6 +54,125 @@ final class ExploreScreenBehaviorTests: XCTestCase {
         XCTAssertEqual(model.snapshot.numberOfSections, 3)
         XCTAssertEqual(model.snapshot.numberOfItems, 4)
     }
+    func testHiddenSearchDoesNoWorkAndReopeningReadsTheLatestLists() async throws {
+        let manager = ExplorationAssets()
+        let (model, route) = search(manager: manager)
+        var counts: [Int] = []
+        let sink = model.snapshotPublisher.dropFirst().sink { counts.append($0.numberOfItems) }
+        defer { sink.cancel() }
+        model.setSearchActive(false)
+        model.setup()
+        model.searchTextChanged(with: "xor")
+        model.assetViewModelsService.viewModels = [xor]
+        model.farmsViewModelsService.viewModels = []
+        await delivered()
+        XCTAssertEqual(counts, [])
+        XCTAssertEqual(manager.lookups, 0)
+        XCTAssertEqual(manager.catalogReads, 0)
+
+        model.setSearchActive(true)
+        await delivered()
+        XCTAssertEqual(counts, [2])
+        XCTAssertEqual(manager.lookups, 1)
+        let old = try XCTUnwrap(model.snapshot.itemIdentifiers.first)
+        model.assetViewModelsService.viewModels = [xor, val] // a queued update from the first search
+        model.setSearchActive(false)
+        model.didSelect(with: old)
+        model.assetViewModelsService.viewModels = [val]
+        model.poolViewModelsService.viewModels = []
+        model.searchTextChanged(with: "validator")
+        model.setSearchActive(true)
+        await delivered()
+        XCTAssertEqual(counts, [2, 0, 1])
+        model.didSelect(with: old)
+        XCTAssertTrue(route.assets.isEmpty)
+        model.didSelect(with: model.snapshot.itemIdentifiers.first)
+        XCTAssertEqual(route.assets, ["val"])
+    }
+
+    func testSearchReusesUnpricedRowsAndInvalidatesThemWhenReservesChange() async throws {
+        let manager = ExplorationAssets()
+        let (model, _) = search(manager: manager)
+        model.setup()
+        await delivered()
+        XCTAssertEqual(manager.lookups, 1)
+        model.searchTextChanged(with: "xor")
+        model.searchTextChanged(with: " XOR ")
+        XCTAssertEqual(manager.catalogReads, 1)
+        model.searchTextChanged(with: "xor-val")
+        model.farmsViewModelsService.viewModels = []
+        await delivered()
+        XCTAssertEqual(manager.lookups, 1)
+
+        var updated = pool
+        updated.baseReserves = 53
+        model.poolViewModelsService.viewModels = [updated]
+        await delivered()
+        XCTAssertEqual(manager.lookups, 2)
+        guard case let .pool(row)? = model.snapshot.itemIdentifiers.first else { return XCTFail("Pool missing") }
+        XCTAssertTrue(row.poolViewModel.tvl?.hasPrefix(Decimal(53).formatNumber()) == true)
+
+        var priced = xor
+        priced.liquidityUSD = 12
+        model.assetViewModelsService.viewModels = [priced]
+        await delivered()
+        guard case let .pool(pricedRow)? = model.snapshot.itemIdentifiers.first else { return XCTFail("Pool missing") }
+        XCTAssertEqual(pricedRow.poolViewModel.tvl, "$400")
+        model.assetViewModelsService.viewModels = [xor]
+        await delivered()
+        XCTAssertEqual(manager.lookups, 3)
+    }
+
+    func testPartiallyLoadedPoolsKeepTheirOrderWithoutReusingDollarValues() {
+        let manager = ExplorationAssets()
+        let (model, _) = search(manager: manager)
+        var shallow = pool
+        shallow.baseReserves = 10
+        var deep = pool
+        deep.poolId = "xor-other"
+        deep.targetAssetId = "other"
+        deep.baseReserves = 100
+        model.poolViewModelsService.viewModels = [shallow, ExplorePoolViewModel(serialNumber: "2"), deep]
+        model.setup()
+        let rows = model.snapshot.itemIdentifiers.compactMap { item -> ExplorePoolViewModel? in
+            if case let .pool(row) = item { return row.poolViewModel }
+            return nil
+        }
+        XCTAssertEqual(rows.map(\.poolId), ["xor-val", nil, "xor-other"])
+        XCTAssertFalse(rows.contains { $0.tvl?.contains("$") == true })
+        XCTAssertEqual(manager.lookups, 1)
+    }
+
+    func testFilteredAndIncompletePoolsCannotOpenDetails() throws {
+        let (model, route) = search()
+        model.poolViewModelsService.viewModels = [pool, ExplorePoolViewModel(serialNumber: "2"),
+            ExplorePoolViewModel(poolId: "missing", serialNumber: "3", baseAssetId: "xor", targetAssetId: ""),
+            ExplorePoolViewModel(poolId: "same", serialNumber: "4", baseAssetId: "xor", targetAssetId: "xor")]
+        model.setup()
+        let poolRows = model.snapshot.itemIdentifiers.filter { if case .pool = $0 { return true }; return false }
+        XCTAssertEqual(poolRows.count, 4)
+        for item in poolRows.dropFirst() { model.didSelect(with: item) }
+        XCTAssertTrue(route.pools.isEmpty)
+        let old = try XCTUnwrap(poolRows.first)
+        model.searchTextChanged(with: "validator")
+        model.didSelect(with: old)
+        XCTAssertTrue(route.pools.isEmpty)
+        model.searchTextChanged(with: "xor-val")
+        model.didSelect(with: model.snapshot.itemIdentifiers.first)
+        XCTAssertEqual(route.pools.map(\.poolId), ["xor-val"])
+    }
+
+    func testAssetIdentityUsesTheDisplayedDeltaWithEitherTextRepresentation() {
+        var first = xor
+        first.deltaPrice = .loaded(SoramitsuTextItem(text: "+2%", fontData: FontType.textM))
+        var same = xor
+        same.deltaPrice = .loaded(NSAttributedString(string: "+2%"))
+        var changed = xor
+        changed.deltaPrice = .loaded(SoramitsuTextItem(text: "-2%", fontData: FontType.textM))
+        XCTAssertEqual(first, same)
+        XCTAssertEqual(Set([first, same, changed]).count, 2)
+    }
+
     func testSearchNormalizesWhitespaceAndCaseAcrossAllKinds() {
         let (model, _) = search(); model.setup()
         model.searchTextChanged(with: "  XOR  ")
@@ -386,8 +505,10 @@ private final class ExplorationRoute: ExploreWireframeProtocol {
 }
 private final class ExplorationAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
-    func assetInfo(for identifier: String) -> AssetInfo? { nil }
-    func getAssetList() -> [AssetInfo]? { [] }
+    private(set) var lookups = 0
+    private(set) var catalogReads = 0
+    func assetInfo(for identifier: String) -> AssetInfo? { lookups += 1; return nil }
+    func getAssetList() -> [AssetInfo]? { catalogReads += 1; return [] }
     func updateAssetList(_ list: [AssetInfo]) {}
     func saveAssetList(_ list: [AssetInfo]) {}
     func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset] { list }

@@ -30,6 +30,7 @@ struct ExploreHomeContent: Equatable {
     /// Loading has finished and there are no current prices: the page says so, and its rows carry no value
     /// and no rank.
     var pricesAreMissing = false
+    var canCompare = false
     var network: ExploreNetwork = .hidden
     /// The last 30 days of the tokens listed, for the small lines in their rows.
     var histories: [String: [Double]] = [:]
@@ -37,9 +38,14 @@ struct ExploreHomeContent: Equatable {
 
 protocol ExploreHomeViewModelProtocol: AnyObject {
     var contentPublisher: AnyPublisher<ExploreHomeContent, Never> { get }
+    var comparisonSource: ExploreComparisonSource? { get }
     func setup()
     func select(token: ExploreAssetViewModel)
     func select(pool: ExplorePoolViewModel)
+}
+
+extension ExploreHomeViewModelProtocol {
+    var comparisonSource: ExploreComparisonSource? { nil }
 }
 
 /// Explore's page: the tokens and pools with real money in them. Everything else SORA lists is in search, which
@@ -114,10 +120,11 @@ final class ExploreHomeViewModel {
         let reserves = poolsAreRead ? pools.map(\.reserves) : []
         let listed = Dictionary(assets.compactMap { asset in asset.assetId.map { ($0, asset) } },
                                 uniquingKeysWith: { first, _ in first })
-        let tokens = ExploreHighlights.deepestTokens(reserves, xor: WalletAssetId.xor.rawValue)
+        let leaders = ExploreHighlights.leaders(reserves, xor: WalletAssetId.xor.rawValue)
+        let tokens = leaders.tokens.lazy
             .compactMap { listed[$0]?.unpriced }
             .prefix(ExploreHighlights.tokenLimit)
-        let deepest = ExploreHighlights.deepest(reserves, xor: WalletAssetId.xor.rawValue)
+        let deepest = leaders.pools
             .map { pools[$0].unpriced(baseSymbol: symbol(pools[$0].baseAssetId ?? "")) }
         return ExploreHomeContent(tokens: .loaded(Array(tokens)), pools: .loaded(deepest), pricesAreMissing: true)
     }
@@ -134,6 +141,7 @@ final class ExploreHomeViewModel {
         var content = Self.content(assets: assets, pools: pools, gaveUpWaiting: gaveUpWaiting) {
             assetManager.assetInfo(for: $0)?.symbol
         }
+        content.canCompare = ExploreComparison(assets: assets, pools: []).pair(keeping: []).count == 2
         content.network = network
         content.histories = content.pricesAreMissing ? [:] : histories
         // Without a price of today there is nothing for a line to lead up to.
@@ -185,6 +193,16 @@ final class ExploreHomeViewModel {
 }
 
 extension ExploreHomeViewModel: ExploreHomeViewModelProtocol {
+    var comparisonSource: ExploreComparisonSource? {
+        guard let stats else { return nil }
+        let updates = Publishers.CombineLatest(assetsService.$viewModels, poolsService.$viewModels)
+            .receive(on: DispatchQueue.main)
+            .map { ExploreComparison(assets: $0.0, pools: $0.1) }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+        return ExploreComparisonSource(stats: stats, updates: updates)
+    }
+
     var contentPublisher: AnyPublisher<ExploreHomeContent, Never> {
         $content.eraseToAnyPublisher()
     }

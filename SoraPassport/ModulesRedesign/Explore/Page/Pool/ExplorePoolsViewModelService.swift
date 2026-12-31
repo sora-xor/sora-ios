@@ -136,8 +136,9 @@ final class ExplorePoolsViewModelService {
     /// A new Polkaswap token blacklist: the pools it hides leave the list (and search) at once,
     /// and a new round lists again the ones it no longer hides.
     private func blacklistChanged() {
+        let listsPool = itemFactory.poolFilter()
         var listed = viewModels.filter {
-            itemFactory.listsPool(baseAssetId: $0.baseAssetId ?? "", targetAssetId: $0.targetAssetId ?? "")
+            listsPool($0.baseAssetId ?? "", $0.targetAssetId ?? "")
         }
         if listed.count != viewModels.count {
             for index in listed.indices {
@@ -181,31 +182,35 @@ final class ExplorePoolsViewModelService {
     /// One round. `false` when there was nothing to show.
     private func loadOnce() async -> Bool {
         let fiatData = await fiatService.getFiat()
+        guard !Task.isCancelled else { return true }
         let allPools = (try? await poolsService.getPools(with: fiatData)) ?? []
         guard !Task.isCancelled else { return true }
-        // Explore does not list a pool with a token on the Polkaswap token blacklist.
-        let pools = allPools.filter {
-            itemFactory.listsPool(baseAssetId: $0.baseAssetId, targetAssetId: $0.targetAssetId)
-        }
+        let listsPool = itemFactory.poolFilter()
+        let pools = allPools.filter { listsPool($0.baseAssetId, $0.targetAssetId) }
 
-        // The first time, the list appears with its values while the rates
-        // are still loading. A list that is already on screen is replaced in
-        // one step, so its rates do not go back to placeholders each time
-        // prices change.
+        // Build the titles, values and icons once. On first load show them
+        // immediately. Later refreshes replace the list with rates in place.
+        var rows = pools.enumerated().map { index, pool in
+            itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1))
+        }
         if !progress.listIsShown {
-            viewModels = pools.enumerated().compactMap { (index, pool) in
-                return itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1))
-            }
+            await publish(rows)
         }
-
-        let result: [ExplorePoolViewModel] = (try? await pools.enumerated().concurrentMap { (index, pool) -> ExplorePoolViewModel in
-            let apy = await self.apyService.getApy(for: pool.baseAssetId, targetAssetId: pool.targetAssetId)
-            return self.itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1), apy: apy, apyLoaded: true)
-        }) ?? []
+        guard !allPools.isEmpty else { return false }
         guard !Task.isCancelled else { return true }
 
-        guard !allPools.isEmpty, pools.isEmpty || !result.isEmpty else { return false }
-        viewModels = result
+        let pairs = pools.map { APYPoolPair(baseAssetId: $0.baseAssetId, targetAssetId: $0.targetAssetId) }
+        let rates = await apyService.rates(for: pairs)
+        guard !Task.isCancelled else { return true }
+        for index in rows.indices {
+            rows[index].apy = itemFactory.apyText(rates[pairs[index]])
+        }
+        await publish(rows)
         return true
+    }
+
+    @MainActor private func publish(_ rows: [ExplorePoolViewModel]) {
+        guard !Task.isCancelled else { return }
+        viewModels = rows
     }
 }

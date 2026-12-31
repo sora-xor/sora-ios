@@ -41,6 +41,32 @@ final class ExploreHighlightsTests: XCTestCase {
         XCTAssertEqual(ExploreHighlights.depths(of: pools, xor: xor), [200, 2, 400, 0.5])
     }
 
+    func testEqualBridgesUseTheSameTargetInEitherOrderAndDirectQuotesWin() {
+        // Both bridges have 10 XOR. Target a wins the tie and gives the base a rate of 2.
+        let bridges = [pool("base", "b", 1, 4), pool("base", "a", 1, 2),
+                       pool(xor, "b", 10, 10), pool(xor, "a", 10, 10)]
+        let probe = pool("base", "probe", 5, 1)
+        for ordered in [bridges, Array(bridges.reversed())] {
+            XCTAssertEqual(ExploreHighlights.depths(of: [probe] + ordered, xor: xor)[0], 20)
+            let direct = pool(xor, "base", 3, 1)
+            XCTAssertEqual(ExploreHighlights.depths(of: [probe] + ordered + [direct], xor: xor)[0], 30)
+        }
+    }
+
+    func testInvalidReservesCannotRankOrImplyAnExchangeRate() {
+        let pools = [pool(xor, "", 100, 1), pool("other", "", 500, 1),
+                     pool(xor, xor, 50, 1), pool(xor, "bad", .nan, 1),
+                     pool(xor, "huge", .greatestFiniteMagnitude, 1), pool(xor, "good", 1, 2)]
+        XCTAssertEqual(ExploreHighlights.depths(of: pools, xor: xor), [nil, nil, nil, nil, nil, 2])
+        let leaders = ExploreHighlights.leaders(pools, xor: xor)
+        XCTAssertEqual(leaders.pools, [5])
+        XCTAssertEqual(Set(leaders.tokens), [xor, "good"])
+        XCTAssertEqual(ExploreHighlights.byDepth(pools, xor: xor), [5, 0, 1, 2, 3, 4])
+        XCTAssertEqual(ExploreHighlights.largest([1000, .nan, 2000], limit: 2), [2, 0])
+        XCTAssertEqual(ExploreHighlights.largest([1000], limit: -1), [])
+        XCTAssertTrue(ExploreHighlights.deepest(pools, xor: xor, limit: -1).isEmpty)
+    }
+
     func testEmptyPoolsAndBasesWithNoWayToXorHaveNoDepth() {
         let pools = [pool(xor, "a", 0, 5), pool(xor, "b", 5, 0), pool("other", "c", 9, 9), pool(xor, "d", 1, 1)]
         XCTAssertEqual(ExploreHighlights.depths(of: pools, xor: xor), [nil, nil, nil, 2])

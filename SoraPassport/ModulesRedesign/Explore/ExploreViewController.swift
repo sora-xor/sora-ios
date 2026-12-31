@@ -35,6 +35,15 @@ final class ExploreViewController: SoramitsuViewController, ControllerBackedProt
         let view = ExploreHomeView()
         view.openPredictionMarkets = { [weak self] in self?.openPredictionMarkets() }
         view.createPool = { [weak self] in self?.wireframe?.showLiquidity(on: self) }
+        if let source = home.comparisonSource {
+            view.compare = { [weak self] in
+                guard let self else { return }
+                let sheet = ExploreComparisonSheet(title: WalletUX.text("Compare tokens"))
+                sheet.source = source
+                sheet.onPool = { [weak self] in self?.home.select(pool: $0) }
+                sheet.present(from: self)
+            }
+        }
         view.selectToken = { [weak self] in self?.home.select(token: $0) }
         view.selectPool = { [weak self] in self?.home.select(pool: $0) }
         return view
@@ -60,6 +69,7 @@ final class ExploreViewController: SoramitsuViewController, ControllerBackedProt
             .sink { [weak self] content in self?.homeView.show(content) }
             .store(in: &cancellables)
         home.setup()
+        searchViewModel.setSearchActive(false)
         searchView.viewModel = searchViewModel
     }
 
@@ -136,12 +146,17 @@ extension ExploreViewController: UISearchResultsUpdating {
 }
 
 extension ExploreViewController: UISearchControllerDelegate {
-    func willPresentSearchController(_: UISearchController) {
+    func willPresentSearchController(_ searchController: UISearchController) {
+        debouncer.cancel()
+        searchViewModel.searchTextChanged(with: searchController.searchBar.text ?? "")
+        searchViewModel.setSearchActive(true)
         searchView.isHidden = false
         homeView.isHidden = true
     }
 
     func willDismissSearchController(_: UISearchController) {
+        debouncer.cancel()
+        searchViewModel.setSearchActive(false)
         searchView.isHidden = true
         homeView.isHidden = false
     }

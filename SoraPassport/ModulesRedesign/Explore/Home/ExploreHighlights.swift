@@ -34,9 +34,12 @@ enum ExploreHighlights {
 
     /// Where the rows worth showing are in `values`, the most valuable first. A row without a value is left out.
     static func largest(_ values: [Decimal?], limit: Int) -> [Int] {
-        let known = values.enumerated().compactMap { index, value in value.map { (index: index, value: $0) } }
-        return known
-            .filter { $0.value >= minimumUSD }
+        guard limit > 0 else { return [] }
+        return values.indices
+            .compactMap { index -> (index: Int, value: Decimal)? in
+                guard let value = values[index], value.isFinite, value >= minimumUSD else { return nil }
+                return (index, value)
+            }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.index < $1.index }
             .prefix(limit)
             .map(\.index)
@@ -49,13 +52,24 @@ enum ExploreHighlights {
         let rates = xorRates(pools, xor: xor)
         return pools.map { pool in
             guard pool.isFilled, let rate = rates[pool.baseAssetId] else { return nil }
-            return 2 * pool.baseReserves * rate
+            let depth = 2 * pool.baseReserves * rate
+            return depth.isFinite && depth > 0 ? depth : nil
         }
+    }
+
+    /// Both home cards come from the same reserve snapshot and exchange rates.
+    static func leaders(_ pools: [Pool], xor: String) -> (tokens: [String], pools: [Int]) {
+        let depths = depths(of: pools, xor: xor)
+        return (deepestTokens(pools, depths: depths), deepest(pools, depths: depths, limit: poolLimit))
     }
 
     /// The deepest pools' places in `pools`, the deepest first.
     static func deepest(_ pools: [Pool], xor: String, limit: Int = poolLimit) -> [Int] {
-        let depths = depths(of: pools, xor: xor)
+        deepest(pools, depths: depths(of: pools, xor: xor), limit: limit)
+    }
+
+    private static func deepest(_ pools: [Pool], depths: [Decimal?], limit: Int) -> [Int] {
+        guard limit > 0 else { return [] }
         return pools.indices
             .compactMap { index in depths[index].map { (index: index, depth: $0) } }
             .sorted { first, second in
@@ -69,20 +83,26 @@ enum ExploreHighlights {
     /// All the places in `pools`, the deepest first. The ones whose depth is not known stay behind them in the
     /// order they came in.
     static func byDepth(_ pools: [Pool], xor: String) -> [Int] {
-        let ranked = deepest(pools, xor: xor, limit: pools.count)
-        let known = Set(ranked)
-        return ranked + pools.indices.filter { !known.contains($0) }
+        let depths = depths(of: pools, xor: xor)
+        let ranked = deepest(pools, depths: depths, limit: pools.count)
+        return ranked + pools.indices.filter { depths[$0] == nil }
     }
 
     /// The tokens with the most behind them across all their pools: half of each pool's depth is the token's.
     static func deepestTokens(_ pools: [Pool], xor: String) -> [String] {
+        deepestTokens(pools, depths: depths(of: pools, xor: xor))
+    }
+
+    private static func deepestTokens(_ pools: [Pool], depths: [Decimal?]) -> [String] {
         var totals: [String: Decimal] = [:]
-        for (pool, depth) in zip(pools, depths(of: pools, xor: xor)) {
+        for (pool, depth) in zip(pools, depths) {
             guard let depth else { continue }
-            totals[pool.baseAssetId, default: 0] += depth / 2
-            totals[pool.targetAssetId, default: 0] += depth / 2
+            let share = depth / 2
+            totals[pool.baseAssetId, default: 0] += share
+            totals[pool.targetAssetId, default: 0] += share
         }
         return totals
+            .filter { $0.value.isFinite && $0.value > 0 }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .map(\.key)
     }
@@ -90,36 +110,42 @@ enum ExploreHighlights {
     /// How much XOR one unit of each base token is worth in the pools: straight from its pool with XOR when
     /// there is one, otherwise through the token both are paired with, taking the pair that holds the most XOR.
     private static func xorRates(_ pools: [Pool], xor: String) -> [String: Decimal] {
-        let filled = pools.filter(\.isFilled)
         var withXor: [String: Pool] = [:]
-        for pool in filled where pool.baseAssetId == xor {
+        for pool in pools where pool.baseAssetId == xor && pool.isFilled {
             withXor[pool.targetAssetId] = pool
         }
+
+        // Direct pairs take precedence. For each other base keep just the best shared
+        // target, so a new base never needs another scan through the catalogue.
         var rates = [xor: Decimal(1)]
-        for base in Set(filled.map(\.baseAssetId)) where base != xor {
+        var bridges: [String: (pool: Pool, xor: Pool)] = [:]
+        for pool in pools where pool.baseAssetId != xor && pool.isFilled {
+            let base = pool.baseAssetId
+            guard rates[base] == nil else { continue }
             if let direct = withXor[base] {
                 rates[base] = direct.baseReserves / direct.targetReserves
                 continue
             }
-            let through = filled
-                .filter { $0.baseAssetId == base }
-                .compactMap { pool in withXor[pool.targetAssetId].map { (pool: pool, xor: $0) } }
-                .max { first, second in
-                    if first.xor.baseReserves != second.xor.baseReserves {
-                        return first.xor.baseReserves < second.xor.baseReserves
-                    }
-                    return first.pool.pair > second.pool.pair
-                }
-            if let through {
-                rates[base] = through.xor.baseReserves / through.xor.targetReserves
-                    * (through.pool.targetReserves / through.pool.baseReserves)
+            guard let anchor = withXor[pool.targetAssetId] else { continue }
+            if let best = bridges[base] {
+                if anchor.baseReserves < best.xor.baseReserves { continue }
+                if anchor.baseReserves == best.xor.baseReserves && pool.pair >= best.pool.pair { continue }
             }
+            bridges[base] = (pool, anchor)
+        }
+
+        for (base, through) in bridges {
+            rates[base] = through.xor.baseReserves / through.xor.targetReserves
+                * (through.pool.targetReserves / through.pool.baseReserves)
         }
         return rates
     }
 }
 
 private extension ExploreHighlights.Pool {
-    var isFilled: Bool { baseReserves > 0 && targetReserves > 0 }
+    var isFilled: Bool {
+        !baseAssetId.isEmpty && !targetAssetId.isEmpty && baseAssetId != targetAssetId &&
+            baseReserves.isFinite && targetReserves.isFinite && baseReserves > 0 && targetReserves > 0
+    }
     var pair: String { baseAssetId + targetAssetId }
 }
