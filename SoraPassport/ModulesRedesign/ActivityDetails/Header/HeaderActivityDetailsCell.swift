@@ -215,6 +215,7 @@ extension HeaderActivityDetailsCell: SoramitsuTableViewCellProtocol {
         transactionTypeLabel.sora.text = item.typeText
         
         firstAmoutLabel.sora.attributedText = item.firstBalanceText
+        firstAmoutLabel.accessibilityLabel = AmountThreshold.spoken(item.firstBalanceText.string)
         stackView.setCustomSpacing(item.secondBalanceText != nil ? 2 : 24, after: firstAmoutLabel)
         
         transactionActionImageView.isHidden = item.actionTransactionImage == nil
@@ -222,6 +223,7 @@ extension HeaderActivityDetailsCell: SoramitsuTableViewCellProtocol {
         
         secondAmountLabel.sora.isHidden = item.secondBalanceText == nil
         secondAmountLabel.sora.attributedText = item.secondBalanceText
+        secondAmountLabel.accessibilityLabel = item.secondBalanceText.map { AmountThreshold.spoken($0.string) }
 
         detailsStackView.arrangedSubviews.forEach { subview in
             detailsStackView.removeArrangedSubview(subview)
@@ -232,6 +234,7 @@ extension HeaderActivityDetailsCell: SoramitsuTableViewCellProtocol {
             let view = DetailView()
             view.titleLabel.sora.text = detailModel.title
             view.valueLabel.sora.attributedText = detailModel.assetAmountText
+            view.valueLabel.accessibilityLabel = AmountThreshold.spoken(detailModel.assetAmountText.text)
             view.infoButton.sora.isHidden = detailModel.infoHandler == nil
             view.assetImageView.isHidden = detailModel.statusAssetImage == nil || detailModel.seal != nil
             view.assetImageView.image = detailModel.statusAssetImage

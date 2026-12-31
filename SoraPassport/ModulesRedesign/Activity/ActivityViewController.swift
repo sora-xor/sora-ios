@@ -187,6 +187,10 @@ final class ActivityViewController: SoramitsuViewController {
                 self?.emptyLabel.sora.isHidden = true
             }
         }
+        statsCard.onFilter = { [weak self] filter in
+            self?.viewModel.filterActivity(filter)
+            self?.layoutStatsHeader()
+        }
         viewModel.showStatistics = { [weak self] statistics in self?.showStatistics(statistics) }
         if !LitMotion.allowed {
             emptyLabel.sora.text = R.string.localizable.loading(preferredLanguages: .currentLocale)
@@ -200,12 +204,12 @@ final class ActivityViewController: SoramitsuViewController {
     // MARK: What the list adds up to
 
     private func showStatistics(_ statistics: ActivityStatistics?) {
-        guard let statistics else {
+        statsCard.show(statistics, animated: true)
+        guard statistics != nil else {
             tableView.tableHeaderView = nil
             return
         }
         let isNew = tableView.tableHeaderView == nil
-        statsCard.show(statistics, animated: true)
         layoutStatsHeader()
         if isNew { LitMotion.rise(statsCard) }
     }

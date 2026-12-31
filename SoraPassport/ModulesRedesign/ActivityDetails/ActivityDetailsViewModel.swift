@@ -88,12 +88,10 @@ final class ActivityDetailsViewModel {
             }
             // The live confirmation can precede both this observer and
             // the reconciler's next pass over the journal.
-            let rows = LocalTransactionStorage.shared.transactions[address]
-            guard let row = rows?.first(where: { $0.base.hashKey == key }) else { return nil }
-            switch row.base.status {
+            switch LocalTransactionStorage.shared.status(forKey: key, address: address) {
             case .success: return .succeeded
             case .failed: return .failed
-            case .pending: return nil
+            case .pending, nil: return nil
             }
         }
     }
@@ -273,7 +271,7 @@ extension ActivityDetailsViewModel {
     func headerTransferTransactionViewModel(from transaction: TransferTransaction) -> HeaderActivityDetailsItem {
         let assetInfo = assetManager.assetInfo(for: transaction.tokenId)
         
-        let firstBalance = NumberFormatter.historyAmount.stringFromDecimal(transaction.amount.decimalValue) ?? ""
+        let firstBalance = NumberFormatter.historyAmount.holdingAmountString(transaction.amount.decimalValue)
         let text = transaction.transferType == .incoming ? "+ \(firstBalance) \(assetInfo?.symbol ?? "")" : "\(firstBalance) \(assetInfo?.symbol ?? "")"
         let textColor: SoramitsuColor = transaction.transferType == .incoming ? .statusSuccess : .fgPrimary
         let firstBalanceText = SoramitsuTextItem(text: text,
@@ -298,7 +296,7 @@ extension ActivityDetailsViewModel {
     func claimRewardTransactionViewModel(from transaction: ClaimReward) -> HeaderActivityDetailsItem {
         let assetInfo = assetManager.assetInfo(for: transaction.rewardTokenId)
         
-        let firstBalance = NumberFormatter.historyAmount.stringFromDecimal(transaction.amount.decimalValue) ?? ""
+        let firstBalance = NumberFormatter.historyAmount.holdingAmountString(transaction.amount.decimalValue)
         let text = "+ \(firstBalance) \(assetInfo?.symbol ?? "")"
         let firstBalanceText = SoramitsuTextItem(text: text,
                                                  fontData: FontType.headline3,
@@ -319,7 +317,7 @@ extension ActivityDetailsViewModel {
         let baseAssetInfo = assetManager.assetInfo(for: transaction.firstTokenId)
         let poolAssetInfo = assetManager.assetInfo(for: transaction.secondTokenId)
         
-        let firstBalance = NumberFormatter.historyAmount.stringFromDecimal(transaction.amount.decimalValue) ?? ""
+        let firstBalance = NumberFormatter.historyAmount.holdingAmountString(transaction.amount.decimalValue)
         let text = "\(firstBalance) \(baseAssetInfo?.symbol ?? "")-\(poolAssetInfo?.symbol ?? "")"
         let firstBalanceText = SoramitsuTextItem(text: text,
                                                  fontData: FontType.headline3,
@@ -338,16 +336,17 @@ extension ActivityDetailsViewModel {
     }
     
     func headerSwapTransactionViewModel(from swap: Swap) -> HeaderActivityDetailsItem {
-        let fromAssetInfo = assetManager.assetInfo(for: swap.fromTokenId)
-        let toAssetInfo = assetManager.assetInfo(for: swap.toTokenId)
+        let fromAssetInfo = ActivityAssetLookup.pairToken(swap.fromTokenId, lookup: assetManager.assetInfo(for:))
+        let toAssetInfo = ActivityAssetLookup.pairToken(swap.toTokenId, lookup: assetManager.assetInfo(for:))
 
-        let fromBalance = NumberFormatter.historyAmount.stringFromDecimal(swap.fromAmount.decimalValue) ?? ""
+        let formatter = NumberFormatter.historyAmount
+        let fromBalance = formatter.holdingAmountString(swap.fromAmount.decimalValue)
         let fromBalanceText = SoramitsuTextItem(text: "\(fromBalance) \(fromAssetInfo?.symbol ?? "")",
                                                 fontData: FontType.headline3,
                                                 textColor: .fgPrimary,
                                                 alignment: .right)
         
-        let toBalance = NumberFormatter.historyAmount.stringFromDecimal(swap.toAmount.decimalValue) ?? ""
+        let toBalance = formatter.holdingAmountString(swap.toAmount.decimalValue)
         let toBalanceText = SoramitsuTextItem(text: "\(toBalance) \(toAssetInfo?.symbol ?? "")",
                                               fontData: FontType.headline3,
                                               textColor: .statusSuccess,
@@ -372,18 +371,19 @@ extension ActivityDetailsViewModel {
     }
     
     func headerLiquidityTransactionViewModel(from liquidity: Liquidity) -> HeaderActivityDetailsItem {
-        let fromAssetInfo = assetManager.assetInfo(for: liquidity.firstTokenId)
-        let toAssetInfo = assetManager.assetInfo(for: liquidity.secondTokenId)
+        let fromAssetInfo = ActivityAssetLookup.pairToken(liquidity.firstTokenId, lookup: assetManager.assetInfo(for:))
+        let toAssetInfo = ActivityAssetLookup.pairToken(liquidity.secondTokenId, lookup: assetManager.assetInfo(for:))
         
         let textColor: SoramitsuColor = liquidity.type == .withdraw ? .statusSuccess : .fgPrimary
-        let fromBalance = NumberFormatter.historyAmount.stringFromDecimal(liquidity.firstAmount.decimalValue) ?? ""
+        let formatter = NumberFormatter.historyAmount
+        let fromBalance = formatter.holdingAmountString(liquidity.firstAmount.decimalValue)
         let fromText = liquidity.type == .withdraw ? "+ \(fromBalance) \(fromAssetInfo?.symbol ?? "")" : "\(fromBalance) \(fromAssetInfo?.symbol ?? "")"
         let fromBalanceText = SoramitsuTextItem(text: fromText,
                                                 fontData: FontType.headline3,
                                                 textColor: textColor,
                                                 alignment: .right)
         
-        let toBalance = NumberFormatter.historyAmount.stringFromDecimal(liquidity.secondAmount.decimalValue) ?? ""
+        let toBalance = formatter.holdingAmountString(liquidity.secondAmount.decimalValue)
         let toText = liquidity.type == .withdraw ? "+ \(toBalance) \(toAssetInfo?.symbol ?? "")" : "\(toBalance) \(toAssetInfo?.symbol ?? "")"
         let toBalanceText = SoramitsuTextItem(text: toText,
                                               fontData: FontType.headline3,
@@ -412,7 +412,7 @@ extension ActivityDetailsViewModel {
         let assetInfo = assetManager.assetInfo(for: bond.tokenId)
         
         let textColor: SoramitsuColor = bond.type == .unbond ? .statusSuccess : .fgPrimary
-        let balance = NumberFormatter.historyAmount.stringFromDecimal(bond.amount.decimalValue) ?? ""
+        let balance = NumberFormatter.historyAmount.holdingAmountString(bond.amount.decimalValue)
         let text = bond.type == .unbond ? "+ \(balance) \(assetInfo?.symbol ?? "")" : "\(balance) \(assetInfo?.symbol ?? "")"
         let balanceText = SoramitsuTextItem(text: text,
                                             fontData: FontType.headline3,
@@ -433,7 +433,7 @@ extension ActivityDetailsViewModel {
     func headerSetReferrerTransactionViewModel(from setReferrer: SetReferrerTransaction) -> HeaderActivityDetailsItem {
         let assetInfo = assetManager.assetInfo(for: setReferrer.tokenId)
         
-        let balance = NumberFormatter.historyAmount.stringFromDecimal(setReferrer.base.fee.decimalValue / Decimal(1_000_000_000_000_000_000)) ?? ""
+        let balance = NumberFormatter.historyAmount.holdingAmountString(setReferrer.base.fee.decimalValue / Decimal(1_000_000_000_000_000_000))
         let xorText = "\(balance) \(assetInfo?.symbol ?? "")"
         let invitationText = R.string.localizable.activityInvitationCount("1", preferredLanguages: .currentLocale)
         let balanceText = SoramitsuTextItem(text: setReferrer.isMyReferrer ? xorText : invitationText,

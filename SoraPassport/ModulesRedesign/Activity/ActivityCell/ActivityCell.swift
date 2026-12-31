@@ -79,6 +79,7 @@ extension ActivityCell: CellProtocol {
         historyView.transactionTypeImageView.sora.loadingPlaceholder.type = placeholder
         
         historyView.sora.upAmountText = item.model.firstBalanceText
+        historyView.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(item.model.balanceText)
         historyView.amountUpLabel.sora.loadingPlaceholder.type = .none
         
         historyView.sora.fiatText = item.model.fiatText

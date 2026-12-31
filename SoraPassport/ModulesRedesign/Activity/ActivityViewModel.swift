@@ -43,6 +43,8 @@ final class ActivityViewModel {
     private var pageTask: Task<Void, Never>?
     /// The transactions of the pages on screen, each once.
     private var listed: [String: Transaction] = [:]
+    private var statistics: ActivityStatistics?
+    private var selection = ActivityStatistics.Filter()
     private var activityLocations: [String: (section: ActivitySection, row: ActivityItem)] = [:]
 
     /// Where the pages on screen came from.
@@ -163,7 +165,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
     func updateContent() {
         // Page 1 is loaded by `viewDidLoad` and `resetPagination`, and
         // nothing comes after a list that ended: no spinner for either.
-        guard pageNumber > 0, !endReached, pageTask == nil else { return }
+        guard !selection.isActive, pageNumber > 0, !endReached, pageTask == nil else { return }
 
         view?.startPaginationLoader()
         requestPage()
@@ -190,11 +192,28 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         snapshot = createSnapshot()
     }
 
+    func filterActivity(_ filter: ActivityStatistics.Filter) {
+        guard selection != filter, statistics != nil else { return }
+        selection = filter
+        snapshot = createSnapshot()
+    }
+
     private func createSnapshot() -> ActivitySnapshot {
         var snapshot = ActivitySnapshot()
-        snapshot.appendSections(sections)
-        sections.forEach { snapshot.appendItems($0.items, toSection: $0) }
-
+        for section in sections {
+            var items = section.items
+            if selection.isActive, let statistics {
+                items = items.filter { item in
+                    // Keep refresh and incomplete-history notices visible.
+                    guard case let .activity(row) = item else { return true }
+                    guard let transaction = listed[row.transactionKey] else { return false }
+                    return selection.includes(transaction, days: statistics.days)
+                }
+            }
+            guard !items.isEmpty else { continue }
+            snapshot.appendSections([section])
+            snapshot.appendItems(items, toSection: section)
+        }
         return snapshot
     }
 
@@ -290,6 +309,8 @@ extension ActivityViewModel: ActivityViewModelProtocol {
 
         if isFirstPage && page.errorMessage != nil && page.transactions.isEmpty {
             sections = []
+            selection = .init()
+            showStatistics?(nil)
             snapshot = createSnapshot()
             view?.stopPaginationLoader()
             setupErrorContent?()
@@ -351,7 +372,10 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         var end = Date()
         if case let .saved(date) = shownPages { end = min(date, end) }
         let isComplete = endReached && pageNumber + 1 < PIIndexerClient.maximumHistoryPages
-        showStatistics?(ActivityStatistics(Array(listed.values), isComplete: isComplete, now: end))
+        statistics = ActivityStatistics(listed.values, isComplete: isComplete, now: end)
+        if statistics == nil { selection = .init() }
+        if let day = selection.day, statistics?.days.contains(where: { $0.start == day }) != true { selection.day = nil }
+        showStatistics?(statistics)
     }
 
     /// Page 1 could not be loaded and there is no saved copy to show: the
@@ -362,6 +386,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         sections = []
         retryRow = nil
         shownPages = .none
+        selection = .init()
         showStatistics?(nil)
         snapshot = createSnapshot()
         view?.stopAnimating()
@@ -483,6 +508,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
         listNumber += 1
         activityLocations.removeAll()
         listed.removeAll()
+        statistics = nil
         viewModelFactory.currentDate = nil
         pageNumber = 0
         sections = []
@@ -500,7 +526,7 @@ extension ActivityViewModel: ActivityViewModelProtocol {
             let destination = existing ?? ActivitySection(date: group.date, items: [])
             for item in group.items {
                 if case let .activity(row) = item {
-                    let key = TransactionBase.hashKey(row.model.txHash)
+                    let key = row.transactionKey
                     if let old = activityLocations[key] {
                         guard old.row.model.status == .pending, row.model.status != .pending,
                               let index = old.section.items.firstIndex(of: .activity(old.row)) else { continue }
@@ -539,13 +565,12 @@ extension ActivityViewModel: ActivityViewModelProtocol {
     }
 
     func headerText(for section: Int) -> String? {
-        guard sections.count > section, let date = sections[section].date else { return nil }
+        guard snapshot.sectionIdentifiers.indices.contains(section), let date = snapshot.sectionIdentifiers[section].date else { return nil }
         return date.uppercased()
     }
 
     func isNeedHeader(for section: Int) -> Bool {
-        guard sections.count > section else { return false }
-        return sections[section].date != nil
+        return headerText(for: section) != nil
     }
 
     func resetPagination() {

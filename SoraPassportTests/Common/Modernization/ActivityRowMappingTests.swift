@@ -42,6 +42,106 @@ final class ActivityRowMappingTests: XCTestCase {
     func testFarmDepositAndWithdrawalUseTheLpPairAndAmount() throws { for type in [FarmLiquidity.TransactionLiquidityType.add, .withdraw] { XCTAssertEqual(try text(FarmLiquidity(base: base(), firstTokenId: xor, secondTokenId: val, rewardTokenId: xor, amount: Amount(value: 5), sender: "sender", type: type)), "5 XOR-VAL") } }
     func testUnknownFarmAssetsDoNotBecomeAnXorPair() throws { XCTAssertFalse(try text(FarmLiquidity(base: base(), firstTokenId: "unknown-first", secondTokenId: "unknown-second", rewardTokenId: xor, amount: Amount(value: 5), sender: "sender", type: .add)).contains("XOR")) }
     func testSubmittedTransactionShowsItsOutcomeWithoutInventingAnAmount() throws { for outcome in [SubmittedTransaction.Outcome.pending, .succeeded, .failed, .notIncluded] { let value = try row(SubmittedTransaction(base: base(status: outcome.status), outcome: outcome)); XCTAssertEqual(value.subtitle, outcome.explanation); XCTAssertEqual(value.status, outcome.status); XCTAssertEqual(value.firstBalanceText.attributedString.string, "") } }
+    func testPageLooksUpEachTokenOnceAndPicksUpNewMetadataNextTime() throws {
+        let factory = factory()
+        let swaps = (0..<50).map { swap(from: $0.isMultiple(of: 2) ? xor : "{\"code\":\"\(xor)\"}") }
+        let rows = factory.createActivityViewModels(with: swaps) { _ in }
+        XCTAssertEqual(rows.first?.items.count, 50)
+        XCTAssertEqual(assets.lookups, [xor, val])
+
+        assets.assets[1].symbol = "NEW"
+        let next = factory.createActivityViewModels(with: [swap()]) { _ in }
+        guard case let .activity(row) = try XCTUnwrap(next.first?.items.first) else { return XCTFail() }
+        XCTAssertEqual(row.model.subtitle, "XOR → NEW")
+        XCTAssertEqual(row.model.balanceText, "2 XOR → 7 NEW")
+        XCTAssertEqual(row.model.balanceText, row.model.firstBalanceText.attributedString.string)
+        XCTAssertEqual(assets.lookups, [xor, val, xor, val])
+    }
+
+    func testDuplicateCatalogIDsKeepFirstSymbolWhenCurrentMetadataIsMissing() throws {
+        var other = assets.assets[1]
+        other.symbol = "OTHER"
+        assets.assets.append(other)
+        let factory = factory()
+        assets.assets.removeAll()
+        let row = try XCTUnwrap(factory.createActivityViewModel(with: swap()))
+        XCTAssertEqual(row.subtitle, "XOR → VAL")
+        XCTAssertEqual(row.balanceText, "2 XOR → 7 VAL")
+    }
+
+    func testIncompleteOrNestedWrappersDoNotTurnIntoKnownTokens() throws {
+        for id in ["", "\(xor)\"}", "{\"code\":\"\(xor)", "{\"code\":\"{\"code\":\"\(xor)\"}\"}"] {
+            let swapRow = try row(swap(from: id, to: val))
+            XCTAssertFalse(swapRow.balanceText.contains("XOR"))
+            XCTAssertFalse(swapRow.subtitle.contains("XOR"))
+            XCTAssertFalse(try text(liquidity(first: id, second: val)).contains("XOR"))
+        }
+        XCTAssertEqual(Set(assets.lookups), [val])
+    }
+
+    func testTinyCreditDoesNotLookLikeZeroAndKeepsReadingDirection() throws {
+        func reward(_ value: String) -> ClaimReward {
+            ClaimReward(base: base(), amount: Amount(value: Decimal(string: value)!), peer: "", rewardTokenId: val)
+        }
+        let threshold = AmountThreshold.written(step: "0.001")
+        let tiny = try text(reward("0.000001"))
+        XCTAssertEqual(tiny, "+ \(threshold) VAL")
+        XCTAssertEqual(AmountThreshold.spoken(tiny), "+ less than 0.001 VAL")
+        XCTAssertEqual(try text(reward("0")), "+ 0 VAL")
+        XCTAssertEqual(try text(reward("0.001")), "+ 0.001 VAL")
+        LocalizationManager.shared.selectedLocalization = "ar"
+        XCTAssertEqual(try text(reward("0.000001")), "VAL \(threshold) +")
+    }
+
+    func testInvalidDatesKeepRowsWithoutInventingADate() {
+        let timestamps = ["", "0", "-1", "NaN", "infinity", "1e100", "1700000000000"]
+        let unknown: [Transaction] = timestamps.map { transfer(hash: $0, timestamp: $0) }
+        var tapped: [String] = []
+        let sections = factory().createActivityViewModels(with: [transfer()] + unknown + [transfer(hash: "last")]) {
+            tapped.append($0.base.txHash)
+        }
+        XCTAssertEqual(sections.map { $0.items.count }, [1, unknown.count, 1])
+        XCTAssertEqual(sections.compactMap(\.date).count, 2)
+        for section in sections {
+            for case let .activity(item) in section.items { item.handler?() }
+        }
+        XCTAssertEqual(tapped, ["hash"] + timestamps + ["last"])
+        XCTAssertNil(ActivityStatistics(unknown, isComplete: true, now: Date()))
+    }
+
+    func testSkippingTransactionsCannotSplitOrChangeTheLastVisibleDay() {
+        let factory = factory()
+        let skipped = ActivityUnknownTransaction(base: base("unknown", at: "1699800000"))
+        let rows: [Transaction] = [transfer(), skipped, transfer(hash: "second"), skipped]
+        let sections = factory.createActivityViewModels(with: rows) { _ in }
+        XCTAssertEqual(sections.map { $0.items.count }, [2])
+        XCTAssertEqual(factory.currentDate, Date(timeIntervalSince1970: 1700000000))
+    }
+
+    func testActivityLookupKeysMatchHashesWithoutChangingDisplayedOrOpaqueIDs() {
+        let hash = String(repeating: "aB", count: 32)
+        let row = ActivityItem(model: ActivityContentViewModel(txHash: "0X" + hash))
+        let indexed = ActivityItem(model: ActivityContentViewModel(txHash: hash.lowercased()))
+        XCTAssertEqual(row.transactionKey, indexed.transactionKey)
+        XCTAssertEqual(row.model.txHash, "0X" + hash)
+        for id in ["event-A", "event-a", "", "0x" + String(repeating: "0", count: 64)] {
+            XCTAssertEqual(ActivityItem(model: ActivityContentViewModel(txHash: id)).transactionKey, id)
+        }
+    }
+
+    func testRepeatedHashingAndEqualityDoNotRenderTextAgain() {
+        let text = CountingActivityText()
+        let row = ActivityContentViewModel(txHash: "same", firstBalanceText: text)
+        let copy = ActivityContentViewModel(txHash: "same", firstBalanceText: NSAttributedString(string: "1 XOR"))
+        let snapshot = Set([row])
+        for _ in 0..<100 {
+            XCTAssertTrue(snapshot.contains(copy))
+            XCTAssertEqual(copy, row)
+            XCTAssertEqual(row.hashValue, copy.hashValue)
+        }
+        XCTAssertEqual(text.renders, 1)
+    }
+
     func testUnsupportedTransactionIsNotRendered() { XCTAssertNil(factory().createActivityViewModel(with: ActivityUnknownTransaction(base: base()))) }
     func testHistoryGroupsDaysAndPreservesTapIdentity() {
         let values = [transfer(hash: "first"), transfer(hash: "second"), transfer(hash: "older", timestamp: "1699800000")]; var tapped: [String] = []
@@ -55,10 +155,23 @@ final class ActivityRowMappingTests: XCTestCase {
     func testActivityIdentityChangesWhenAnIconArrives() { let first = ActivityContentViewModel(txHash: "same"); let next = ActivityContentViewModel(txHash: "same", firstAssetImageViewModel: UIImage(systemName: "circle")); XCTAssertNotEqual(first, next); XCTAssertEqual(Set([first, next]).count, 2) }
     func testEquivalentActivityPresentationRetainsTheSameIdentity() { let first = ActivityContentViewModel(txHash: "same", firstBalanceText: NSAttributedString(string: "1 XOR")); let next = ActivityContentViewModel(txHash: "same", firstBalanceText: NSAttributedString(string: "1 XOR")); XCTAssertEqual(first, next); XCTAssertEqual(Set([first, next]).count, 1) }
 }
+private final class CountingActivityText: SoramitsuAttributedText {
+    private(set) var renders = 0
+    var attributedString: NSAttributedString {
+        renders += 1
+        return NSAttributedString(string: "1 XOR")
+    }
+}
+
 private struct ActivityUnknownTransaction: Transaction { var base: TransactionBase }
 private final class ActivityRowAssets: AssetManagerProtocol {
     static var networkAssets: [AssetInfo] = []
-    let assets = [AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true), AssetInfo(id: WalletAssetId.val.rawValue, symbol: "VAL", chainId: "", precision: 6, icon: nil, displayName: "Validator", visible: true)]
-    func assetInfo(for identifier: String) -> AssetInfo? { assets.first { $0.assetId == identifier } }; func getAssetList() -> [AssetInfo]? { assets }; func updateAssetList(_ list: [AssetInfo]) {}; func saveAssetList(_ list: [AssetInfo]) {}
+    var assets = [AssetInfo(id: WalletAssetId.xor.rawValue, symbol: "XOR", chainId: "", precision: 18, icon: nil, displayName: "SORA", visible: true), AssetInfo(id: WalletAssetId.val.rawValue, symbol: "VAL", chainId: "", precision: 6, icon: nil, displayName: "Validator", visible: true)]
+    private(set) var lookups: [String] = []
+    func assetInfo(for identifier: String) -> AssetInfo? {
+        lookups.append(identifier)
+        return assets.first { $0.assetId == identifier }
+    }
+    func getAssetList() -> [AssetInfo]? { assets }; func updateAssetList(_ list: [AssetInfo]) {}; func saveAssetList(_ list: [AssetInfo]) {}
     func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset] { list }; func visibleCount() -> UInt { 2 }; func setup(for accountSettings: SelectedWalletSettings) {}
 }

@@ -29,6 +29,7 @@ struct ActivityContentViewModel {
     let firstAssetImageViewModel: UIImage?
     let secondAssetImageViewModel: UIImage?
     let firstBalanceText: SoramitsuAttributedText
+    let balanceText: String
     let fiatText: String
     let status: TransactionBase.Status
     let isNeedTwoImage: Bool
@@ -52,6 +53,15 @@ struct ActivityContentViewModel {
         self.firstAssetImageViewModel = firstAssetImageViewModel
         self.secondAssetImageViewModel = secondAssetImageViewModel
         self.firstBalanceText = firstBalanceText
+        // Diffable snapshots repeatedly compare and hash rows. Keep the identity stable
+        // without building fonts, colors and attributed strings on every comparison.
+        if let item = firstBalanceText as? SoramitsuTextItem {
+            balanceText = item.text
+        } else if let items = firstBalanceText as? [SoramitsuTextItem] {
+            balanceText = items.map(\.text).joined()
+        } else {
+            balanceText = firstBalanceText.attributedString.string
+        }
         self.fiatText = fiatText
         self.status = status
         self.isNeedTwoImage = isNeedTwoImage
@@ -66,7 +76,7 @@ extension ActivityContentViewModel: Hashable {
         lhs.fiatText == rhs.fiatText &&
         lhs.status == rhs.status &&
         lhs.isNeedTwoImage == rhs.isNeedTwoImage &&
-        lhs.firstBalanceText.attributedString.string == rhs.firstBalanceText.attributedString.string &&
+        lhs.balanceText == rhs.balanceText &&
         lhs.firstAssetImageViewModel == rhs.firstAssetImageViewModel &&
         lhs.secondAssetImageViewModel == rhs.secondAssetImageViewModel
     }
@@ -78,7 +88,7 @@ extension ActivityContentViewModel: Hashable {
         hasher.combine(fiatText)
         hasher.combine(status)
         hasher.combine(isNeedTwoImage)
-        hasher.combine(firstBalanceText.attributedString.string)
+        hasher.combine(balanceText)
         hasher.combine(firstAssetImageViewModel)
         hasher.combine(secondAssetImageViewModel)
     }

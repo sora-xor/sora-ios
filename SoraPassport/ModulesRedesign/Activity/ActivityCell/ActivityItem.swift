@@ -20,11 +20,15 @@ import SoraUIKit
 
 final class ActivityItem: ItemProtocol {
 
-    var model: ActivityContentViewModel
+    let model: ActivityContentViewModel
+    /// Reuse the normalized key for page merges and every filter change.
+    /// The model retains the original spelling for display.
+    let transactionKey: String
     var handler: (() -> Void)?
 
     init(model: ActivityContentViewModel) {
         self.model = model
+        transactionKey = TransactionBase.hashKey(model.txHash)
     }
 }
 

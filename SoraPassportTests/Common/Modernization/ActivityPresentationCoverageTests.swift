@@ -86,6 +86,27 @@ final class ActivityPresentationCoverageTests: XCTestCase {
         XCTAssertEqual(try header(model).secondBalanceText?.string, "7 VAL")
         XCTAssertEqual(try details(model).detailViewModels.map(\.value), ["0x01", "block", "selected"])
     }
+    func testReceiptPreservesLegacyTokensAndTinyAmountsIncludingTheNetworkFee() throws {
+        let tiny = Amount(value: Decimal(string: "0.000000001")!)
+        let swap = Swap(base: base(fee: 1), fromTokenId: "{\"code\":\"\(WalletAssetId.xor.rawValue)\"}",
+                        toTokenId: "{\"code\":\"\(WalletAssetId.val.rawValue)\"}",
+                        fromAmount: tiny, toAmount: Amount(value: 7), market: .xyk)
+        let receipt = try header(model(swap))
+        let threshold = AmountThreshold.written(step: "0.00000001")
+        XCTAssertEqual(receipt.firstBalanceText.string, "\(threshold) XOR")
+        XCTAssertEqual(receipt.secondBalanceText?.string, "7 VAL")
+        XCTAssertEqual(receipt.details.last?.assetAmountText.text, "\(threshold) XOR")
+    }
+
+    func testMissingReceiptDateDoesNotUseTheUnixEpoch() {
+        let transaction = TransactionBase(txHash: "hash", blockHash: "", fee: Amount(value: 0),
+                                          status: .success, timestamp: "nan")
+        let rows = ActivityDetailsViewModelFactory(assetManager: manager)
+            .createHeaderActivityDetailsViewModels(transactionBase: transaction, isHideFeeDetails: false, tapHandler: nil)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.last?.assetAmountText.text, "—")
+    }
+
     func testLiquidityDepositKeepsTheAmountAndSymbolOfEachSideTogether() throws {
         let transaction = Liquidity(base: base(), firstTokenId: WalletAssetId.xor.rawValue, secondTokenId: WalletAssetId.val.rawValue,
                                     firstAmount: Amount(value: 2), secondAmount: Amount(value: 7), type: .add)
@@ -486,6 +507,30 @@ final class ActivityListInteractionCoverageTests: XCTestCase {
             status: status, timestamp: timestamp), amount: Amount(value: 2), peer: "recipient",
             transferType: .outcoming, tokenId: WalletAssetId.xor.rawValue)
     }
+    func testFiltersKeepTheRightDayAndRestoreAllRowsWithoutReadingMore() async throws {
+        let now = Date()
+        let prior = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -2, to: now))
+        let rows = [transfer(hash: "today", status: .success, timestamp: String(Int(now.timeIntervalSince1970))),
+                    transfer(hash: "older", status: .success, timestamp: String(Int(prior.timeIntervalSince1970))),
+                    transfer(hash: "pending", status: .pending, timestamp: String(Int(prior.timeIntervalSince1970)))]
+        let f = fixture([HistoryPage(transactions: rows, endReached: true)])
+        f.model.viewModelFactory = ActivityViewModelFactory(walletAssets: f.assets.assets, assetManager: f.assets)
+        f.model.viewDidLoad()
+        await wait { f.model.pageNumber == 1 }
+        let original = f.model.snapshot
+        XCTAssertEqual(original.numberOfItems, 3)
+        f.model.filterActivity(.init(day: Calendar.current.startOfDay(for: prior), kind: .sent))
+        XCTAssertEqual(f.model.snapshot.numberOfItems, 1)
+        XCTAssertEqual(f.model.headerText(for: 0), original.sectionIdentifiers.last?.date?.uppercased())
+        guard case let .activity(row) = f.model.snapshot.itemIdentifiers.first else { return XCTFail("Missing transfer") }
+        XCTAssertEqual(row.model.txHash, "older")
+        f.model.filterActivity(.init(kind: .swapped))
+        XCTAssertEqual(f.model.snapshot.numberOfItems, 0)
+        f.model.filterActivity(.init())
+        XCTAssertEqual(f.model.snapshot.itemIdentifiers, original.itemIdentifiers)
+        XCTAssertEqual(f.history.requests, [1])
+    }
+
     func testConfirmationMovesToItsIndexedDayAndKeepsOtherPendingRowsAddressable() async throws {
         let f = fixture([
             HistoryPage(transactions: [transfer(hash: "moved", status: .pending),

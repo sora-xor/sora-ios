@@ -173,8 +173,9 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             view.transactionTypeImageView.sora.loadingPlaceholder.type = model.typeTransactionImage == nil ? .shimmer : .none
 
             view.amountUpLabel.sora.attributedText = model.firstBalanceText
-            view.amountUpLabel.sora.loadingPlaceholder.type = model.firstBalanceText.attributedString.string.isEmpty ? .shimmer : .none
-            view.amountView.sora.loadingPlaceholder.type = model.firstBalanceText.attributedString.string.isEmpty ? .shimmer : .none
+            view.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(model.balanceText)
+            view.amountUpLabel.sora.loadingPlaceholder.type = model.balanceText.isEmpty ? .shimmer : .none
+            view.amountView.sora.loadingPlaceholder.type = model.balanceText.isEmpty ? .shimmer : .none
             
             view.secondCurrencyImageView.isHidden = !model.isNeedTwoImage
             view.oneCurrencyImageView.isHidden = model.isNeedTwoImage
