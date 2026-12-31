@@ -27,13 +27,13 @@ for arch in ${ARCHS}; do
     esac
 done
 
-if ! "${rustup}" run "${toolchain}" rustc --version >/dev/null 2>&1; then
-    "${rustup}" toolchain install "${toolchain}" --profile minimal
-fi
-installed="$("${rustup}" target list --installed --toolchain "${toolchain}")"
+# A build never downloads a compiler: it stops and names the command.
+installed="$("${rustup}" target list --installed --toolchain "${toolchain}" 2>/dev/null || true)"
 for target in ${targets}; do
-    printf '%s\n' "${installed}" | /usr/bin/grep -qx "${target}" ||
-        "${rustup}" target add "${target}" --toolchain "${toolchain}"
+    if ! printf '%s\n' "${installed}" | /usr/bin/grep -qx "${target}"; then
+        echo "error: Rust ${toolchain} for ${target} is missing. Run: rustup toolchain install ${toolchain} --profile minimal --target ${target}" >&2
+        exit 1
+    fi
 done
 
 # Both app targets and all configurations share one build: it is always the release profile. Xcode's
