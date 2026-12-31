@@ -53,17 +53,24 @@ struct PortfolioRingPose: Equatable {
     }
 }
 
-/// The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in `PearlChartView`, whose rings go on to
-/// every edge of the header. Two of its discs are the chart: pieces of dyed shell let into the outer one for what is
-/// held, into the inner one for the networks it is held on, each laid along its network. A sheen goes round them while
-/// the home is on screen, and a pulse runs out through them while balances are read. Where Metal cannot be set up,
-/// plain layers draw the same scene. Decorative for accessibility; the legend chips are the real buttons.
+/// The hero of the home and of a token's page: the SORA mark, or the token's coin, on a stack of mother of pearl, drawn
+/// per pixel in `PearlChartView`, whose rings go on to every edge of the header. Two of its discs are the chart: pieces
+/// of dyed shell let into the outer one for what is held, into the inner one for the networks it is held on, each laid
+/// along its network. A token's page has the outer one alone, divided among the networks that hold the token. A sheen
+/// goes round them while they are on screen, and a pulse runs out through them while balances are read. Where Metal
+/// cannot be set up, plain layers draw the same scene. Decorative for accessibility; the legend chips are the real
+/// buttons.
 final class PortfolioSkyView: UIView {
     /// Stands for the stack as it moves with the parallax: only its transform is read.
     let stackAnchor = PortfolioLayerView()
 
     /// Called with a piece's key when a ring is tapped.
     var onPieceTap: ((String) -> Void)?
+
+    /// The mark's centre below the safe area.
+    var centerY: CGFloat = PortfolioTheme.Sky.centerY {
+        didSet { if centerY != oldValue { setNeedsLayout() } }
+    }
 
     /// Height of the safe area above the sky's content (the sky runs under the status bar).
     var topInset: CGFloat = 0 {
@@ -83,6 +90,8 @@ final class PortfolioSkyView: UIView {
     private let chart = PearlChartView()
     let plain = PortfolioPlainRings()
     let labels = PortfolioRingLabels()
+    /// The token's coin, over the mark.
+    private let coin = PortfolioTokenIconView(size: 2 * PearlChartGeometry.markRadius + 2)
     private var usesChart: Bool { chart.isAvailable }
     private let markTouch = UIImpactFeedbackGenerator(style: .light)
     private var isReading = false
@@ -112,6 +121,10 @@ final class PortfolioSkyView: UIView {
         stage.layer.addSublayer(plain.layer)
         stage.addSubview(chart)
         stage.addSubview(labels)
+        coin.translatesAutoresizingMaskIntoConstraints = true
+        coin.bounds.size = CGSize(width: 2 * PearlChartGeometry.markRadius + 2, height: 2 * PearlChartGeometry.markRadius + 2)
+        coin.isHidden = true
+        stage.addSubview(coin)
         chart.lapDuration = PortfolioTheme.Sky.sheenLap
         chart.onUnavailable = { [weak self] in self?.fallBackToPlainRings() }
         chart.isHidden = !usesChart
@@ -144,7 +157,7 @@ final class PortfolioSkyView: UIView {
 
     /// The mark's centre in the sky's coordinates, before the parallax moves it.
     var markCenter: CGPoint {
-        CGPoint(x: bounds.midX, y: topInset + PortfolioTheme.Sky.centerY)
+        CGPoint(x: bounds.midX, y: topInset + centerY)
     }
 
     /// What the rings fill, in the sky's coordinates: all of it, the room above it that a page pulled down shows, and
@@ -166,6 +179,9 @@ final class PortfolioSkyView: UIView {
     func apply(_ newModel: PortfolioSkyModel, animated: Bool) {
         let ringsChanged = newModel.rings != model.rings
         let highlightChanged = newModel.highlightedKey != model.highlightedKey
+        coin.isHidden = newModel.coin == nil
+        newModel.coin.map(coin.configure)
+        model.coin = newModel.coin
         guard ringsChanged || highlightChanged else { return }
         model = newModel
         applyPieces(animated: animated && !ringsChanged)
@@ -200,6 +216,7 @@ final class PortfolioSkyView: UIView {
         chart.tilt = tilt
         if !usesChart { plain.place(pose) }
         labels.place(pose)
+        coin.center = pose.center
         updateScroll()
     }
 
@@ -238,6 +255,7 @@ final class PortfolioSkyView: UIView {
     /// A wave runs out through the shell from under the mark: the coins on the ring hop as it passes them.
     func ripple(strength: CGFloat = 1) {
         guard LitMotion.allowed, window != nil else { return }
+        coin.layer.add(PortfolioPlainRings.dip(strength: strength), forKey: "dip")
         if usesChart {
             guard let wait = chart.ripple(strength: strength, passing: PearlChartGeometry.groupMiddle) else { return }
             labels.hop(after: wait, strength: strength)
@@ -282,6 +300,7 @@ final class PortfolioSkyView: UIView {
             view.center = CGPoint(x: bounds.midX, y: bounds.midY)
         }
         chart.frame = ringsFrame
+        chart.quietTop = PortfolioTheme.Sky.overscan + topInset
         labels.frame = stage.bounds
         plain.layer.frame = stage.bounds
         if !usesChart { plain.reach(ringsFrame, from: markCenter) }
@@ -375,7 +394,7 @@ final class PortfolioSkyView: UIView {
 }
 
 /// What the rings wear: a coin of the token on each piece of the outer ring that has room for it, and each network's
-/// name let into its piece of the inner one.
+/// name let into its piece: of the inner ring, or of the outer one where that is the only one.
 final class PortfolioRingLabels: UIView {
     struct Coin {
         var piece: PortfolioRingPiece
@@ -385,7 +404,8 @@ final class PortfolioRingLabels: UIView {
     private var rings = PortfolioRings.empty
     private var highlighted: String?
     private(set) var coins: [Coin] = []
-    private let names = PortfolioRingNames()
+    private let names = PortfolioRingNames(on: .networks)
+    private let outerNames = PortfolioRingNames(on: .groups)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -393,6 +413,7 @@ final class PortfolioRingLabels: UIView {
         isAccessibilityElement = false
         backgroundColor = .clear
         addSubview(names)
+        addSubview(outerNames)
     }
 
     required init?(coder: NSCoder) {
@@ -400,7 +421,7 @@ final class PortfolioRingLabels: UIView {
     }
 
     /// The names this ring has room for, in its pieces' order.
-    var shownNames: [String] { rings.networks.compactMap(PortfolioRingNames.fittingName) }
+    var shownNames: [String] { [names, outerNames].flatMap { names in names.pieces.compactMap(names.fittingName) } }
 
     func set(_ newRings: PortfolioRings) {
         rings = newRings
@@ -419,12 +440,13 @@ final class PortfolioRingLabels: UIView {
             coins[index].view.layer.removeAllAnimations()
             coins[index].view.configure(piece)
         }
-        names.rings = rings
+        names.set(rings, pieces: rings.networks)
+        outerNames.set(rings, pieces: rings.networks.isEmpty ? rings.groups : [])
     }
 
     func highlight(_ key: String?, animated: Bool) {
         highlighted = key
-        names.highlighted = key
+        [names, outerNames].forEach { $0.highlighted = key }
         let changes = { [self] in
             for coin in coins {
                 coin.view.alpha = rings.isLit(coin.piece, highlighting: key) ? 1 : PortfolioTheme.Sky.dimmedCoin
@@ -439,7 +461,7 @@ final class PortfolioRingLabels: UIView {
 
     func place(_ pose: PortfolioRingPose) {
         for coin in coins { coin.view.center = pose.point(coin.piece.middle, on: .groups) }
-        names.center = pose.center(of: .networks)
+        [names, outerNames].forEach { $0.center = pose.center(of: $0.ring) }
     }
 
     /// The coins are set down as the laying reaches them, and the names come up with the inner ring.
@@ -459,7 +481,7 @@ final class PortfolioRingLabels: UIView {
             layer.add(pop, forKey: "laid")
         }
         for coin in coins { show(coin.view.layer, at: coin.piece.middle, from: 0.4) }
-        show(names.layer, at: 0.8, from: 1)
+        [names, outerNames].forEach { show($0.layer, at: 0.8, from: 1) }
     }
 
     /// The wave under them lifts the coins and sets them down.
@@ -480,7 +502,7 @@ final class PortfolioRingLabels: UIView {
 
     override func setNeedsDisplay() {
         super.setNeedsDisplay()
-        names.setNeedsDisplay()
+        [names, outerNames].forEach { $0.setNeedsDisplay() }
     }
 }
 
@@ -536,17 +558,21 @@ final class PortfolioRingCoin: UIView {
     }
 }
 
-/// The networks' names, set along the inner ring. Drawn when they change; the tilt only moves the picture.
+/// The networks' names, set along their ring. Drawn when they change; the tilt only moves the picture.
 private final class PortfolioRingNames: UIView {
-    var rings = PortfolioRings.empty { didSet { if rings != oldValue { setNeedsDisplay() } } }
+    let ring: PortfolioRingPose.Ring
+    private(set) var pieces: [PortfolioRingPiece] = []
+    private var rings = PortfolioRings.empty
     var highlighted: String? { didSet { if highlighted != oldValue { setNeedsDisplay() } } }
 
-    private static let side = 2 * PearlChartGeometry.networkDisc
     private static let tracking: CGFloat = 0.7
-    static var font: UIFont { FontType.textBoldXS.font.withSize(9.5) }
+    private let font: UIFont
 
-    init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
+    init(on ring: PortfolioRingPose.Ring) {
+        self.ring = ring
+        font = FontType.textBoldXS.font.withSize(ring == .networks ? 9.5 : 10)
+        let side = 2 * (ring == .networks ? PearlChartGeometry.networkDisc : PearlChartGeometry.groupDisc)
+        super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
@@ -557,21 +583,28 @@ private final class PortfolioRingNames: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private static func width(_ text: String) -> CGFloat {
-        text.reduce(0) { $0 + (String($1) as NSString).size(withAttributes: [.font: font]).width + tracking }
+    func set(_ newRings: PortfolioRings, pieces newPieces: [PortfolioRingPiece]) {
+        guard newRings != rings else { return }
+        rings = newRings
+        pieces = newPieces
+        setNeedsDisplay()
+    }
+
+    private func width(_ text: String) -> CGFloat {
+        text.reduce(0) { $0 + (String($1) as NSString).size(withAttributes: [.font: font]).width + Self.tracking }
     }
 
     /// The network's name if its piece has room for it, its last word if only that fits ("SORA Nexus", "Nexus").
-    static func fittingName(_ piece: PortfolioRingPiece) -> String? {
-        let room = CGFloat(piece.sweep) * 2 * .pi * PearlChartGeometry.networkMiddle - 10
+    func fittingName(_ piece: PortfolioRingPiece) -> String? {
+        let room = CGFloat(piece.sweep) * 2 * .pi * ring.middle - 10
         let short = piece.title.split(separator: " ").last.map(String.init)
         return [piece.title, short].compactMap { $0 }.first { width($0) <= room }
     }
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        for piece in rings.networks {
-            guard let name = Self.fittingName(piece) else { continue }
+        for piece in pieces {
+            guard let name = fittingName(piece) else { continue }
             draw(name, at: CGFloat(piece.middle) * 2 * .pi,
                  lit: rings.isLit(piece, highlighting: highlighted), in: context)
         }
@@ -582,13 +615,13 @@ private final class PortfolioRingNames: UIView {
         shadow.shadowColor = UIColor.black.withAlphaComponent(0.55)
         shadow.shadowBlurRadius = 1.6
         shadow.shadowOffset = CGSize(width: 0, height: 0.6)
-        var attributes: [NSAttributedString.Key: Any] = [.font: Self.font,
+        var attributes: [NSAttributedString.Key: Any] = [.font: font,
                                                          .foregroundColor: lit ? UIColor.white : PortfolioTheme.textTertiary]
         if lit { attributes[.shadow] = shadow }
         // Under the mark the letters turn over, so the name still reads from left to right.
         let turnsOver = cos(middle) < -0.2
-        let radius = PearlChartGeometry.networkMiddle
-        var along = -Self.width(name) / 2
+        let radius = ring.middle
+        var along = -width(name) / 2
         for character in name {
             let letter = String(character) as NSString
             let size = letter.size(withAttributes: attributes)
@@ -598,7 +631,7 @@ private final class PortfolioRingNames: UIView {
             context.saveGState()
             context.translateBy(x: bounds.midX + radius * sin(angle), y: bounds.midY - radius * cos(angle))
             context.rotate(by: turnsOver ? angle + .pi : angle)
-            letter.draw(at: CGPoint(x: -size.width / 2, y: -Self.font.ascender + Self.font.capHeight / 2),
+            letter.draw(at: CGPoint(x: -size.width / 2, y: -font.ascender + font.capHeight / 2),
                         withAttributes: attributes)
             context.restoreGState()
         }
@@ -743,12 +776,14 @@ final class PortfolioPlainRings {
     }
 
     /// The mark gives and springs back, as the shader's does.
-    func dip(strength: CGFloat) {
+    func dip(strength: CGFloat) { mark.add(Self.dip(strength: strength), forKey: "dip") }
+
+    static func dip(strength: CGFloat) -> CAAnimation {
         let dip = CAKeyframeAnimation(keyPath: "transform.scale")
         dip.values = [1, 1 - 0.09 * strength, 1 + 0.02 * strength, 1]
         dip.keyTimes = [0, 0.22, 0.6, 1]
         dip.duration = 0.5
-        mark.add(dip, forKey: "dip")
+        return dip
     }
 
     func place(_ pose: PortfolioRingPose) {
@@ -792,7 +827,8 @@ extension PortfolioSkyView {
     }
 
     fileprivate static func first(in view: UIView) -> PortfolioSkyView? {
-        if let sky = view as? PortfolioSkyView { return sky }
+        // A token's coin is not where the mark lands.
+        if let sky = view as? PortfolioSkyView { return sky.model.coin == nil ? sky : nil }
         for subview in view.subviews {
             if let sky = first(in: subview) { return sky }
         }

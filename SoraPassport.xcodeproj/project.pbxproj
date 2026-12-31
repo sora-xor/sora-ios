@@ -103,8 +103,6 @@
 		78FAFAA7B5D9A159E16977FD /* PortfolioListCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4DFFF7DDB14BD3DB847D9A5 /* PortfolioListCell.swift */; };
 		E57CF23EBDBB7D445D6F49FE /* PortfolioNoticeCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28FD757E8556C6430878DC19 /* PortfolioNoticeCell.swift */; };
 		FA6B7C037A666999D1DBE18B /* PortfolioNoticeCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28FD757E8556C6430878DC19 /* PortfolioNoticeCell.swift */; };
-		984F4DF55B81B0BEB221A38A /* PortfolioOrbitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB612D2F526311DB022342D5 /* PortfolioOrbitView.swift */; };
-		C8F19F123FE0F26982F2A58D /* PortfolioOrbitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB612D2F526311DB022342D5 /* PortfolioOrbitView.swift */; };
 		40A8DD85CF30BE681051A4F9 /* PortfolioDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2F3FEC484A8A942E1DB4FA /* PortfolioDetailViewController.swift */; };
 		5AB7E2268C0DE6A23DCE33D5 /* PortfolioDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2F3FEC484A8A942E1DB4FA /* PortfolioDetailViewController.swift */; };
 		626DF1A1795086BFEA943DEA /* PortfolioSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A9B2A3177B0DE26043FC45 /* PortfolioSheets.swift */; };
@@ -2657,7 +2655,6 @@
 		17338A3FE0A082078A850DF7 /* PortfolioHeroCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioHeroCell.swift; sourceTree = "<group>"; };
 		E4DFFF7DDB14BD3DB847D9A5 /* PortfolioListCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioListCell.swift; sourceTree = "<group>"; };
 		28FD757E8556C6430878DC19 /* PortfolioNoticeCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioNoticeCell.swift; sourceTree = "<group>"; };
-		AB612D2F526311DB022342D5 /* PortfolioOrbitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioOrbitView.swift; sourceTree = "<group>"; };
 		1A2F3FEC484A8A942E1DB4FA /* PortfolioDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioDetailViewController.swift; sourceTree = "<group>"; };
 		62A9B2A3177B0DE26043FC45 /* PortfolioSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioSheets.swift; sourceTree = "<group>"; };
 		4CB7CE3758111EBC420B8097 /* PortfolioMoveSwapSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioMoveSwapSheets.swift; sourceTree = "<group>"; };
@@ -4334,7 +4331,6 @@
 				17338A3FE0A082078A850DF7 /* PortfolioHeroCell.swift */,
 				E4DFFF7DDB14BD3DB847D9A5 /* PortfolioListCell.swift */,
 				28FD757E8556C6430878DC19 /* PortfolioNoticeCell.swift */,
-				AB612D2F526311DB022342D5 /* PortfolioOrbitView.swift */,
 				1A2F3FEC484A8A942E1DB4FA /* PortfolioDetailViewController.swift */,
 				62A9B2A3177B0DE26043FC45 /* PortfolioSheets.swift */,
 				4CB7CE3758111EBC420B8097 /* PortfolioMoveSwapSheets.swift */,
@@ -8286,7 +8282,6 @@
 				8408C07D661199A9564A1905 /* PortfolioMoveSwapSheets.swift in Sources */,
 				626DF1A1795086BFEA943DEA /* PortfolioSheets.swift in Sources */,
 				40A8DD85CF30BE681051A4F9 /* PortfolioDetailViewController.swift in Sources */,
-				984F4DF55B81B0BEB221A38A /* PortfolioOrbitView.swift in Sources */,
 				E57CF23EBDBB7D445D6F49FE /* PortfolioNoticeCell.swift in Sources */,
 				44DA5CB0529457BCE895735C /* PortfolioListCell.swift in Sources */,
 				6A577741A40F9A3A0D419C8A /* PortfolioHeroCell.swift in Sources */,
@@ -9659,7 +9654,6 @@
 				E392BA790A78F5B64F3839A9 /* PortfolioMoveSwapSheets.swift in Sources */,
 				9D9DE9D44A1D6DCFE34086C8 /* PortfolioSheets.swift in Sources */,
 				5AB7E2268C0DE6A23DCE33D5 /* PortfolioDetailViewController.swift in Sources */,
-				C8F19F123FE0F26982F2A58D /* PortfolioOrbitView.swift in Sources */,
 				FA6B7C037A666999D1DBE18B /* PortfolioNoticeCell.swift in Sources */,
 				78FAFAA7B5D9A159E16977FD /* PortfolioListCell.swift in Sources */,
 				4925536CB0488CDB17461AB0 /* PortfolioHeroCell.swift in Sources */,

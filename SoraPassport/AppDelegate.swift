@@ -68,6 +68,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                     SacredTenmonPipeline.shared.prepare()
                 }
                 PearlChartView.preload()
+                CloudView.preload()
             }
         }
 

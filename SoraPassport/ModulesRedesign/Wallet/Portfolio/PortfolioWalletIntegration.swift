@@ -204,6 +204,7 @@ final class PortfolioTableBinding: NSObject, UIScrollViewDelegate {
         self.host = host
         super.init()
         tableView.scrollViewDelegate = self
+        tableView.cardsLieBack = true
         home.heroItem.onHeightChange = { [weak tableView] in
             guard let tableView, tableView.window != nil, tableView.bounds.width > 0 else { return }
             UIView.performWithoutAnimation {

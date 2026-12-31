@@ -178,6 +178,8 @@ public final class LitLineChart: UIView {
     private let hairline = CALayer()
     private let halo = CALayer()
     private let bead = LitBeadView(diameter: 9)
+    /// Grains hang from the line; where they cannot be drawn the fill stands alone.
+    private let curtain: CloudCurtainView
     private let frames = LitFrames()
     private lazy var scrub = LitScrub(on: self)
     private var laidOut: CGRect = .zero
@@ -188,13 +190,16 @@ public final class LitLineChart: UIView {
 
     public init(color: UIColor = Lit.lacquerRed) {
         lineColor = color
+        curtain = CloudCurtainView(color: color)
         super.init(frame: .zero)
         backgroundColor = .clear
         // Time runs from left to right in every language.
         semanticContentAttribute = .forceLeftToRight
         isAccessibilityElement = true
         accessibilityTraits = .image
-        fill.colors = [color.withAlphaComponent(0.20).cgColor, color.withAlphaComponent(0.055).cgColor, color.withAlphaComponent(0).cgColor]
+        tint()
+        curtain.onUnavailable = { [weak self] in self?.tint() }
+        addSubview(curtain)
         fill.locations = [0, 0.55, 1]
         fill.mask = fillShape
         for (layer, tint, width) in [(shade, UIColor(litHex: 0x3A2F2B, alpha: 0.20), 3.0), (line, color, 2.2),
@@ -233,6 +238,12 @@ public final class LitLineChart: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// What lies under the line: less of it where the grains hang.
+    private func tint() {
+        let part: CGFloat = curtain.isAvailable ? 0.45 : 1
+        fill.colors = [0.20, 0.055, 0].map { lineColor.withAlphaComponent($0 * part).cgColor }
+    }
+
     /// Shows a line. The first one draws in; a later one is what the first turns into.
     public func set(_ newPoints: [Point], animated: Bool) {
         guard newPoints != points else { return }
@@ -268,6 +279,7 @@ public final class LitLineChart: UIView {
         guard LitMotion.allowed, window != nil else { return rest() }
         isDrawingIn = true
         place { drawAtRest() }
+        curtain.drop()
         frames.run { [weak self] seconds in
             guard let self else { return false }
             let part = LitChartMotion.easeOut(CGFloat(seconds / LitChartMotion.drawing))
@@ -299,6 +311,7 @@ public final class LitLineChart: UIView {
     private func rest() {
         frames.stop()
         isDrawingIn = false
+        curtain.settle()
         place {
             drawAtRest()
             setVeil(1, beyond: 1)
@@ -330,6 +343,8 @@ public final class LitLineChart: UIView {
         let empty = points.isEmpty
         plot.isHidden = empty
         baseline.isHidden = empty && !isWaiting
+        curtain.isHidden = empty
+        curtain.alpha = isWaiting ? 0.4 : 1
         bead.isHidden = empty
         CATransaction.commit()
     }
@@ -420,6 +435,7 @@ public final class LitLineChart: UIView {
         under.addLine(to: CGPoint(x: first.x, y: bounds.maxY))
         under.close()
         fillShape.path = under.cgPath
+        curtain.hang(from: shape, in: area)
         // Where the range began: above it is a gain, below it a loss.
         let start = UIBezierPath()
         start.move(to: CGPoint(x: area.minX + 4, y: first.y))
@@ -459,6 +475,7 @@ public final class LitLineChart: UIView {
         laidOut = bounds
         place {
             plot.frame = bounds
+            curtain.frame = bounds
             veil.frame = bounds
             fill.frame = bounds
             fillShape.frame = bounds
@@ -505,6 +522,7 @@ public final class LitLineChart: UIView {
             setVeil(spot.x / bounds.width, beyond: 0.28)
             halo.removeAnimation(forKey: "arrive")
         }
+        curtain.part(at: points[index].x)
         if starts, LitMotion.allowed {
             UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
                 self.bead.transform = CGAffineTransform(scaleX: 1.45, y: 1.45)
@@ -518,6 +536,7 @@ public final class LitLineChart: UIView {
 
     private func endScrub() {
         guard scrubbed != nil else { return }
+        curtain.part(at: nil)
         scrubbed = nil
         place {
             hairline.opacity = 0

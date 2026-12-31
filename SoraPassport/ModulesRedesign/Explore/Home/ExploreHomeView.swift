@@ -18,7 +18,7 @@ import SoraUIKit
 import UIKit
 
 /// Explore's page: the network's figures, Prediction markets, the tokens and the pools worth looking at, one card each.
-final class ExploreHomeView: UIView {
+final class ExploreHomeView: UIView, UIScrollViewDelegate {
     var openPredictionMarkets: (() -> Void)?
     var createPool: (() -> Void)?
     var compare: (() -> Void)?
@@ -80,11 +80,26 @@ final class ExploreHomeView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        placeCards()
         guard window != nil, !hasAppeared else { return }
         hasAppeared = true
         for (index, card) in stack.arrangedSubviews.filter({ !$0.isHidden }).enumerated() {
             LitMotion.rise(card, after: Double(index) * 0.05)
         }
+    }
+
+    /// The cards lie back a little as they come in from below.
+    private func placeCards() {
+        LitDepth.place(stack.arrangedSubviews.filter { !$0.isHidden }, in: scrollView)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        placeCards()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeCards()
     }
 
     func show(_ content: ExploreHomeContent) {
@@ -151,6 +166,8 @@ final class ExploreHomeView: UIView {
         addSubview(scrollView)
         scrollView.addSubview(stack)
         [networkCard, marketsRow, tokensCard, poolsCard].forEach(stack.addArrangedSubview)
+        [networkCard, tokensCard, poolsCard].forEach { LitDepth.lean($0) }
+        scrollView.delegate = self
 
         let content = scrollView.contentLayoutGuide
         NSLayoutConstraint.activate([

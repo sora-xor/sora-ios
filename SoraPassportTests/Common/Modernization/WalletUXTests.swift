@@ -4192,6 +4192,13 @@ enum BrokenConstraints {
 /// wider than the readable column.
 enum ScreenFit {
     static func problems(in window: UIWindow) -> [String] {
+        // A card that is coming in lies back (LitDepth), and its rows below the page's edge get wider. Where things
+        // stand is the point here. LitMaterialsTests keeps what shows of such a card inside its margin.
+        func standUp(_ view: UIView) {
+            view.layer.sublayerTransform = CATransform3DIdentity
+            view.subviews.forEach(standUp)
+        }
+        standUp(window)
         var found: [String] = []
         let width = window.bounds.width
         let column = min(width, LayoutCanvas.readableWidth)

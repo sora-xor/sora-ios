@@ -97,6 +97,10 @@ enum PortfolioTheme {
         static let rise: CFTimeInterval = 0.9
         static let laying: CFTimeInterval = 1.1
         static let cardOverlap: CGFloat = 10
+        /// On a token's page, under its bar: the coin's centre, and what stands for `height`. No card lies over the rings
+        /// there, so the token's name begins where they have sunk into the page, `skirt` below.
+        static let tokenCenterY: CGFloat = 98
+        static let tokenHeight: CGFloat = 196
         /// The rings fill everything above the card. They go on this far below `height`, behind the card and beside
         /// it, and sink into the page on the way, from the card's top edge down.
         static let skirt: CGFloat = 36
@@ -112,10 +116,6 @@ enum PortfolioTheme {
         // Points at full deflection (x; y is about 0.65 x).
         /// The stack moves as one; its own leaning does the rest.
         static let stack: CGFloat = 4
-        static let ring: CGFloat = 3
-        static let orb: CGFloat = 8
-        static let satellites: CGFloat = 15
-        static let polkaswapNode: CGFloat = 24
         static let yFactor: CGFloat = 0.65
     }
 }

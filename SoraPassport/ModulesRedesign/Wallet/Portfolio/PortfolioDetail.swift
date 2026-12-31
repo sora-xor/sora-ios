@@ -5,15 +5,12 @@ import Foundation
 
 /// "Where it lives": one token across wallets and networks.
 struct PortfolioDetailModel: Equatable {
-    struct Satellite: Equatable {
+    /// A network that holds the token.
+    struct Place: Equatable {
         let network: PortfolioNetwork
+        let slot: PortfolioSlot
         let amount: String
-        /// Relative size by amount, 0...1.
-        let weight: Double
-        /// Solid pink link to Polkaswap when the holding there is Swap-ready, dotted otherwise.
-        let isSwapReady: Bool
-        let isTestnet: Bool
-        /// The network's largest holding: tapping the satellite selects it.
+        /// The network's largest holding: picking the network selects it.
         let holdingId: String
     }
 
@@ -90,7 +87,8 @@ struct PortfolioDetailModel: Equatable {
     let direction: PortfolioChangeDirection
     let share: String
     let counts: String
-    let satellites: [Satellite]
+    let places: [Place]
+    let rings: PortfolioRings
     let holdings: [Holding]
     let panel: Panel?
     let polkaswap: PolkaswapCard
@@ -107,7 +105,7 @@ enum PortfolioDetailPresenter {
               case let .token(token) = group.kind else { return nil }
         let selected = selectedHoldingId.flatMap { id in holdings.first { $0.id == id } } ?? first
         let selectedId = selected.id
-        let satellites = satellites(for: holdings, snapshot: snapshot)
+        let held = places(for: holdings, directory: snapshot.directory)
         let rows = holdings.map { holding -> PortfolioDetailModel.Holding in
             let wallet = snapshot.wallet(holding.walletId)?.name ?? ""
             let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
@@ -129,7 +127,7 @@ enum PortfolioDetailPresenter {
         let share = group.value > 0 ? PortfolioStrings.shareOfScope(PortfolioFormat.share(group.share),
                                                                     allWallets: scope == .allWallets) : ""
         let counts = PortfolioStrings.upper(PortfolioStrings.holdingsCount(holdings.count)) + " · " +
-            PortfolioStrings.upper(PortfolioStrings.networksCount(satellites.count))
+            PortfolioStrings.upper(PortfolioStrings.networksCount(Set(holdings.map(\.network)).count))
 
         return PortfolioDetailModel(tokenId: tokenId, symbol: token.symbol, name: token.name,
                                     icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
@@ -137,36 +135,35 @@ enum PortfolioDetailPresenter {
                                     amount: PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol),
                                     value: value, change: PortfolioPresenter.changeText(token.change24h),
                                     direction: PortfolioPresenter.direction(of: token.change24h),
-                                    share: share, counts: counts, satellites: satellites, holdings: rows,
+                                    share: share, counts: counts, places: held.places, rings: held.rings, holdings: rows,
                                     panel: panel,
                                     polkaswap: polkaswapCard(holdings: holdings, selectedId: selectedId, snapshot: snapshot))
     }
 
-    private static func satellites(for holdings: [PortfolioHolding], snapshot: PortfolioSnapshot) -> [PortfolioDetailModel.Satellite] {
-        struct NetworkBalance {
-            let largestHoldingId: String
-            var amount: Decimal = 0
-            var isSwapReady = false
-
-            mutating func add(_ holding: PortfolioHolding, snapshot: PortfolioSnapshot) {
-                amount += holding.amount
-                isSwapReady = isSwapReady || PortfolioReadiness.canSwap(holding, in: snapshot)
-            }
+    /// The networks that hold it, the largest amount first, and the ring they make. Test money is no part of what is held:
+    /// it has its row in the list, and is on the ring only where there is nothing else.
+    private static func places(for holdings: [PortfolioHolding],
+                               directory: WalletNetworkDirectory) -> (places: [PortfolioDetailModel.Place], rings: PortfolioRings) {
+        let real = holdings.filter { !$0.network.isTestnet }
+        // Holdings are already largest first, so each network's first is its largest.
+        let byNetwork = Dictionary(grouping: real.isEmpty ? holdings : real, by: \.network)
+        let amounts = byNetwork.mapValues { $0.reduce(Decimal(0)) { $0 + $1.amount } }
+        let networks = byNetwork.keys.sorted {
+            let first = amounts[$0] ?? 0, second = amounts[$1] ?? 0
+            return first == second ? $0.rank(in: directory) < $1.rank(in: directory) : first > second
         }
-
-        var balances: [PortfolioNetwork: NetworkBalance] = [:]
-        // Holdings are already largest first, including the order of equal-valued entries.
-        for holding in holdings {
-            balances[holding.network, default: NetworkBalance(largestHoldingId: holding.id)]
-                .add(holding, snapshot: snapshot)
+        let places = networks.compactMap { network -> PortfolioDetailModel.Place? in
+            guard let amount = amounts[network], let largest = byNetwork[network]?.first else { return nil }
+            return .init(network: network, slot: PortfolioAllocation.shade(of: network), amount: PortfolioFormat.amount(amount),
+                         holdingId: largest.id)
         }
-        let largest = balances.values.map(\.amount).max() ?? 0
-        return PortfolioNetwork.ordered(Array(balances.keys), directory: snapshot.directory).compactMap { network in
-            guard let balance = balances[network] else { return nil }
-            let weight = largest > 0 ? NSDecimalNumber(decimal: balance.amount / largest).doubleValue : 0
-            return .init(network: network, amount: PortfolioFormat.amount(balance.amount), weight: weight,
-                         isSwapReady: balance.isSwapReady, isTestnet: network.isTestnet, holdingId: balance.largestHoldingId)
-        }
+        let rings = PortfolioRings(places: places.map { place in
+            let title = PortfolioStrings.networkName(place.network)
+            return .init(network: place.network, slot: place.slot, title: title, entries: [
+                .init(key: place.network.rawValue, slot: place.slot, icon: nil, title: title, value: amounts[place.network] ?? 0)
+            ])
+        })
+        return (places, rings)
     }
 
     static func panel(for holding: PortfolioHolding, snapshot: PortfolioSnapshot) -> PortfolioDetailModel.Panel {

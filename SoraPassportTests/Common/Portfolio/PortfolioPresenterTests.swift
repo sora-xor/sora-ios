@@ -529,9 +529,10 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(model?.symbol, "XOR")
         XCTAssertEqual(model?.counts, "3 HOLDINGS · 2 NETWORKS")
         XCTAssertEqual(model?.share, "38% of all wallets")
-        XCTAssertEqual(model?.satellites.map(\.network), [.sora2, .taira])
-        XCTAssertEqual(model?.satellites.first?.isSwapReady, true)
-        XCTAssertEqual(model?.satellites.last?.isSwapReady, false)
+        XCTAssertEqual(model?.places.map(\.network), [.sora2], "test money is in the list, not on the ring")
+        XCTAssertEqual(model?.rings.groups.map(\.sweep), [1])
+        XCTAssertEqual(model?.rings.groups.map(\.title), ["SORA2"])
+        XCTAssertEqual(model?.rings.networks, [], "one ring says it")
         XCTAssertEqual(model?.panel?.primary.kind, .swap)
         XCTAssertEqual(model?.panel?.locked, "10,000 XOR")
         XCTAssertNil(model?.panel?.switchNote)
@@ -559,7 +560,7 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(detail.share, "100% of this wallet")
         XCTAssertEqual(detail.panel?.holdingId, "A|sora2|\(PortfolioFixtures.xor.id)")
         XCTAssertEqual(detail.holdings.map(\.walletSlot), [.slot(2), .slot(2)])
-        XCTAssertEqual(detail.satellites.map(\.weight), [1, 0.05])
+        XCTAssertEqual(detail.places.map(\.holdingId), ["A|sora2|\(PortfolioFixtures.xor.id)"])
         XCTAssertNil(PortfolioDetailPresenter.model(tokenId: PortfolioFixtures.eth.id, selectedHoldingId: nil,
                                                      snapshot: snapshot, scope: .wallet("A"), walletSlots: [:]))
         let beta = try XCTUnwrap(PortfolioDetailPresenter.model(tokenId: PortfolioFixtures.xor.id, selectedHoldingId: nil,

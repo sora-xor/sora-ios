@@ -201,6 +201,8 @@ public final class PearlChartView: UIView {
     public var isDarkPage = false { didSet { if isDarkPage != oldValue { setNeedsFrame() } } }
     /// How much of the view, from its top, is out of sight and need not be drawn.
     public var hiddenTop: CGFloat = 0 { didSet { if hiddenTop != oldValue { setNeedsFrame() } } }
+    /// Down to here the grains over the rings stand back: something is written over them.
+    public var quietTop: CGFloat = 0 { didSet { if quietTop != oldValue { setNeedsFrame() } } }
     /// The widest disc: it covers the view's farthest corner. It grows when the mark moves away from a corner and
     /// starts again only with a new size, so the discs are not counted anew while the phone turns.
     private var widestDisc = 0
@@ -267,6 +269,8 @@ public final class PearlChartView: UIView {
     /// Frames handed to the GPU and not yet finished. Counted where the GPU says so, under a lock: handing
     /// each one back through the main queue woke the main thread thirty more times a second.
     private let inFlight = LitFrameCount()
+    /// The grains that lie over the plain rings.
+    private lazy var sheet = CloudSheetLayer { [weak self] in self?.setNeedsFrame() }
     private var isRested: Bool { CACurrentMediaTime() >= Self.restUntil }
     private var sheenShouldRun: Bool { isSheenRunning && isRested }
     private var pulseShouldRun: Bool { isPulsing && isRested && !UIAccessibility.isReduceMotionEnabled }
@@ -344,6 +348,7 @@ public final class PearlChartView: UIView {
             return
         }
         renderer = built
+        _ = sheet
         // Only the first launch after an update can get here with the home already up: the scene fades in.
         if late, window != nil, LitMotion.allowed {
             let fade = CABasicAnimation(keyPath: "opacity")
@@ -376,10 +381,12 @@ public final class PearlChartView: UIView {
     public func runRise(duration: CFTimeInterval) {
         guard !UIAccessibility.isReduceMotionEnabled else {
             rise = 1
+            sheet.settle()
             setNeedsFrame()
             return
         }
         rise = 0
+        sheet.gather()
         riseDuration = duration
         if renderer == nil {
             riseWaiting = true
@@ -496,6 +503,7 @@ public final class PearlChartView: UIView {
     /// Everything that moves once and then rests.
     private var isSettling: Bool {
         riseFrom != nil || layFrom != nil || bloom > 0.003 || !waves.isEmpty || dipFrom != nil || groups.isEasing || networks.isEasing
+            || sheet.isMoving
     }
 
     private func updateLink() {
@@ -561,6 +569,8 @@ public final class PearlChartView: UIView {
             laid = CGFloat(t * t * (3 - 2 * t))
             if t >= 1 { layFrom = nil }
         }
+        // The grains set out once the first discs lie.
+        if rise > 0.3 { sheet.advance(CFTimeInterval(dt), waves: sheenShouldRun) }
         groups.ease(min(dt * 11, 1))
         networks.ease(min(dt * 11, 1))
         // Alone, the sheen and the pulse need only thirty frames a second; anything else that moves gets sixty. The
@@ -629,6 +639,7 @@ public final class PearlChartView: UIView {
         let packed = uniforms.packed
         encoder.setFragmentBytes(packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        sheet.draw(over: uniforms, size: bounds.size, mark: markCenter, quiet: quietTop, in: encoder)
         encoder.endEncoding()
         inFlight.add(1)
         buffer.addCompletedHandler { [inFlight] _ in inFlight.add(-1) }
@@ -693,7 +704,7 @@ public final class PearlChartView: UIView {
 }
 
 /// A count shared with the GPU's completion thread.
-private final class LitFrameCount: @unchecked Sendable {
+final class LitFrameCount: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
 
@@ -710,7 +721,7 @@ private final class LitFrameCount: @unchecked Sendable {
     }
 }
 
-private final class LitLinkTarget: NSObject {
+final class LitLinkTarget: NSObject {
     private let action: () -> Void
     init(_ action: @escaping () -> Void) { self.action = action }
     @objc func tick() { action() }

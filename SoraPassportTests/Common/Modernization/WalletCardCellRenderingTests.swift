@@ -267,6 +267,27 @@ import XCTest
         let sliver = PortfolioRings(stretches: [stretch(.sora2, 0, [("first", 96)]), stretch(.minamoto, 1, [("first", 4)])])
         XCTAssertEqual(sky(sliver).labels.shownNames, ["SORA2"])
     }
+    /// A token's page has one ring, the outer one: its pieces are the networks, by name, and take the taps.
+    func testATokensRingIsDividedAmongItsNetworks() {
+        func place(_ network: PortfolioNetwork, _ shade: Int, _ title: String, _ amount: Int) -> PortfolioRings.Stretch {
+            .init(network: network, slot: .network(shade), title: title, entries: [
+                .init(key: network.rawValue, slot: .network(shade), icon: .none, title: title, value: Decimal(amount))])
+        }
+        let ring = PortfolioRings(places: [place(.sora2, 0, "SORA2", 90), place(.minamoto, 1, "SORA Nexus", 10)])
+        XCTAssertEqual(ring.networks, [])
+        XCTAssertEqual(ring.groups.map(\.sweep), [0.9, 0.1])
+        let view = PortfolioSkyView(frame: CGRect(x: 0, y: 0, width: 390, height: 348))
+        view.centerY = PortfolioTheme.Sky.tokenCenterY
+        view.topInset = 116
+        view.apply(.init(rings: ring, coin: .token(id: "val", symbol: "VAL", icon: nil)), animated: false)
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.labels.shownNames, ["SORA2", "Nexus"], "a tenth of the outer ring has room for a short name")
+        XCTAssertEqual(view.pieceKey(at: point(0.95, in: view)), "minamoto")
+        XCTAssertEqual(view.pieceKey(at: point(0.3, in: view)), "sora2")
+        XCTAssertEqual(view.pose.center, CGPoint(x: 195, y: 116 + PortfolioTheme.Sky.tokenCenterY))
+        XCTAssertFalse(descendants(PortfolioTokenIconView.self, view).allSatisfy(\.isHidden), "the token's coin lies on the mark")
+        XCTAssertTrue(descendants(PortfolioTokenIconView.self, sky()).allSatisfy(\.isHidden), "the home keeps SORA's mark")
+    }
     func testAHighlightDimsTheCoinsOfTheOtherPieces() {
         let view = sky()
         func dimmed() -> [Bool] { view.labels.coins.map { $0.view.alpha < 0.5 } }

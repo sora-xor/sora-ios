@@ -49,6 +49,49 @@ final class StatsCaptureTests: XCTestCase {
         }
     }
 
+    /// The token page's ring: a token with a coin of its own, one network picked, and the dark page.
+    func testCaptureTokenRings() async throws {
+        guard ProcessInfo.processInfo.environment["SORA_CAPTURE_STATS"] == "1" else { throw XCTSkip("Opt-in pictures") }
+        output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PortfolioCapture", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let previousTheme = SoramitsuUI.shared.themeMode, previousLanguage = LocalizationManager.shared.selectedLocalization
+        defer {
+            SoramitsuUI.shared.themeMode = previousTheme
+            LocalizationManager.shared.selectedLocalization = previousLanguage
+            window?.isHidden = true
+            window?.rootViewController = nil
+        }
+        LocalizationManager.shared.selectedLocalization = "en"
+        PortfolioFormat.locale = Locale(identifier: "en_US")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for isDark in [false, true] {
+            SoramitsuUI.shared.themeMode = .manual(isDark ? .dark : .light)
+            AppearanceFactory.applyGlobalAppearance()
+            window?.isHidden = true
+            window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = isDark ? .dark : .light
+            let defaults = UserDefaults(suiteName: "stats.capture")!
+            defaults.removePersistentDomain(forName: "stats.capture")
+            let host = PortfolioCaptureHost(variant: .full, defaults: defaults)
+            present(host.tabBar)
+            try await pause(1.5)
+            for asset in isDark ? [PortfolioSampleData.xor] : [PortfolioSampleData.val, PortfolioSampleData.xor] {
+                host.coordinator.showDetail(tokenId: asset.id, holdingId: nil)
+                let tag = asset.symbol.lowercased() + (isDark ? "-dark" : "")
+                try await capture("rings-\(tag)", delay: 3)
+                let detail = try XCTUnwrap(host.homeController.navigationController?.topViewController)
+                let sky = try XCTUnwrap(descendants(PortfolioSkyView.self, in: detail.view).first)
+                if asset.id == PortfolioSampleData.xor.id {
+                    sky.onPieceTap?(PortfolioNetwork.minamoto.rawValue)
+                    try await capture("rings-\(tag)-picked", delay: 1.5)
+                }
+                host.popToRoot()
+                try await pause(0.6)
+            }
+        }
+    }
+
     private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + descendants(type, in: $0) }
     }
@@ -162,7 +205,9 @@ final class StatsCaptureTests: XCTestCase {
         try? FileManager.default.removeItem(at: acknowledgement)
         try Data(name.utf8).write(to: output.appendingPathComponent("capture-request.txt"), options: .atomic)
         guard ProcessInfo.processInfo.environment["SORA_CAPTURE_NATIVE"] == "1" else { return }
-        for _ in 0 ..< 300 {
+        // A screen reader's walk over the page needs longer than a picture does.
+        let seconds = ProcessInfo.processInfo.environment["SORA_CAPTURE_WAIT"].flatMap(Int.init) ?? 30
+        for _ in 0 ..< seconds * 10 {
             if (try? String(contentsOf: acknowledgement, encoding: .utf8)) == name { return }
             try await pause(0.1)
         }

@@ -47,8 +47,8 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// The full-size home includes the two 68-point accessible network rows.
     /// Both home layouts leave a six-point minimum between each token and its balance.
     static let recorded: [String: String] = [
-        "home-375x667": "a655f4352227a09f6e97fc9e5dbc7e6c39e27f4da57a13fd29094d351eea88e0",
-        "home-402x874": "49a27da410c83e871cffbee561df24a8a89f5cc9f8a8229abff8022461b1b2c9",
+        "home-375x667": "c4b3a10dde7eba1bbb1ff7e0ba1da9853872952747425093803e40a6c39703bc",
+        "home-402x874": "806b829d2bdef8a01991d4bc6b78e1c4725e2951b869cba0098476f458c0385e",
         "launch-375x667": "6f4acdfc45f7a5765d6884a9a00851ceb93d9135636d3bc4b756b9b7119ede51",
         "launch-402x874": "2db57b290e9426e0506685b7b702dc3cf461c1cd4b8d2168fba57050e0d00a0f",
         "phrase-hidden-375x667": "5892589c50d285d2ac4ee5238c04ec63ee60e2bae32d9abe7dfa1378bc403dd4",
@@ -182,6 +182,8 @@ final class ClassicPhoneLayoutTests: XCTestCase {
             let window = show(controller, phone)
             home.viewWillAppear()
             settle(window)
+            // A card that is coming in lies back (LitDepth). Where it stands is the point here, not how.
+            Self.descendants(of: controller.view).forEach { $0.layer.sublayerTransform = CATransform3DIdentity }
             compare("home", phone, window)
             home.viewDidDisappear()
         }

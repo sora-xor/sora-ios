@@ -17,7 +17,13 @@ final class PortfolioDetailViewController: UIViewController {
     private let aurora = AuroraView()
     private let scrollView = UIScrollView()
     private let content = UIStackView()
-    private let orbit = PortfolioOrbitView()
+    private let sky = PortfolioSkyView()
+    private let skyRoom = PortfolioSkyRoom()
+    private var skyTop: NSLayoutConstraint?
+    private var skyHeight: NSLayoutConstraint?
+    private let placesRow = PortfolioPlacesRow()
+    /// The network whose piece of the ring stands up.
+    private var pickedNetwork: String?
     private let symbolLabel = UILabel.portfolio(FontType.displayL, .largeTitle, maximum: 52)
     private let nameLabel = UILabel.portfolio(FontType.textM, .body, color: PortfolioTheme.textSecondary, maximum: 28)
     private let amountLabel = UILabel.portfolio(FontType.displayM, .title2, lines: 0, maximum: 40)
@@ -66,8 +72,20 @@ final class PortfolioDetailViewController: UIViewController {
         content.axis = .vertical
         content.spacing = 0
         content.translatesAutoresizingMaskIntoConstraints = false
+        // The rings run behind the bar and to both edges of the window, as on the home.
+        sky.centerY = PortfolioTheme.Sky.tokenCenterY
+        sky.translatesAutoresizingMaskIntoConstraints = false
+        sky.onPieceTap = { [weak self] key in self?.pick(key) }
+        scrollView.addSubview(sky)
         scrollView.addSubview(content)
+        let skyTop = sky.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor)
+        let skyHeight = sky.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.tokenHeight + PortfolioTheme.Sky.skirt)
+        self.skyTop = skyTop
+        self.skyHeight = skyHeight
         NSLayoutConstraint.activate([
+            skyTop, skyHeight,
+            sky.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
+            sky.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor),
             aurora.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             aurora.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             aurora.topAnchor.constraint(equalTo: view.topAnchor),
@@ -82,24 +100,25 @@ final class PortfolioDetailViewController: UIViewController {
         // The same place on a phone; a readable column in the middle of a wider window.
         WalletDisplay.pinReadable(content, inScroll: scrollView, margin: 0)
 
-        orbit.translatesAutoresizingMaskIntoConstraints = false
-        orbit.heightAnchor.constraint(equalToConstant: 250).isActive = true
-        orbit.onSatellite = { [weak self] holdingId in self?.select(holdingId) }
-        content.addArrangedSubview(orbit)
+        skyRoom.sky = sky
+        skyRoom.heightAnchor.constraint(equalToConstant: PortfolioTheme.Sky.tokenHeight + PortfolioTheme.Sky.skirt).isActive = true
+        content.addArrangedSubview(skyRoom)
 
         let titleLine = UIStackView(arrangedSubviews: [symbolLabel, nameLabel, UIView()])
         titleLine.axis = .horizontal
         titleLine.spacing = 10
         titleLine.alignment = .lastBaseline
-        let header = UIStackView(arrangedSubviews: [titleLine, amountLabel, summaryLabel])
+        let header = UIStackView(arrangedSubviews: [titleLine, amountLabel, summaryLabel, placesRow])
         header.axis = .vertical
         header.spacing = 6
         header.setCustomSpacing(2, after: titleLine)
+        header.setCustomSpacing(12, after: summaryLabel)
+        placesRow.onPick = { [weak self] key in self?.pick(key) }
         header.isLayoutMarginsRelativeArrangement = true
         // Margins are the design's, not widened where a row passes the home indicator.
         header.insetsLayoutMarginsFromSafeArea = false
         header.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 24, bottom: 20, trailing: 24)
-        header.accessibilityElements = [symbolLabel, nameLabel, amountLabel, summaryLabel]
+        header.accessibilityElements = [symbolLabel, nameLabel, amountLabel, summaryLabel, placesRow]
         content.addArrangedSubview(header)
         content.addArrangedSubview(statsRow)
         content.setCustomSpacing(24, after: statsRow)
@@ -144,11 +163,9 @@ final class PortfolioDetailViewController: UIViewController {
         content.addArrangedSubview(inset(polkaswapCard))
 
         parallax = PortfolioParallaxController(layers: [
-            .init(view: orbit.ringView, depth: PortfolioTheme.Depth.ring, yFactor: 0.6),
-            .init(view: orbit.orbView, depth: PortfolioTheme.Depth.orb, yFactor: 0.6),
-            .init(view: orbit.satellitesView, depth: PortfolioTheme.Depth.satellites, yFactor: 0.6),
-            .init(view: orbit.nodeView, depth: PortfolioTheme.Depth.polkaswapNode, yFactor: 0.6)
+            .init(view: sky.stackAnchor, depth: PortfolioTheme.Depth.stack)
         ])
+        parallax?.onRender = { [weak self] x, y in self?.sky.setTilt(x: x, y: y) }
         SoramitsuUI.updates.addObserver(self)
         stats?.onChange = { [weak self] model in self?.showStats(model, animated: true) }
         reload()
@@ -224,9 +241,9 @@ final class PortfolioDetailViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        parallax?.surface = orbit
+        parallax?.surface = sky
         parallax?.start()
-        parallax?.setHeroVisible(true)
+        followScroll()
         #if !F_RELEASE
         if let tilt = PortfolioDebugOptions.injectedTilt {
             parallax?.inject(x: tilt.x, y: tilt.y)
@@ -237,6 +254,24 @@ final class PortfolioDetailViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         parallax?.stop()
+        sky.setLooping(false)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let inset = view.safeAreaInsets.top
+        guard sky.topInset != inset else { return }
+        sky.topInset = inset
+        skyTop?.constant = -inset
+        skyHeight?.constant = inset + PortfolioTheme.Sky.tokenHeight + PortfolioTheme.Sky.skirt
+    }
+
+    /// The rings lag behind the page and rest once it has covered them.
+    private func followScroll() {
+        let isShown = scrollView.contentOffset.y < 240
+        sky.setScroll(offset: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        parallax?.setHeroVisible(isShown)
+        sky.setLooping(isShown)
     }
 
     private func inset(_ view: UIView) -> UIView {
@@ -276,7 +311,7 @@ final class PortfolioDetailViewController: UIViewController {
         scrollView.isHidden = false
         let tokens = PortfolioTheme.tokens
         view.backgroundColor = tokens.canvas
-        orbit.configure(model)
+        showPlaces(model, animated: false)
         symbolLabel.text = model.symbol
         symbolLabel.textColor = tokens.textPrimary
         nameLabel.text = model.name
@@ -306,6 +341,29 @@ final class PortfolioDetailViewController: UIViewController {
         buildPolkaswap(model)
     }
 
+    /// The ring, and its legend under the total: with one network there is nothing to tell apart.
+    private func showPlaces(_ model: PortfolioDetailModel, animated: Bool) {
+        if !model.rings.contains(pickedNetwork ?? "") { pickedNetwork = nil }
+        sky.apply(PortfolioSkyModel(rings: model.rings, highlightedKey: pickedNetwork,
+                                    coin: model.tokenId == PortfolioSnapshotBuilder.xorId ? nil : model.icon), animated: animated)
+        placesRow.isHidden = model.places.count < 2
+        placesRow.configure(model.places.map { place in
+            let name = PortfolioStrings.networkName(place.network), key = place.network.rawValue
+            return PortfolioLegendChip(key: key, title: name, percent: place.amount, slot: place.slot,
+                                       isSelected: key == pickedNetwork, opensToken: false,
+                                       accessibilityLabel: "\(name), \(place.amount) \(model.symbol)")
+        })
+    }
+
+    /// A network picked on the ring or its legend stands up, and its largest holding opens in the list. Picked again, the
+    /// ring is whole.
+    private func pick(_ key: String) {
+        guard let model, let place = model.places.first(where: { $0.network.rawValue == key }) else { return }
+        pickedNetwork = pickedNetwork == key ? nil : key
+        showPlaces(model, animated: true)
+        if pickedNetwork != nil { select(place.holdingId) }
+    }
+
     private func select(_ holdingId: String) {
         guard holdingId != selectedHoldingId else { return }
         selectedHoldingId = holdingId
@@ -331,7 +389,10 @@ final class PortfolioDetailViewController: UIViewController {
         for (index, holding) in model.holdings.enumerated() {
             let row = PortfolioDetailHoldingRow()
             row.configure(holding, showsSeparator: index > 0 && !(model.holdings[index - 1].isSelected))
-            row.onTap = { [weak self] in self?.select(holding.id) }
+            row.onTap = { [weak self] in
+                self?.pickedNetwork = nil
+                self?.select(holding.id)
+            }
             if holding.isSelected, let panel = model.panel {
                 let container = UIStackView(arrangedSubviews: [row, makePanel(panel, symbol: model.symbol)])
                 container.axis = .vertical
@@ -491,16 +552,78 @@ extension PortfolioDetailViewController: UIScrollViewDelegate {
         guard let model else { return }
         let title = scrollView.contentOffset.y > 220 ? PortfolioStrings.format("%@ · where it lives", model.symbol) : nil
         if navigationItem.title != title { navigationItem.title = title }
-        parallax?.setHeroVisible(scrollView.contentOffset.y < 240)
+        followScroll()
     }
 }
 
 extension PortfolioDetailViewController: SoramitsuObserver {
     func styleDidChange(options: UpdateOptions) {
         guard options.contains(.palette) else { return }
-        orbit.applyTheme()
+        sky.applyTheme()
         reload(forceAppearance: true)
     }
+}
+
+/// The room the rings show in at the page's top. They lie behind the page, so it hands them their touches.
+private final class PortfolioSkyRoom: UIView {
+    weak var sky: PortfolioSkyView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let sky, bounds.contains(point), sky.point(inside: convert(point, to: sky), with: event) else { return nil }
+        return sky
+    }
+}
+
+/// The legend of a token's ring: each network and the amount there, in a row that scrolls or, under the largest text, in a
+/// column.
+private final class PortfolioPlacesRow: UIScrollView {
+    var onPick: ((String) -> Void)?
+    private let stack = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        showsHorizontalScrollIndicator = false
+        clipsToBounds = false
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: frameLayoutGuide.heightAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
+        ])
+        layoutForContentSize()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(_ chips: [PortfolioLegendChip]) {
+        while stack.arrangedSubviews.count > chips.count { stack.arrangedSubviews.last?.removeFromSuperview() }
+        while stack.arrangedSubviews.count < chips.count {
+            let chip = PortfolioLegendChipView()
+            chip.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(chip)
+        }
+        for (view, chip) in zip(stack.arrangedSubviews, chips) { (view as? PortfolioLegendChipView)?.configure(chip) }
+    }
+
+    private func layoutForContentSize() {
+        let isLarge = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        stack.axis = isLarge ? .vertical : .horizontal
+        stack.alignment = isLarge ? .leading : .center
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        layoutForContentSize()
+    }
+
+    @objc private func tapped(_ sender: PortfolioLegendChipView) { onPick?(sender.key) }
 }
 
 /// A holding row in Where it lives: the network and wallet, the token amount over its dollar value.

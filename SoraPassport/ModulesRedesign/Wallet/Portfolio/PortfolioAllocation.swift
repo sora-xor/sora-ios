@@ -136,6 +136,13 @@ struct PortfolioRings: Equatable {
         }
     }
 
+    /// One token's ring: how it is split among the networks that hold it. It lies where the home's outer ring does, and
+    /// its pieces wear the networks' names.
+    init(places: [Stretch]) {
+        self.init(stretches: places)
+        networks = []
+    }
+
     private init() {}
 }
 
@@ -157,6 +164,9 @@ enum PortfolioAllocation {
         PortfolioNetwork.sora2.rawValue: 0,
         PortfolioNetwork.minamoto.rawValue: 1
     ]
+
+    /// The network's shade wherever it is not one of the home's own groups; a test network is never one.
+    static func shade(of network: PortfolioNetwork) -> PortfolioSlot { .network(networkSeed[network.rawValue] ?? 2) }
 
     static func seed(for lens: PortfolioLens) -> [String: Int] {
         switch lens {

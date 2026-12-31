@@ -13,7 +13,8 @@ enum ExploreNetwork: Equatable {
     case loaded(NetworkStatistics)
 }
 
-/// Explore's first card: what the pools hold, what was traded and how much went on, with a bar for each day.
+/// Explore's first card: what the pools hold, what was traded and how much went on, with a bar for each day. Beside the
+/// figures turns a globe with a grain for every transaction of the last day.
 final class NetworkStatsCard: SoramitsuView {
     private let titleLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
@@ -27,7 +28,10 @@ final class NetworkStatsCard: SoramitsuView {
     private let liquidity = StatsFigureView()
     private let transactions = StatsFigureView()
     private lazy var figures = UIStackView(arrangedSubviews: [volume, liquidity, transactions])
+    private let globe = CloudGlobeView()
+    private lazy var top = UIStackView(arrangedSubviews: [figures, globe])
     private let bars = LitBarChart()
+    private static let globeSide: CGFloat = 148
     private(set) var statistics: NetworkStatistics?
 
     init() {
@@ -36,22 +40,29 @@ final class NetworkStatsCard: SoramitsuView {
         sora.backgroundColor = .bgSurface
         sora.cornerRadius = .max
         sora.clipsToBounds = false
+        figures.axis = .vertical
         figures.spacing = 12
-        figures.distribution = .fillEqually
-        figures.alignment = .top
+        figures.alignment = .leading
+        top.spacing = 12
+        top.alignment = .center
+        globe.drift = 0.22
+        globe.followLight()
+        globe.isHidden = true
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         dayLabel.isAccessibilityElement = false
         let header = UIStackView(arrangedSubviews: [titleLabel, dayLabel])
         header.spacing = 8
         header.alignment = .firstBaseline
-        let stack = UIStackView(arrangedSubviews: [header, figures, bars])
+        let stack = UIStackView(arrangedSubviews: [header, top, bars])
         stack.axis = .vertical
         stack.spacing = 14
-        stack.setCustomSpacing(18, after: figures)
+        stack.setCustomSpacing(18, after: top)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             bars.heightAnchor.constraint(equalToConstant: 56),
+            globe.widthAnchor.constraint(equalToConstant: Self.globeSide),
+            globe.heightAnchor.constraint(equalToConstant: Self.globeSide),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
@@ -60,7 +71,7 @@ final class NetworkStatsCard: SoramitsuView {
         bars.onSelect = { [weak self] index in self?.select(index) }
         bars.chartDescription = { [weak self] in self?.graph() }
         updateTexts()
-        layoutForContentSize()
+        globe.onUnavailable = { [weak self] in self?.globe.isHidden = true }
     }
 
     @available(*, unavailable)
@@ -77,6 +88,7 @@ final class NetworkStatsCard: SoramitsuView {
         case let .loaded(read): statistics = read
         }
         showFigures(animated: animated)
+        showGlobe(animated: animated)
         let days = statistics?.days ?? []
         bars.set(days.enumerated().map { index, day in
             // Today is not over: its bar is lighter.
@@ -99,6 +111,23 @@ final class NetworkStatsCard: SoramitsuView {
         bars.accessibilityLabel = PortfolioStrings.text("Volume") + ", " + StatsRange.month.spoken()
     }
 
+    /// How many grains stand for this many transactions: one each, as far as they can be told apart.
+    static func grains(for transactions: Int) -> Int { min(max(transactions, 120), 1500) }
+
+    private func showGlobe(animated: Bool) {
+        let isLarge = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        guard let count = statistics?.transactionsDay, count > 0, globe.isAvailable, !isLarge else {
+            globe.isHidden = true
+            return
+        }
+        let comes = globe.isHidden
+        globe.isHidden = false
+        globe.middle = CGPoint(x: Self.globeSide / 2, y: Self.globeSide / 2)
+        globe.set(parts: [.init(share: 1, direction: SIMD3(0, 0, 1), ink: CloudGlobeView.ink(Lit.lacquerRed))],
+                  radius: 56, grains: Self.grains(for: count))
+        if comes, animated { globe.gather() }
+    }
+
     private func select(_ index: Int?) {
         let days = statistics?.days ?? []
         showFigures(animated: index == nil, day: index.flatMap { days.indices.contains($0) ? days[$0] : nil })
@@ -111,13 +140,9 @@ final class NetworkStatsCard: SoramitsuView {
                                 series: [(title, days.map(\.volumeUSD))], value: StatsFormat.compactFiat)
     }
 
-    private func layoutForContentSize() {
-        figures.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
-    }
-
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        layoutForContentSize()
+        showGlobe(animated: false)
     }
 }
 

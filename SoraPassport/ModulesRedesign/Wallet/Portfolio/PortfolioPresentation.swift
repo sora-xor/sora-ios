@@ -8,6 +8,8 @@ import Foundation
 struct PortfolioSkyModel: Equatable {
     var rings = PortfolioRings.empty
     var highlightedKey: String?
+    /// The coin in the middle; nil where it is SORA's own mark.
+    var coin: PortfolioIcon?
 }
 
 enum PortfolioChangeDirection: Equatable {

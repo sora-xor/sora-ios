@@ -13,6 +13,82 @@ final class LitMaterialsTests: XCTestCase {
         view.layer.sublayers?.compactMap { $0 as? LitPlateLayer } ?? []
     }
 
+    // MARK: Clouds
+
+    // The numbers are Android's as well (`CloudMathTest`): both apps draw the same grains.
+
+    func testTheSheetHasTheSameGrainsOnBothApps() {
+        let third = 2 * Float.pi / 3, ink = SIMD4<Float>(1, 0, 0, 1)
+        let pieces = [CloudSheet.Piece(start: -.pi / 2, sweep: 2 * third, ink: ink),
+                      CloudSheet.Piece(start: -.pi / 2 + 2 * third, sweep: third, ink: ink)]
+        let sheet = CloudSheet.grains(in: CGRect(x: -196, y: -140, width: 392, height: 280), pieces: pieces)
+        XCTAssertEqual(sheet.count, 1833)
+        XCTAssertEqual([-1, 0, 1].map { piece in sheet.filter { $0.trait.w == piece }.count }, [882, 632, 319])
+        XCTAssertEqual(sheet[100].place.x, 68.907, accuracy: 0.001)
+        XCTAssertEqual(sheet[100].place.y, 89.16508, accuracy: 0.001)
+        XCTAssertTrue(sheet.allSatisfy { $0.trait.z >= CloudSheet.inner }, "the chart stays clear")
+        XCTAssertTrue(CloudSheet.grains(in: .zero, pieces: pieces).isEmpty)
+    }
+
+    func testEachNetworkCoversItsShareOfTheGlobe() {
+        let ink = SIMD3<Float>(1, 0, 0)
+        let parts = [(0.7, 149, 0.06), (0.25, 31, 0.02), (0.05, 96, 0.86)].map { share, degrees, down in
+            CloudGlobe.Part(share: share, direction: CloudGlobe.direction(degrees: Float(degrees), down: Float(down)), ink: ink)
+        }
+        let globe = CloudGlobe.grains(count: 2100, radius: 84, parts: parts)
+        XCTAssertEqual([0, 1, 2].map { part in globe.filter { $0.trait.w == part }.count }, [1470, 525, 105])
+        XCTAssertEqual(globe.filter { $0.ink.w == 0 }.count, 110, "a seam of plain grains")
+        XCTAssertEqual(CloudGlobe.grains(count: 120, radius: 56, parts: [parts[0]])[7].place.w, 2.1, "few grains are no marbles")
+        XCTAssertTrue(CloudGlobe.grains(count: 100, radius: 84, parts: []).isEmpty)
+    }
+
+    func testTheCurtainHasTheSameStringsOnBothApps() {
+        let curtain = CloudCurtain.grains(width: 300, height: 90)
+        XCTAssertEqual(curtain.count, 658)
+        XCTAssertEqual(curtain.filter { $0.ink.w == 1 }.count, 435)
+        XCTAssertTrue(CloudCurtain.grains(width: 0, height: 90).isEmpty)
+    }
+
+    /// The front of the globe goes against the eye: it is nearer than the page.
+    func testTheGlobeTurnsWithTheFingerAndAgainstTheEye() {
+        let globe = CloudGlobeView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let front = CloudGlobe.direction(degrees: 90, down: 0)
+        globe.set(parts: [.init(share: 1, direction: front, ink: SIMD3(1, 0, 0))], radius: 84, grains: 200)
+        globe.middle = CGPoint(x: 100, y: 100)
+        let rest = globe.place(of: front).at
+        globe.tilt = CGPoint(x: 1, y: 1)
+        XCTAssertLessThan(globe.place(of: front).at.x, rest.x - 15)
+        XCTAssertLessThan(globe.place(of: front).at.y, rest.y - 5)
+    }
+
+    func testCardsStandUprightOnceTheyAreWellIn() {
+        XCTAssertTrue(CATransform3DIsIdentity(LitDepth.entering(depth: LitDepth.entrance, height: 300)))
+        XCTAssertFalse(CATransform3DIsIdentity(LitDepth.entering(depth: 60, height: 300)))
+        let level = LitDepth.leaning(x: 0, y: 0, degrees: 2.6)
+        XCTAssertEqual([level.m11, level.m22, level.m13, level.m23], [1, 1, 0, 0], "a phone held straight turns no card")
+    }
+
+    /// Lying back brings the lower rows nearer to the eye, so they get wider. What shows above the bottom of the page
+    /// stays well inside the 16 points beside the card, on a phone and in an iPad's column.
+    func testACardThatIsComingInStaysInsideItsMarginWhereItShows() {
+        let height: CGFloat = 900
+        var most: CGFloat = 0
+        for half in [CGFloat(171.5), 204, 340] {
+            for depth in stride(from: CGFloat(0), through: LitDepth.entrance, by: 5) {
+                let turn = LitDepth.entering(depth: depth, height: height)
+                for top in stride(from: CGFloat(0), through: height, by: 5) {
+                    let y = top - height / 2
+                    let w = half * turn.m14 + y * turn.m24 + turn.m44
+                    let shown = (half * turn.m12 + y * turn.m22 + turn.m42) / w + height / 2
+                    guard shown <= depth else { break }
+                    most = max(most, (half * turn.m11 + y * turn.m21 + turn.m41) / w - half)
+                }
+            }
+        }
+        XCTAssertGreaterThan(most, 0.5, "the card does lie back")
+        XCTAssertLessThan(most, 3)
+    }
+
     // MARK: The launch scene knows whether it reaches the screen
 
     /// A frame the GPU was handed is not yet a frame on screen: only one it finished without an error

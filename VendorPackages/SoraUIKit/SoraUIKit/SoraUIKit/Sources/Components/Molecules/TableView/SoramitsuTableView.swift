@@ -33,6 +33,9 @@ public final class SoramitsuTableView: UITableView, Molecule {
 		bounds.width - LayoutCanvas.readableInset(forWidth: bounds.width) * 2
 	}
 
+	/// The rows are cards that lie back a little as they come in from below (`LitDepth`).
+	public var cardsLieBack = false { didSet { if cardsLieBack != oldValue { setNeedsLayout() } } }
+
 	fileprivate var shouldHandlePagination = true
 
 	public weak var tableViewObserver: SoramitsuTableViewObserver?
@@ -105,6 +108,7 @@ public final class SoramitsuTableView: UITableView, Molecule {
 	/// A table on a classic phone gets its width once and keeps it.
 	public override func layoutSubviews() {
 		super.layoutSubviews()
+		if cardsLieBack { LitDepth.place(visibleCells, in: self) }
 		let width = bounds.width
 		guard width != measuredWidth else { return }
 		let resized = measuredWidth > 0
