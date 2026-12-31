@@ -95,3 +95,67 @@ extension AssetListItem: SoramitsuTableViewItemProtocol {
         assetHandler?(assetInfo.identifier)
     }
 }
+
+/// A search belongs to one catalog snapshot. Normalize only when search starts,
+/// and keep matches in catalog order even when exact hits are displayed first.
+struct AssetListSearch {
+    private struct Fields {
+        let id: String
+        let symbol: String
+        let name: String
+
+        init(_ row: AssetListItem) {
+            id = row.assetInfo.assetId.lowercased()
+            symbol = row.assetInfo.symbol.lowercased()
+            name = row.assetViewModel.title.lowercased()
+        }
+    }
+
+    private let rows: [AssetListItem]
+    private lazy var fields = rows.map(Fields.init)
+    private var previous = ""
+    private var matches: [Int] = []
+
+    init(_ rows: [AssetListItem] = []) {
+        self.rows = rows
+    }
+
+    mutating func results(for query: String, picker: Bool) -> [AssetListItem] {
+        if query.isEmpty {
+            if picker {
+                for index in matches { rows[index].matchingAssetId = false }
+            }
+            previous = ""
+            matches.removeAll(keepingCapacity: true)
+            return rows
+        }
+
+        let narrowing = !previous.isEmpty && query.hasPrefix(previous)
+        let isID = picker && query.hasPrefix("0x")
+        var exact: [AssetListItem] = []
+        var partial: [AssetListItem] = []
+        var next: [Int] = []
+        let catalog = fields
+        for offset in 0..<(narrowing ? matches.count : rows.count) {
+            let index = narrowing ? matches[offset] : offset
+            let key = catalog[index]
+            let row = rows[index]
+            let exactID = key.id == query
+            let matchesID = exactID || key.id.contains(query)
+            if picker { row.matchingAssetId = exactID || (isID && matchesID) }
+            if picker && (exactID || key.symbol == query) {
+                exact.append(row)
+            } else if matchesID || key.symbol.contains(query) || key.name.contains(query) {
+                partial.append(row)
+            } else {
+                continue
+            }
+            next.append(index)
+        }
+        previous = query
+        matches = next
+        if exact.isEmpty { return partial }
+        exact.append(contentsOf: partial)
+        return exact
+    }
+}

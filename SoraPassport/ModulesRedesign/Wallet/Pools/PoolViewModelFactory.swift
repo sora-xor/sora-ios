@@ -21,13 +21,77 @@ import SoraUIKit
 import sorawallet
 import SoraFoundation
 
+/// Values for one pool list and one price snapshot. Keep the pool next to
+/// its value so a missing quote never shifts a price onto the next row.
+struct PoolValuation {
+    struct Position {
+        let pool: PoolInfo
+        let value: Decimal?
+    }
+
+    let positions: [Position]
+    private let hasCatalog: Bool
+
+    init(pools: [PoolInfo], fiatData: [PIExactFiatData]) {
+        hasCatalog = !fiatData.isEmpty
+        var prices = [String: Decimal]()
+        if !pools.isEmpty && !fiatData.isEmpty {
+            var needed = Set<String>()
+            for pool in pools {
+                needed.insert(pool.baseAssetId)
+                needed.insert(pool.targetAssetId)
+            }
+            // Match the first quote for each ID, even if it was unavailable.
+            for item in fiatData where needed.remove(item.id) != nil {
+                if let price = item.priceUsd?.decimalValue, !price.isNaN, price > 0 {
+                    prices[item.id] = price
+                }
+                if needed.isEmpty { break }
+            }
+        }
+        positions = pools.map { pool in
+            Position(pool: pool, value: Self.value(pool, prices: prices))
+        }
+    }
+
+    private static func value(_ pool: PoolInfo, prices: [String: Decimal]) -> Decimal? {
+        guard let base = pool.baseAssetPooledByAccount, !base.isNaN, base >= 0,
+              let target = pool.targetAssetPooledByAccount, !target.isNaN, target >= 0,
+              let basePrice = prices[pool.baseAssetId], let targetPrice = prices[pool.targetAssetId]
+        else { return nil }
+        let value = base * basePrice + target * targetPrice
+        return value.isNaN ? nil : value
+    }
+
+    /// Include positions with both amounts and prices. An empty holding
+    /// can be valued at zero, but it cannot price another holding.
+    var total: Decimal? {
+        guard hasCatalog else { return nil }
+        var sum: Decimal = 0
+        var held = false
+        var priced = false
+        for position in positions {
+            if position.pool.baseAssetPooledByAccount == 0 && position.pool.targetAssetPooledByAccount == 0 {
+                continue
+            }
+            held = true
+            guard let value = position.value else { continue }
+            sum += value
+            guard !sum.isNaN else { return nil }
+            priced = true
+        }
+        return !held || priced ? sum : nil
+    }
+}
+
 final class PoolViewModelFactory {
-    let walletAssets: [AssetInfo]
+    private let symbols: [String: String]
     let assetManager: AssetManagerProtocol
     weak var fiatService: FiatServiceProtocol?
     
     init(walletAssets: [AssetInfo], assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol?) {
-        self.walletAssets = walletAssets
+        symbols = Dictionary(walletAssets.lazy.map { ($0.identifier, $0.symbol) },
+                             uniquingKeysWith: { first, _ in first })
         self.assetManager = assetManager
         self.fiatService = fiatService
     }
@@ -36,29 +100,30 @@ final class PoolViewModelFactory {
 extension PoolViewModelFactory {
     
     func createPoolViewModel(with pool: PoolInfo, fiatData: [PIExactFiatData], mode: WalletViewMode, priceTrend: Decimal? = nil) -> PoolViewModel? {
-        guard let baseAsset = walletAssets.first(where: { $0.identifier == pool.baseAssetId  }) else { return nil }
-        guard let targetAsset = walletAssets.first(where: { $0.identifier == pool.targetAssetId }) else { return nil }
-        
-        guard let baseAssetInfo = assetManager.assetInfo(for: baseAsset.identifier) else { return nil }
-        guard let targetAssetInfo = assetManager.assetInfo(for: targetAsset.identifier) else { return nil }
-        
+        guard let position = PoolValuation(pools: [pool], fiatData: fiatData).positions.first else { return nil }
+        return createPoolViewModel(for: position, mode: mode, priceTrend: priceTrend)
+    }
+
+    func createPoolViewModel(for position: PoolValuation.Position, mode: WalletViewMode, priceTrend: Decimal? = nil) -> PoolViewModel? {
+        let pool = position.pool
+        guard let baseSymbol = symbols[pool.baseAssetId], let targetSymbol = symbols[pool.targetAssetId],
+              let baseAssetInfo = assetManager.assetInfo(for: pool.baseAssetId),
+              let targetAssetInfo = assetManager.assetInfo(for: pool.targetAssetId) else { return nil }
+
         guard let rewardAssetInfo = assetManager.assetInfo(for: WalletAssetId.pswap.rawValue) else { return nil }
         
         let isRTL = LocalizationManager.shared.isRightToLeft
-        let baseBalance = NumberFormatter.holdingAmounts.holdingAmountString(pool.baseAssetPooledByAccount ?? Decimal(0))
-        let targetBalance = NumberFormatter.holdingAmounts.holdingAmountString(pool.targetAssetPooledByAccount ?? Decimal(0))
-        
-        var fiatText = ""
-        if let firstPriceUsd = fiatData.first(where: { $0.id == baseAsset.identifier })?.priceUsd?.decimalValue,
-           let secondPriceUsd = fiatData.first(where: { $0.id == targetAsset.identifier })?.priceUsd?.decimalValue {
-            
-            let fiatDecimal = (pool.baseAssetPooledByAccount ?? Decimal(0)) * firstPriceUsd + (pool.targetAssetPooledByAccount ?? Decimal(0)) * secondPriceUsd
-            // A positive value below one cent reads "<$0.01", never a "$0" under amounts that are held.
-            fiatText = fiatDecimal.priceText()
+        func amount(_ value: Decimal?) -> String {
+            guard let value, !value.isNaN, value >= 0 else { return "—" }
+            return NumberFormatter.holdingAmounts.holdingAmountString(value)
         }
+        let baseBalance = amount(pool.baseAssetPooledByAccount)
+        let targetBalance = amount(pool.targetAssetPooledByAccount)
         
-        let title = isRTL ? "\(targetAsset.symbol)-\(baseAsset.symbol)" : "\(baseAsset.symbol)-\(targetAsset.symbol)"
-        let subtitle = isRTL ? "\(targetAsset.symbol) \(targetBalance) - \(baseAsset.symbol) \(baseBalance)" : "\(baseBalance) \(baseAsset.symbol) - \(targetBalance) \(targetAsset.symbol)"
+        let fiatText = position.value.priceText()
+
+        let title = isRTL ? "\(targetSymbol)-\(baseSymbol)" : "\(baseSymbol)-\(targetSymbol)"
+        let subtitle = isRTL ? "\(targetSymbol) \(targetBalance) - \(baseSymbol) \(baseBalance)" : "\(baseBalance) \(baseSymbol) - \(targetBalance) \(targetSymbol)"
 
         var deltaArributedText: SoramitsuTextItem?
         if let priceTrend {

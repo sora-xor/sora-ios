@@ -20,30 +20,66 @@ import SoraFoundation
 import SoraUIKit
 
 extension Decimal {
+    // Decimal has at most 39 coefficient digits and an exponent from -128 to 127.
+    // Its longest plain spelling is the largest integer (39 + 127 digits).
+    private static let maximumAmountWidth = 166
+    private static let amountLocale = Locale(identifier: "en_US_POSIX")
+
     /// Parse a complete, ungrouped, nonnegative user-entered amount without precision loss.
     static func parseLocalizedAmount(_ raw: String, locale: Locale) -> Decimal? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let separator = locale.decimalSeparator ?? "."
-        guard separator == "." || !text.contains(".") else { return nil }
-        var normalized = ""
-        for scalar in text.replacingOccurrences(of: separator, with: ".").unicodeScalars {
-            if scalar == "." {
-                normalized.append(".")
-            } else if CharacterSet.decimalDigits.contains(scalar),
-                      let digit = Character(String(scalar)).wholeNumberValue {
-                normalized += String(digit)
+        var input = raw.unicodeScalars.makeIterator()
+        let separator = (locale.decimalSeparator ?? ".").unicodeScalars
+        guard let point = separator.first else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(40)
+        var hasDigit = false
+        var hasPoint = false
+        var trailingSpace = false
+        var end = 0
+        while let scalar = input.next() {
+            if scalar.properties.isWhitespace {
+                trailingSpace = hasDigit || hasPoint
+                continue
+            }
+            guard !trailingSpace else { return nil }
+            if scalar == point {
+                guard !hasPoint else { return nil }
+                for next in separator.dropFirst() {
+                    guard input.next() == next else { return nil }
+                }
+                hasPoint = true
+                if bytes.isEmpty { bytes.append(0x30) }
+                bytes.append(0x2E)
+                continue
+            }
+
+            let digit: UInt8
+            if (0x30...0x39).contains(scalar.value) {
+                digit = UInt8(scalar.value)
+            } else if scalar.properties.numericType == .decimal,
+                      let value = Character(scalar).wholeNumberValue {
+                digit = 0x30 + UInt8(value)
             } else {
                 return nil
             }
+            hasDigit = true
+            if digit == 0x30 && bytes.isEmpty { continue }
+            // Extra fractional zeros are harmless. A later nonzero digit
+            // still has to fit, even after an arbitrarily long run of zeros.
+            if bytes.count >= maximumAmountWidth {
+                if hasPoint && digit == 0x30 { continue }
+                return nil
+            }
+            bytes.append(digit)
+            if !hasPoint || digit != 0x30 { end = bytes.count }
         }
-        let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count <= 2, let whole = parts.first,
-              let value = Decimal(amountString: normalized) else { return nil }
-        let integer = String(whole.drop(while: { $0 == "0" }))
-        let fraction = parts.count == 2
-            ? String(parts[1].reversed().drop(while: { $0 == "0" }).reversed()) : ""
-        let canonical = (integer.isEmpty ? "0" : integer) + (fraction.isEmpty ? "" : "." + fraction)
-        return value.stringWithPointSeparator == canonical ? value : nil
+
+        guard hasDigit else { return nil }
+        guard end > 0 else { return .zero }
+        let canonical = String(decoding: bytes[..<end], as: UTF8.self)
+        guard let value = Decimal(string: canonical, locale: amountLocale),
+              value.isFinite, value.stringWithPointSeparator == canonical else { return nil }
+        return value
     }
 
     /// Format a transaction value directly from Decimal, keeping every significant fraction digit.
@@ -107,19 +143,20 @@ extension Decimal {
         return "$" + (formatter.stringFromDecimal(self) ?? "")
     }
     
+    private static let oneCent = Decimal(sign: .plus, exponent: -2, significand: 1)
+
     func priceText() -> String {
-        guard !self.isZero else { return "$0" }
+        guard !isNaN else { return "" }
+        guard !isZero else { return "$0" }
+        if self > 0 && self < Self.oneCent { return "<$0.01" }
 
-        // Below one cent, by value: the formatter writes zero in the language's own digits ("۰" in Persian).
-        if self > 0, self < Decimal(string: "0.01")! {
-            return "<$0.01"
-        }
-
-        guard let priceValueText = NumberFormatter.fiat.stringFromDecimal(self) else { return "" }
-
-        return "$" + priceValueText
+        // Match the wallet's fiat rounding and locale without constructing
+        // a new NumberFormatter for every row of a balance refresh.
+        let language = LocalizationManager.shared
+        let locale = language.isArabic ? Locale.current : language.selectedLocale
+        return "$" + formatted(.number.locale(locale).precision(.fractionLength(0...2)).rounded(rule: .down))
     }
-    
+
     func priceDeltaAttributedText() -> SoramitsuAttributedText? {
         guard let percentText = NumberFormatter.percent.stringFromDecimal(self) else { return nil }
 

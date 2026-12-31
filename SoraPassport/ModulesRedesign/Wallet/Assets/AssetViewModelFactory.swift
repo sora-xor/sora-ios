@@ -22,14 +22,14 @@ import sorawallet
 import SoraFoundation
 
 final class AssetViewModelFactory {
-    let walletAssets: [AssetInfo]
+    private let walletAssets: [String: AssetInfo]
     let assetManager: AssetManagerProtocol
     weak var fiatService: FiatServiceProtocol?
     let selectedAssetId: String?
 
     init(walletAssets: [AssetInfo], assetManager: AssetManagerProtocol, fiatService: FiatServiceProtocol?,
          selectedAssetId: String? = nil) {
-        self.walletAssets = walletAssets
+        self.walletAssets = Dictionary(walletAssets.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         self.assetManager = assetManager
         self.fiatService = fiatService
         self.selectedAssetId = selectedAssetId
@@ -38,7 +38,7 @@ final class AssetViewModelFactory {
 
 extension AssetViewModelFactory {
     func createAssetViewModel(with balanceData: BalanceData, fiatData: [PIExactFiatData], mode: WalletViewMode, priceDelta: Decimal? = nil) -> AssetViewModel? {
-        guard let asset = walletAssets.first(where: { $0.identifier == balanceData.identifier }),
+        guard let asset = walletAssets[balanceData.identifier],
               let assetInfo = assetManager.assetInfo(for: asset.identifier) else {
             return nil
         }
@@ -70,7 +70,7 @@ extension AssetViewModelFactory {
     /// The row of an asset whose balance could not be read. It keeps its
     /// place in the list and says so; it shows no amount and no value.
     func createBalanceUnavailableViewModel(assetId: String, mode: WalletViewMode) -> AssetViewModel? {
-        guard let asset = walletAssets.first(where: { $0.identifier == assetId }),
+        guard let asset = walletAssets[assetId],
               let assetInfo = assetManager.assetInfo(for: asset.identifier) else {
             return nil
         }
@@ -91,7 +91,7 @@ extension AssetViewModelFactory {
     /// name, icon and symbol, which are known before any read, and no
     /// amount or value yet.
     func createBalanceLoadingViewModel(assetId: String, mode: WalletViewMode) -> AssetViewModel? {
-        guard let asset = walletAssets.first(where: { $0.identifier == assetId }),
+        guard let asset = walletAssets[assetId],
               let assetInfo = assetManager.assetInfo(for: asset.identifier) else {
             return nil
         }
@@ -121,14 +121,15 @@ extension AssetViewModelFactory {
         guard !unavailable.isEmpty else {
             return balances.compactMap { item(for: $0, build: build) }
         }
+        let byId = Dictionary(balances.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         var listed = Set<String>()
         var items: [AssetListItem] = assetIds.compactMap { assetId in
             guard listed.insert(assetId).inserted else { return nil }
-            if let balance = balances.first(where: { $0.identifier == assetId }) {
-                return item(for: balance, build: build)
+            // A newer failure may already have invalidated the delivered amount.
+            if !unavailable.contains(assetId) {
+                return byId[assetId].flatMap { item(for: $0, build: build) }
             }
-            guard unavailable.contains(assetId),
-                  let assetInfo = assetManager.assetInfo(for: assetId),
+            guard let assetInfo = assetManager.assetInfo(for: assetId),
                   let viewModel = createBalanceUnavailableViewModel(assetId: assetId, mode: mode) else {
                 return nil
             }
@@ -137,7 +138,9 @@ extension AssetViewModelFactory {
             return item
         }
         // A balance for an asset the caller did not name keeps its row.
-        items.append(contentsOf: balances.filter { !listed.contains($0.identifier) }.compactMap { item(for: $0, build: build) })
+        for balance in balances where !listed.contains(balance.identifier) && !unavailable.contains(balance.identifier) {
+            if let row = item(for: balance, build: build) { items.append(row) }
+        }
         return items
     }
 
@@ -178,9 +181,6 @@ extension AssetViewModelFactory {
     }
     
     func createAssetViewModel(with asset: AssetInfo, fiatData: [PIExactFiatData], mode: WalletViewMode, priceDelta: Decimal? = nil) -> AssetViewModel? {
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        
         var fiatText = ""
         if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
             let formatter = usdPrice > 0.01 ? NumberFormatter.fiat : NumberFormatter.cryptoAssets

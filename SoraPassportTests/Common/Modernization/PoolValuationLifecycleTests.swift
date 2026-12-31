@@ -86,6 +86,50 @@ final class PoolValuationLifecycleTests: XCTestCase {
     XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "")
     XCTAssertTrue(f.subject.poolViewModels.first?.priceLoadFinished == true)
   }
+  func testSubCentTotalMatchesTheValueOnItsRow() async throws {
+    let f = make()
+    var tiny = f.pool("tiny", base: Decimal(string: "0.001")!)
+    tiny.targetAssetPooledByAccount = 0
+    try await ready(f, pools: [tiny])
+    XCTAssertEqual(f.subject.moneyText, "<$0.01")
+    XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, f.subject.moneyText)
+  }
+
+  func testIncompletePositionDoesNotBecomeAPartialDollarValueOrZeroTotal() async throws {
+    let f = make()
+    var incomplete = f.pool("missing")
+    incomplete.targetAssetPooledByAccount = nil
+    try await ready(f, pools: [incomplete])
+    XCTAssertTrue(f.subject.priceIsUnavailable)
+    XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "")
+    XCTAssertEqual(f.subject.poolViewModels.first?.subtitle, "2 XOR - — VAL")
+  }
+
+  func testFirstQuoteWinsEvenWhenUnavailableAndValuesStayWithTheirRows() {
+    let f = make()
+    let quotes = [PIExactFiatData(id: WalletAssetId.xor.rawValue, priceUsd: nil)] + f.prices
+    let missing = PoolValuation(pools: [f.pool("a")], fiatData: quotes)
+    XCTAssertNil(missing.positions.first?.value)
+    XCTAssertNil(missing.total)
+    let partial = PoolValuation(pools: [f.pool("a", asset: .kusd), f.pool("b"), f.pool("c", base: 4)],
+                                fiatData: f.prices)
+    XCTAssertEqual(partial.positions.map(\.value), [nil, 13, 23])
+    XCTAssertEqual(partial.total, 36)
+  }
+
+  func testOverflowCannotPublishANumericPoolOrTotal() throws {
+    let f = make()
+    let overflow = PoolValuation(pools: [f.pool("overflow", base: .greatestFiniteMagnitude)], fiatData: f.prices)
+    XCTAssertNil(overflow.positions.first?.value)
+    XCTAssertNil(overflow.total)
+    let large = Decimal.greatestFiniteMagnitude / 2
+    let quotes = [PIExactFiatData(id: WalletAssetId.xor.rawValue, priceUsd: try PIQuantity("1")), f.prices[1]]
+    let total = PoolValuation(pools: [f.pool("a", base: large), f.pool("b", base: large), f.pool("c", base: large)],
+                              fiatData: quotes)
+    XCTAssertTrue(total.positions.allSatisfy { $0.value != nil })
+    XCTAssertNil(total.total)
+  }
+
   func testMissingFiatServiceEndsPlaceholdersWithoutInventingPrices() async throws {
     let f = make()
     f.subject.fiatService = nil

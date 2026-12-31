@@ -143,8 +143,9 @@ final class AssetDetailsItemFactory {
             return nil
         }
 
-        let viewModels = pools.compactMap { pool in
-            poolViewModelsFactory.createPoolViewModel(with: pool, fiatData: fiatData, mode: .view)
+        let valuation = PoolValuation(pools: pools, fiatData: fiatData)
+        let viewModels = valuation.positions.compactMap {
+            poolViewModelsFactory.createPoolViewModel(for: $0, mode: .view)
         }
         
         let poolsItem = PooledItem(assetSymbol: assetInfo.symbol, poolViewModels: viewModels)

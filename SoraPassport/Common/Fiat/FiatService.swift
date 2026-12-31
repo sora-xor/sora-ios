@@ -25,6 +25,29 @@ struct PIExactFiatData: Equatable, Sendable {
     let priceUsd: PIQuantity?
 }
 
+/// Cache the two tokens an amount editor can display, including missing
+/// prices. Replacing the catalog also drops both entries.
+struct FiatPriceLookup {
+    let data: [PIExactFiatData]
+    private typealias Entry = (id: String, price: Decimal?)
+    private var latest: Entry?
+    private var previous: Entry?
+
+    init(_ data: [PIExactFiatData] = []) {
+        self.data = data
+    }
+
+    mutating func price(for assetId: String) -> Decimal? {
+        if let latest, latest.id == assetId { return latest.price }
+        if let previous, previous.id == assetId { return previous.price }
+        // Keep the first matching row even when it has no price.
+        let price = data.first { $0.id == assetId }?.priceUsd?.decimalValue
+        previous = latest
+        latest = (assetId, price)
+        return price
+    }
+}
+
 extension PIAsset {
     /// The asset's price as the screens use it. PI publishes a price of
     /// exactly `0` for an asset it could not price (on 11 October 2026 that

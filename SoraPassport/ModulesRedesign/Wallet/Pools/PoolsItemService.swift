@@ -17,8 +17,6 @@
 
 import Foundation
 import Combine
-import BigInt
-import sorawallet
 
 final class PoolsItemService {
     let marketCapService: MarketCapServiceProtocol
@@ -37,7 +35,7 @@ final class PoolsItemService {
     /// Set before `moneyText`, so the cell can style the notice.
     private(set) var priceIsUnavailable = false
 
-    private let priceRetryLock = NSLock()
+    private var priceRead: Task<Void, Never>?
     private var priceRetry: Task<Void, Never>?
     private var priceFailures = 0
     private var lastPools: [PoolInfo]?
@@ -45,6 +43,7 @@ final class PoolsItemService {
     private var pricesObserver: NSObjectProtocol?
 
     deinit {
+        priceRead?.cancel()
         priceRetry?.cancel()
         if let pricesObserver {
             NotificationCenter.default.removeObserver(pricesObserver)
@@ -68,11 +67,11 @@ final class PoolsItemService {
         }
         let id = UUID()
         valuationID = id
-        priceRetryLock.lock()
+        priceRead?.cancel()
         priceRetry?.cancel()
         priceRetry = nil
-        priceRetryLock.unlock()
-        lastPools = pools
+        let favorites = pools.filter { $0.isFavorite }
+        lastPools = favorites
         if pricesObserver == nil {
             // Prices were refreshed in the background, or the app came back
             // to the foreground: value the pools again.
@@ -85,42 +84,29 @@ final class PoolsItemService {
                 self.setup(with: pools)
             }
         }
-        if fiatData.isEmpty {
-            poolViewModels = pools.filter { $0.isFavorite }.compactMap {
-                poolViewModelsFactory.createPoolViewModel(with: $0, fiatData: [], mode: .view)
-            }
-            updateHandler?()
-        } else {
-            publish(pools: pools, prices: fiatData)
-        }
-
+        publish(favorites, prices: fiatData, finished: !fiatData.isEmpty)
         guard valuationID == id else { return }
-        let fiatService = self.fiatService
-        Task { @MainActor [weak self] in
+        priceRead = Task { @MainActor [weak self, fiatService] in
+            guard !Task.isCancelled else { return }
             let prices = await fiatService?.getFiat() ?? []
-            guard let self, self.valuationID == id else { return }
+            guard !Task.isCancelled, let self, self.valuationID == id else { return }
             self.fiatData = prices
-            self.publish(pools: pools, prices: prices)
+            self.publish(favorites, prices: prices, finished: true)
             guard self.valuationID == id else { return }
-            self.schedulePriceRetry(needed: prices.isEmpty, pools: pools)
+            self.schedulePriceRetry(needed: prices.isEmpty && !favorites.isEmpty, pools: favorites, id: id)
         }
     }
 
-    private func publish(pools: [PoolInfo], prices: [PIExactFiatData]) {
-        let favorites = pools.filter { $0.isFavorite }
-        let total = favorites.reduce(Decimal(0)) { result, pool in
-            guard let basePrice = prices.first(where: { $0.id == pool.baseAssetId })?.priceUsd?.decimalValue,
-                  let targetPrice = prices.first(where: { $0.id == pool.targetAssetId })?.priceUsd?.decimalValue,
-                  let baseAmount = pool.baseAssetPooledByAccount,
-                  let targetAmount = pool.targetAssetPooledByAccount else { return result }
-            return result + baseAmount * basePrice + targetAmount * targetPrice
+    private func publish(_ favorites: [PoolInfo], prices: [PIExactFiatData], finished: Bool) {
+        let valuation = PoolValuation(pools: favorites, fiatData: prices)
+        if finished {
+            let total = valuation.total
+            priceIsUnavailable = total == nil
+            moneyText = total?.priceText() ?? WalletUX.priceUnavailableText
         }
-        let pricesAvailable = Self.pricesKnown(for: favorites, fiatData: prices)
-        priceIsUnavailable = !pricesAvailable
-        moneyText = WalletUX.fiatTotalText(total, pricesAvailable: pricesAvailable)
-        poolViewModels = favorites.compactMap {
-            var model = poolViewModelsFactory.createPoolViewModel(with: $0, fiatData: prices, mode: .view)
-            model?.priceLoadFinished = true
+        poolViewModels = valuation.positions.compactMap {
+            var model = poolViewModelsFactory.createPoolViewModel(for: $0, mode: .view)
+            model?.priceLoadFinished = finished
             return model
         }
         updateHandler?()
@@ -132,24 +118,14 @@ extension PoolsItemService {
     /// were read, and at least one position has a price for both of its
     /// assets (or there is no position at all).
     static func pricesKnown(for pools: [PoolInfo], fiatData: [PIExactFiatData]) -> Bool {
-        guard !fiatData.isEmpty else { return false }
-        let held = pools.filter {
-            ($0.baseAssetPooledByAccount ?? 0) > 0 || ($0.targetAssetPooledByAccount ?? 0) > 0
-        }
-        guard !held.isEmpty else { return true }
-        return held.contains { pool in
-            fiatData.first(where: { $0.id == pool.baseAssetId })?.priceUsd?.decimalValue != nil &&
-                fiatData.first(where: { $0.id == pool.targetAssetId })?.priceUsd?.decimalValue != nil
-        }
+        PoolValuation(pools: pools, fiatData: fiatData).total != nil
     }
 }
 
 private extension PoolsItemService {
     /// While prices are unavailable, asks again by itself so the notice is
     /// replaced as soon as PI answers; nothing is asked of the user.
-    func schedulePriceRetry(needed: Bool, pools: [PoolInfo]) {
-        priceRetryLock.lock()
-        defer { priceRetryLock.unlock() }
+    @MainActor func schedulePriceRetry(needed: Bool, pools: [PoolInfo], id: UUID) {
         // A newer pool list replaces a retry planned for an older one.
         priceRetry?.cancel()
         priceRetry = nil
@@ -161,7 +137,7 @@ private extension PoolsItemService {
         priceFailures += 1
         priceRetry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.valuationID == id else { return }
             self.setup(with: pools)
         }
     }

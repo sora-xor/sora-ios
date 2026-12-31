@@ -16,6 +16,7 @@
 // limitations under the License.
 
 import Foundation
+import os
 import SoraFoundation
 
 extension NumberFormatter {
@@ -38,23 +39,23 @@ extension NumberFormatter {
         numberFormatter.alwaysShowsDecimalSeparator = false
         return numberFormatter
     }
-    
-    static let percent: NumberFormatter = {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }()
 
-    static var historyAmount: NumberFormatter {
-        let formatter = Self.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 8
-        return formatter
-    }
+    // Only display formats are shared. Input fields still get their own mutable formatter.
+    private static let twoDigits = WalletNumberFormat.Preset(fractionDigits: 2)
+    private static let threeDigits = WalletNumberFormat.Preset(fractionDigits: 3)
+    private static let sevenDigits = WalletNumberFormat.Preset(fractionDigits: 7)
+    private static let eightDigits = WalletNumberFormat.Preset(fractionDigits: 8)
+    private static let fixedAmounts = WalletNumberFormat.Preset(fractionDigits: 3, fixedSeparators: true)
+    private static let history = WalletNumberFormat.Preset(fractionDigits: 8)
+
+    static var percent: WalletNumberFormat { twoDigits.localized }
+    static var fiat: WalletNumberFormat { twoDigits.localized }
+    static var polkaswapBalance: WalletNumberFormat { threeDigits.localized }
+    static var holdingAmounts: WalletNumberFormat { threeDigits.localized }
+    static var apy: WalletNumberFormat { sevenDigits.localized }
+    static var cryptoAssets: WalletNumberFormat { eightDigits.localized }
+    static var cryptoAmounts: WalletNumberFormat { fixedAmounts.localized }
+    static var historyAmount: WalletNumberFormat { history.format(for: .current) }
 
     static var reward: NumberFormatter {
         let numberFormatter = NumberFormatter()
@@ -89,64 +90,6 @@ extension NumberFormatter {
         return numberFormatter
     }
     
-    static var fiat: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-    
-    static var polkaswapBalance: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 3
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-    
-    static var apy: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 7
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-    
-    static var cryptoAssets: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 8
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-    
-    static var cryptoAmounts: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 3
-        formatter.groupingSeparator = ","
-        formatter.decimalSeparator = "."
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-    
-    /// A holding's amount on the asset and pool rows: three decimals, rounded down, in the language's
-    /// own separators (unlike `cryptoAmounts`, which always writes "1,234.5").
-    static var holdingAmounts: NumberFormatter {
-        let formatter = NumberFormatter.amount
-        formatter.roundingMode = .floor
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 3
-        formatter.locale = !LocalizationManager.shared.isArabic ? LocalizationManager.shared.selectedLocale : nil
-        return formatter
-    }
-
     static func inputedAmoutFormatter(with precision: UInt32) -> NumberFormatter {
         let formatter = NumberFormatter()
         formatter.roundingMode = .floor
@@ -160,11 +103,59 @@ extension NumberFormatter {
     }
 }
 
-extension NumberFormatter {
-    /// The smallest positive amount this formatter writes as other than zero: one unit of its last
-    /// fraction digit ("0.001" for three digits).
-    var smallestAmountStep: Decimal {
-        Decimal(sign: .plus, exponent: -max(0, maximumFractionDigits), significand: 1)
+/// A read-only snapshot. A language change replaces the cached value without
+/// altering any formatter already in use by a row or a page of activity.
+struct WalletNumberFormat: Sendable {
+    fileprivate struct Preset: Sendable {
+        let fractionDigits: Int
+        let fixedSeparators: Bool
+        private let cache = OSAllocatedUnfairLock<WalletNumberFormat?>(initialState: nil)
+
+        init(fractionDigits: Int, fixedSeparators: Bool = false) {
+            self.fractionDigits = fractionDigits
+            self.fixedSeparators = fixedSeparators
+        }
+
+        var localized: WalletNumberFormat {
+            let language = LocalizationManager.shared.selectedLocalization
+            return format(for: language == "ar" ? .current : Locale(identifier: language))
+        }
+
+        func format(for locale: Locale) -> WalletNumberFormat {
+            cache.withLock { cached in
+                if let cached, cached.locale == locale { return cached }
+                let format = WalletNumberFormat(preset: self, locale: locale)
+                cached = format
+                return format
+            }
+        }
+    }
+
+    private let formatter: NumberFormatter
+    private let locale: Locale
+    let smallestAmountStep: Decimal
+
+    private init(preset: Preset, locale: Locale) {
+        self.locale = locale
+        let formatter = NumberFormatter.amount
+        formatter.roundingMode = .floor
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = preset.fractionDigits
+        if preset.fixedSeparators {
+            formatter.groupingSeparator = ","
+            formatter.decimalSeparator = "."
+        }
+        formatter.locale = locale
+        self.formatter = formatter
+        smallestAmountStep = Decimal(sign: .plus, exponent: -preset.fractionDigits, significand: 1)
+    }
+
+    func string(from value: NSNumber) -> String? {
+        formatter.string(from: value)
+    }
+
+    func stringFromDecimal(_ value: Decimal) -> String? {
+        formatter.stringFromDecimal(value)
     }
 
     /// A token amount as this formatter writes it, except that a positive amount below its smallest
