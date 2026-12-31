@@ -84,6 +84,10 @@ final class PortfolioHome {
         heroItem.onCaption = { [weak self] in self?.viewModel.tapCaption() }
         heroItem.onGroup = { [weak self] key in self?.viewModel.tapGroup(key) }
         heroItem.onQuickAction = { [weak self] action in self?.viewModel.quickAction(action) }
+        heroItem.onBreakdown = { [weak self] range, start in
+            guard let self else { return }
+            self.coordinator?.showBreakdown(range: range, start: start, history: self.chartFeed?.displayedHistory ?? [:])
+        }
         heroItem.onRange = { [weak self] range in self?.chartFeed?.select(range) }
         chartFeed?.onChange = { [weak self] model in self?.heroItem.chart = model }
         lensItem.onSelect = { [weak self] lens in self?.viewModel.selectLens(lens) }
@@ -111,8 +115,11 @@ final class PortfolioHome {
                     self.coordinator?.showMove(holdingId: holding.id)
                 }
             case .swap?:
-                if let holding = holdings.first(where: { $0.network == .sora2 }) ?? holdings.first {
+                let snapshot = self.viewModel.snapshot
+                if let holding = holdings.first(where: { PortfolioReadiness.canSwap($0, in: snapshot) }) {
                     self.coordinator?.showSwap(holdingId: holding.id)
+                } else {
+                    self.coordinator?.showDetail(tokenId: row.key, holdingId: holdings.first?.id)
                 }
             }
         }
@@ -120,12 +127,20 @@ final class PortfolioHome {
 
     private func apply(_ render: PortfolioRender) {
         heroItem.model = render.hero
-        chartFeed?.update(viewModel.snapshot, scope: viewModel.state.scope)
+        chartFeed?.update(viewModel.snapshot, scope: viewModel.state.scope, total: render.total)
         lensItem.lenses = render.list.lenses
         lensItem.selected = render.list.lens
         listItem.model = render.list
-        let holdings = viewModel.snapshot.holdings.filter { $0.network != .sora2 }
-        let amounts = Dictionary(holdings.map { ($0.id, $0.amount) }, uniquingKeysWith: { first, _ in first })
+        // Only this wallet's XOR can change its network card. Other wallets
+        // update the portfolio without starting another account read here.
+        let snapshot = viewModel.snapshot
+        let selected = snapshot.selectedWallet?.id
+        var amounts = [String: Decimal]()
+        for holding in snapshot.holdings where holding.network != .sora2 && holding.walletId == selected
+            && holding.token.id == WalletAssetId.xor.rawValue {
+            let id = holding.id
+            if amounts[id] == nil { amounts[id] = holding.amount }
+        }
         if let known = otherNetworkAmounts, known != amounts { onOtherNetworksChange?() }
         otherNetworkAmounts = amounts
         applyScopeToOtherNetworks()

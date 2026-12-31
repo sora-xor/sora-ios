@@ -108,10 +108,7 @@ struct PortfolioValuation {
                 total += current
                 if let percent = holding.token.change24h {
                     counts.hasChange = true
-                    if current > 0 {
-                        let factor = 1 + percent / 100
-                        if factor > 0 { change += current - current / factor }
-                    }
+                    change += PortfolioAggregator.dailyContribution(current: current, percent: percent) ?? 0
                 }
             }
         }
@@ -209,6 +206,18 @@ enum PortfolioAggregator {
         sortedLargestFirst(Array(scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden }))
     }
 
+    /// Share one grouping between the chart and its per-token breakdown.
+    static func countedByToken(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [String: [PortfolioHolding]] {
+        var groups: [String: [PortfolioHolding]] = [:]
+        for holding in scopedHoldings(snapshot, scope: scope) where exclusion(for: holding) == nil {
+            // Foundation-backed IDs can otherwise transcode on every hash and tie comparison.
+            var id = holding.token.id
+            id.makeContiguousUTF8()
+            groups[id, default: []].append(holding)
+        }
+        return groups
+    }
+
     static func wallets(in snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [PortfolioWallet] {
         if scope == .allWallets { return snapshot.wallets }
         return snapshot.wallets.filter { scope.contains(walletId: $0.id) }
@@ -223,6 +232,54 @@ enum PortfolioAggregator {
             totals[holding.walletId]? += value(of: holding)
         }
         return wallets.map { ($0, totals[$0.id] ?? 0) }
+    }
+
+    /// The inner ring needs only positive network totals, not the rows or their shares.
+    static func networkValues(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [(key: String, value: Decimal)] {
+        var amounts: [PortfolioNetwork: [Decimal]] = [:]
+        for holding in scopedHoldings(snapshot, scope: scope) {
+            let current = value(of: holding)
+            guard current.isFinite else { return [] }
+            if current != 0 { amounts[holding.network, default: []].append(current) }
+        }
+        var totals: [(network: PortfolioNetwork, value: Decimal)] = []
+        for network in snapshot.networks {
+            guard let values = amounts[network] else { continue }
+            // Decimal addition is order-sensitive. Match the network rows' largest-first sum.
+            let total = values.sorted(by: >).reduce(0, +)
+            guard total.isFinite else { return [] }
+            if total > 0 { totals.append((network, total)) }
+        }
+        totals.sort { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return lhs.network.rank(in: snapshot.directory) < rhs.network.rank(in: snapshot.directory)
+        }
+        return totals.map { ($0.network.rawValue, $0.value) }
+    }
+
+    /// A day's change uses the same largest-first Decimal reduction as the rows.
+    /// Reuse each holding's current value for the order and its contribution.
+    static func dailyBreakdown(_ holdings: [PortfolioHolding]) -> (token: PortfolioToken, change: Decimal?)? {
+        guard let first = holdings.first else { return nil }
+        if holdings.count == 1 {
+            let change = first.token.change24h.flatMap { dailyContribution(current: value(of: first), percent: $0) }
+            return (first.token, change)
+        }
+        let values = holdings.map(value)
+        let indices = largestFirst(holdings, values: values)
+        var change: Decimal?
+        for index in indices {
+            guard let percent = holdings[index].token.change24h,
+                  let daily = dailyContribution(current: values[index], percent: percent) else { continue }
+            change = (change ?? 0) + daily
+        }
+        return (holdings[indices[0]].token, change)
+    }
+
+    fileprivate static func dailyContribution(current: Decimal, percent: Decimal) -> Decimal? {
+        let factor = 1 + percent / 100
+        guard factor > 0, current > 0 else { return nil }
+        return current - current / factor
     }
 
     /// Total, 24 h change, exclusions and freshness of a scope.
@@ -303,17 +360,36 @@ enum PortfolioAggregator {
 
     static func sortedLargestFirst(_ holdings: [PortfolioHolding]) -> [PortfolioHolding] {
         guard holdings.count > 1 else { return holdings }
-        let values = holdings.map(value)
-        // Sort indices so comparisons reuse the fiat values and sorting only moves integers.
-        let indices = holdings.indices.sorted { left, right in
-            if values[left] != values[right] { return values[left] > values[right] }
-            let lhs = holdings[left], rhs = holdings[right]
-            if lhs.network.isTestnet != rhs.network.isTestnet { return !lhs.network.isTestnet }
-            if lhs.amount != rhs.amount { return lhs.amount > rhs.amount }
-            if lhs.network != rhs.network { return lhs.network.rank() < rhs.network.rank() }
-            return lhs.walletId < rhs.walletId
+        return largestFirst(holdings, values: holdings.map(value)).map { holdings[$0] }
+    }
+
+    /// Select the same metadata as the first sorted row without sorting the group.
+    static func leadingToken(_ holdings: [PortfolioHolding]) -> PortfolioToken? {
+        guard var leader = holdings.first else { return nil }
+        guard holdings.count > 1 else { return leader.token }
+        var best = value(of: leader)
+        for holding in holdings.dropFirst() {
+            let current = value(of: holding)
+            if current > best || (current == best && precedesOnTie(holding, leader)) {
+                leader = holding
+                best = current
+            }
         }
-        return indices.map { holdings[$0] }
+        return leader.token
+    }
+
+    private static func largestFirst(_ holdings: [PortfolioHolding], values: [Decimal]) -> [Int] {
+        holdings.indices.sorted { left, right in
+            if values[left] != values[right] { return values[left] > values[right] }
+            return precedesOnTie(holdings[left], holdings[right])
+        }
+    }
+
+    private static func precedesOnTie(_ lhs: PortfolioHolding, _ rhs: PortfolioHolding) -> Bool {
+        if lhs.network.isTestnet != rhs.network.isTestnet { return !lhs.network.isTestnet }
+        if lhs.amount != rhs.amount { return lhs.amount > rhs.amount }
+        if lhs.network != rhs.network { return lhs.network.rank() < rhs.network.rank() }
+        return lhs.walletId < rhs.walletId
     }
 
     private static func groupOrder(_ lhs: PortfolioGroup, _ rhs: PortfolioGroup) -> Bool {

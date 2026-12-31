@@ -23,8 +23,17 @@ final class NexusScreenBehaviorTests: XCTestCase {
     private var selected: AccountItem!
     private var directories = [URL]()
 
-    override func setUp() {
-        super.setUp()
+    private final class TestRoot: UIViewController {
+        private(set) var appeared = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+        }
+    }
+
+    override func setUp() async throws {
+        try await super.setUp()
         previousLanguage = LocalizationManager.shared.selectedLocalization
         LocalizationManager.shared.selectedLocalization = "en"
         previousAccount = SelectedWalletSettings.shared.currentAccount
@@ -39,13 +48,16 @@ final class NexusScreenBehaviorTests: XCTestCase {
             settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
         SelectedWalletSettings.shared.commitInternalValue(selected)
         reader = NexusScreenReader()
-        navigation = UINavigationController(rootViewController: UIViewController())
+        let root = TestRoot()
+        navigation = UINavigationController(rootViewController: root)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         previousWindow = scene?.windows.first { $0.isKeyWindow }
         window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: UIScreen.main.bounds)
         window.frame = scene?.coordinateSpace.bounds ?? UIScreen.main.bounds
         window.rootViewController = navigation
         window.makeKeyAndVisible()
+        // Even with animations disabled, the window can still be appearing when a test pushes or pops.
+        await waitUntil { root.appeared }
     }
     override func tearDown() {
         navigation.popToRootViewController(animated: false)

@@ -508,4 +508,41 @@ final class PortfolioWalletHomeTests: XCTestCase {
         XCTAssertNil(link.window)
         assertOnScreenInReadingOrder(remaining, in: cell, window: shown.window)
     }
+
+    #if DEBUG
+    /// The page the screenshot and VoiceOver runs look at must have the real home's header: with a navigation bar left
+    /// over it, the wallet button is on screen but a touch, or VoiceOver's double tap, never reaches it.
+    @MainActor
+    func testTheWalletButtonOfTheScreenshotHomeTakesTouches() async throws {
+        let suite = "portfolio.wallet-button"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = PortfolioCaptureHost(variant: .full, defaults: defaults)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host.tabBar
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func button(in view: UIView) -> PortfolioScopeButton? {
+            view.isHidden ? nil : view as? PortfolioScopeButton ?? view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        var found: PortfolioScopeButton?
+        for _ in 0 ..< 60 {
+            window.layoutIfNeeded()
+            found = button(in: host.homeController.view)
+            if let found, found.bounds.width > 60 { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let walletButton = try XCTUnwrap(found)
+        XCTAssertEqual(host.homeController.navigationController?.isNavigationBarHidden, true)
+        // At rest, and where VoiceOver scrolls the page to when it lands on the button.
+        for offset in [CGFloat(0), 18] {
+            host.homeController.scroll(to: offset)
+            let center = walletButton.convert(CGPoint(x: walletButton.bounds.midX, y: walletButton.bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            XCTAssertTrue(hit?.isDescendant(of: walletButton) == true, "At offset \(offset) the touch went to \(String(describing: hit))")
+        }
+    }
+    #endif
 }

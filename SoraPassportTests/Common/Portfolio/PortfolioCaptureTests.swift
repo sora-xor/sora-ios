@@ -300,8 +300,9 @@ final class PortfolioCaptureHost {
 
 /// Mirrors `RedesignWalletViewController` for the portfolio: a clear table over the aurora, pinned
 /// to the top so the sky runs under the status bar, with two of the home's secondary cards below.
+/// Like the home it is `HiddableBarWhenPushed`: `SoraNavigationController` shows its bar over any other screen.
 @MainActor
-final class PortfolioCaptureHomeController: SoramitsuViewController {
+final class PortfolioCaptureHomeController: SoramitsuViewController, HiddableBarWhenPushed {
     let home: PortfolioHome
     private let tableView = SoramitsuTableView()
     private var binding: PortfolioTableBinding?
@@ -519,6 +520,74 @@ final class PortfolioCaptureSwapPresentation: LiquidityViewModelProtocol {
     func reviewButtonTapped() {}
     func recalculate(field: FocusedField) {}
     func didSelect(variant: Decimal) {}
+}
+
+@MainActor
+final class TokenIconDecoderTests: XCTestCase {
+    private let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0,0,24,24"><rect id="base64" width="24" height="24" fill="red"/></svg>"#
+
+    func testEncodingMarkerIsReadOnlyFromTheDataURLHeader() {
+        let bytes = Data(svg.utf8)
+        XCTAssertEqual(TokenIconDecoder.data(from: svg), bytes)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml," + svg), bytes)
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;charset=utf8,%3Csvg%2F%3E"), Data("<svg/>".utf8))
+        XCTAssertEqual(TokenIconDecoder.data(from: "data:image/svg+xml;BASE64," + bytes.base64EncodedString()), bytes)
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,***"))
+        XCTAssertNil(TokenIconDecoder.data(from: "data:image/png;base64,"))
+    }
+
+    func testRemoteAndPortfolioIconsRenderOnFirstUse() throws {
+        let source = "data:image/svg+xml," + svg
+        let remote = try XCTUnwrap(RemoteSerializer.shared.image(with: source))
+        XCTAssertGreaterThan(remote.size.width, 0)
+        let portfolio = try XCTUnwrap(PortfolioIconCache.image(for: source, size: 32))
+        XCTAssertEqual(portfolio.size, CGSize(width: 32, height: 32))
+    }
+
+    func testBase64BitmapStillRendersInBothViews() throws {
+        let size = CGSize(width: 16, height: 16)
+        let bytes = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let source = "data:image/png;base64," + bytes.base64EncodedString()
+        XCTAssertEqual(TokenIconDecoder.data(from: source), bytes)
+        XCTAssertNotNil(RemoteSerializer.shared.image(with: source))
+        XCTAssertEqual(PortfolioIconCache.image(for: source, size: 16)?.size, size)
+    }
+
+    /// RMRK's logo is a picture inside an SVG pattern, which SVGKit paints black.
+    func testAPictureInsideAnSVGPatternIsTheLogo() throws {
+        let size = CGSize(width: 16, height: 16)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        func pattern(_ extra: String) -> Data {
+            Data("""
+            <svg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>\
+            <rect width='48' height='48' fill='url(#a)'/>\(extra)<defs><pattern id='a' width='1' height='1'><use xlink:href='#b'/></pattern>\
+            <image id='b' width='16' height='16' xlink:href='data:image/png;base64,\(picture.base64EncodedString())'/></defs></svg>
+            """.utf8)
+        }
+        XCTAssertEqual(TokenIconDecoder.onlyPicture(in: pattern("")), picture)
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: pattern("<path d='M0,0h9v9z'/>")), "The picture is only a part of this logo")
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: Data(svg.utf8)))
+        XCTAssertNil(TokenIconDecoder.onlyPicture(in: picture))
+
+        // Of the wallet's own list only RMRK is drawn this way; every other logo goes on as before.
+        let list = try JSONDecoder().decode([Whitelist].self, from: Data(contentsOf: XCTUnwrap(R.file.whitelistJson())))
+        let pictures = list.filter { TokenIconDecoder.data(from: $0.icon).flatMap(TokenIconDecoder.onlyPicture) != nil }
+        XCTAssertEqual(pictures.map(\.symbol), ["RMRK"])
+        let icon = try XCTUnwrap(pictures.first?.icon)
+        let logo = try XCTUnwrap(TokenIconDecoder.data(from: icon).flatMap(TokenIconDecoder.onlyPicture))
+        let drawn = try XCTUnwrap(PortfolioIconCache.image(for: icon, size: 40))
+        let wanted = try XCTUnwrap(PortfolioIconCache.image(for: "data:image/png;base64," + logo.base64EncodedString(), size: 40))
+        XCTAssertEqual(drawn.pngData(), wanted.pngData(), "The coin shows the picture itself, not a black disc")
+        XCTAssertEqual(RemoteSerializer.shared.image(with: icon)?.pngData(), UIImage(data: logo)?.pngData())
+    }
 }
 
 /// Regular functional tests of the production UIKit portfolio. These use only invented local
@@ -1006,47 +1075,3 @@ final class RenderCostTests: XCTestCase {
 }
 
 #endif
-
-final class TokenIconDecoderTests: XCTestCase {
-    private let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0,0,24,24"><rect id="base64" width="24" height="24" fill="red"/></svg>"#
-
-    /// The artwork in one of the list's data URLs.
-    private static func data(from icon: String) -> Data? {
-        guard let value = icon.removingPercentEncoding, let comma = value.firstIndex(of: ",") else { return nil }
-        let payload = String(value[value.index(after: comma)...])
-        return value[..<comma].hasSuffix("base64") ? Data(base64Encoded: payload) : Data(payload.utf8)
-    }
-
-    /// RMRK's logo is a picture inside an SVG pattern, which SVGKit paints black.
-    func testAPictureInsideAnSVGPatternIsTheLogo() throws {
-        let size = CGSize(width: 16, height: 16)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let picture = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
-            UIColor.green.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-        }
-        func pattern(_ extra: String) -> Data {
-            Data("""
-            <svg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>\
-            <rect width='48' height='48' fill='url(#a)'/>\(extra)<defs><pattern id='a' width='1' height='1'><use xlink:href='#b'/></pattern>\
-            <image id='b' width='16' height='16' xlink:href='data:image/png;base64,\(picture.base64EncodedString())'/></defs></svg>
-            """.utf8)
-        }
-        XCTAssertEqual(TokenIconDecoder.onlyPicture(in: pattern("")), picture)
-        XCTAssertNil(TokenIconDecoder.onlyPicture(in: pattern("<path d='M0,0h9v9z'/>")), "The picture is only a part of this logo")
-        XCTAssertNil(TokenIconDecoder.onlyPicture(in: Data(svg.utf8)))
-        XCTAssertNil(TokenIconDecoder.onlyPicture(in: picture))
-
-        // Of the wallet's own list only RMRK is drawn this way; every other logo goes on as before.
-        let list = try JSONDecoder().decode([Whitelist].self, from: Data(contentsOf: XCTUnwrap(R.file.whitelistJson())))
-        let pictures = list.filter { Self.data(from: $0.icon).flatMap(TokenIconDecoder.onlyPicture) != nil }
-        XCTAssertEqual(pictures.map(\.symbol), ["RMRK"])
-        let icon = try XCTUnwrap(pictures.first?.icon)
-        let logo = try XCTUnwrap(Self.data(from: icon).flatMap(TokenIconDecoder.onlyPicture))
-        let drawn = try XCTUnwrap(PortfolioIconCache.image(for: icon, size: 40))
-        let wanted = try XCTUnwrap(PortfolioIconCache.image(for: "data:image/png;base64," + logo.base64EncodedString(), size: 40))
-        XCTAssertEqual(drawn.pngData(), wanted.pngData(), "The coin shows the picture itself, not a black disc")
-        XCTAssertEqual(RemoteSerializer.shared.image(with: icon)?.pngData(), UIImage(data: logo)?.pngData())
-    }
-}

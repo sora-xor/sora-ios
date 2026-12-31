@@ -117,6 +117,23 @@ final class PortfolioAggregatorTests: XCTestCase {
         XCTAssertEqual(PortfolioAggregator.walletValues(snapshot, scope: .wallet("B")).map(\.value), [1])
         let rows = PortfolioAggregator.groups(snapshot, scope: .allWallets, lens: .wallets)
         XCTAssertEqual(rows.map(\.value), [7, 1, 0])
+        // The network lens sums these same decimals in descending value order.
+        XCTAssertTrue(PortfolioAggregator.networkValues(snapshot, scope: .allWallets).isEmpty)
+    }
+
+    func testChartNetworkValuesMatchRowsAcrossScopesAndTies() {
+        let base = PortfolioFixtures.snapshot()
+        let snapshot = PortfolioSnapshot(wallets: base.wallets, holdings: base.holdings + [
+            PortfolioFixtures.holding("B", .minamoto, PortfolioFixtures.eth, "0.8"),
+            PortfolioFixtures.holding("removed", .minamoto, PortfolioFixtures.eth, "1")
+        ], networks: [.minamoto, .sora2, .taira], swapsAvailable: true,
+        swapDisclaimerAccepted: true, liveNetworks: [.sora2, .minamoto, .taira])
+        for scope in [PortfolioScope.allWallets, .wallet("A"), .wallet("B"), .wallet("removed")] {
+            let rows = PortfolioAggregator.groups(snapshot, scope: scope, lens: .networks).filter { $0.value > 0 }
+            let values = PortfolioAggregator.networkValues(snapshot, scope: scope)
+            XCTAssertEqual(values.map(\.key), rows.map(\.key))
+            XCTAssertEqual(values.map(\.value), rows.map(\.value))
+        }
     }
 
     func testTiedHoldingsKeepInputOrderAndTokenMetadataInAllLenses() throws {
@@ -220,6 +237,29 @@ final class PortfolioAllocationTests: XCTestCase {
         XCTAssertEqual(PortfolioAllocation.apportion([]), [])
     }
 
+    func testLargeQuotasStayInRangeAndTiesKeepTheirPriority() {
+        let large = Decimal(string: "1e126")!
+        XCTAssertEqual(PortfolioAllocation.apportion([.greatestFiniteMagnitude]), [100])
+        XCTAssertEqual(PortfolioAllocation.apportion([large, large]), [50, 50])
+        XCTAssertEqual(PortfolioAllocation.apportion([.nan, 1]), [0, 0])
+        let fan = PortfolioAllocation.fan(values: [("A", large), ("B", large)], previousSlots: [:])
+        XCTAssertEqual(fan.segments.map(\.rays), [50, 50])
+        XCTAssertEqual(fan.segments.map(\.share), [0.5, 0.5])
+        XCTAssertEqual(PortfolioAllocation.apportion([1, 4, 1]), [17, 67, 16])
+        XCTAssertEqual(PortfolioAllocation.apportion([-1, 3, 2], total: 7), [0, 4, 3])
+    }
+
+    func testInvalidFanKeepsExistingColoursAndShowsNoPartialAllocation() {
+        let previous = ["saved": 2]
+        let large = Decimal.greatestFiniteMagnitude
+        for values in [[Decimal.nan, 1], [large, large], [1, 1, 1, 1, 1, large, large]] {
+            let fan = PortfolioAllocation.fan(values: values.enumerated().map { (String($0.offset), $0.element) },
+                                              previousSlots: previous)
+            XCTAssertTrue(fan.segments.isEmpty)
+            XCTAssertEqual(fan.slots, previous)
+        }
+    }
+
     func testFanKeepsFiveSlotsAndFoldsTheRestIntoOtherLast() {
         let values: [(key: String, value: Decimal)] = (1...8).map { ("k\($0)", Decimal(100 - $0 * 10)) }
         let fan = PortfolioAllocation.fan(values: values, previousSlots: [:])
@@ -258,9 +298,28 @@ final class PortfolioAllocationTests: XCTestCase {
         XCTAssertEqual(PortfolioAllocation.percentText(rays: 19, share: Decimal(string: "0.19")!), "19%")
         XCTAssertEqual(PortfolioAllocation.percentText(rays: 0, share: Decimal(string: "0.001")!), "<1%")
     }
+
+    func testSlotConflictsKeepTheFirstOwnerByKey() {
+        let slots = PortfolioAllocation.assignSlots(topKeys: ["a", "b"],
+                                                     previous: ["z": 1, "c": 1, "a": 2, "b": 2, "x": -1])
+        XCTAssertEqual(slots, ["a": 2, "b": 0, "c": 1])
+    }
 }
 
 final class PortfolioPolicyTests: XCTestCase {
+    func testLockedHoldingsDoNotOfferAnUnusableSwap() {
+        let snapshot = PortfolioFixtures.snapshot()
+        let locked = PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.xor, "50", transferable: "0")
+        let available = PortfolioFixtures.holding("B", .sora2, PortfolioFixtures.xor, "9")
+        let panel = PortfolioDetailPresenter.panel(for: locked, snapshot: snapshot)
+        XCTAssertFalse(panel.primary.isEnabled)
+        XCTAssertEqual(panel.primary.reason, PortfolioStrings.reasonNothingTransferable)
+        XCTAssertNil(PortfolioPresenter.tag(for: locked, snapshot: snapshot))
+        let card = PortfolioDetailPresenter.polkaswapCard(holdings: [locked, available], selectedId: locked.id, snapshot: snapshot)
+        XCTAssertEqual(card.holdingId, available.id)
+        XCTAssertEqual(card.action.kind, .swap)
+    }
+
     func testReadiness() {
         let swapsOn = true
         XCTAssertEqual(PortfolioReadiness.evaluate(PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.xor, "1"),
@@ -316,6 +375,17 @@ final class PortfolioPolicyTests: XCTestCase {
         XCTAssertEqual(PortfolioFreshnessPolicy.ageText(since: now.addingTimeInterval(-700), now: now), "11m")
     }
 
+    func testFreshnessCombinesOnlyTheWorstStatesAndDeduplicatesNetworks() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let older = now.addingTimeInterval(-40)
+        let combined = PortfolioFreshnessPolicy.combined([
+            .saved(now.addingTimeInterval(-400)), .partial(now, unreachable: [.minamoto]),
+            .partial(nil, unreachable: [.sora2]), .partial(older, unreachable: [.minamoto])
+        ])
+        XCTAssertEqual(combined, .partial(older, unreachable: [.sora2, .minamoto]))
+        XCTAssertEqual(PortfolioFreshnessPolicy.combined([]), .offline)
+    }
+
     func testNonSelectedWalletsRefreshAtMostOnceAMinute() {
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertTrue(PortfolioFreshnessPolicy.isDue(lastAttempt: nil, now: now))
@@ -325,5 +395,14 @@ final class PortfolioPolicyTests: XCTestCase {
         XCTAssertEqual((0...6).map { PortfolioFreshnessPolicy.retryInterval(failedReads: $0) }, [60, 5, 10, 20, 40, 60, 60])
         XCTAssertTrue(PortfolioFreshnessPolicy.isDue(lastAttempt: now.addingTimeInterval(-5), failedReads: 1, now: now))
         XCTAssertFalse(PortfolioFreshnessPolicy.isDue(lastAttempt: now.addingTimeInterval(-9), failedReads: 2, now: now))
+    }
+
+    func testAgeTextHandlesInvalidAndFutureTimestamps() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        for value in [Double.infinity, -.infinity, .nan, .greatestFiniteMagnitude] {
+            XCTAssertNil(PortfolioFreshnessPolicy.ageText(since: Date(timeIntervalSince1970: value), now: now))
+        }
+        XCTAssertEqual(PortfolioFreshnessPolicy.ageText(since: now.addingTimeInterval(5), now: now), "0s")
+        XCTAssertEqual(PortfolioFreshnessPolicy.ageText(since: now.addingTimeInterval(-59.99), now: now), "59s")
     }
 }

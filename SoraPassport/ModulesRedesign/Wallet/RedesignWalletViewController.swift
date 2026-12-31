@@ -54,6 +54,7 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
 
     /// Everything the home shows, in order, however many pages it is on.
     private var items: [SoramitsuTableViewItemProtocol] = []
+    private var pendingReloads: [ObjectIdentifier: SoramitsuTableViewItemProtocol] = [:]
     private(set) var isTwoPage = false
     private var onePageConstraints: [NSLayoutConstraint] = []
     private var twoPageConstraints: [NSLayoutConstraint] = []
@@ -76,10 +77,10 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
         setupConstraints()
 
         viewModel.reloadItem = { [weak self] items in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                Self.refresh(items: items, in: self.tableView)
-                if self.isTwoPage { Self.refresh(items: items, in: self.sideTableView) }
+            if Thread.isMainThread {
+                self?.queueReload(items)
+            } else {
+                DispatchQueue.main.async { [weak self] in self?.queueReload(items) }
             }
         }
         
@@ -87,9 +88,7 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
             self?.show(items)
         }
 
-        viewModel.fetchAssets { [weak self] items in
-            self?.show(items)
-        }
+        viewModel.fetchAssets()
 
         portfolioBinding = PortfolioTableBinding(home: viewModel.portfolioHome, tableView: tableView, host: self)
     }
@@ -115,7 +114,7 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
     /// in the cards is not started again when the window is resized.
     private func layoutPages() {
         let pages = WalletDisplay.pages(in: view)
-        let wanted = pages != nil && !WalletHomePages.split(items, twoPage: true).second.isEmpty
+        let wanted = pages != nil && WalletHomePages.secondPageStart(in: items) != nil
         if wanted != isTwoPage {
             isTwoPage = wanted
             if wanted, sideTableView.superview == nil {
@@ -153,21 +152,39 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
         layoutPages()
     }
 
+    /// Cards mutate in place. Bind each one once per burst, with its latest values.
+    private func queueReload(_ changed: [SoramitsuTableViewItemProtocol]) {
+        guard !changed.isEmpty else { return }
+        let schedule = pendingReloads.isEmpty
+        for item in changed { pendingReloads[ObjectIdentifier(item)] = item }
+        guard schedule else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let batch = Array(self.pendingReloads.values)
+            self.pendingReloads.removeAll(keepingCapacity: true)
+            Self.refresh(items: batch, in: self.tableView)
+            if self.isTwoPage { Self.refresh(items: batch, in: self.sideTableView) }
+        }
+    }
+
     // Live balance updates can arrive in a burst. Animating a transparent card
     // reload retains outgoing cell snapshots and overlays several sets of rows.
     static func refresh(items: [SoramitsuTableViewItemProtocol], in tableView: SoramitsuTableView) {
         UIView.performWithoutAnimation {
+            var changed = false
             for item in items {
-                for section in tableView.sora.sections {
+                for (index, section) in tableView.sora.sections.enumerated() {
                     guard let row = section.rows.firstIndex(where: { $0.isEqual(item) }) else { continue }
+                    changed = true
                     // Preserve the data source for future dequeues as well as
                     // updating the visible cell. Most wallet items mutate in place.
                     if section.rows[row] !== item { section.rows[row] = item }
-                    (tableView.cellForItem(item: item) as? SoramitsuTableViewCellProtocol)?
+                    (tableView.cellForRow(at: IndexPath(row: row, section: index)) as? SoramitsuTableViewCellProtocol)?
                         .set(item: item, context: section.context)
                     break
                 }
             }
+            guard changed else { return }
             // Rebinding avoids UITableView's outgoing reload snapshots. Settle
             // capability-driven height changes before leaving this scope.
             tableView.beginUpdates()
@@ -184,7 +201,7 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
         portfolioBinding?.safeAreaDidChange()
         viewModel.portfolioHome.viewWillAppear()
         // Settings (the Taira switch) or the selected account may have changed.
-        viewModel.refreshNetworkRows()
+        viewModel.startNetworkRows()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -195,6 +212,7 @@ final class RedesignWalletViewController: SoramitsuViewController, HiddableBarWh
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        viewModel.stopNetworkRows()
         viewModel.portfolioHome.viewDidDisappear()
     }
 
@@ -225,14 +243,18 @@ extension RedesignWalletViewController: RedesignWalletViewProtocol {}
 
 /// Which rows of the Wallet home go on which page.
 enum WalletHomePages {
+    static func secondPageStart(in items: [SoramitsuTableViewItemProtocol]) -> Int? {
+        guard let cut = items.firstIndex(where: { !($0 is PortfolioHeroItem) && !($0 is PortfolioNoticeItem) }),
+              cut > 0 else { return nil }
+        return cut
+    }
+
     /// On two pages the hero, and the key warning under it, stay on the first page; the asset list and
     /// every card after it go on the second. On one page, and when there is nothing to put beside the
     /// hero, everything is on the first.
     static func split(_ items: [SoramitsuTableViewItemProtocol], twoPage: Bool)
         -> (first: [SoramitsuTableViewItemProtocol], second: [SoramitsuTableViewItemProtocol]) {
-        guard twoPage,
-              let cut = items.firstIndex(where: { !($0 is PortfolioHeroItem) && !($0 is PortfolioNoticeItem) }),
-              cut > 0 else { return (items, []) }
+        guard twoPage, let cut = secondPageStart(in: items) else { return (items, []) }
         return (Array(items[..<cut]), Array(items[cut...]))
     }
 }

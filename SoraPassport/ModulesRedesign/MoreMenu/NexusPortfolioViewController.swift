@@ -139,9 +139,12 @@ func readCurrentNexusXorBalance(
     guard account.networkId == configuration.networkId else {
         throw NexusToriiError.wrongWalletOrNetwork
     }
+    try Task.checkCancellation()
     let definition = try await readClient.xorAssetDefinition(
         configuration: configuration
     )
+    // A superseded read need not send an account address or decode a late response.
+    try Task.checkCancellation()
     let response = try await readClient.accountAssets(
         account: account.address,
         configuration: configuration,
@@ -149,6 +152,7 @@ func readCurrentNexusXorBalance(
         limit: 100,
         offset: 0
     )
+    try Task.checkCancellation()
     let quantity = try NexusBalanceValidator.xorBalance(
         in: response,
         account: account.address,

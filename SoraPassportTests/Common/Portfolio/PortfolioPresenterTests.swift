@@ -67,6 +67,16 @@ final class PortfolioPresenterTests: XCTestCase {
                                   store: PortfolioMemorySlots(), now: now)
     }
 
+    func testChartReceivesTheExactScopedTotalBeforeDisplayRounding() {
+        let base = PortfolioFixtures.snapshot()
+        let snapshot = PortfolioSnapshot(wallets: base.wallets, holdings: base.holdings + [
+            PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.pswap, "1")
+        ], networks: base.networks, swapsAvailable: true, swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+        let result = render(snapshot, scope: .wallet("A"))
+        XCTAssertEqual(result.total, Decimal(string: "400.0005"))
+        XCTAssertEqual(result.hero.totalWhole + result.hero.totalFraction, "$400.00")
+    }
+
     func testHeroShowsTotalChangeCaptionAndFreshness() {
         let hero = render().hero
         XCTAssertEqual(hero.scopeTitle, "All wallets")
@@ -162,6 +172,12 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertTrue(PortfolioRings(stretches: [stretch(.sora2, ["0"])]).isEmpty)
         XCTAssertTrue(PortfolioRings(stretches: []).isEmpty)
         XCTAssertEqual(PortfolioRings(stretches: [stretch(.sora2, ["0.00000001"])]).groups.map(\.sweep), [1])
+    }
+
+    func testRingDoesNotRedistributeAnInvalidEntry() {
+        let invalid = PortfolioRings.Entry(key: "invalid", slot: .slot(1), icon: nil, title: "", value: .nan)
+        let broken = PortfolioRings.Stretch(network: .minamoto, slot: .network(1), title: "", entries: [invalid])
+        XCTAssertTrue(PortfolioRings(stretches: [stretch(.sora2, ["1"]), broken]).isEmpty)
     }
 
     func testPastTheLimitTheSmallestPiecesGoWhicheverNetworkTheyAreOn() {
@@ -453,14 +469,14 @@ final class PortfolioPresenterTests: XCTestCase {
         XCTAssertEqual(model?.share, "", "No \"0% of this wallet\"")
         XCTAssertEqual(model?.holdings.first?.amount, "100 XOR")
         XCTAssertEqual(model?.holdings.first?.value, "", "No price note under the amount")
-        XCTAssertEqual(model?.holdings.first?.accessibilityLabel, "SORA2, Alpha, 100 XOR")
+        XCTAssertEqual(model?.holdings.first?.accessibilityLabel, "SORA2, Alpha, 100 XOR, Transferable 100")
         let priced = PortfolioDetailPresenter.model(
             tokenId: PortfolioFixtures.eth.id, selectedHoldingId: nil,
             snapshot: oneWallet([PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.eth, "0.5")]),
             scope: .wallet("A"), walletSlots: [:])
         XCTAssertEqual(priced?.holdings.first?.amount, "0.5 ETH")
         XCTAssertEqual(priced?.holdings.first?.value, "$1,000.00")
-        XCTAssertEqual(priced?.holdings.first?.accessibilityLabel, "SORA2, Alpha, 0.5 ETH, $1,000.00")
+        XCTAssertEqual(priced?.holdings.first?.accessibilityLabel, "SORA2, Alpha, 0.5 ETH, $1,000.00, Transferable 0.5")
     }
 
     func testOldPricesSayHowOldTheyAre() {
@@ -750,6 +766,36 @@ final class PortfolioAmountParsingTests: XCTestCase {
         }
     }
 
+    func testMaxTruncatesTowardZeroAndPreservesLargeBalancesAcrossLocales() throws {
+        let amount = try XCTUnwrap(Decimal(string: "9007199254740993.123456789123456789"))
+        let truncated = try XCTUnwrap(Decimal(string: "9007199254740993.12345678"))
+        for id in ["en_US", "de_DE", "ar_SA", "en_US"] {
+            let locale = Locale(identifier: id)
+            let max = PortfolioFormat.plain(amount, maxFraction: 8, locale: locale)
+            XCTAssertEqual(PortfolioFormat.parseAmount(max, locale: locale), truncated)
+            let full = PortfolioFormat.plain(amount, maxFraction: 18, locale: locale)
+            XCTAssertEqual(PortfolioFormat.parseAmount(full, locale: locale), amount)
+        }
+        let english = Locale(identifier: "en_US")
+        XCTAssertEqual(PortfolioFormat.plain(-1.999, maxFraction: 2, locale: english), "-1.99")
+        XCTAssertEqual(PortfolioFormat.plain(1.999, maxFraction: -1, locale: english), "1")
+        XCTAssertEqual(PortfolioFormat.plain(.nan, maxFraction: 8, locale: english), "")
+    }
+
+    func testBalancePartsUseTheSameLocaleAndPrecisionAfterLanguageChanges() {
+        let saved = PortfolioFormat.locale
+        defer { PortfolioFormat.locale = saved }
+        for (language, whole, fraction) in [("de_DE", "$1.234", ",50"), ("en_US", "$1,234", ".50"), ("de_DE", "$1.234", ",50")] {
+            PortfolioFormat.locale = Locale(identifier: language)
+            let parts = PortfolioFormat.fiatParts(1234.5)
+            XCTAssertEqual(parts.whole, whole)
+            XCTAssertEqual(parts.fraction, fraction)
+            XCTAssertEqual(PortfolioFormat.fiat(1234.5), whole + fraction)
+        }
+        XCTAssertEqual(PortfolioFormat.fiatParts(.nan).whole, "—")
+        XCTAssertEqual(PortfolioFormat.signedPercent(.nan), "—")
+    }
+
     func testMalformedAndGroupedAmountsNeverBecomeAPartialNumber() {
         let english = Locale(identifier: "en_US")
         for raw in ["", ".", "1..2", "1.2.3", "1,000", "1,25", "1e2", "1XOR", "1 2", "NaN", "-1", "+1"] {
@@ -772,6 +818,37 @@ final class PortfolioAmountParsingTests: XCTestCase {
     func testArabicDecimalDigitsAreAcceptedWithTheirDecimalSeparator() {
         XCTAssertEqual(PortfolioFormat.parseAmount("١٢٫٥", locale: Locale(identifier: "ar_SA")), Decimal(string: "12.5"))
         XCTAssertNil(PortfolioFormat.parseAmount("Ⅻ", locale: Locale(identifier: "ar_SA")))
+    }
+
+    func testLongPaddingNeverHidesAnInvalidOrSignificantSuffix() {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let zeros = String(repeating: "0", count: 10_000)
+        let padded = zeros + "7.25" + zeros
+        XCTAssertEqual(PortfolioFormat.parseAmount(padded, locale: locale), Decimal(string: "7.25"))
+        XCTAssertEqual(PortfolioFormat.parseAmount("." + zeros, locale: locale), 0)
+        for tail in ["1", ".", "e0", "\u{0}", "\u{200B}"] {
+            XCTAssertNil(PortfolioFormat.parseAmount(padded + tail, locale: locale))
+        }
+        XCTAssertNil(PortfolioFormat.parseAmount("1" + zeros, locale: locale))
+    }
+
+    func testExactDecimalRangeAndLastSignificantDigit() {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let largest = Decimal.greatestFiniteMagnitude.stringWithPointSeparator
+        let smallest = "0." + String(repeating: "0", count: 127) + "1"
+        XCTAssertEqual(PortfolioFormat.parseAmount(largest, locale: locale), .greatestFiniteMagnitude)
+        XCTAssertEqual(PortfolioFormat.parseAmount(smallest, locale: locale)?.stringWithPointSeparator, smallest)
+        XCTAssertNil(PortfolioFormat.parseAmount(largest + "0", locale: locale))
+        XCTAssertNil(PortfolioFormat.parseAmount(smallest + "1", locale: locale))
+        XCTAssertNil(PortfolioFormat.parseAmount("340282366920938463463.374607431768211456", locale: locale))
+    }
+
+    func testOnlyDecimalDigitsAndTheSelectedSeparatorAreAccepted() {
+        let locale = Locale(identifier: "de_DE")
+        XCTAssertEqual(PortfolioFormat.parseAmount(" \t００١,٢५\n", locale: locale), Decimal(string: "1.25"))
+        for text in ["¹,2", "Ⅲ", "1.0", "1,1,0", "١٫٢", "1 \n2", ",", "\t\n", "1\u{0301}"] {
+            XCTAssertNil(PortfolioFormat.parseAmount(text, locale: locale), text)
+        }
     }
 
     func testHalfCentNeverDisplaysAsAZeroBalance() {

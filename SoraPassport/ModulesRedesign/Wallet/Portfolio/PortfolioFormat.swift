@@ -6,45 +6,34 @@ import Foundation
 /// Number formatting of the portfolio surfaces. The app shows USD with a "$" prefix everywhere,
 /// so the portfolio does too ("the app's selected fiat currency").
 enum PortfolioFormat {
-    static var locale: Locale = Locale.current
+    private static let localeLock = NSLock()
+    private static var selectedLocale = Locale.current
+    private static let halfCent = Decimal(sign: .plus, exponent: -3, significand: 5)
 
-    private static func formatter(minFraction: Int, maxFraction: Int) -> NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = locale
-        formatter.usesGroupingSeparator = true
-        formatter.minimumIntegerDigits = 1
-        formatter.minimumFractionDigits = minFraction
-        formatter.maximumFractionDigits = maxFraction
-        formatter.roundingMode = .halfEven
-        return formatter
+    static var locale: Locale {
+        get { localeLock.withLock { selectedLocale } }
+        set { localeLock.withLock { selectedLocale = newValue } }
     }
 
-    static func string(_ value: Decimal, minFraction: Int, maxFraction: Int) -> String {
-        formatter(minFraction: minFraction, maxFraction: maxFraction).string(from: value as NSDecimalNumber) ?? "\(value)"
+    // Foundation reuses identical format styles. Keep the locale and precision
+    // on each value so a language change cannot mutate an in-use formatter.
+    static func string(_ value: Decimal, minFraction: Int, maxFraction: Int, locale: Locale = PortfolioFormat.locale) -> String {
+        guard !value.isNaN, minFraction >= 0, maxFraction >= minFraction else { return "—" }
+        return value.formatted(.number.locale(locale)
+            .precision(.fractionLength(minFraction...maxFraction))
+            .rounded(rule: .toNearestOrEven))
     }
 
     /// Digits without grouping, for an editable field.
     static func plain(_ value: Decimal, maxFraction: Int, locale: Locale) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = locale
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 0
-        // NumberFormatter can round large NSDecimalNumber integers through a
-        // Double. Editable fields must retain every unit of the Decimal value.
+        guard !value.isNaN else { return "" }
+        // Truncate before formatting so Max cannot round above the balance.
+        // Keep the entire amount as Decimal, including integers above 2^53.
         var input = value
         var rounded = Decimal()
-        NSDecimalRound(&rounded, &input, max(0, maxFraction), value < 0 ? .up : .down)
-        let digits = (0...9).map { formatter.string(from: NSNumber(value: $0)) ?? String($0) }
-        let text = abs(rounded).stringWithPointSeparator.map { character -> String in
-            if character == "." { return formatter.decimalSeparator ?? "." }
-            if let digit = character.wholeNumberValue { return digits[digit] }
-            return String(character)
-        }.joined()
-        return (rounded < 0 ? formatter.negativePrefix : formatter.positivePrefix) + text
-            + (rounded < 0 ? formatter.negativeSuffix : formatter.positiveSuffix)
+        NSDecimalRound(&rounded, &input, min(max(0, maxFraction), 128), value < 0 ? .up : .down)
+        return rounded.formatted(.number.locale(locale).grouping(.never)
+            .precision(.fractionLength(0...max(0, -rounded.exponent))))
     }
 
     /// Editable amounts are ungrouped, as produced by `plain`. Reject the whole
@@ -55,14 +44,20 @@ enum PortfolioFormat {
 
     /// "$12,480.55" (always cents). Below one cent but above zero: "<$0.01".
     static func fiat(_ value: Decimal) -> String {
-        if value > 0 && value <= Decimal(string: "0.005")! { return "<$0.01" }
-        return "$" + string(value, minFraction: 2, maxFraction: 2)
+        fiat(value, locale: locale)
+    }
+
+    private static func fiat(_ value: Decimal, locale: Locale) -> String {
+        guard !value.isNaN else { return "—" }
+        if value > 0 && value <= halfCent { return "<$0.01" }
+        return "$" + string(value, minFraction: 2, maxFraction: 2, locale: locale)
     }
 
     /// The hero total split into whole part and cents: ("$12,480", ".55").
     static func fiatParts(_ value: Decimal) -> (whole: String, fraction: String) {
-        let text = fiat(value)
-        let separator = formatter(minFraction: 2, maxFraction: 2).decimalSeparator ?? "."
+        let locale = Self.locale
+        let text = fiat(value, locale: locale)
+        let separator = locale.decimalSeparator ?? "."
         guard !text.hasPrefix("<"), let range = text.range(of: separator, options: .backwards) else {
             return (text, "")
         }
@@ -71,12 +66,14 @@ enum PortfolioFormat {
 
     /// Signed fiat change: "+$148.20", "−$12.00".
     static func signedFiat(_ value: Decimal) -> String {
+        guard !value.isNaN else { return "—" }
         let sign = value < 0 ? "−" : "+"
         return sign + fiat(abs(value))
     }
 
     /// Signed percent with up to two decimals: "+1.2%", "−0.8%".
     static func signedPercent(_ value: Decimal) -> String {
+        guard !value.isNaN else { return "—" }
         let sign = value < 0 ? "−" : "+"
         return sign + string(abs(value), minFraction: 0, maxFraction: abs(value) < 10 ? 2 : 1) + "%"
     }
@@ -117,14 +114,15 @@ enum PortfolioFormat {
     /// Whole percent of a 0...1 share; "<1%" for a sliver.
     static func share(_ share: Decimal) -> String {
         let percent = share * 100
+        guard !percent.isNaN else { return "—" }
         if percent > 0 && percent < 1 { return "<1%" }
         return string(percent, minFraction: 0, maxFraction: 0) + "%"
     }
 
     /// The change is flat when it rounds to 0.00 %.
     static func isFlat(_ percent: Decimal?) -> Bool {
-        guard let percent else { return true }
-        return abs(percent) <= Decimal(string: "0.005")!
+        guard let percent, !percent.isNaN else { return true }
+        return abs(percent) <= halfCent
     }
 
     /// A short address for rows: "cnTQ1k…X9wd".

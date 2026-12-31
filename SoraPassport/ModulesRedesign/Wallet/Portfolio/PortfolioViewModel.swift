@@ -340,7 +340,7 @@ final class PortfolioViewModel {
     var swappableHoldings: [PortfolioHolding] {
         let snapshot = dataSource.snapshot
         return PortfolioAggregator.visibleHoldings(snapshot, scope: state.scope).filter {
-            PortfolioReadiness.evaluate($0, swapsAvailable: snapshot.swapsAvailable) == .ready
+            PortfolioReadiness.canSwap($0, in: snapshot)
         }
     }
 }

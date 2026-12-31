@@ -129,6 +129,8 @@ struct PortfolioListModel: Equatable {
 }
 
 struct PortfolioRender: Equatable {
+    /// The chart ends at this exact value, before the hero rounds it for display.
+    let total: Decimal
     let hero: PortfolioHeroModel
     let list: PortfolioListModel
 }
@@ -199,15 +201,15 @@ enum PortfolioPresenter {
         let walletSlots = walletSlots(snapshot.wallets.map { ($0, valuation.total(for: $0.id)) }, store: store)
         let lens = lenses(for: state.scope).contains(state.lens) ? state.lens : .tokens
         let groups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: lens, valuation: valuation, total: summary.total)
-        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, valuation: valuation, store: store, now: now)
+        let hero = hero(snapshot, state: state, lens: lens, summary: summary, groups: groups, store: store, now: now)
         let list = list(snapshot, state: state, lens: lens, summary: summary, groups: groups, walletSlots: walletSlots, now: now)
-        return PortfolioRender(hero: hero, list: list)
+        return PortfolioRender(total: summary.total, hero: hero, list: list)
     }
 
     // MARK: Hero
 
     private static func hero(_ snapshot: PortfolioSnapshot, state: PortfolioPresentationState, lens: PortfolioLens,
-                             summary: PortfolioSummary, groups: [PortfolioGroup], valuation: PortfolioValuation, store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
+                             summary: PortfolioSummary, groups: [PortfolioGroup], store: PortfolioSlotStoring, now: Date) -> PortfolioHeroModel {
         let isLoading = snapshot.isLoading && !summary.hasHoldings
         // A wallet whose read failed is not an empty wallet: its balance is unknown.
         let isUnread = !summary.hasHoldings && !isLoading && summary.hasUnreadWallet
@@ -218,12 +220,11 @@ enum PortfolioPresenter {
         let isTestnetOnly = summary.total == 0 && summary.unpricedCount == 0 && summary.testnetCount > 0
         let segments = isEmpty ? [] : fan(values: groups.map { ($0.key, $0.value) }, scope: state.scope, lens: lens, store: store)
         let networks: [PortfolioFanSegment]
-        if isEmpty || lens == .networks {
+        if segments.isEmpty || lens == .networks {
             networks = segments
         } else {
-            let networkGroups = PortfolioAggregator.groups(snapshot, scope: state.scope, lens: .networks,
-                                                          valuation: valuation, total: summary.total)
-            networks = fan(values: networkGroups.map { ($0.key, $0.value) }, scope: state.scope, lens: .networks, store: store)
+            let values = PortfolioAggregator.networkValues(snapshot, scope: state.scope)
+            networks = fan(values: values, scope: state.scope, lens: .networks, store: store)
         }
         let rings = rings(snapshot, segments: segments, groups: groups, networks: networks)
         let selectable = segments.map(\.key) + rings.networks.map(\.key)
@@ -452,7 +453,7 @@ enum PortfolioPresenter {
     /// Coming soon). Rows on the main network and other live mainnets carry none.
     static func tag(for holding: PortfolioHolding, snapshot: PortfolioSnapshot) -> PortfolioTag? {
         switch PortfolioReadiness.evaluate(holding, swapsAvailable: snapshot.swapsAvailable) {
-        case .ready: return .swapReady
+        case .ready: return PortfolioReadiness.canSwap(holding, in: snapshot) ? .swapReady : nil
         case .test: return .network(.testnet)
         case .notTradable, .noRoute:
             return snapshot.tag(for: holding.network) == .comingSoon ? .network(.comingSoon) : nil
@@ -610,13 +611,16 @@ extension PortfolioPresenter {
     /// The hero's two rings: the fan's groups laid along the networks they are on, largest network first.
     static func rings(_ snapshot: PortfolioSnapshot, segments: [PortfolioFanSegment], groups: [PortfolioGroup],
                       networks: [PortfolioFanSegment]) -> PortfolioRings {
-        let groupByKey = Dictionary(groups.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        guard !segments.isEmpty, !networks.isEmpty else { return .empty }
+        let groupByKey = Dictionary(groups.lazy.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var valueByPlace: [String: [PortfolioNetwork: Decimal]] = [:]
         for segment in segments {
             var byNetwork: [PortfolioNetwork: Decimal] = [:]
             for key in segment.isOther ? segment.members : [segment.key] {
                 for holding in groupByKey[key]?.holdings ?? [] {
-                    byNetwork[holding.network, default: 0] += PortfolioAggregator.value(of: holding)
+                    let value = byNetwork[holding.network, default: 0] + PortfolioAggregator.value(of: holding)
+                    guard value.isFinite else { return .empty }
+                    byNetwork[holding.network] = value
                 }
             }
             valueByPlace[segment.key] = byNetwork

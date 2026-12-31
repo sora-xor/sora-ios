@@ -447,9 +447,11 @@ import XCTest
     func testWhereItLivesRowDrawsTheTokenAmountOverItsDollarValue() throws {
         let view = PortfolioDetailHoldingRow()
         view.configure(PortfolioDetailModel.Holding(id: "h", network: .sora2, walletName: "Main", walletSlot: nil,
-                                                    amount: "2 XOR", value: "$10", tag: nil, isSelected: false,
-                                                    accessibilityLabel: "SORA2, Main, 2 XOR, $10"), showsSeparator: false)
+                                                    amount: "2 XOR", value: "$10", availability: "Transferable 1 · Locked 1",
+                                                    tag: nil, isSelected: false,
+                                                    accessibilityLabel: "SORA2, Main, 2 XOR, $10, Transferable 1 · Locked 1"), showsSeparator: false)
         try assertAmount("2 XOR", over: "$10", in: view)
+        _ = try shownLabel("Transferable 1 · Locked 1", in: view)
     }
     func testPickerRowDrawsTheTokenAmountOverItsDollarValue() throws {
         let view = PortfolioOptionRow()

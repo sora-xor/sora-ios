@@ -41,9 +41,20 @@ final class StatsLineFeed {
     /// Draws again from what is known now, and reads when that is due. Without tokens there is no line.
     func update(ids newIds: [String], build newBuild: @escaping Build) {
         if newIds != ids {
-            ids = newIds
-            finished = []
-            askedAt = nil
+            let wanted = Set(newIds)
+            if wanted != Set(ids) {
+                task?.cancel()
+                task = nil
+                // Keep history only for tokens still on this chart. A change
+                // in ranking alone can reuse the same read.
+                histories = histories.compactMapValues { history in
+                    let kept = history.filter { wanted.contains($0.key) }
+                    return kept.isEmpty ? nil : kept
+                }
+                ids = newIds
+                finished = []
+                askedAt = nil
+            }
         }
         build = newBuild
         rebuild()
@@ -53,6 +64,9 @@ final class StatsLineFeed {
 
     func select(_ range: StatsRange) {
         guard range != selected else { return }
+        // A previous failed read must not switch the control back before
+        // the store has a chance to retry this selection.
+        finished.remove(range)
         selected = range
         rebuild()
         read()
@@ -64,9 +78,11 @@ final class StatsLineFeed {
         let ids = self.ids, range = selected
         task?.cancel()
         task = Task { [weak self, store] in
+            guard !Task.isCancelled else { return }
             let saved = await store.savedHistory(of: ids, range: range)
             guard !Task.isCancelled else { return }
             self?.receive(saved, of: ids, range: range, isFinal: false)
+            guard !Task.isCancelled else { return }
             let read = await store.history(of: ids, range: range)
             guard !Task.isCancelled else { return }
             self?.receive(read, of: ids, range: range, isFinal: true)
@@ -74,10 +90,19 @@ final class StatsLineFeed {
     }
 
     private func receive(_ read: [String: PriceHistory], of asked: [String], range: StatsRange, isFinal: Bool) {
-        guard asked == ids else { return }
-        histories[range] = read
+        guard asked == ids, range == selected else { return }
         if isFinal { finished.insert(range) }
+        // A fresh saved line and the store's final answer are often identical.
+        // Empty final answers still have to resolve the waiting state.
+        if drawn == range, histories[range] == read { return }
+        histories[range] = read
         rebuild()
+    }
+
+    /// Use the history backing the visible line, even while a different range is loading.
+    var displayedHistory: [String: PriceHistory] {
+        guard let range = model?.range else { return [:] }
+        return histories[range] ?? [:]
     }
 
     private func series(_ range: StatsRange) -> ValueSeries {

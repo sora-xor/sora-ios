@@ -70,6 +70,28 @@ struct PortfolioWalletReadState: Equatable {
 
     /// The time the next retry interval is counted from.
     var retryCountedFrom: Date? { failedReads > 0 ? (lastFailure ?? lastAttempt) : lastAttempt }
+
+    /// Readers return a row for every requested token. Keep coverage separately
+    /// so each subsequent dashboard update only sorts actual holdings.
+    static func heldBalances(_ balances: [String: PortfolioRawBalance]) throws -> [String: PortfolioRawBalance] {
+        var count = 0
+        for balance in balances.values {
+            guard balance.free.isFinite, balance.reserved.isFinite, balance.frozen.isFinite,
+                  balance.free.sign != .minus, balance.reserved.sign != .minus, balance.frozen.sign != .minus else {
+                throw PortfolioReaderError.invalidStorageResponse
+            }
+            if balance.free.isZero && balance.reserved.isZero { continue }
+            guard balance.total.isFinite else { throw PortfolioReaderError.unrepresentableBalance }
+            count += 1
+        }
+        guard count < balances.count else { return balances }
+        guard count > 0 else { return [:] }
+        var held = [String: PortfolioRawBalance](minimumCapacity: count)
+        for (id, balance) in balances where !balance.free.isZero || !balance.reserved.isZero {
+            held[id] = balance
+        }
+        return held
+    }
 }
 
 struct PortfolioPriceSource: Equatable {
@@ -79,6 +101,47 @@ struct PortfolioPriceSource: Equatable {
     var asOf: Date?
     /// When prices were last read.
     var readAt: Date?
+
+    /// Keep catalog order and ask once per held token, always including XOR
+    /// when listed. Re-read only if the balance pass added a listed token.
+    static func requestedIds(in catalog: some Sequence<String>, reads: [String: PortfolioWalletReadState],
+                             after requested: Set<String> = []) -> [String] {
+        var held: Set<String> = [PortfolioSnapshotBuilder.xorId]
+        for read in reads.values {
+            guard let balances = read.sora2 else { continue }
+            for (id, balance) in balances where balance.total > 0 { held.insert(id) }
+        }
+        guard !held.isSubset(of: requested) else { return [] }
+        var ids: [String] = []
+        for id in catalog where held.remove(id) != nil {
+            ids.append(id)
+            if held.isEmpty { break }
+        }
+        // An unlisted balance cannot trigger another request for the same prices.
+        return requested.isEmpty || ids.contains(where: { !requested.contains($0) }) ? ids : []
+    }
+
+    mutating func update(from info: PriceInfo?, now: Date) {
+        guard let info, !info.fiatData.isEmpty else {
+            // No answer. Keep the saved prices and their original age.
+            asOf = asOf ?? readAt
+            return
+        }
+        // Each answer replaces the catalog. A later unpriced row also
+        // withdraws an earlier quote for the same asset in this answer.
+        var quotes: [String: Decimal] = [:]
+        for row in info.fiatData {
+            quotes[row.id] = row.priceUsd?.decimalValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        }
+        var changes: [String: Decimal] = [:]
+        for row in info.marketCapInfo where row.hourDelta.isFinite && quotes[row.assetId] != nil {
+            changes[row.assetId] = row.hourDelta
+        }
+        usd = quotes
+        change = changes
+        asOf = info.pricesAsOf
+        readAt = info.pricesAsOf ?? now
+    }
 }
 
 enum PortfolioSnapshotBuilder {
@@ -99,17 +162,15 @@ enum PortfolioSnapshotBuilder {
     /// the user turned it off in the asset list: `AssetManager` saves every other token as not visible
     /// until it is turned on, so for those "not visible" says nothing about the user's choice.
     static func isVisible(assetId: String, wallet: PortfolioWalletSource) -> Bool {
-        guard assetId != xorId, WalletAssetId(rawValue: assetId) != nil else { return true }
-        if let ordered = wallet.orderedAssetIds, !ordered.isEmpty, let visible = wallet.visibleAssetIds {
-            return visible.contains(assetId)
-        }
-        return true
+        guard assetId != xorId, let ordered = wallet.orderedAssetIds, !ordered.isEmpty,
+              let visible = wallet.visibleAssetIds, WalletAssetId(rawValue: assetId) != nil else { return true }
+        return visible.contains(assetId)
     }
 
     /// What was read: the wallets, the app's assets, each wallet's last balances and the prices.
     struct Sources {
         let wallets: [PortfolioWalletSource]
-        let assets: [PortfolioAssetSource]
+        let asset: (String) -> PortfolioAssetSource?
         let reads: [String: PortfolioWalletReadState]
         let prices: PortfolioPriceSource
     }
@@ -123,37 +184,47 @@ enum PortfolioSnapshotBuilder {
     }
 
     static func build(_ sources: Sources, settings: Settings, now: Date) -> PortfolioSnapshot {
-        let wallets = sources.wallets, assets = sources.assets, reads = sources.reads, prices = sources.prices
+        let wallets = sources.wallets, reads = sources.reads, prices = sources.prices
         let networks = settings.networks
-        let byId = Dictionary(assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let oldPricesDate = pricesAsOf(prices, now: now)
-        func token(_ asset: PortfolioAssetSource) -> PortfolioToken {
-            // An old price says nothing about the last 24 hours.
-            PortfolioToken(id: asset.id, symbol: asset.symbol, name: asset.name, icon: asset.icon,
-                           priceUSD: prices.usd[asset.id],
-                           change24h: oldPricesDate == nil ? prices.change[asset.id] : nil, isSwappable: true)
+        // Metadata and prices are shared within this snapshot. Visibility
+        // and balances must still be resolved for each wallet separately.
+        typealias Asset = (token: PortfolioToken, isBlacklisted: Bool)
+        var resolved: [String: Asset] = [:]
+        func resolve(_ id: String) -> Asset? {
+            // Only XOR can occur on multiple networks in a single wallet.
+            let canRepeat = wallets.count > 1 || id == xorId
+            if canRepeat, let hit = resolved[id] { return hit }
+            guard let asset = sources.asset(id), asset.id == id else { return nil }
+            let token = PortfolioToken(id: asset.id, symbol: asset.symbol, name: asset.name, icon: asset.icon,
+                                       priceUSD: prices.usd[id],
+                                       change24h: oldPricesDate == nil ? prices.change[id] : nil, isSwappable: true)
+            let result: Asset = (token, asset.isBlacklisted)
+            if canRepeat { resolved[id] = result }
+            return result
         }
         var holdings: [PortfolioHolding] = []
         var portfolioWallets: [PortfolioWallet] = []
+        portfolioWallets.reserveCapacity(wallets.count)
         for wallet in wallets.sorted(by: { $0.order < $1.order }) {
             let read = reads[wallet.id] ?? PortfolioWalletReadState()
-            for (assetId, balance) in (read.sora2 ?? [:]).sorted(by: { $0.key < $1.key }) where balance.total > 0 {
-                guard let asset = byId[assetId] else { continue }
+            for (assetId, balance) in (read.sora2 ?? [:]).sorted(by: { $0.key < $1.key }) {
+                let total = balance.total
+                guard total > 0, let asset = resolve(assetId) else { continue }
                 // A blacklisted token is hidden like one the user turned off: out of the lists and
                 // the total, counted in the note under it. The wallet's full asset list still
                 // shows it, marked hidden.
-                holdings.append(PortfolioHolding(walletId: wallet.id, network: .sora2, token: token(asset),
-                                                 amount: balance.total, transferable: balance.transferable,
+                holdings.append(PortfolioHolding(walletId: wallet.id, network: .sora2, token: asset.token,
+                                                 amount: total, transferable: balance.transferable,
                                                  isHidden: asset.isBlacklisted || !isVisible(assetId: assetId, wallet: wallet),
                                                  isBlacklisted: asset.isBlacklisted))
             }
-            if let xor = byId[xorId] {
-                for network in networks where network != .sora2 && settings.liveNetworks.contains(network) {
-                    guard let address = wallet.addresses[network], let amount = read.nexus[network], amount > 0 else { continue }
-                    if let owner = read.nexusOwners[network], owner != PortfolioWalletReadState.owner(address) { continue }
-                    holdings.append(PortfolioHolding(walletId: wallet.id, network: network, token: token(xor),
-                                                     amount: amount, transferable: amount, isHidden: false))
-                }
+            for network in networks where network != .sora2 && settings.liveNetworks.contains(network) {
+                guard let address = wallet.addresses[network], let amount = read.nexus[network], amount > 0 else { continue }
+                if let owner = read.nexusOwners[network], owner != PortfolioWalletReadState.owner(address) { continue }
+                guard let xor = resolve(xorId) else { continue }
+                holdings.append(PortfolioHolding(walletId: wallet.id, network: network, token: xor.token,
+                                                 amount: amount, transferable: amount, isHidden: false))
             }
             let walletNetworks = networks.filter { $0 == .sora2 || wallet.addresses[$0] != nil }
             var addresses = wallet.addresses.filter { walletNetworks.contains($0.key) }
@@ -172,6 +243,14 @@ enum PortfolioSnapshotBuilder {
                                  swapsAvailable: settings.swapsAvailable,
                                  swapDisclaimerAccepted: settings.disclaimerAccepted,
                                  liveNetworks: settings.liveNetworks, pricesAsOf: oldPricesDate)
+    }
+}
+
+extension PortfolioSnapshotBuilder.Sources {
+    init(wallets: [PortfolioWalletSource], assets: [PortfolioAssetSource],
+         reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource) {
+        let byId = Dictionary(assets.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.init(wallets: wallets, asset: { byId[$0] }, reads: reads, prices: prices)
     }
 }
 
@@ -273,6 +352,19 @@ final class PortfolioReadStore {
         self.defaults = defaults
     }
 
+    /// The cache writes Decimal's plain spelling. A prefix parse or a rounded
+    /// value cannot reproduce that spelling. Allow 166 digits and a sign.
+    private static func cachedDecimal(_ text: String) -> Decimal? {
+        guard text.utf8.count <= 167, let value = Decimal(string: text),
+              value.isFinite, value.description == text else { return nil }
+        return value
+    }
+
+    private static func cachedAmount(_ text: String) -> Decimal? {
+        guard let value = cachedDecimal(text), value >= 0 else { return nil }
+        return value
+    }
+
     func load() -> (reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource,
                     wallets: [PortfolioWalletSource])? {
         guard let data = defaults.data(forKey: Self.key),
@@ -285,26 +377,34 @@ final class PortfolioReadStore {
         var reads: [String: PortfolioWalletReadState] = [:]
         for (id, wallet) in saved.wallets {
             var state = PortfolioWalletReadState()
+            state.failed = (wallet.failed ?? []).compactMap { PortfolioNetwork(rawValue: $0) }
             state.sora2 = wallet.sora2?.compactMapValues { values in
-                guard values.count == 3, let free = Decimal(string: values[0]),
-                      let reserved = Decimal(string: values[1]), let frozen = Decimal(string: values[2]) else { return nil }
+                guard values.count == 3, let free = Self.cachedAmount(values[0]),
+                      let reserved = Self.cachedAmount(values[1]), let frozen = Self.cachedAmount(values[2]),
+                      (free + reserved).isFinite else {
+                    if !state.failed.contains(.sora2) { state.failed.append(.sora2) }
+                    return nil
+                }
+                guard !free.isZero || !reserved.isZero else { return nil }
                 return PortfolioRawBalance(free: free, reserved: reserved, frozen: frozen)
             }
             for (network, amount) in wallet.nexus {
-                guard let network = PortfolioNetwork(rawValue: network),
-                      let value = Decimal(string: amount) else { continue }
+                guard let network = PortfolioNetwork(rawValue: network), network != .sora2 else { continue }
+                guard let value = Self.cachedAmount(amount) else {
+                    if !state.failed.contains(network) { state.failed.append(network) }
+                    continue
+                }
                 state.nexus[network] = value
             }
             for (key, owner) in wallet.nexusOwners ?? [:] {
                 if let network = PortfolioNetwork(rawValue: key) { state.nexusOwners[network] = owner }
             }
             state.lastRead = wallet.lastRead
-            state.failed = (wallet.failed ?? []).compactMap { PortfolioNetwork(rawValue: $0) }
             reads[id] = state
         }
         var prices = PortfolioPriceSource()
-        prices.usd = saved.usd.compactMapValues { Decimal(string: $0) }
-        prices.change = saved.change.compactMapValues { Decimal(string: $0) }
+        prices.usd = saved.usd.compactMapValues(Self.cachedAmount)
+        prices.change = saved.change.compactMapValues(Self.cachedDecimal)
         prices.asOf = saved.asOf
         prices.readAt = saved.readAt
         // No addresses on other networks and no selection: the data source takes both from the
@@ -641,15 +741,6 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         Set(shownNetworks.filter { WalletNetworkDirectory.current.info($0.networkId).isLive })
     }
 
-    private var assets: [PortfolioAssetSource] {
-        let blacklist = assetBlacklist.current()
-        return (assetManager.getAssetList() ?? []).map {
-            PortfolioAssetSource(id: $0.assetId, symbol: $0.symbol, name: $0.name, icon: $0.icon,
-                                 precision: Int16(clamping: $0.precision),
-                                 isBlacklisted: blacklist.hides(assetId: $0.assetId))
-        }
-    }
-
     private func refresh(force: Bool) {
         guard refreshTask == nil else {
             pendingForce = pendingForce || force
@@ -704,14 +795,14 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         loadWallets(accounts)
         // Every wallet's saved balances, before anything is read.
         publishShared(inventoryChanged: true)
-        let assets = self.assets
+        let assets = assetManager.getAssetList() ?? []
         guard !assets.isEmpty else {
             save()
             publish()
             return
         }
-        let readable = assets.map { (id: $0.id, precision: $0.precision) }
-        let asked = Self.coverage(assets)
+        let readable = assets.map { (id: $0.assetId, precision: Int16(clamping: $0.precision)) }
+        let asked = Set(assets.lazy.map(Self.coverageKey))
         let now = Date()
         let live = liveNetworks
         let due = wallets.filter { wallet in
@@ -732,7 +823,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         }
         // Prices are read beside the balances, for the tokens held when this pass began: a slow
         // price service never holds back a balance, nor the end of loading.
-        let pricedIds = priceIds(assets: assets)
+        let catalogIds = assets.lazy.map(\.assetId)
+        let pricedIds = PortfolioPriceSource.requestedIds(in: catalogIds, reads: cache.reads)
         readPrices(ids: pricedIds)
         // The selected wallet first, then the others, a few at a time.
         var waiting = (due.filter(\.isSelected) + due.filter { !$0.isSelected }).makeIterator()
@@ -747,7 +839,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
             while await group.next() != nil { addNext() }
         }
         guard isCurrent else { return }
-        if Self.coverage(self.assets).isSubset(of: asked) {
+        if (assetManager.getAssetList() ?? []).allSatisfy({ asked.contains(Self.coverageKey($0)) }) {
             firstPassDone = true
         } else if started {
             // The token list grew while this pass was reading: the new tokens are unread, so the
@@ -758,15 +850,13 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         publishShared(passCompleted: firstPassDone)
         scheduleRetryAfterFailures()
         // A token this pass found held that the price read did not ask about.
-        let heldIds = priceIds(assets: assets)
-        if !Set(heldIds).isSubset(of: Set(pricedIds)) {
-            readPrices(ids: heldIds)
-        }
+        let newIds = PortfolioPriceSource.requestedIds(in: catalogIds, reads: cache.reads, after: Set(pricedIds))
+        if !newIds.isEmpty { readPrices(ids: newIds) }
     }
 
     /// What a pass asks every wallet about: each token with its precision.
-    private static func coverage(_ assets: [PortfolioAssetSource]) -> Set<String> {
-        Set(assets.map { "\($0.id):\($0.precision)" })
+    private static func coverageKey(_ asset: AssetInfo) -> String {
+        "\(asset.assetId):\(Int16(clamping: asset.precision))"
     }
 
     /// One price read at a time; a request made meanwhile runs once it has finished.
@@ -820,7 +910,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor [weak self] in
                 let balances = try? await PortfolioReadDeadline.run(seconds: deadline) {
-                    try await sora2Reader.balances(address: wallet.id, assets: assets)
+                    let rows = try await sora2Reader.balances(address: wallet.id, assets: assets)
+                    return try PortfolioWalletReadState.heldBalances(rows)
                 }
                 self?.record(wallet: wallet.id, attempt: attemptStart, network: .sora2,
                              succeeded: balances != nil) { state in
@@ -899,11 +990,13 @@ final class LivePortfolioDataSource: PortfolioDataSource {
                                   shown: [PortfolioNetwork]) -> [PortfolioWalletSource] {
         guard let selected, saved.contains(where: { $0.id == selected }),
               let accounts = try? stored() else { return [] }
-        let held = Set(accounts.map(\.walletId))
-        guard held.contains(selected), held.isSubset(of: Set(saved.map(\.id))) else { return [] }
-        let listed = saved.filter { held.contains($0.id) }
-        return walletSources(listed.map { ($0.id, $0.name, $0.visibleAssetIds, $0.orderedAssetIds) },
-                             selected: selected, stored: accounts, shown: shown).wallets
+        let held = Set(accounts.lazy.map(\.walletId))
+        guard held.contains(selected) else { return [] }
+        let listed = saved.lazy.filter { held.contains($0.id) }
+        let wallets = walletSources(listed.map { ($0.id, $0.name, $0.visibleAssetIds, $0.orderedAssetIds) },
+                                    selected: selected, stored: accounts, shown: shown).wallets
+        // Only distinct, still-held wallets remain. Every stored wallet must be represented.
+        return wallets.count == held.count ? wallets : []
     }
 
     /// The wallets in order, each with its accounts on the networks shown other than SORA2.
@@ -911,15 +1004,18 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         _ listed: [(id: String, name: String, visibleAssetIds: [String]?, orderedAssetIds: [String]?)],
         selected: String?, stored: [NetworkAccount], shown: [PortfolioNetwork]
     ) -> (wallets: [PortfolioWalletSource], byWallet: [String: [PortfolioNetwork: NetworkAccount]]) {
+        // A repeated address in a saved or live inventory must not schedule
+        // two reads or count the same holdings twice. Keep the first position.
+        var ids = Set<String>()
+        let unique = listed.filter { ids.insert($0.id).inserted }
         var byWallet: [String: [PortfolioNetwork: NetworkAccount]] = [:]
-        let wallets = listed.enumerated().map { index, wallet in
-            var addresses: [PortfolioNetwork: String] = [:]
-            for networkAccount in stored where networkAccount.walletId == wallet.id {
-                let network = PortfolioNetwork(networkAccount.networkId)
-                guard network != .sora2, shown.contains(network) else { continue }
-                addresses[network] = networkAccount.address
-                byWallet[wallet.id, default: [:]][network] = networkAccount
-            }
+        for account in stored where account.networkId != .sora2 && ids.contains(account.walletId) {
+            let network = PortfolioNetwork(account.networkId)
+            guard shown.contains(network) else { continue }
+            byWallet[account.walletId, default: [:]][network] = account
+        }
+        let wallets = unique.enumerated().map { index, wallet in
+            let addresses = byWallet[wallet.id]?.mapValues(\.address) ?? [:]
             return PortfolioWalletSource(id: wallet.id, name: wallet.name, order: index,
                                          isSelected: wallet.id == selected,
                                          visibleAssetIds: wallet.visibleAssetIds,
@@ -956,36 +1052,13 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         cache.updateWallets(wallets)
     }
 
-    /// The tokens whose prices are read: those any wallet holds, and XOR.
-    private func priceIds(assets: [PortfolioAssetSource]) -> [String] {
-        let held = Set(cache.reads.values.flatMap { read in
-            (read.sora2 ?? [:]).filter { $0.value.total > 0 }.map(\.key)
-        } + [PortfolioSnapshotBuilder.xorId])
-        return assets.map(\.id).filter { held.contains($0) }
-    }
-
     private func loadPrices(ids: [String], request: UInt64) async {
         let priceService = self.priceService
         let info = try? await PortfolioReadDeadline.run(seconds: readDeadline) {
             await priceService.getPriceInfo(for: ids)
         }
-        guard isCurrent, request == cache.priceRequest else { return }
-        var prices = cache.prices
-        if let info, !info.fiatData.isEmpty {
-            // FiatService returns the complete catalog snapshot. A missing or unpriced asset
-            // no longer has a quote: merging would keep its old value and call it current.
-            prices.usd = Dictionary(info.fiatData.compactMap { fiat in
-                fiat.priceUsd?.decimalValue.map { (fiat.id, $0) }
-            }, uniquingKeysWith: { _, latest in latest })
-            prices.change = Dictionary(info.marketCapInfo.map { ($0.assetId, $0.hourDelta) },
-                                       uniquingKeysWith: { _, latest in latest })
-            prices.asOf = info.pricesAsOf
-            prices.readAt = info.pricesAsOf ?? Date()
-        } else {
-            // No answer: the saved prices stand, and the hero says how old they are.
-            prices.asOf = prices.asOf ?? prices.readAt
-        }
-        cache.prices = prices
+        guard !Task.isCancelled, isCurrent, request == cache.priceRequest else { return }
+        cache.prices.update(from: info, now: Date())
         save()
         publishShared()
     }
@@ -1006,9 +1079,16 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     private func publish() {
         guard isCurrent else { return }
-        let assets = self.assets
+        let assets = assetManager.assetsById()
+        let blacklist = assetBlacklist.current()
+        let sources = PortfolioSnapshotBuilder.Sources(wallets: wallets, asset: { id in
+            guard let asset = assets[id] else { return nil }
+            return PortfolioAssetSource(id: asset.assetId, symbol: asset.symbol, name: asset.name, icon: asset.icon,
+                                        precision: Int16(clamping: asset.precision),
+                                        isBlacklisted: blacklist.hides(assetId: asset.assetId))
+        }, reads: cache.displayReads, prices: cache.prices)
         var next = PortfolioSnapshotBuilder.build(
-            PortfolioSnapshotBuilder.Sources(wallets: wallets, assets: assets, reads: cache.displayReads, prices: cache.prices),
+            sources,
             settings: PortfolioSnapshotBuilder.Settings(networks: shownNetworks, liveNetworks: liveNetworks,
                                                         swapsAvailable: true,
                                                         disclaimerAccepted: ApplicationConfig.shared.isDisclamerShown),

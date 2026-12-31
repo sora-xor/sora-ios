@@ -2,44 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import SoraUIKit
-import SVGKit
 import UIKit
 
 // MARK: - Icons
 
 /// Token icons decoded once per size from the asset list's data URLs (SVG or PNG).
 enum PortfolioIconCache {
-    private static let cache = NSCache<NSString, UIImage>()
-
     static func image(for source: String?, size: CGFloat) -> UIImage? {
-        guard let source, !source.isEmpty else { return nil }
-        let key = "\(size)|\(source.hashValue)|\(source.count)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        guard var string = source.removingPercentEncoding else { return nil }
-        // Only the part before the comma says how the rest is encoded: an SVG can hold a base64 picture of its own.
-        let isBase64 = string.prefix { $0 != "," }.contains("base64")
-        if let comma = string.firstIndex(of: ",") { string.removeSubrange(...comma) }
-        guard let decoded = isBase64 ? Data(base64Encoded: string) : Data(string.utf8) else { return nil }
-        let data = TokenIconDecoder.onlyPicture(in: decoded) ?? decoded
-        let target = CGSize(width: size, height: size)
-        let image: UIImage?
-        if let bitmap = UIImage(data: data) {
-            image = bitmap
-        } else if let svg = SVGKImage(data: data) ?? SVGKImage(data: data) {
-            // Retried once: SVGKit sets up its length units on the first length it parses, and with
-            // assertions on, that parse fails on iPhones its table does not list (simulators included).
-            svg.size = target
-            image = svg.uiImage
-        } else {
-            image = nil
-        }
-        guard let image else { return nil }
-        let rendered = UIGraphicsImageRenderer(size: target).image { _ in
-            UIBezierPath(ovalIn: CGRect(origin: .zero, size: target)).addClip()
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-        cache.setObject(rendered, forKey: key)
-        return rendered
+        guard let source else { return nil }
+        return TokenIconCache.shared.image(for: source, diameter: size)
     }
 }
 

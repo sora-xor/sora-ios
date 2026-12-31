@@ -220,7 +220,7 @@ final class PortfolioNetworkAssetRowView: UIControl {
             tagLabel.text = nil
         }
         tagLabel.isHidden = tagLabel.text == nil
-        accessibilityLabel = [row.title, row.amount, row.tag?.title].compactMap { $0 }
+        accessibilityLabel = [row.title, AmountThreshold.spoken(row.amount), row.tag?.title].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = "portfolio.network-row.\(row.account.networkId.rawValue)"
     }

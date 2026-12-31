@@ -44,6 +44,7 @@ final class PortfolioHeroItem: NSObject {
     var onCaption: (() -> Void)?
     var onGroup: ((String) -> Void)?
     var onQuickAction: ((PortfolioQuickAction) -> Void)?
+    var onBreakdown: ((StatsRange, TimeInterval?) -> Void)?
     var onRange: ((StatsRange) -> Void)?
     /// The row is taller or shorter than it was.
     var onHeightChange: (() -> Void)?
@@ -179,6 +180,8 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         actionsStack.spacing = 16
         actionRows.forEach { actionsStack.addArrangedSubview($0) }
 
+        changePill.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(showBreakdown)))
+        changePill.accessibilityTraits = .button
         changeRow.axis = .horizontal
         changeRow.alignment = .center
 
@@ -311,7 +314,6 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         scopeButton.configure(title: model.scopeTitle, icon: model.scopeIcon, enabled: model.canChangeScope)
         chip.configure(text: model.chipText, tone: model.chipTone)
         chip.isHidden = model.isLoading || model.chipText.isEmpty
-        eyebrow.setEyebrow(PortfolioStrings.totalBalance, color: tokens.textSecondary)
 
         showTotal(animated: animated)
         totalLabel.accessibilityLabel = model.accessibilityTotal
@@ -371,7 +373,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         emptyTitle.textColor = tokens.textPrimary
         emptyDetail.textColor = tokens.textSecondary
 
-        accessibilityElements = [scopeButton, totalLabel, captionButton, chip] + legendStack.arrangedSubviews +
+        accessibilityElements = [scopeButton, totalLabel, changePill, captionButton, chip] + legendStack.arrangedSubviews +
             actionViews + [chart, emptyTitle, emptyDetail, emptyReceive]
         runEntranceIfNeeded(empty: empty)
     }
@@ -397,12 +399,23 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         LitRoller.setText(total, on: totalLabel, animated: animated, rollsUp: model.direction != .down)
     }
 
+    private var breakdownRange: StatsRange = .day
+    private var breakdownStart: TimeInterval?
+
+    @objc private func showBreakdown() {
+        guard !changeRow.isHidden, scrubbed == nil else { return }
+        item?.onBreakdown?(breakdownRange, breakdownStart)
+    }
+
     /// The pill: what the total did over the chosen range, or the moment under the finger.
     private func showChange() {
         guard let model = item?.model else { return }
         let tokens = PortfolioTheme.tokens
+        eyebrow.setEyebrow(scrubbed == nil ? PortfolioStrings.totalBalance : PortfolioStrings.upper(PortfolioStrings.text("Value at past prices")),
+                            color: tokens.textSecondary)
         changeLabel.isAccessibilityElement = false
         let line = chart.isHidden ? nil : item?.chart
+        changePill.isAccessibilityElement = scrubbed == nil
         if let scrubbed, let line {
             changeRow.isHidden = false
             changePill.tint(tokens.textSecondary)
@@ -414,11 +427,15 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         // Over 24 hours the figure is the app's own, the one the rows below add up to, where there is one.
         var change = (amount: model.changeAmount, percent: model.changePercent, direction: model.direction)
         var span = PortfolioStrings.hours24
+        breakdownRange = .day
+        breakdownStart = nil
         if let line, line.range != .day || model.changeAmount == nil, let amount = line.series.change, let relative = line.series.relativeChange {
             let percent = Decimal(relative * 100)
             change = (PortfolioFormat.signedFiat(Decimal(amount)), PortfolioFormat.signedPercent(percent),
                       PortfolioFormat.isFlat(percent) ? .flat : amount < 0 ? .down : .up)
             span = line.range.title()
+            breakdownRange = line.range
+            breakdownStart = line.series.points.first?.time
         }
         changeRow.isHidden = model.isEmpty || change.amount == nil
         guard let amount = change.amount, let percent = change.percent else { return }
@@ -439,6 +456,9 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             .font: PortfolioTheme.font(FontType.amountS, .subheadline, maximum: 24),
             .foregroundColor: tokens.textSecondary
         ]))
+        changePill.accessibilityLabel = PortfolioStrings.text("Price changes by token") + ", " + text.string
+        text.append(NSAttributedString(string: "  ›", attributes: [.foregroundColor: tokens.textSecondary,
+            .font: PortfolioTheme.font(FontType.amountS, .subheadline, maximum: 24)]))
         changeLabel.attributedText = text
     }
 

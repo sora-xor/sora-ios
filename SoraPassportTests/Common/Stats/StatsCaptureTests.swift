@@ -206,7 +206,7 @@ private final class StatsCaptureHistory: HistoryServiceProtocol {
     private let rows: [Transaction] = {
         let now = Date().timeIntervalSince1970, xor = PortfolioSampleData.xor.id, val = PortfolioSampleData.val.id
         return (0 ..< 46).map { index in
-            let base = TransactionBase(txHash: "0x" + String(format: "%064x", index + 1), blockHash: "0x00", fee: Amount(value: Decimal(string: "0.0007")!),
+            let base = TransactionBase(txHash: "0x" + String(format: "%064x", index + 1), blockHash: "0x00", fee: Amount(value: 700_000_000_000_000),
                                        status: index == 9 ? .failed : .success,
                                        timestamp: "\(Int(now - pow(Double(index) / 46, 1.4) * 29 * 86_400 - 60))")
             let amount = Amount(value: Decimal(index * 7 % 23 + 1))

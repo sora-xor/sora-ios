@@ -24,7 +24,7 @@ import SoraFoundation
 
 /// A network row's XOR balance once its read has finished.
 enum NetworkRowBalance: Equatable {
-    case loaded(String)
+    case loaded(Decimal)
     case unavailable
 }
 
@@ -93,6 +93,7 @@ final class RedesignWalletViewModel {
     // A wallet/network ID survives an address change. Its balance does not.
     private var networkBalances: [NetworkAccount: NetworkRowBalance] = [:]
     private var networkRowsTask: Task<Void, Never>?
+    private var networkRowsActive = false
     private let nexusReadClient: NexusToriiReading
     /// Whether a send can start on a network now, and the check of the account's keys before SORA2's Send opens.
     var canSend: @MainActor (NetworkId) -> Bool = { WalletNetworkAccounts.canSend(on: $0) }
@@ -118,7 +119,10 @@ final class RedesignWalletViewModel {
          editViewService: EditViewServiceProtocol,
          poolsViewModelService: PoolsItemService,
          marketCapService: MarketCapServiceProtocol,
-         selectedNetworkAccounts: @escaping @MainActor () -> [NetworkAccount] = { WalletNetworkAccounts.selectedWallet() },
+         selectedNetworkAccounts: @escaping @MainActor () -> [NetworkAccount] = {
+             // The single-network flows need no network picker or saved network inventory.
+             SettingsManager.shared.nexusEnabled ? WalletNetworkAccounts.selectedWallet() : []
+         },
          nexusReadClient: NexusToriiReading = NexusToriiReadClient()) {
         self.wireframe = wireframe
         self.accountId = accountId
@@ -149,46 +153,42 @@ final class RedesignWalletViewModel {
         self.poolsViewModelService = poolsViewModelService
         self.eventCenter.add(observer: self, dispatchIn: .main)
     }
+
+    deinit {
+        networkRowsTask?.cancel()
+    }
 }
 
 extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     
-    func setupModels() {
-        editViewService.loadModels { [weak editViewService, weak self] isPoolAvailable in
-            guard
-                let editViewService = editViewService,
-                let self = self
-            else { return }
-            
-            var enabledIds = ApplicationConfig.shared.getAvailableApplicationSections()
-            let poolId = Cards.pooledAssets.id
-
-            // The portfolio is always shown: it is not one of the cards Edit view turns on or off.
-            let cards = Cards.allCases.filter { $0 != .liquidAssets }
-            var models = cards.map { card in
-                EnabledViewModel(id: card.id,
-                                 title: card.title,
-                                 state: card.defaultState)
-            }
-
-            if !isPoolAvailable {
-                models.removeAll(where: { $0.id == poolId })
-                enabledIds.removeAll(where: { $0 == poolId } )
-            }
-            
-            editViewService.viewModels = models
-            ApplicationConfig.shared.updateAvailableApplicationSections(cards: enabledIds)
-            
-            DispatchQueue.main.async {
-                if let poolsItem = self.walletItems.first(where: { $0 is PoolsItem }) as? PoolsItem {
-                    poolsItem.isHidden = !enabledIds.contains(Cards.pooledAssets.id)
-                    self.reloadItem?([poolsItem])
+    private func setupModels() {
+        editViewService.loadModels { [weak self] isPoolAvailable in
+            DispatchQueue.main.async { [weak self] in
+                // Card preferences are keyed by the selected wallet at the time of the write.
+                guard let self, SelectedWalletSettings.shared.currentAccount?.address == self.address,
+                      let config = ApplicationConfig.shared else { return }
+                self.editViewService.viewModels = Cards.allCases.compactMap { card in
+                    guard card != .liquidAssets, isPoolAvailable || card != .pooledAssets else { return nil }
+                    return EnabledViewModel(id: card.id, title: card.title, state: card.defaultState)
                 }
+
+                let enabled = config.getAvailableApplicationSections()
+                let poolId = Cards.pooledAssets.id
+                let selected = enabled.contains(poolId)
+                if selected && !isPoolAvailable {
+                    config.updateAvailableApplicationSections(cards: enabled.filter { $0 != poolId })
+                }
+                let hidden = !selected || !isPoolAvailable
+                guard let item = self.walletItems.first(where: { $0 is PoolsItem }) as? PoolsItem,
+                      item.isHidden != hidden else { return }
+                item.isHidden = hidden
+                self.reloadItem?([item])
             }
         }
     }
 
     func closeReferralProgram() {
+        guard SelectedWalletSettings.shared.currentAccount?.address == address else { return }
         var config = ApplicationConfig.shared.getAvailableApplicationSections()
         config.removeAll(where: { $0 == Cards.referralProgram.id })
         ApplicationConfig.shared.updateAvailableApplicationSections(cards: config)
@@ -238,13 +238,12 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     
 
     @MainActor
-    func fetchAssets(completion: @escaping ([SoramitsuTableViewItemProtocol]) -> Void) {
+    func fetchAssets(completion: @escaping ([SoramitsuTableViewItemProtocol]) -> Void = { _ in }) {
         walletItems = buildItems()
         let items = visibleItems()
         setupItems?(items)
         completion(items)
         setupModels()
-        refreshNetworkRows()
     }
 
     @MainActor
@@ -450,7 +449,7 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
         balances[.sora2] = nativeXor(for: accounts)?.decimalValue
         for account in accounts {
             if case let .loaded(quantity) = networkBalances[account] {
-                balances[account.networkId] = Decimal(string: quantity, locale: Locale(identifier: "en_US_POSIX"))
+                balances[account.networkId] = quantity
             }
         }
         return balances
@@ -587,13 +586,29 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
         )
     }
 
+    @MainActor
+    func startNetworkRows() {
+        networkRowsActive = true
+        refreshNetworkRows()
+    }
+
+    @MainActor
+    func stopNetworkRows() {
+        networkRowsActive = false
+        networkRowsTask?.cancel()
+        networkRowsTask = nil
+    }
+
     /// Reloads the other networks' XOR rows for the selected wallet. Account
     /// selection is a privacy boundary: rows and balances of any other wallet
     /// are dropped before anything is read.
     @MainActor
     func refreshNetworkRows() {
         networkRowsTask?.cancel()
-        let accounts = selectedNetworkAccounts()
+        networkRowsTask = nil
+        guard networkRowsActive else { return }
+        let walletId = SelectedWalletSettings.shared.currentAccount?.address
+        let accounts = selectedNetworkAccounts().filter { $0.walletId == walletId }
         networkBalances = networkBalances.filter { accounts.contains($0.key) }
         networkAccounts = accounts
         applyNetworkRows()
@@ -603,20 +618,14 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
         guard !liveAccounts.isEmpty else {
             return
         }
-        let readClient = nexusReadClient
+        let reader = PortfolioNexusBalanceReader(readClient: nexusReadClient)
         networkRowsTask = Task { [weak self] in
             for account in liveAccounts {
-                guard let configuration = NexusNetworkConfiguration.configuration(for: account.networkId) else {
-                    continue
-                }
+                guard !Task.isCancelled, account.walletId == SelectedWalletSettings.shared.currentAccount?.address else { return }
                 let balance: NetworkRowBalance
                 do {
-                    let current = try await readCurrentNexusXorBalance(
-                        account: account,
-                        configuration: configuration,
-                        readClient: readClient
-                    )
-                    balance = .loaded(current.quantity.rawValue)
+                    // Use the portfolio's exact conversion once for the card and both network pickers.
+                    balance = .loaded(try await reader.xorBalance(account: account))
                 } catch {
                     if NexusPortfolioTaskPolicy.isCancellation(error) {
                         return
@@ -639,6 +648,13 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
 
     @MainActor
     private func applyNetworkRows() {
+        let card = portfolioHome.otherNetworksItem
+        guard networkAccounts.contains(where: { $0.networkId != .sora2 }) else {
+            guard !card.rows.isEmpty else { return }
+            card.rows = []
+            reloadItem?([card])
+            return
+        }
         let directory = WalletNetworkDirectory.current
         let main = directory.mainNetwork(walletNetworks: Set(networkAccounts.map(\.networkId)))
         let xor = assetManager.assetInfo(for: WalletAssetId.xor.rawValue)
@@ -676,7 +692,6 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
                     isMain: networkId == main
                 )
             }
-        let card = portfolioHome.otherNetworksItem
         guard card.rows != rows else {
             return
         }
@@ -689,7 +704,7 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
     private func networkBalanceTexts(for accounts: [NetworkAccount]) -> [NetworkId: String] {
         var texts: [NetworkId: String] = [:]
         if let sora2 = nativeXor(for: accounts) {
-            texts[.sora2] = Self.xorText(sora2.stringValue)
+            texts[.sora2] = Self.xorText(sora2.decimalValue)
         }
         for account in accounts {
             if case let .loaded(quantity) = networkBalances[account] {
@@ -699,11 +714,8 @@ extension RedesignWalletViewModel: RedesignWalletViewModelProtocol {
         return texts
     }
 
-    private static func xorText(_ quantity: String) -> String {
-        guard let value = Decimal(string: quantity, locale: Locale(identifier: "en_US_POSIX")) else {
-            return quantity
-        }
-        return NumberFormatter.cryptoAmounts.stringFromDecimal(value) ?? quantity
+    private static func xorText(_ quantity: Decimal) -> String {
+        NumberFormatter.cryptoAmounts.holdingAmountString(quantity)
     }
 
     func showBackupAccount() {
@@ -722,6 +734,12 @@ extension RedesignWalletViewModel: EventVisitorProtocol {
     /// the previous wallet's network rows at once.
     @MainActor
     func processSelectedAccountChanged(event: SelectedAccountChanged) {
-        refreshNetworkRows()
+        if networkRowsActive {
+            refreshNetworkRows()
+        } else if !networkAccounts.isEmpty {
+            networkAccounts = []
+            networkBalances = [:]
+            applyNetworkRows()
+        }
     }
 }

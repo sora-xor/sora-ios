@@ -640,13 +640,28 @@ final class LivePortfolioReadFlowTests: XCTestCase {
         XCTAssertFalse(finishedWithoutVal, "the first pass is not over while a listed token is unread")
     }
 
+    func testAnInvalidLockKeepsTheLastSuccessfulWalletRead() async {
+        let f = make(cached: true)
+        let original = f.cache.reads["wallet-a"]
+        f.reader.value = .success([f.xor: PortfolioRawBalance(free: 9, reserved: 0, frozen: -1)])
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses == 1 }
+        let read = f.cache.reads["wallet-a"]
+        XCTAssertEqual(read?.failed, [.sora2])
+        XCTAssertEqual(read?.lastRead, original?.lastRead)
+        XCTAssertEqual(read?.sora2, original?.sora2)
+        XCTAssertEqual(f.subject.snapshot.holdings.first?.transferable, 5)
+    }
+
     func testAZeroRefreshReplacesSavedHoldingsAndSurvivesAnOfflineRefresh() async {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let f = make(cached: true, store: PortfolioReadStore(defaults: defaults))
         f.reader.value = .success([f.xor: .zero])
         f.subject.refreshAll()
-        await settled(f)
+        await wait { f.subject.finishedPasses == 1 }
         XCTAssertTrue(f.subject.snapshot.holdings.isEmpty)
+        XCTAssertEqual(f.cache.reads["wallet-a"]?.sora2, [:], "A successful empty read is distinct from no read")
+        XCTAssertTrue(f.cache.reads["wallet-a"]?.sora2Coverage?.contains("\(f.xor):18") == true)
         f.reader.value = .failure(LiveReadError.offline)
         f.subject.refreshAll()
         await wait { f.cache.reads["wallet-a"]?.failed == [.sora2] }
@@ -664,6 +679,26 @@ final class PortfolioReadStoreTests: XCTestCase {
         let loaded = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load()?.reads["a"]?.sora2)
         XCTAssertEqual(loaded["valid"]?.free, Decimal(string: "1.234567890123456789"))
         XCTAssertNil(loaded["bad"])
+    }
+
+    func testMalformedAmountsDoNotInflateHoldingsOrLeaveTheWalletLive() throws {
+        let json = """
+        {"wallets":{"a":{"sora2":{"valid":["0","4","1"],"prefix":["42xyz","0","0"],
+         "badLock":["1","0","-9"],"rounded":["1234567890123456789012345678901234567891","0","0"]},
+         "nexus":{"minamoto":"-3","taira":"2"},"lastRead":100}},
+         "usd":{"valid":"0.125","other":"1.9USD","bad":"-2"},"change":{"valid":"-1.5","bad":"2%"}}
+        """
+        defaults.set(Data(json.utf8), forKey: PortfolioReadStore.key)
+        let loaded = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load())
+        let state = try XCTUnwrap(loaded.reads["a"])
+        XCTAssertEqual(state.sora2, ["valid": PortfolioRawBalance(free: 0, reserved: 4, frozen: 1)])
+        XCTAssertEqual(state.nexus, [.taira: 2])
+        XCTAssertEqual(state.failed, [.sora2, .minamoto])
+        let freshness = PortfolioFreshnessPolicy.freshness(lastRead: state.lastRead, failedNetworks: state.failed,
+                                                           now: Date(timeIntervalSinceReferenceDate: 110))
+        XCTAssertEqual(freshness.state, .partial)
+        XCTAssertEqual(loaded.prices.usd, ["valid": Decimal(string: "0.125")!])
+        XCTAssertEqual(loaded.prices.change, ["valid": -1.5])
     }
 
     func testCompressedCacheIsExactAndRejectsDamagedFrames() throws {

@@ -183,6 +183,31 @@ final class PortfolioCoordinator {
 
     // MARK: Info
 
+    func showBreakdown(range: StatsRange, start: TimeInterval?, history: [String: PriceHistory]) {
+        guard let presenter else { return }
+        let rows = PortfolioChartFeed.contributions(viewModel.snapshot, scope: viewModel.state.scope,
+                                                    start: start, history: history)
+        guard !rows.isEmpty else { return }
+        let sheet = PortfolioPickerSheet(title: PortfolioStrings.text("Price changes by token"))
+        let summary = PortfolioChartFeed.Contribution.summary(rows)
+        let amount = summary.total.map(PortfolioFormat.signedFiat) ?? "—"
+        sheet.note = range.title() + " · " + amount + "\n" +
+            PortfolioStrings.text("Your tokens now, at past prices")
+        if summary.hasUnknown {
+            sheet.note = (sheet.note ?? "") + "\n" + PortfolioStrings.text("A dash means the estimate keeps this holding at its current price.")
+        }
+        sheet.options = rows.map { row in
+            let token = row.token
+            return .init(id: token.id, icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
+                         title: token.symbol, subtitle: token.name, value: row.change.map(PortfolioFormat.signedFiat) ?? "—",
+                         detail: nil)
+        }
+        sheet.onPick = { [weak self, weak sheet] id in
+            sheet?.dismiss(animated: true) { self?.showDetail(tokenId: id, holdingId: nil) }
+        }
+        sheet.present(from: presenter)
+    }
+
     func showHowWeCount() {
         guard let presenter else { return }
         let summary = PortfolioAggregator.summary(viewModel.snapshot, scope: viewModel.state.scope)
@@ -348,6 +373,7 @@ final class PortfolioCoordinator {
     func showSwap(holdingId: String) {
         guard let presenter, let holding = viewModel.holding(holdingId) else { return }
         let snapshot = viewModel.snapshot
+        guard PortfolioReadiness.canSwap(holding, in: snapshot) else { return }
         let walletName = snapshot.wallet(holding.walletId)?.name ?? ""
         let sheet = PortfolioSwapSheet(title: PortfolioStrings.swapToken(holding.token.symbol))
         sheet.holding = holding

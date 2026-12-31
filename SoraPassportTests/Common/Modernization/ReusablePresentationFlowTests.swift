@@ -425,6 +425,151 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertNotNil(cell.selector.superview)
     XCTAssertEqual(cell.selector.selectedSegmentIndex, 1)
   }
+  private func sampleIcon() -> UIImage {
+    let size = CGSize(width: 24, height: 24)
+    return UIGraphicsImageRenderer(size: size).image { context in
+      UIColor.red.setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+    }
+  }
+  func testRepeatedRowsDecodeOnceForEachDistinctSourceAndSize() {
+    var calls = 0
+    let icon = sampleIcon()
+    let cache = TokenIconCache { _, _ in calls += 1; return icon }
+    for _ in 0..<100 {
+      _ = cache.image(for: "first")
+      _ = cache.image(for: "other")
+      _ = cache.image(for: "first", diameter: 32)
+      _ = cache.image(for: "first", diameter: 44)
+    }
+    XCTAssertEqual(calls, 4)
+    XCTAssertTrue(cache.cachedImage(for: "first") === icon)
+  }
+  func testIconRenderingLimitsPreserveAspectAndSeparatePortfolioSizes() throws {
+    let source = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 512"><rect width="1024" height="512" fill="red"/></svg>"#
+    let first = try XCTUnwrap(RemoteSerializer.shared.image(with: source))
+    XCTAssertEqual(first.size, CGSize(width: 256, height: 128))
+    XCTAssertTrue(RemoteSerializer.shared.image(with: source) === first)
+    let coin = try XCTUnwrap(PortfolioIconCache.image(for: source, size: 24))
+    XCTAssertEqual(coin.size, CGSize(width: 24, height: 24))
+    XCTAssertTrue(PortfolioIconCache.image(for: source, size: 24) === coin)
+    XCTAssertEqual(PortfolioIconCache.image(for: source, size: 36)?.size, CGSize(width: 36, height: 36))
+    for invalid: CGFloat in [.nan, .infinity, 0, -1, TokenIconDecoder.maximumSide + 1] {
+      XCTAssertNil(PortfolioIconCache.image(for: source, size: invalid))
+    }
+  }
+  func testLargeBitmapUsesABoundedThumbnail() throws {
+    let size = CGSize(width: 2048, height: 1024)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let png = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+      UIColor.blue.setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+    }
+    let source = "data:image/png;base64," + png.base64EncodedString()
+    let rendered = try XCTUnwrap(RemoteSerializer.shared.image(with: source)?.cgImage)
+    XCTAssertEqual(rendered.width, 768)
+    XCTAssertEqual(rendered.height, 384)
+  }
+  func testOversizedIconIsRejectedBeforeDecodingAndFailuresAreNotCached() {
+    var calls = 0
+    let icon = sampleIcon()
+    let cache = TokenIconCache { _, _ in calls += 1; return calls > 1 ? icon : nil }
+    XCTAssertNil(cache.image(for: String(repeating: "a", count: TokenIconDecoder.maximumBytes + 1)))
+    XCTAssertEqual(calls, 0)
+    XCTAssertNil(cache.image(for: "icon"))
+    XCTAssertTrue(cache.image(for: "icon") === icon)
+    XCTAssertEqual(calls, 2)
+  }
+  func testCancellingQueuedIconWorkSkipsDecodingAndAllowsRetry() async {
+    let queue = DispatchQueue(label: "test.token.cancel")
+    let icon = sampleIcon()
+    let reads = expectation(description: "decode once on retry")
+    let cache = TokenIconCache { _, _ in reads.fulfill(); return icon }
+    let model = WalletSvgImageViewModel(svgString: "source", cache: cache, queue: queue)
+    queue.suspend()
+    model.loadImage { _, _ in XCTFail("Cancelled completion") }
+    model.cancel()
+    let delivered = expectation(description: "retry reaches the main thread")
+    model.loadImage { value, _ in
+      XCTAssertTrue(Thread.isMainThread)
+      XCTAssertTrue(value === icon)
+      delivered.fulfill()
+    }
+    queue.resume()
+    await fulfillment(of: [reads, delivered], timeout: 5)
+    XCTAssertTrue(model.image === icon)
+  }
+  func testCancellingDuringDecodeDoesNotDeliverTheOldImage() async {
+    let queue = DispatchQueue(label: "test.token.pending")
+    let started = expectation(description: "decoding")
+    let release = DispatchSemaphore(value: 0)
+    let icon = sampleIcon()
+    let cache = TokenIconCache { _, _ in
+      started.fulfill()
+      _ = release.wait(timeout: .now() + 5)
+      return icon
+    }
+    let model = WalletSvgImageViewModel(svgString: "source", cache: cache, queue: queue)
+    model.loadImage { _, _ in XCTFail("Old image delivered after cancellation") }
+    await fulfillment(of: [started], timeout: 5)
+    model.cancel()
+    release.signal()
+    await drainIconQueue(queue)
+  }
+  private func drainIconQueue(_ queue: DispatchQueue) async {
+    let drained = expectation(description: "all earlier deliveries have run")
+    queue.async { DispatchQueue.main.async { drained.fulfill() } }
+    await fulfillment(of: [drained], timeout: 5)
+  }
+  func testReusingOneCellLeavesOtherRequestsForTheSameModelActive() async {
+    let queue = DispatchQueue(label: "test.token.shared")
+    let icon = sampleIcon()
+    let read = expectation(description: "shared decode")
+    let cache = TokenIconCache { _, _ in read.fulfill(); return icon }
+    let model = WalletSvgImageViewModel(svgString: "source", cache: cache, queue: queue)
+    let first = reviewCell(), second = reviewCell()
+    let item = review("VAL", "1", image: model)
+    queue.suspend()
+    first.set(item: item, context: nil)
+    second.set(item: item, context: nil)
+    first.prepareForReuse()
+    queue.resume()
+    await fulfillment(of: [read], timeout: 5)
+    await drainIconQueue(queue)
+    XCTAssertNil(first.reviewView.assetImageView.image)
+    XCTAssertTrue(second.reviewView.assetImageView.image === icon)
+  }
+  func testFailedReviewIconKeepsItsFallbackOutOfTheSharedCache() async {
+    let queue = DispatchQueue(label: "test.token.fallback")
+    let cache = TokenIconCache { _, _ in nil }
+    let first = sampleIcon(), second = sampleIcon()
+    let a = WalletSvgImageViewModel(svgString: "invalid", fallback: first, cache: cache, queue: queue)
+    let b = WalletSvgImageViewModel(svgString: "invalid", fallback: second, cache: cache, queue: queue)
+    let delivered = expectation(description: "each review retains its own fallback")
+    delivered.expectedFulfillmentCount = 2
+    a.loadImage { image, _ in XCTAssertTrue(image === first); delivered.fulfill() }
+    b.loadImage { image, _ in XCTAssertTrue(image === second); delivered.fulfill() }
+    await fulfillment(of: [delivered], timeout: 5)
+    XCTAssertNil(cache.cachedImage(for: "invalid"))
+  }
+  func testReusedSwapCellCancelsBothOldIconsAndIgnoresLateImages() {
+    let first = ReuseImageLoader(), second = ReuseImageLoader()
+    let item = ConfirmAssetsItem(
+      firstAssetImageModel: .init(imageViewModel: first, amountText: "1", symbol: "XOR"),
+      secondAssetImageModel: .init(imageViewModel: second, amountText: "2", symbol: "VAL"),
+      operationImageName: "Wallet/swapArrow")
+    let cell = ConfirmAssetsCell(style: .default, reuseIdentifier: nil)
+    cell.set(item: item, context: nil)
+    cell.prepareForReuse()
+    first.complete(sampleIcon())
+    second.complete(sampleIcon())
+    XCTAssertEqual(first.cancellations, 1)
+    XCTAssertEqual(second.cancellations, 1)
+    let views = all(ConfirmAssetView.self, in: cell)
+    XCTAssertEqual(views.count, 2)
+    XCTAssertTrue(views.allSatisfy { $0.imageView.image == nil })
+  }
   func testLateImageFromPreviousBindingCannotReplaceCurrentAsset() {
     let cell = reviewCell()
     let old = ReuseImageLoader()
@@ -472,8 +617,9 @@ private final class ReuseImageLoader: WalletImageViewModelProtocol {
   func loadImage(with completionBlock: @escaping (UIImage?, Error?) -> Void) {
     callback = completionBlock
   }
+  private(set) var cancellations = 0
   func complete(_ image: UIImage?) { callback?(image, nil) }
-  func cancel() {}
+  func cancel() { cancellations += 1 }
 }
 
 @MainActor final class NodeContextMenuLifecycleTests: XCTestCase {

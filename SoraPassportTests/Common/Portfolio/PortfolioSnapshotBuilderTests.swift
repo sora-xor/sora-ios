@@ -68,6 +68,138 @@ final class PortfolioSnapshotBuilderTests: XCTestCase {
         XCTAssertEqual(PortfolioAggregator.summary(snapshot, scope: .allWallets).total, 210)
     }
 
+    func testMetadataIsResolvedOncePerSnapshotButVisibilityStaysWalletSpecific() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let one = PortfolioRawBalance(free: 1, reserved: 0, frozen: 0)
+        let wallets = [wallet("A", visible: [xor], ordered: [xor, val], taira: "new"),
+                       wallet("B", taira: "b")]
+        let reads = [
+            "A": PortfolioWalletReadState(sora2: [xor: one, val: one, other: .zero],
+                                          nexus: [.taira: 9], nexusOwners: [.taira: PortfolioWalletReadState.owner("old")]),
+            "B": PortfolioWalletReadState(sora2: [val: one], nexus: [.taira: 2])
+        ]
+        var lookups: [String: Int] = [:]
+        var listed = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
+        let sources = PortfolioSnapshotBuilder.Sources(wallets: wallets, asset: { id in
+            lookups[id, default: 0] += 1
+            return listed[id]
+        }, reads: reads, prices: PortfolioPriceSource(usd: [xor: 2, val: 3]))
+        let settings = PortfolioSnapshotBuilder.Settings(networks: [.sora2, .taira], liveNetworks: [.sora2, .taira],
+                                                         swapsAvailable: true, disclaimerAccepted: false)
+        let snapshot = PortfolioSnapshotBuilder.build(sources, settings: settings, now: now)
+        XCTAssertEqual(lookups, [xor: 1, val: 1])
+        XCTAssertEqual(snapshot.holdings.filter { $0.token.id == val }.map(\.isHidden), [true, false])
+        XCTAssertEqual(snapshot.holdings.filter { $0.network == .taira }.map(\.walletId), ["B"])
+        XCTAssertEqual(PortfolioAggregator.summary(snapshot, scope: .allWallets).total, 5)
+
+        listed[val]?.isBlacklisted = true
+        let next = PortfolioSnapshotBuilder.build(sources, settings: settings, now: now)
+        XCTAssertEqual(lookups, [xor: 2, val: 2])
+        XCTAssertEqual(next.holdings.filter { $0.isBlacklisted }.count, 2)
+        XCTAssertEqual(PortfolioAggregator.summary(next, scope: .allWallets).total, 2)
+    }
+
+    func testPriceRequestsStopOnceCoveredAndOnlyRepeatForNewListedHoldings() {
+        let reserved = PortfolioRawBalance(free: 0, reserved: 2, frozen: 0)
+        var reads = ["A": PortfolioWalletReadState(sora2: [val: reserved, other: .zero]),
+                     "B": PortfolioWalletReadState(sora2: [val: reserved])]
+        var visits = 0
+        let ids = [val, val, xor, other, "unused"].lazy.map { id in
+            visits += 1
+            return id
+        }
+        let first = PortfolioPriceSource.requestedIds(in: ids, reads: reads)
+        XCTAssertEqual(first, [val, xor])
+        XCTAssertEqual(visits, 3)
+        let asked = Set(first)
+        XCTAssertTrue(PortfolioPriceSource.requestedIds(in: ids, reads: reads, after: asked).isEmpty)
+        XCTAssertEqual(visits, 3)
+        reads["B"]?.sora2 = ["unlisted": reserved]
+        XCTAssertTrue(PortfolioPriceSource.requestedIds(in: ids, reads: reads, after: asked).isEmpty)
+        reads["B"]?.sora2 = [other: reserved]
+        XCTAssertEqual(PortfolioPriceSource.requestedIds(in: ids, reads: reads, after: asked), [val, xor, other])
+    }
+
+    func testPriceAnswerClearsWithdrawnQuotesAndUnusableChanges() throws {
+        let now = Date(timeIntervalSince1970: 10_000)
+        var prices = PortfolioPriceSource(usd: ["removed": 9, xor: 1, val: 2], change: [val: 5])
+        let quote = try PIQuantity("3.25")
+        let info = PriceInfo(fiatData: [
+            .init(id: xor, priceUsd: quote), .init(id: val, priceUsd: quote),
+            .init(id: val, priceUsd: nil), .init(id: other, priceUsd: try PIQuantity("0")),
+            .init(id: "badChange", priceUsd: quote)
+        ], marketCapInfo: [
+            .init(assetId: xor, hourDelta: -5), .init(assetId: val, hourDelta: 3),
+            .init(assetId: "badChange", hourDelta: .nan)
+        ])
+        prices.update(from: info, now: now)
+        XCTAssertEqual(prices.usd, [xor: 3.25, "badChange": 3.25])
+        XCTAssertEqual(prices.change, [xor: -5])
+        XCTAssertEqual(prices.readAt, now)
+        XCTAssertNil(prices.asOf)
+    }
+
+    func testFailedPriceReadsKeepTheOriginalAgeAndRecoveryReplacesTheSnapshot() throws {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let original = now.addingTimeInterval(-90)
+        var prices = PortfolioPriceSource(usd: [xor: 2], readAt: original)
+        prices.update(from: nil, now: now)
+        prices.update(from: PriceInfo(fiatData: [], marketCapInfo: []), now: now.addingTimeInterval(1))
+        XCTAssertEqual(prices.usd, [xor: 2])
+        XCTAssertEqual(prices.asOf, original)
+        XCTAssertEqual(prices.readAt, original)
+
+        let info = PriceInfo(fiatData: [.init(id: val, priceUsd: try PIQuantity("7"))], marketCapInfo: [])
+        prices.update(from: info, now: now)
+        XCTAssertEqual(prices.usd, [val: 7])
+        XCTAssertEqual(prices.readAt, now)
+        XCTAssertNil(prices.asOf)
+    }
+
+    func testOnlyHeldBalancesAreRetainedWithoutDroppingReservedOrLockedTokens() throws {
+        let reserved = PortfolioRawBalance(free: 0, reserved: 7, frozen: 0)
+        let locked = PortfolioRawBalance(free: 3, reserved: 0, frozen: 5)
+        let rows = [xor: PortfolioRawBalance.zero, val: reserved, other: locked]
+        let held = try PortfolioWalletReadState.heldBalances(rows)
+        XCTAssertEqual(held, [val: reserved, other: locked])
+        XCTAssertEqual(held[other]?.transferable, 0)
+        XCTAssertEqual(try PortfolioWalletReadState.heldBalances([xor: .zero]), [:])
+    }
+
+    func testInvalidLiveBalancesFailTheReadInsteadOfMakingFundsTransferable() {
+        for row in [PortfolioRawBalance(free: 1, reserved: 0, frozen: -1),
+                    PortfolioRawBalance(free: -1, reserved: 2, frozen: 0),
+                    PortfolioRawBalance(free: 2, reserved: -1, frozen: 0),
+                    PortfolioRawBalance(free: .nan, reserved: 0, frozen: 0)] {
+            XCTAssertThrowsError(try PortfolioWalletReadState.heldBalances([xor: .zero, val: row]))
+        }
+    }
+
+    @MainActor
+    func testRepeatedRosterEntriesCannotCountAWalletTwice() {
+        let saved = [wallet("B"), wallet("A"), wallet("B", visible: [], ordered: [val])]
+        func account(_ id: String, _ network: NetworkId) -> NetworkAccount {
+            NetworkAccount(walletId: id, networkId: network, derivationVersion: 1, publicKey: Data(),
+                           address: "\(id)-\(network.rawValue)")
+        }
+        let wallets = LivePortfolioDataSource.firstFrameWallets(
+            saved: saved, selected: "A",
+            stored: { [account("A", .taira), account("B", .minamoto), account("B", .taira), account("B", .sora2)] },
+            shown: [.sora2, .taira])
+        XCTAssertEqual(wallets.map(\.id), ["B", "A"])
+        XCTAssertEqual(wallets.map(\.order), [0, 1])
+        XCTAssertEqual(wallets.map(\.isSelected), [false, true])
+        XCTAssertNil(wallets.first?.orderedAssetIds)
+        XCTAssertEqual(wallets.first?.addresses, [.taira: "B-taira"])
+        XCTAssertEqual(wallets.last?.addresses, [.taira: "A-taira"])
+
+        let incomplete = LivePortfolioDataSource.firstFrameWallets(
+            saved: saved, selected: "A",
+            stored: { [account("A", .sora2), account("B", .sora2), account("C", .sora2)] },
+            shown: [.sora2])
+        XCTAssertTrue(incomplete.isEmpty, "A duplicate cannot stand in for a newly imported wallet")
+    }
+
     func testOldPricesKeepTheirValueButLoseTheir24HourChange() {
         let now = Date(timeIntervalSince1970: 10_000)
         func build(_ prices: PortfolioPriceSource) -> PortfolioSnapshot {

@@ -399,7 +399,7 @@ final class PortfolioDetailViewController: UIViewController {
         }
         primary.isEnabled = panel.primary.isEnabled
         stack.addArrangedSubview(primary)
-        if let reason = panel.primary.reason {
+        if let reason = panel.primary.reason, reason != panel.route.text {
             stack.addArrangedSubview(reasonLabel(reason))
         }
         let secondary = UIStackView()
@@ -412,7 +412,7 @@ final class PortfolioDetailViewController: UIViewController {
                 self?.onAction?(action.kind, panel.holdingId)
             }
             secondary.addArrangedSubview(button)
-            if let reason = action.reason { reasons.append("\(action.title): \(reason)") }
+            if let reason = action.reason, reason != panel.route.text { reasons.append("\(action.title): \(reason)") }
         }
         stack.addArrangedSubview(secondary)
         reasons.forEach { stack.addArrangedSubview(reasonLabel($0)) }
@@ -465,6 +465,10 @@ final class PortfolioDetailViewController: UIViewController {
             polkaswapStack.addArrangedSubview(label)
         }
         let action = model.polkaswap.action
+        if action.kind == .swap, let id = model.polkaswap.holdingId,
+           let source = model.holdings.first(where: { $0.id == id && !$0.isSelected }) {
+            polkaswapStack.addArrangedSubview(reasonLabel(source.walletName + " · " + source.availability))
+        }
         // A raised pad: the holding's own action above is the page's one slab of red glass.
         let button = PortfolioSecondaryButton(action: action) { [weak self] in
             guard let self else { return }
@@ -505,6 +509,7 @@ final class PortfolioDetailHoldingRow: UIControl {
     private let separator = UIView()
     private let badge = PortfolioTokenIconView(size: 36)
     private let title = UILabel.portfolio(FontType.textBoldM, .body, maximum: 30)
+    private let availability = UILabel.portfolio(FontType.textXS, .caption1, lines: 0, maximum: 24)
     private let dot = UIView()
     private let subtitle = UILabel.portfolio(FontType.textS, .subheadline, color: PortfolioTheme.textSecondary, maximum: 26)
     private let tagView = PortfolioTagView()
@@ -542,7 +547,7 @@ final class PortfolioDetailHoldingRow: UIControl {
         let balanceLine = UIStackView(arrangedSubviews: [title, UIView(), right])
         balanceLine.spacing = 6
         balanceLine.alignment = .top
-        let texts = UIStackView(arrangedSubviews: [balanceLine, subtitleLine])
+        let texts = UIStackView(arrangedSubviews: [balanceLine, subtitleLine, availability])
         texts.axis = .vertical
         texts.spacing = 3
         let main = UIStackView(arrangedSubviews: [badge, texts])
@@ -590,6 +595,9 @@ final class PortfolioDetailHoldingRow: UIControl {
         } else {
             tagView.isHidden = true
         }
+        availability.text = holding.availability
+        availability.textColor = tokens.textSecondary
+        availability.isHidden = holding.isSelected
         amount.text = holding.amount
         amount.textColor = tokens.textPrimary
         value.text = holding.value

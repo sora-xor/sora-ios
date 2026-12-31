@@ -26,6 +26,7 @@ struct PortfolioDetailModel: Equatable {
         let amount: String
         /// The dollar value under it, empty without a price or on a testnet.
         let value: String
+        let availability: String
         let tag: PortfolioTag?
         let isSelected: Bool
         let accessibilityLabel: String
@@ -113,12 +114,14 @@ enum PortfolioDetailPresenter {
             let value = PortfolioPresenter.holdingValueText(holding)
             let numbers = PortfolioPresenter.rowNumbers(value: value, amount: amount)
             let network = PortfolioStrings.networkName(holding.network)
+            let availability = PortfolioStrings.transferable + " " + PortfolioFormat.amount(holding.transferable)
+                + (holding.locked > 0 ? " · " + PortfolioStrings.locked + " " + PortfolioFormat.amount(holding.locked) : "")
             return .init(id: holding.id, network: holding.network, walletName: wallet,
                          walletSlot: walletSlots[holding.walletId], amount: numbers.value, value: numbers.detail,
-                         tag: PortfolioPresenter.tag(for: holding, snapshot: snapshot),
+                         availability: availability, tag: PortfolioPresenter.tag(for: holding, snapshot: snapshot),
                          isSelected: holding.id == selectedId,
                          accessibilityLabel: "\(network), \(wallet), "
-                             + PortfolioPresenter.spokenNumbers(value: value, amount: amount))
+                             + PortfolioPresenter.spokenNumbers(value: value, amount: amount) + ", " + availability)
         }
 
         let panel = panel(for: selected, snapshot: snapshot)
@@ -145,9 +148,9 @@ enum PortfolioDetailPresenter {
             var amount: Decimal = 0
             var isSwapReady = false
 
-            mutating func add(_ holding: PortfolioHolding, swapsAvailable: Bool) {
+            mutating func add(_ holding: PortfolioHolding, snapshot: PortfolioSnapshot) {
                 amount += holding.amount
-                isSwapReady = isSwapReady || PortfolioReadiness.evaluate(holding, swapsAvailable: swapsAvailable) == .ready
+                isSwapReady = isSwapReady || PortfolioReadiness.canSwap(holding, in: snapshot)
             }
         }
 
@@ -155,7 +158,7 @@ enum PortfolioDetailPresenter {
         // Holdings are already largest first, including the order of equal-valued entries.
         for holding in holdings {
             balances[holding.network, default: NetworkBalance(largestHoldingId: holding.id)]
-                .add(holding, swapsAvailable: snapshot.swapsAvailable)
+                .add(holding, snapshot: snapshot)
         }
         let largest = balances.values.map(\.amount).max() ?? 0
         return PortfolioNetwork.ordered(Array(balances.keys), directory: snapshot.directory).compactMap { network in
@@ -175,6 +178,9 @@ enum PortfolioDetailPresenter {
                                             networkIsLive: snapshot.liveNetworks.contains(holding.network))
         let route: PortfolioDetailModel.Route
         switch readiness {
+        case .ready where plan.primary.unavailableReason != nil:
+            route = .init(network: holding.network, style: .notListed,
+                          text: plan.primary.unavailableReason.map(reason(for:)) ?? PortfolioStrings.reasonNothingTransferable)
         case .ready:
             route = .init(network: holding.network, style: .ready, text: PortfolioStrings.readyOnSora2)
         case .notTradable:
@@ -226,7 +232,10 @@ enum PortfolioDetailPresenter {
 
     static func polkaswapCard(holdings: [PortfolioHolding], selectedId: String?,
                               snapshot: PortfolioSnapshot) -> PortfolioDetailModel.PolkaswapCard {
-        let sora2 = holdings.first { $0.id == selectedId && $0.network == .sora2 } ?? holdings.first { $0.network == .sora2 }
+        let sora2 = holdings.first { $0.id == selectedId && PortfolioReadiness.canSwap($0, in: snapshot) }
+            ?? holdings.first { PortfolioReadiness.canSwap($0, in: snapshot) }
+            ?? holdings.first { $0.id == selectedId && $0.network == .sora2 }
+            ?? holdings.first { $0.network == .sora2 }
         let walletName = sora2.flatMap { snapshot.wallet($0.walletId)?.name } ??
             snapshot.selectedWallet?.name ?? ""
         let checks: [PortfolioDetailModel.Check] = [
@@ -237,12 +246,20 @@ enum PortfolioDetailPresenter {
                     : PortfolioStrings.text("You see the Polkaswap disclaimer before your first swap"),
                   isMet: snapshot.swapDisclaimerAccepted)
         ]
-        let ready = sora2.map { PortfolioReadiness.evaluate($0, swapsAvailable: snapshot.swapsAvailable) == .ready } ?? false
+        let ready = sora2.map { PortfolioReadiness.canSwap($0, in: snapshot) } ?? false
+        let reason: String
+        if let sora2 {
+            if !snapshot.liveNetworks.contains(.sora2) {
+                reason = PortfolioStrings.reasonNotLive(PortfolioStrings.networkName(.sora2))
+            } else {
+                reason = sora2.transferable <= 0 ? PortfolioStrings.reasonNothingTransferable : PortfolioStrings.notListed
+            }
+        } else { reason = PortfolioStrings.polkaswapRunsOnSora2 }
         let action = PortfolioDetailModel.Action(
             kind: ready ? .swap : .receiveOnSora2,
             title: ready ? PortfolioStrings.openPolkaswap : PortfolioStrings.receiveOnSora2,
             isEnabled: true,
-            reason: ready ? nil : (sora2 == nil ? PortfolioStrings.polkaswapRunsOnSora2 : PortfolioStrings.notListed)
+            reason: ready ? nil : reason
         )
         return .init(holdingId: sora2?.id, checks: checks, action: action)
     }

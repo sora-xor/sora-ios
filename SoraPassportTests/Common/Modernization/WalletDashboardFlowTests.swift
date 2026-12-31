@@ -45,7 +45,10 @@ final class WalletDashboardFlowTests: XCTestCase {
         model.view = view
         return Fixture(model: model, route: route, view: view, edit: edit, pools: pools, source: source)
     }
-    private func load(_ f: Fixture) { f.model.fetchAssets { _ in } }
+    private func load(_ f: Fixture) {
+        f.model.fetchAssets()
+        f.model.startNetworkRows()
+    }
     private func row<T>(_ type: T.Type, _ f: Fixture) throws -> T { try XCTUnwrap(f.model.walletItems.compactMap { $0 as? T }.first) }
     private func displayed(_ f: Fixture) -> [SoramitsuTableViewItemProtocol] { var rows: [SoramitsuTableViewItemProtocol] = []; f.model.setupItems = { rows = $0 }; f.model.updateItems(); return rows }
     private func wait() async { try? await Task.sleep(nanoseconds: 30_000_000) }
@@ -83,11 +86,31 @@ final class WalletDashboardFlowTests: XCTestCase {
     func testEditViewHasNoAssetsSwitchUnderThePortfolio() async { let f = make(); load(f); f.edit.completion?(true); await wait(); XCTAssertFalse(f.edit.viewModels.contains { $0.id == Cards.liquidAssets.id }); XCTAssertTrue(f.edit.viewModels.contains { $0.id == Cards.referralProgram.id }) }
     func testPortfolioHomeReadsOnlyWhileVisible() { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.loadViewIfNeeded(); XCTAssertEqual(f.source.starts, 0); screen.viewWillAppear(false); screen.viewDidAppear(false); XCTAssertEqual(f.source.starts, 1); XCTAssertEqual(f.source.stops, 0); screen.viewDidDisappear(false); XCTAssertEqual(f.source.stops, 1) }
     func testPortfolioRefreshesWhenTheAssetListCloses() async { let f = make(); load(f); f.model.updateAssets(updatedSection: .pools); await wait(); XCTAssertEqual(f.source.refreshes, 0); f.model.updateAssets(updatedSection: .assets); await wait(); XCTAssertEqual(f.source.refreshes, 1) }
-    func testPortfolioHomeRunsUnderTheStatusBar() { do { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.additionalSafeAreaInsets.top = 47; let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)); window.rootViewController = screen; window.isHidden = false; screen.view.layoutIfNeeded(); let table = screen.view.subviews.first { $0 is SoramitsuTableView }; XCTAssertGreaterThan(screen.view.safeAreaInsets.top, 0); XCTAssertEqual(table?.frame.minY ?? -1, 0, accuracy: 0.5); window.isHidden = true } }
-    func testTheHerosRingsCrossBothPagesOfAWideScreen() throws {
+    private func show(_ screen: RedesignWalletViewController, size: CGSize) async -> UIWindow {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = screen
+        window.isHidden = false
+        // Let UIKit finish presenting this test window before resizing or hiding it.
+        await waitUntil { screen.viewModel.portfolioHome.heroItem.isSkyVisible }
+        screen.view.layoutIfNeeded()
+        return window
+    }
+
+    func testPortfolioHomeRunsUnderTheStatusBar() async {
+        let f = make()
+        let screen = RedesignWalletViewController(viewModel: f.model)
+        f.model.view = screen
+        screen.additionalSafeAreaInsets.top = 47
+        let window = await show(screen, size: CGSize(width: 390, height: 844))
+        defer { window.isHidden = true }
+        let table = screen.view.subviews.first { $0 is SoramitsuTableView }
+        XCTAssertGreaterThan(screen.view.safeAreaInsets.top, 0)
+        XCTAssertEqual(table?.frame.minY ?? -1, 0, accuracy: 0.5)
+    }
+    func testTheHerosRingsCrossBothPagesOfAWideScreen() async throws {
         let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669)); window.rootViewController = screen
-        window.isHidden = false; defer { window.isHidden = true }
+        let window = await show(screen, size: CGSize(width: 951, height: 669))
+        defer { window.isHidden = true }
         screen.view.layoutIfNeeded()
         try XCTSkipUnless(screen.view.bounds.width == 951, "this host does not lay a window out at the open screen's size")
         XCTAssertTrue(screen.isTwoPage)
@@ -98,10 +121,53 @@ final class WalletDashboardFlowTests: XCTestCase {
         XCTAssertFalse(screen.isTwoPage); XCTAssertTrue(left.clipsToBounds)
         XCTAssertEqual(f.model.portfolioHome.heroItem.skyOverhang, 0)
     }
+    func testBurstBindsEachChangedCardOnceWithItsLatestValue() async throws {
+        let f = make()
+        let screen = RedesignWalletViewController(viewModel: f.model)
+        f.model.view = screen
+        let window = await show(screen, size: CGSize(width: 390, height: 844))
+        defer { window.isHidden = true }
+        let first = DashboardTestItem(), second = DashboardTestItem()
+        // The home sends its own list again once its background checks finish. This screen shows only the two cards.
+        let showItems = try XCTUnwrap(f.model.setupItems)
+        f.model.setupItems = nil
+        showItems([first, second])
+        await waitUntil { !first.bindings.isEmpty && !second.bindings.isEmpty }
+        first.bindings = []
+        second.bindings = []
+        for value in 1...100 {
+            first.value = value
+            f.model.reloadItem?([first])
+        }
+        second.value = 42
+        f.model.reloadItem?([second, first])
+        await waitUntil { !second.bindings.isEmpty }
+        XCTAssertEqual(first.bindings, [100])
+        XCTAssertEqual(second.bindings, [42])
+        first.value = 101
+        f.model.reloadItem?([first])
+        await waitUntil { first.bindings.last == 101 }
+        XCTAssertEqual(first.bindings, [100, 101])
+    }
     func testRealDashboardControllerLoadsOnlyOneTableAndBindsItsModel() { let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen; screen.loadViewIfNeeded(); screen.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844); screen.view.layoutIfNeeded(); XCTAssertEqual(screen.view.subviews.filter { $0 is SoramitsuTableView }.count, 1); XCTAssertEqual(f.model.walletItems.count, 4) }
     func testPortfolioRouterForwardsSendToTheWalletNetworkChoice() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSend(from: f.view); XCTAssertEqual(f.route.calls, ["showSend"]) }
     func testPortfolioReceiveForwardsTheSelectedAddressAndName() { let f = make(); PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view); XCTAssertEqual(f.route.qrAddress, owner.address); XCTAssertEqual(f.route.qrName, owner.username) }
     func testPortfolioReceiveWithNoAccountDoesNotOpenAnEmptyQR() { let f = make(); SelectedWalletSettings.shared.commitInternalValue(nil); PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view); XCTAssertTrue(f.route.calls.isEmpty) }
+    /// The home draws its own header. A navigation bar over it is see-through until the page scrolls, which VoiceOver
+    /// does by itself, and it takes the touches meant for the wallet button even while nobody can see it.
+    func testPortfolioHomeHasNoNavigationBarAndTheTokenPageKeepsItsOwn() {
+        let f = make(); let screen = RedesignWalletViewController(viewModel: f.model); f.model.view = screen
+        // The Wallet tab as `MainTabBarViewFactory` builds it.
+        let navigation = SoraNavigationController(); navigation.navigationBar.isHidden = true; navigation.viewControllers = [screen]
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)); window.rootViewController = navigation
+        window.isHidden = false; defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        XCTAssertTrue(navigation.isNavigationBarHidden, "The bar covers the wallet button and the rings")
+        navigation.pushViewController(UIViewController(), animated: false); window.layoutIfNeeded()
+        XCTAssertFalse(navigation.isNavigationBarHidden); XCTAssertFalse(navigation.navigationBar.isHidden, "The token page needs its back button")
+        navigation.popViewController(animated: false); window.layoutIfNeeded()
+        XCTAssertTrue(navigation.isNavigationBarHidden, "The bar stayed over the home after Back")
+    }
     func testRetainedDashboardCannotCombineNewWalletWithOldReceiveServices() throws {
         let f = make()
         let key = Data(repeating: 11, count: 32)
@@ -111,6 +177,48 @@ final class WalletDashboardFlowTests: XCTestCase {
         SelectedWalletSettings.shared.commitInternalValue(other)
         PortfolioWalletRouter(wallet: f.model).showSora2Receive(from: f.view)
         XCTAssertTrue(f.route.calls.isEmpty)
+    }
+
+    func testLateAvailabilityCannotDisablePoolsForTheNextWallet() async {
+        let f = make()
+        load(f)
+        let next = AccountItem(address: "other-wallet", cryptoType: owner.cryptoType, networkType: owner.networkType,
+                               username: "Other wallet", publicKeyData: Data(repeating: 11, count: 32),
+                               settings: owner.settings, order: 1, isSelected: true)
+        SelectedWalletSettings.shared.commitInternalValue(next)
+        let cards = [Cards.pooledAssets.id, Cards.referralProgram.id]
+        ApplicationConfig.shared.updateAvailableApplicationSections(cards: cards)
+        let original = ApplicationConfig.shared.getAvailableApplicationSections()
+        f.edit.completion?(false)
+        f.model.closeReferralProgram()
+        await wait()
+        XCTAssertEqual(ApplicationConfig.shared.getAvailableApplicationSections(), original)
+        XCTAssertTrue(f.edit.viewModels.isEmpty)
+    }
+
+    func testUnchangedAvailabilityDoesNotRewritePreferencesOrReloadTheCard() async {
+        let f = make()
+        load(f)
+        var reloads = 0
+        f.model.reloadItem = { _ in reloads += 1 }
+        f.edit.completion?(true)
+        await waitUntil { !f.edit.viewModels.isEmpty }
+        XCTAssertNil(UserDefaults.standard.object(forKey: "enabledCardIdentifiers"))
+        XCTAssertEqual(reloads, 0)
+    }
+}
+
+private final class DashboardTestItem: NSObject, SoramitsuTableViewItemProtocol {
+    var cellType: AnyClass { DashboardTestCell.self }
+    var value = 0
+    var bindings = [Int]()
+    func itemHeight(forWidth width: CGFloat, context: SoramitsuTableViewContext?) -> CGFloat { 44 }
+}
+
+private final class DashboardTestCell: SoramitsuTableViewCell, SoramitsuTableViewCellProtocol {
+    func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
+        guard let item = item as? DashboardTestItem else { return }
+        item.bindings.append(item.value)
     }
 }
 
@@ -391,17 +499,39 @@ extension WalletDashboardFlowTests {
         let reader = DashboardNetworkReader(), account = try networkAccount(.taira)
         let f = make(networkAccounts: { [account] }, reader: reader)
         load(f)
-        await waitForNetwork { reader.accounts.count == 1 }
+        await waitUntil { reader.accounts.count == 1 }
         publishTaira("5", to: f)
         await wait()
         XCTAssertEqual(reader.accounts.count, 1, "The first amounts only set the baseline")
         publishTaira("25000", to: f)
-        await waitForNetwork { reader.accounts.count == 2 }
+        await waitUntil { reader.accounts.count == 2 }
         publishTaira("25000", to: f)
         await wait()
         XCTAssertEqual(reader.accounts.count, 2, "No new read for an unchanged amount")
         publishTaira(nil, to: f)
-        await waitForNetwork { reader.accounts.count == 3 }
+        await waitUntil { reader.accounts.count == 3 }
+    }
+
+    func testAnotherWalletsBalanceDoesNotRereadTheSelectedNetwork() async throws {
+        let reader = DashboardNetworkReader(), account = try networkAccount(.taira)
+        let f = make(networkAccounts: { [account] }, reader: reader)
+        load(f)
+        await waitUntil { reader.accounts.count == 1 }
+        var renders = 0
+        f.model.reloadItem = { _ in renders += 1 }
+        let wallets = [PortfolioFixtures.wallet(owner.address, "Mine", order: 0, selected: true, networks: [.taira]),
+                       PortfolioFixtures.wallet("other", "Other", order: 1, networks: [.taira])]
+        for value in ["10", "50"] {
+            let holdings = [PortfolioFixtures.holding(owner.address, .taira, PortfolioFixtures.xor, "5"),
+                            PortfolioFixtures.holding("other", .taira, PortfolioFixtures.xor, value)]
+            f.source.snapshot = PortfolioSnapshot(wallets: wallets, holdings: holdings, networks: [.taira],
+                                                  swapsAvailable: false, swapDisclaimerAccepted: false,
+                                                  liveNetworks: [.taira])
+            f.source.onChange?(f.source.snapshot)
+        }
+        await wait()
+        XCTAssertGreaterThan(renders, 0)
+        XCTAssertEqual(reader.accounts, [account.address])
     }
     /// Its rows are the selected wallet's, so they never sit under another wallet's numbers.
     func testOtherNetworksCardFollowsTheScope() {
@@ -430,7 +560,7 @@ extension WalletDashboardFlowTests {
         XCTAssertNil(card.walletName)
         XCTAssertGreaterThan(card.itemHeight(forWidth: 390, context: nil), 0)
     }
-    private func waitForNetwork(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<300 {
             if condition() { return }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -459,19 +589,101 @@ extension WalletDashboardFlowTests {
         reader.hold = true
         let fixture = make(networkAccounts: { [account] }, reader: reader)
         load(fixture)
-        await waitForNetwork { reader.pending.count == 1 }
+        await waitUntil { reader.pending.count == 1 }
         XCTAssertEqual(networkRows(fixture).first?.amount, "")
         reader.release()
-        await waitForNetwork { networkRows(fixture).first?.amount.contains("XOR") == true }
+        await waitUntil { networkRows(fixture).first?.amount.contains("XOR") == true }
         XCTAssertEqual(reader.accounts, [account.address])
         XCTAssertEqual(networkRows(fixture).first?.amount, "12.5 XOR")
+    }
+    func testNetworkRowsOnlyReadWhileVisibleAndCancelBeforeSendingTheAddress() async throws {
+        let account = try networkAccount(.taira), reader = DashboardNetworkReader()
+        var selections = 0
+        reader.holdDefinition = true
+        defer { reader.release() }
+        let f = make(networkAccounts: { selections += 1; return [account] }, reader: reader)
+        let screen = RedesignWalletViewController(viewModel: f.model)
+        f.model.view = screen
+        screen.loadViewIfNeeded()
+        XCTAssertEqual(selections, 0)
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        await waitUntil { reader.pending.count == 1 }
+        XCTAssertEqual(selections, 1)
+        screen.beginAppearanceTransition(false, animated: false)
+        screen.endAppearanceTransition()
+        f.model.refreshNetworkRows()
+        reader.holdDefinition = false
+        reader.release()
+        await wait()
+        XCTAssertEqual(reader.definitions, 1)
+        XCTAssertTrue(reader.accounts.isEmpty)
+        XCTAssertEqual(selections, 1)
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        await waitUntil { self.networkRows(f).first?.amount == "12.5 XOR" }
+        XCTAssertEqual(reader.accounts, [account.address])
+        screen.beginAppearanceTransition(false, animated: false)
+        screen.endAppearanceTransition()
+    }
+
+    func testSupersededRefreshesDoNotStartNetworkReads() async throws {
+        let account = try networkAccount(.taira), reader = DashboardNetworkReader()
+        let f = make(networkAccounts: { [account] }, reader: reader)
+        load(f)
+        for _ in 0..<99 { f.model.refreshNetworkRows() }
+        await waitUntil { self.networkRows(f).first?.amount == "12.5 XOR" }
+        XCTAssertEqual(reader.definitions, 1)
+        XCTAssertEqual(reader.accounts, [account.address])
+    }
+
+    func testAnAccountFromAnotherWalletCannotBeDisplayedOrQueried() async throws {
+        let account = try networkAccount(.taira), reader = DashboardNetworkReader()
+        let foreign = NetworkAccount(walletId: "other", networkId: account.networkId, derivationVersion: 1,
+                                     publicKey: account.publicKey, address: account.address)
+        let f = make(networkAccounts: { [foreign] }, reader: reader)
+        load(f)
+        await wait()
+        XCTAssertTrue(networkRows(f).isEmpty)
+        XCTAssertEqual(reader.definitions, 0)
+    }
+
+    func testTinyPositiveXorBalanceRemainsDistinctFromZeroOnTheCardAndPicker() async throws {
+        let accounts = try [networkAccount(.sora2), networkAccount(.taira)]
+        let reader = DashboardNetworkReader()
+        reader.quantity = "0.000000001"
+        let f = make(networkAccounts: { accounts }, reader: reader)
+        load(f)
+        await waitUntil { self.networkRows(f).first?.amount.isEmpty == false }
+        let tiny = AmountThreshold.written(step: "0.001")
+        let row = try XCTUnwrap(networkRows(f).first)
+        XCTAssertEqual(row.amount, "\(tiny) XOR")
+        let view = PortfolioNetworkAssetRowView()
+        view.configure(row)
+        XCTAssertTrue(view.accessibilityLabel?.contains(AmountThreshold.spoken(row.amount)) == true)
+        XCTAssertEqual(try receiveChoice(f, network: .taira).balance, tiny)
+        reader.quantity = "0"
+        f.model.refreshNetworkRows()
+        await waitUntil { self.networkRows(f).first?.amount == "0 XOR" }
+        XCTAssertEqual(try receiveChoice(f, network: .taira).balance, "0")
+    }
+
+    func testRoundedNetworkBalanceIsUnavailableOnBothTheCardAndPicker() async throws {
+        let accounts = try [networkAccount(.sora2), networkAccount(.taira)]
+        let reader = DashboardNetworkReader()
+        reader.quantity = String(repeating: "9", count: 45)
+        let f = make(networkAccounts: { accounts }, reader: reader)
+        load(f)
+        await waitUntil { self.networkRows(f).first?.amount.isEmpty == false }
+        XCTAssertEqual(networkRows(f).first?.amount, WalletUX.balanceUnavailableText)
+        XCTAssertNil(try receiveChoice(f, network: .taira).balance)
     }
     func testNetworkBalanceFailureIsUnavailableAndNeverInventsZero() async throws {
         let account = try networkAccount(.taira), reader = DashboardNetworkReader()
         reader.failure = NexusToriiError.invalidResponse
         let fixture = make(networkAccounts: { [account] }, reader: reader)
         load(fixture)
-        await waitForNetwork { networkRows(fixture).first?.amount == WalletUX.balanceUnavailableText }
+        await waitUntil { networkRows(fixture).first?.amount == WalletUX.balanceUnavailableText }
         XCTAssertFalse(networkRows(fixture).first?.amount.contains("0 XOR") ?? true)
     }
     func testCancelledNetworkBalanceReadDoesNotBecomeAnUnavailableBalance() async throws {
@@ -479,7 +691,7 @@ extension WalletDashboardFlowTests {
         reader.failure = CancellationError()
         let fixture = make(networkAccounts: { [account] }, reader: reader)
         load(fixture)
-        await waitForNetwork { reader.definitions == 1 }
+        await waitUntil { reader.definitions == 1 }
         for _ in 0..<3 { await Task.yield() }
         XCTAssertEqual(networkRows(fixture).first?.amount, "")
     }
@@ -488,10 +700,10 @@ extension WalletDashboardFlowTests {
         reader.failure = NexusToriiError.invalidResponse
         let fixture = make(networkAccounts: { [account] }, reader: reader)
         load(fixture)
-        await waitForNetwork { networkRows(fixture).first?.amount == WalletUX.balanceUnavailableText }
+        await waitUntil { networkRows(fixture).first?.amount == WalletUX.balanceUnavailableText }
         reader.failure = nil; reader.quantity = "27.125"
         fixture.model.refreshNetworkRows()
-        await waitForNetwork { networkRows(fixture).first?.amount == "27.125 XOR" }
+        await waitUntil { networkRows(fixture).first?.amount == "27.125 XOR" }
         XCTAssertEqual(reader.accounts, [account.address])
     }
     func testSwitchingWalletsDropsRowsBeforeAnOlderBalanceCanComplete() async throws {
@@ -500,7 +712,7 @@ extension WalletDashboardFlowTests {
         reader.hold = true
         let fixture = make(networkAccounts: { accounts }, reader: reader)
         load(fixture)
-        await waitForNetwork { reader.pending.count == 1 }
+        await waitUntil { reader.pending.count == 1 }
         accounts = []
         SelectedWalletSettings.shared.commitInternalValue(nil)
         fixture.model.refreshNetworkRows()
@@ -514,7 +726,7 @@ extension WalletDashboardFlowTests {
         reader.hold = true
         let fixture = make(networkAccounts: { [account] }, reader: reader)
         load(fixture)
-        await waitForNetwork { reader.pending.count == 1 }
+        await waitUntil { reader.pending.count == 1 }
         SelectedWalletSettings.shared.commitInternalValue(nil)
         reader.release()
         for _ in 0..<5 { await Task.yield() }
@@ -580,7 +792,7 @@ extension WalletDashboardFlowTests {
         let reader = DashboardNetworkReader()
         let fixture = make(networkAccounts: { [primary, other] }, reader: reader)
         load(fixture)
-        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        await waitUntil { networkRows(fixture).first?.amount == "12.5 XOR" }
         XCTAssertEqual(try receiveChoice(fixture, network: .taira).balance, "12.5")
         let config = try XCTUnwrap(NexusNetworkConfiguration.taira)
         let address = try IrohaAddressCodec.encode(publicKeyHex: String(repeating: "04", count: 32),
@@ -592,9 +804,9 @@ extension WalletDashboardFlowTests {
         reader.quantity = "27"
         fixture.model.refreshNetworkRows()
         XCTAssertEqual(networkRows(fixture).first?.amount, "")
-        await waitForNetwork { reader.pending.count == 1 }
+        await waitUntil { reader.pending.count == 1 }
         reader.release()
-        await waitForNetwork { networkRows(fixture).first?.amount == "27 XOR" }
+        await waitUntil { networkRows(fixture).first?.amount == "27 XOR" }
     }
 
     func testReceiveShowsNetworkChoicesWhenTheWalletHasMultipleNetworkAddresses() throws {
@@ -650,11 +862,11 @@ extension WalletDashboardFlowTests {
         let reader = DashboardNetworkReader(), account = try networkAccount(.taira)
         let f = make(networkAccounts: { [account] }, reader: reader)
         load(f)
-        await waitForNetwork { networkRows(f).first?.amount == "12.5 XOR" }
+        await waitUntil { networkRows(f).first?.amount == "12.5 XOR" }
         let page = try openTairaPage(f, account)
         reader.quantity = "11.49"
         page.onClose?()
-        await waitForNetwork { networkRows(f).first?.amount == "11.49 XOR" }
+        await waitUntil { networkRows(f).first?.amount == "11.49 XOR" }
     }
     func testClosingANetworkPageRereadsThePortfolioAsWellAsItsRow() async throws {
         let previousTaira = SettingsManager.shared.isTairaEnabled
@@ -664,11 +876,11 @@ extension WalletDashboardFlowTests {
         let reader = DashboardNetworkReader(), account = try networkAccount(.taira)
         let f = make(networkAccounts: { [account] }, reader: reader)
         load(f)
-        await waitForNetwork { reader.accounts.count == 1 }
+        await waitUntil { reader.accounts.count == 1 }
         let refreshes = f.source.refreshes
         let page = try openTairaPage(f, account)
         page.onClose?()
-        await waitForNetwork { reader.accounts.count == 2 }
+        await waitUntil { reader.accounts.count == 2 }
         XCTAssertEqual(f.source.refreshes, refreshes + 1)
     }
     func testSendingWithOnlyOneAvailableNetworkUsesTheExistingSora2Route() throws {
@@ -717,7 +929,7 @@ extension WalletDashboardFlowTests {
             BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: Decimal($0)))
         }
         load(fixture)
-        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        await waitUntil { networkRows(fixture).first?.amount == "12.5 XOR" }
         fixture.model.sendFromWallet()
         let (_, form) = try card(fixture)
         form.loadViewIfNeeded()
@@ -730,7 +942,7 @@ extension WalletDashboardFlowTests {
         let fixture = sendFixture([try networkAccount(.sora2), try networkAccount(.taira)])
         (fixture.model.assetsProvider as? DashboardBalances)?.balances = [BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0))]
         load(fixture)
-        await waitForNetwork { networkRows(fixture).first?.amount == "12.5 XOR" }
+        await waitUntil { networkRows(fixture).first?.amount == "12.5 XOR" }
         fixture.model.sendFromWallet()
         let (_, form) = try card(fixture)
         XCTAssertEqual(form.networkPills.selected, .taira)
@@ -762,11 +974,15 @@ private final class DashboardNetworkReader: NexusToriiReading {
     var failure: Error?
     var quantity = "12.500000001"
     var hold = false
+    var holdDefinition = false
     var pending: [() -> Void] = []
     private(set) var definitions = 0
     private(set) var accounts: [String] = []
     func xorAssetDefinition(configuration: NexusNetworkConfiguration) async throws -> NexusAssetDefinition {
         definitions += 1
+        if holdDefinition {
+            await withCheckedContinuation { continuation in pending.append { continuation.resume() } }
+        }
         if let failure { throw failure }
         return NexusAssetDefinition(id: NexusAssetDefinitionIdentity.tairaXorDefinitionID)
     }

@@ -1,6 +1,7 @@
 // This file is part of the SORA network and Polkaswap app.
 // SPDX-License-Identifier: Apache-2.0
 
+import Combine
 import SoraFoundation
 @testable import SoraPassport
 import SoraUIKit
@@ -254,11 +255,72 @@ final class StatsScreenTests: XCTestCase {
         XCTAssertEqual(view.tokensCard.rows[0].accessibilityLabel, "1, SORA, $2, $1", "the line has nothing to read out")
     }
 
+    func testComparisonDisplaysTheSameRangeOnBothChartsAndKeepsBothSelectors() async throws {
+        let store = StatsStore(readSnapshots: { StatsFixtures.answer($0) },
+                               readNetwork: { throw PIIndexerError.invalidResponse }, file: nil)
+        let logo = UIGraphicsImageRenderer(size: CGSize(width: 90, height: 90)).image { $0.fill(CGRect(x: 0, y: 0, width: 90, height: 90)) }
+        let assets = [ExploreAssetViewModel(assetId: StatsFixtures.xor, symbol: "XOR", title: "SORA", icon: logo, liquidityUSD: 2500, priceUSD: 2),
+                      ExploreAssetViewModel(assetId: StatsFixtures.val, symbol: "VAL", title: "Validator", icon: logo, liquidityUSD: 1000, priceUSD: 3)]
+        let pool = ExplorePoolViewModel(poolId: "pool", title: "XOR / VAL", tvl: "$1,000", serialNumber: "",
+                                        baseAssetId: StatsFixtures.xor, targetAssetId: StatsFixtures.val,
+                                        baseAssetIcon: logo, targetAssetIcon: logo)
+        let sheet = ExploreComparisonSheet(title: "Compare tokens")
+        sheet.source = .init(stats: store, updates: Just(ExploreComparison(assets: assets, pools: [pool])).eraseToAnyPublisher())
+        window.rootViewController = sheet
+        sheet.loadViewIfNeeded()
+        for _ in 0 ..< 200 where descendants(LitLineChart.self, in: sheet.view).filter({ !$0.points.isEmpty }).count < 2 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        window.layoutIfNeeded()
+        let charts = descendants(LitLineChart.self, in: sheet.view)
+        XCTAssertEqual(charts.count, 2)
+        XCTAssertTrue(charts.allSatisfy { $0.points.count > 2 && $0.bounds.width > 0 })
+        let logos = descendants(UIImageView.self, in: sheet.view).filter { $0.accessibilityIdentifier == "compare.logo" }
+        XCTAssertEqual(logos.compactMap(\.image?.size), [CGSize(width: 28, height: 28), CGSize(width: 28, height: 28)])
+        let pools = descendants(UIButton.self, in: sheet.view).filter { $0.configuration?.title == pool.title }
+        XCTAssertEqual(pools.compactMap(\.configuration?.image).count, 2, "The pool is in both columns, with its pair of logos")
+        let picker = ComparisonTokenPicker(style: .insetGrouped)
+        picker.catalog = ExploreComparison(assets: assets, pools: [])
+        picker.tokens = assets
+        picker.loadViewIfNeeded()
+        for row in assets.indices {
+            let cell = picker.tableView(picker.tableView, cellForRowAt: IndexPath(row: row, section: 0))
+            XCTAssertEqual(cell.imageView?.image?.size, CGSize(width: 36, height: 36))
+        }
+        let selector = try XCTUnwrap(descendants(LitRangeControl.self, in: sheet.view).first)
+        selector.select(0, animated: false)
+        selector.sendActions(for: .valueChanged)
+        let current = try XCTUnwrap(descendants(LitRangeControl.self, in: sheet.view).first)
+        XCTAssertEqual(current.selectedIndex, 0)
+        XCTAssertEqual(descendants(UIButton.self, in: sheet.view).filter {
+            $0.accessibilityIdentifier?.hasPrefix("compare.token.") == true
+        }.count, 2)
+    }
+
+    func testCompareKeepsDistinctIdsAndFindsBothSidesOfThePair() {
+        let a = ExploreAssetViewModel(assetId: "a", symbol: "XOR")
+        let b = ExploreAssetViewModel(assetId: "b", symbol: "XOR")
+        let c = ExploreAssetViewModel(assetId: "c", symbol: "VAL")
+        let pool = ExplorePoolViewModel(poolId: "pool", serialNumber: "", baseAssetId: "b", targetAssetId: "c")
+        let catalog = ExploreComparison(assets: [a, a, b, c], pools: [pool])
+        XCTAssertEqual(catalog.identifier(for: a), "a")
+        XCTAssertNil(catalog.identifier(for: c))
+        let first = ExploreAssetViewModel(assetId: "0x123400009999", symbol: "VAL")
+        let second = ExploreAssetViewModel(assetId: "0x123411119999", symbol: "VAL")
+        XCTAssertEqual(ExploreComparison(assets: [first, second], pools: []).identifier(for: first), first.assetId)
+        XCTAssertEqual(catalog.pair(keeping: []), [a, b])
+        XCTAssertEqual(catalog.pair(keeping: ["c", "a"]), [c, a])
+        XCTAssertEqual(catalog.pair(keeping: ["removed", "b"]), [b, a])
+        XCTAssertEqual(catalog.pools(for: "b"), [pool])
+        XCTAssertEqual(catalog.pools(for: "c"), [pool])
+        XCTAssertTrue(catalog.pools(for: "a").isEmpty)
+    }
+
     // MARK: Activity
 
     func testTheActivityCardNamesEachColourWithItsCount() throws {
         func base(_ days: Double) -> TransactionBase {
-            TransactionBase(txHash: UUID().uuidString, blockHash: "", fee: Amount(value: Decimal(string: "0.25")!), status: .success,
+            TransactionBase(txHash: UUID().uuidString, blockHash: "", fee: Amount(value: 250_000_000_000_000_000), status: .success,
                             timestamp: "\(Int(Date().timeIntervalSince1970 - days * 86_400))")
         }
         let rows: [Transaction] = [
@@ -281,6 +343,22 @@ final class StatsScreenTests: XCTestCase {
         bars.onSelect?(nil)
         XCTAssertEqual(texts(in: card), shown)
         XCTAssertNotNil(bars.accessibilityChartDescriptor)
+        let day = try XCTUnwrap(card.statistics?.days[28].start)
+        var last: ActivityStatistics.Filter?
+        card.onFilter = { last = $0 }
+        card.selectDay(day)
+        card.toggle(.swapped)
+        XCTAssertEqual(last, ActivityStatistics.Filter(day: day, kind: .swapped))
+        bars.onSelect?(29)
+        bars.onSelect?(nil)
+        XCTAssertEqual(card.filter.day, day, "Previewing another day preserves the pinned selection")
+        card.selectDay(day)
+        card.toggle(.swapped)
+        XCTAssertEqual(last?.isActive, false)
+        card.toggle(.received)
+        card.show(nil, animated: false)
+        XCTAssertNil(card.statistics)
+        XCTAssertFalse(card.filter.isActive)
     }
 
     // MARK: Text
@@ -296,10 +374,49 @@ final class StatsScreenTests: XCTestCase {
 
     func testNewTextIsTranslatedEverywhere() {
         let keys = ["Volume", "Volume (24h)", "24h range", "SORA network", "Last 30 days", "Transactions", "Transactions (24h)", "Network fees",
-                    "Liquidity", "Lowest", "Highest", "Your tokens now, at past prices"]
+                    "Liquidity", "Lowest", "Highest", "Your tokens now, at past prices", "Price changes by token",
+                    "Value at past prices", "Clear filters", "Compare", "Compare tokens", "Select two tokens", "Price impact"]
         for language in ["ar", "de-DE", "ja", "ru", "zh-Hans", "tr", "he"] {
             for key in keys { XCTAssertNotEqual(WalletUX.text(key, language: language), key, "\(language): \(key)") }
         }
+    }
+
+    func testChartLabelsFollowTheLocaleAndTimeZoneAcrossMidnight() throws {
+        let time = 1_704_067_200.0 // 2024-01-01 00:00 UTC
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let west = try XCTUnwrap(TimeZone(secondsFromGMT: -8 * 3600))
+        for language in ["en_US", "de_DE", "ja_JP", "ar_SA", "en_US"] {
+            let locale = Locale(identifier: language)
+            func reference(_ template: String, _ zone: TimeZone = .current) -> String {
+                let formatter = DateFormatter()
+                formatter.locale = locale
+                formatter.timeZone = zone
+                formatter.setLocalizedDateFormatFromTemplate(template)
+                return formatter.string(from: Date(timeIntervalSince1970: time))
+            }
+            for zone in [utc, west, utc] {
+                XCTAssertEqual(StatsFormat.day(time, timeZone: zone, locale: locale), reference("MMMd", zone))
+            }
+            XCTAssertEqual(StatsFormat.moment(time, range: .week, locale: locale), reference("MMMdjmm"))
+            XCTAssertEqual(StatsFormat.moment(time, range: .month, locale: locale), reference("yMMMd"))
+            XCTAssertEqual(StatsFormat.start(time, range: .day, locale: locale), reference("jmm"))
+            XCTAssertEqual(StatsFormat.start(time, range: .year, locale: locale), reference("yMMMd"))
+        }
+    }
+
+    func testUnusableChartValuesAndMismatchedBarsAreNotAnnounced() {
+        for value in [Double.nan, .infinity, -.infinity] {
+            XCTAssertEqual(StatsFormat.moment(value, range: .day), "—")
+            XCTAssertEqual(StatsFormat.compactFiat(value), "—")
+            XCTAssertEqual(StatsFormat.percent(value), "—")
+        }
+        XCTAssertEqual(StatsFormat.percent(.greatestFiniteMagnitude), "—")
+        for values: [Double] in [[1], [0, -1], [0, .nan], [.infinity, 0]] {
+            XCTAssertNil(StatsSpeech.bars(title: "Volume", days: ["Monday", "Tuesday"],
+                                          series: [("USD", values)], value: StatsFormat.compactFiat))
+        }
+        XCTAssertNotNil(StatsSpeech.bars(title: "Volume", days: ["Monday", "Tuesday"],
+                                         series: [("USD", [0, 0])], value: StatsFormat.compactFiat))
     }
 
     func testFiguresAreShortenedWithoutBecomingWrong() {

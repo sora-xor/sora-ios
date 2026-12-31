@@ -5625,6 +5625,7 @@ private final class FitHoldingsController: UIViewController {
             let row = PortfolioDetailHoldingRow()
             row.configure(PortfolioDetailModel.Holding(id: "\(index)", network: holding.0, walletName: holding.1,
                                                        walletSlot: .slot(index), amount: holding.2, value: holding.3,
+                                                       availability: PortfolioStrings.transferable + " " + holding.2,
                                                        tag: holding.4, isSelected: index == 0, accessibilityLabel: holding.1),
                           showsSeparator: index > 0)
             rows.addArrangedSubview(row)

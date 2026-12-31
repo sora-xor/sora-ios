@@ -95,22 +95,35 @@ struct PortfolioRings: Equatable {
     /// Lays the stretches round the ring in the order given. What is too narrow to see is left out and the rest closes
     /// the ring; past the limit the smallest pieces go, whichever network they are on.
     init(stretches: [Stretch]) {
-        let shown = Array(stretches.prefix(Self.networkLimit))
-        let values = shown.flatMap(\.entries).map { max(NSDecimalNumber(decimal: $0.value).doubleValue, 0) }
-        let total = values.reduce(0, +)
+        let shown = stretches.prefix(Self.networkLimit)
+        var values: [Double] = []
+        values.reserveCapacity(shown.reduce(0) { $0 + $1.entries.count })
+        var total = 0.0
+        for stretch in shown {
+            for entry in stretch.entries {
+                guard entry.value.isFinite else { return }
+                let value = max(NSDecimalNumber(decimal: entry.value).doubleValue, 0)
+                values.append(value)
+                total += value
+            }
+        }
         guard total > 0, total.isFinite else { return }
         let largestFirst = values.indices.sorted { values[$0] == values[$1] ? $0 < $1 : values[$0] > values[$1] }
-        let laid = Set(largestFirst.prefix(Self.groupLimit).enumerated()
-            .filter { rank, index in rank == 0 || values[index] >= total * Self.narrowest }
-            .map(\.element))
-        let whole = laid.reduce(0) { $0 + values[$1] }
+        // Sum in rank order so identical portfolios have identical boundaries.
+        var laid = [Bool](repeating: false, count: values.count)
+        var whole = 0.0
+        for index in largestFirst.prefix(Self.groupLimit) {
+            guard whole == 0 || values[index] >= total * Self.narrowest else { break }
+            laid[index] = true
+            whole += values[index]
+        }
         var index = 0
         var reached = 0.0
         for stretch in shown {
             let from = reached
             for entry in stretch.entries {
                 defer { index += 1 }
-                guard laid.contains(index) else { continue }
+                guard laid[index] else { continue }
                 let sweep = values[index] / whole
                 groups.append(PortfolioRingPiece(key: entry.key, network: stretch.network, slot: entry.slot,
                                                  icon: entry.icon, title: entry.title, start: reached, sweep: sweep))
@@ -154,30 +167,44 @@ enum PortfolioAllocation {
     }
 
     /// Largest-remainder apportionment of `total` units over non-negative values.
-    /// The result always adds up to `total` unless every value is zero.
+    /// Zero or unrepresentable totals have no allocation.
     static func apportion(_ values: [Decimal], total: Int = rayCount) -> [Int] {
-        let clean = values.map { max($0, 0) }
-        let sum = clean.reduce(Decimal(0), +)
-        guard sum > 0, total > 0 else { return clean.map { _ in 0 } }
+        let clean = values.map { $0.isFinite ? max($0, 0) : .nan }
+        return apportion(clean, sum: clean.reduce(0, +), total: total)
+            ?? [Int](repeating: 0, count: values.count)
+    }
 
+    private static func apportion(_ clean: [Decimal], sum: Decimal, total: Int) -> [Int]? {
+        guard sum.isFinite, sum > 0, total > 0 else { return nil }
+        if clean.count == 1 { return [total] }
+        let units = Decimal(total)
+        var left = total
         var floors: [Int] = []
         var fractions: [(index: Int, fraction: Decimal)] = []
+        floors.reserveCapacity(clean.count)
+        fractions.reserveCapacity(clean.count)
         for (index, value) in clean.enumerated() {
-            let quota = value * Decimal(total) / sum
+            // Multiply first to preserve remainder ties. Divide first only on overflow.
+            let scaled = value * units
+            let quota = scaled.isFinite ? scaled / sum : (value / sum) * units
+            guard quota.isFinite, quota >= 0, quota <= units else { return nil }
             let floor = rounded(quota, mode: .down)
-            floors.append(NSDecimalNumber(decimal: floor).intValue)
+            let count = NSDecimalNumber(decimal: floor).intValue
+            guard count >= 0, count <= left else { return nil }
+            left -= count
+            floors.append(count)
             fractions.append((index, quota - floor))
         }
 
-        var left = total - floors.reduce(0, +)
-        let order = fractions.sorted { lhs, rhs in
+        guard left > 0 else { return floors }
+        guard left <= fractions.count else { return nil }
+        fractions.sort { lhs, rhs in
             if lhs.fraction != rhs.fraction { return lhs.fraction > rhs.fraction }
             if clean[lhs.index] != clean[rhs.index] { return clean[lhs.index] > clean[rhs.index] }
             return lhs.index < rhs.index
         }
-        for item in order where left > 0 {
+        for item in fractions.prefix(left) {
             floors[item.index] += 1
-            left -= 1
         }
         return floors
     }
@@ -186,7 +213,7 @@ enum PortfolioAllocation {
     /// preferring one nobody has held; entities outside the top keep their slot reserved until a
     /// newcomer needs it, so colours stay put as long as possible. Returns the updated map.
     static func assignSlots(topKeys: [String], previous: [String: Int]) -> [String: Int] {
-        let top = Array(topKeys.prefix(slotCount))
+        let top = topKeys.prefix(slotCount)
         let topSet = Set(top)
         var assigned: [String: Int] = [:]
         var used = Set<Int>()
@@ -198,8 +225,9 @@ enum PortfolioAllocation {
         }
 
         var reserved: [Int: String] = [:]
-        for (key, slot) in previous.sorted(by: { $0.key < $1.key })
-        where !topSet.contains(key) && (0..<slotCount).contains(slot) && !used.contains(slot) && reserved[slot] == nil {
+        for (key, slot) in previous
+        where !topSet.contains(key) && (0..<slotCount).contains(slot) && !used.contains(slot) {
+            if let owner = reserved[slot], owner < key { continue }
             reserved[slot] = key
         }
 
@@ -215,39 +243,41 @@ enum PortfolioAllocation {
         return assigned
     }
 
-    /// One group of the fan before its rays are counted.
-    private struct FanEntry {
-        let key: String
-        let value: Decimal
-        let slot: PortfolioSlot
-        let members: [String]
-    }
-
     /// The fan for groups sorted largest first. At most five groups keep a slot; the rest fold
     /// into Other, which is always the last segment.
     static func fan(values: [(key: String, value: Decimal)], previousSlots: [String: Int])
         -> (segments: [PortfolioFanSegment], slots: [String: Int]) {
-        let counted = values.filter { $0.value > 0 }
-        guard !counted.isEmpty else { return ([], previousSlots) }
-
-        let head = Array(counted.prefix(slotCount))
-        let tail = Array(counted.dropFirst(slotCount))
-        let slots = assignSlots(topKeys: head.map(\.key), previous: previousSlots)
-
-        var entries: [FanEntry] = head.map {
-            FanEntry(key: $0.key, value: $0.value, slot: slots[$0.key].map { PortfolioSlot.slot($0) } ?? .other,
-                     members: [])
+        var keys: [String] = []
+        var amounts: [Decimal] = []
+        var members: [String] = []
+        var other = Decimal.zero
+        keys.reserveCapacity(min(slotCount, values.count))
+        amounts.reserveCapacity(min(slotCount + 1, values.count))
+        for (key, value) in values {
+            guard value.isFinite else { return ([], previousSlots) }
+            guard value > 0 else { continue }
+            if keys.count < slotCount {
+                keys.append(key)
+                amounts.append(value)
+            } else {
+                members.append(key)
+                other += value
+            }
         }
-        if !tail.isEmpty {
-            entries.append(FanEntry(key: otherKey, value: tail.reduce(Decimal(0)) { $0 + $1.value }, slot: .other,
-                                    members: tail.map(\.key)))
-        }
-
-        let total = entries.reduce(Decimal(0)) { $0 + $1.value }
-        let rays = apportion(entries.map(\.value))
-        let segments = entries.enumerated().map { index, entry in
-            PortfolioFanSegment(key: entry.key, slot: entry.slot, rays: rays[index], value: entry.value,
-                                share: total > 0 ? entry.value / total : 0, members: entry.members)
+        if !members.isEmpty { amounts.append(other) }
+        let total = amounts.reduce(0, +)
+        guard let rays = apportion(amounts, sum: total, total: rayCount) else { return ([], previousSlots) }
+        let slots = assignSlots(topKeys: keys, previous: previousSlots)
+        var segments: [PortfolioFanSegment] = []
+        segments.reserveCapacity(amounts.count)
+        for (index, value) in amounts.enumerated() {
+            let isOther = index == keys.count
+            let key = isOther ? otherKey : keys[index]
+            let slot: PortfolioSlot = isOther ? .other : slots[key].map(PortfolioSlot.slot) ?? .other
+            let share = value / total
+            guard share.isFinite else { return ([], previousSlots) }
+            segments.append(PortfolioFanSegment(key: key, slot: slot, rays: rays[index], value: value,
+                                                share: share, members: isOther ? members : []))
         }
         return (segments, slots)
     }
