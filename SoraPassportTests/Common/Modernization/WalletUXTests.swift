@@ -4825,7 +4825,8 @@ final class ScreenFitTests: XCTestCase {
         constraint.replacingOccurrences(of: "0x[0-9a-f]+", with: "", options: .regularExpression)
     }
 
-    private func show(_ controller: UIViewController, size: CGSize, insets: UIEdgeInsets?) -> UIWindow {
+    private func show(_ controller: UIViewController, size: CGSize, insets: UIEdgeInsets?,
+                      makeKey: Bool = true) -> UIWindow {
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)
@@ -4836,7 +4837,13 @@ final class ScreenFitTests: XCTestCase {
         window.backgroundColor = WalletUX.page
         window.tintColor = SoramitsuUI.shared.theme.palette.color(.accentPrimary)
         window.rootViewController = controller
-        window.makeKeyAndVisible()
+        if makeKey {
+            window.makeKeyAndVisible()
+        } else {
+            // Static measurements need a visible window. Keep keyboard input in the
+            // host so an autofocused field cannot lay out the user's active IME.
+            window.isHidden = false
+        }
         windows.append(window)
         if let insets {
             // The host scene gives insets of its own to a window that reaches its edges (the simulator's status
@@ -4894,13 +4901,16 @@ final class ScreenFitTests: XCTestCase {
     func testFeesAndLimitsStayInViewAboveReviewOnShortScreens() throws {
         for language in ["en", "ja"] {
             LocalizationManager.shared.selectedLocalization = language
-            // The space left above a software keyboard, then the full SE and a tall phone.
-            for height in [CGFloat(395), 667, 852] {
-                let size = CGSize(width: 375, height: height)
+            // Keep the SE's status bar even in the space above its software keyboard.
+            // Otherwise a host with a Dynamic Island takes 42 extra points from this form.
+            let se = Self.devices[0], tall = Self.devices[1]
+            for (height, insets) in [(CGFloat(395), se.insets), (se.size.height, se.insets),
+                                     (tall.size.height, tall.insets)] {
+                let size = CGSize(width: se.size.width, height: height)
                 WalletDisplay.canvasOverride = LayoutCanvas(size: size)
                 for screen in Self.screens where ["send-recipient", "swap-filled", "swap-quote"].contains(screen.name) {
                     let root = try screen.make()
-                    let window = show(root, size: size, insets: nil)
+                    let window = show(root, size: size, insets: insets)
                     defer { close(window) }
                     let isSend = screen.name == "send-recipient"
                     let button = try XCTUnwrap(Self.descendants(SoramitsuButton.self, of: window).first {
@@ -5370,7 +5380,8 @@ final class ScreenFitTests: XCTestCase {
                 WalletDisplay.canvasOverride = LayoutCanvas(size: device.size)
                 for screen in Self.screens {
                     BrokenConstraints.reset()
-                    let window = show(try screen.make(), size: device.size, insets: device.insets)
+                    let window = show(try screen.make(), size: device.size, insets: device.insets, makeKey: false)
+                    XCTAssertFalse(window.isKeyWindow, "the static fit window took keyboard input")
                     let problems = ScreenFit.problems(in: window)
                     let broken = BrokenConstraints.log.count
                     checked += 1

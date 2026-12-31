@@ -105,7 +105,14 @@ final class ClassicPhoneLayoutTests: XCTestCase {
             controller.localizationManager = LocalizationManager.shared
             controller.mode = .view
             controller.presenter = ClassicBackupPresenter()
-            controller.loadViewIfNeeded()
+            // viewDidLoad asks for the preferred body font before this controller
+            // joins the test window. Use the same baseline traits during setup.
+            if #available(iOS 17.0, *) {
+                controller.traitOverrides.preferredContentSizeCategory = .large
+            }
+            UITraitCollection(preferredContentSizeCategory: .large).performAsCurrent {
+                controller.loadViewIfNeeded()
+            }
             controller.set(mnemonic: Self.words)
             controller.set(backupDerivationPath: "//public-preview")
             let window = show(controller, phone)
@@ -169,7 +176,9 @@ final class ClassicPhoneLayoutTests: XCTestCase {
             defaults.removePersistentDomain(forName: "classic.phone.layout")
             let home = PortfolioHome(dataSource: PortfolioFakeSource(snapshot),
                                      preferences: PortfolioPreferences(defaults: defaults))
-            let controller = PortfolioCaptureHomeController(home: home, variant: .full)
+            // iOS 26 estimated unseen rows at 44 points. Pin only that input to
+            // the footer position. Visible rows still use their own measured heights.
+            let controller = PortfolioCaptureHomeController(home: home, variant: .full, estimatedRowHeight: 44)
             let window = show(controller, phone)
             home.viewWillAppear()
             settle(window)
@@ -198,6 +207,11 @@ final class ClassicPhoneLayoutTests: XCTestCase {
 
     private func show(_ controller: UIViewController, _ phone: Phone) -> UIWindow {
         let window = UIWindow(frame: CGRect(origin: .zero, size: phone.size))
+        // The baseline uses the default Dynamic Type size. Scope it to this
+        // window so body labels and estimated table rows share the same metrics.
+        if #available(iOS 17.0, *) {
+            window.traitOverrides.preferredContentSizeCategory = .large
+        }
         controller.additionalSafeAreaInsets = phone.insets
         window.rootViewController = controller
         window.isHidden = false
@@ -234,16 +248,35 @@ final class ClassicPhoneLayoutTests: XCTestCase {
     /// One line per view: its place in the tree, its class, its frame in the window, and whether it shows.
     static func frames(in window: UIWindow) -> String {
         var lines: [String] = []
-        func walk(_ view: UIView, _ path: String) {
+        func walk(_ view: UIView, _ path: String, children: [UIView]? = nil) {
             let frame = view.convert(view.bounds, to: window)
             func half(_ value: CGFloat) -> String { String(format: "%.1f", (value * 2).rounded() / 2) }
             let name = String(describing: type(of: view))
+            // Once accessibility is on, UIKit names an image view after its image.
+            let identifier = view is UIImageView ? nil : view.accessibilityIdentifier
             lines.append("\(path) \(name) \(half(frame.minX)) \(half(frame.minY)) \(half(frame.width)) \(half(frame.height))"
-                + (view.isHidden ? " hidden" : "") + (view.accessibilityIdentifier.map { " #\($0)" } ?? ""))
+                + (view.isHidden ? " hidden" : "") + (identifier.map { " #\($0)" } ?? ""))
             // What UIKit builds inside its own controls is its business and changes with the system.
             guard !(view is UILabel), !(view is UIImageView), !(view is UISwitch), !(view is UITextField),
                   !(view is UIActivityIndicatorView), !(view is UIVisualEffectView) else { return }
-            for (index, child) in view.subviews.enumerated() {
+            // iOS 27 nests a configured button's title and image in a full-size
+            // UIView inside its system background. Record the same controls at
+            // their pre-27 paths, keeping the actual frames, background and stroke.
+            if #available(iOS 27.0, *), let button = view as? UIButton,
+               button.subviews.count == 1, let background = button.subviews.first,
+               String(describing: type(of: background)) == "_UISystemBackgroundView",
+               let wrapper = background.subviews.last, type(of: wrapper) == UIView.self,
+               wrapper.frame == background.bounds, wrapper.transform.isIdentity,
+               !wrapper.isHidden, wrapper.alpha == 1, wrapper.accessibilityIdentifier == nil,
+               !wrapper.subviews.isEmpty,
+               wrapper.subviews.allSatisfy({ $0 === button.titleLabel || $0 === button.imageView }) {
+                walk(background, path + ".0", children: Array(background.subviews.dropLast()))
+                for (index, child) in wrapper.subviews.enumerated() {
+                    walk(child, path + "." + String(index + 1))
+                }
+                return
+            }
+            for (index, child) in (children ?? view.subviews).enumerated() {
                 walk(child, path + "." + String(index))
             }
         }
