@@ -24,7 +24,28 @@ protocol Transaction {
     var base: TransactionBase { get set }
 }
 
+enum ActivityAssetLookup {
+    /// Older swaps and liquidity events used a single {"code":"…"} wrapper.
+    /// Match literal IDs first and never strip fragments from an unknown ID.
+    static func pairToken<T>(_ id: String, lookup: (String) -> T?) -> T? {
+        guard !id.isEmpty else { return nil }
+        if let exact = lookup(id) { return exact }
+        let prefix = #"{"code":""#
+        let suffix = #""}"#
+        guard id.hasPrefix(prefix), id.hasSuffix(suffix) else { return nil }
+        let code = id.dropFirst(prefix.count).dropLast(suffix.count)
+        guard !code.isEmpty, !code.contains(#"""#), !code.contains(#"\"#) else { return nil }
+        return lookup(String(code))
+    }
+}
+
 struct TransactionBase {
+    /// Seconds since 1970. Missing timestamps and values beyond year 9999 have no calendar label.
+    var activityDate: Date? {
+        guard let seconds = TimeInterval(timestamp), seconds > 0, seconds < 253_402_300_800 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
     /// Full extrinsic hashes can arrive with a different prefix or letter case.
     /// Keep opaque identifiers exact and preserve the original spelling for display.
     static func hashKey(_ hash: String) -> String {

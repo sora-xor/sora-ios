@@ -143,7 +143,7 @@ final class TransactionHistoryMergeManager {
         localItems: [TransactionHistoryItem],
         pendingSubmissions: [Sora2PendingSubmission] = []
     ) -> TransactionHistoryMergeResult {
-        let remoteHashes: [Data] = remoteItems.compactMap { remoteItem in
+        let remoteHashes = remoteItems.lazy.compactMap { remoteItem -> Data? in
             guard let extrinsicHash = remoteItem.extrinsicHash else {
                 return nil
             }
@@ -154,18 +154,12 @@ final class TransactionHistoryMergeManager {
         let existingHashes = Set(remoteHashes)
         let hashesToRemove = Self.identifiersToRemove(
             remoteHashes: existingHashes,
-            oldestRemoteTimestamp: remoteItems.map(\.itemTimestamp).min(),
+            oldestRemoteTimestamp: remoteItems.lazy.map(\.itemTimestamp).min(),
             localItems: localItems
         )
 
         let filterSet = Set(hashesToRemove)
-        let visibleLocalItems: [TransactionHistoryItem] = localItems.compactMap { item in
-            guard !filterSet.contains(item.txHash) else {
-                return nil
-            }
-
-            return item
-        }
+        let visibleLocalItems = localItems.filter { !filterSet.contains($0.txHash) }
         let journalOverlayItems = Self.pendingJournalOverlay(
             address: address,
             submissions: pendingSubmissions,
@@ -212,48 +206,27 @@ final class TransactionHistoryMergeManager {
         remoteHashes: Set<Data>,
         now: Date = Date()
     ) -> [TransactionHistoryItem] {
-        guard !address.isEmpty else {
+        guard !address.isEmpty, !submissions.isEmpty else {
             return []
         }
 
-        var occupiedHashes = remoteHashes
-        visibleLocalItems.forEach { item in
-            if let hash = normalizedHashData(item.txHash) {
+        var occupiedHashes = Set(remoteHashes.lazy.filter { $0.count == 32 }.map { $0.toHex().lowercased() })
+        for item in visibleLocalItems {
+            if let hash = Sora2PendingSubmissionStore.normalizedHash(item.txHash) {
                 occupiedHashes.insert(hash)
             }
         }
 
         var overlay: [TransactionHistoryItem] = []
-        for submission in submissions where submission.account == address {
-            guard
-                let canonicalHash = Sora2PendingSubmissionStore
-                    .normalizedHash(submission.extrinsicHash),
-                let hashData = normalizedHashData(canonicalHash),
-                !occupiedHashes.contains(hashData),
-                submission.recoveryContext?.isValid(
-                    account: submission.account,
-                    hash: canonicalHash
-                ) != false,
-                isValidTerminalResolution(submission),
-                let timestamp = exactTimestamp(submission.createdAt)
-            else {
-                continue
-            }
-
+        forEachJournalEntry(address: address, submissions: submissions, excluding: occupiedHashes, now: now) {
+            submission, canonicalHash, timestamp in
             let status: TransactionHistoryItem.Status
             switch submission.terminalResolution?.kind {
             case .finalizedSuccess:
                 status = .success
             case .finalizedFailure, .expiredNotIncluded:
                 status = .failed
-            case .none:
-                // "Pending" is a claim with an end. An entry that nobody
-                // could give a result for a week no longer makes it; the
-                // indexer's own row is the record of that transaction.
-                guard submission.isAwaitingResult(now: now) else {
-                    continue
-                }
-                status = .pending
+            case .none: status = .pending
             }
 
             let blockNumber = (
@@ -277,18 +250,35 @@ final class TransactionHistoryMergeManager {
                     call: Data()
                 )
             )
-            occupiedHashes.insert(hashData)
         }
         return overlay
     }
 
-    private static func normalizedHashData(_ value: String) -> Data? {
-        guard
-            let canonical = Sora2PendingSubmissionStore.normalizedHash(value)
-        else {
-            return nil
+    /// Both history views must use the exact entry that passed validation.
+    /// A second lookup by hash could substitute a later, invalid duplicate.
+    static func forEachJournalEntry(
+        address: String,
+        submissions: [Sora2PendingSubmission],
+        excluding listedHashes: Set<String>,
+        now: Date,
+        visit: (Sora2PendingSubmission, String, Int64) -> Void
+    ) {
+        guard !address.isEmpty else { return }
+        var seen = Set<String>()
+        for entry in submissions where entry.account == address {
+            guard
+                let hash = Sora2PendingSubmissionStore.normalizedHash(entry.extrinsicHash),
+                !listedHashes.contains(hash), !seen.contains(hash),
+                entry.recoveryContext?.isValid(account: address, hash: hash) != false,
+                isValidTerminalResolution(entry),
+                let timestamp = exactTimestamp(entry.createdAt),
+                entry.terminalResolution != nil || entry.isAwaitingResult(now: now)
+            else {
+                continue
+            }
+            seen.insert(hash)
+            visit(entry, hash, timestamp)
         }
-        return try? Data(hexStringSSF: canonical)
     }
 
     private static func isValidTerminalResolution(

@@ -31,27 +31,23 @@ enum HistoryTransactionMapperError: Swift.Error {
 }
 
 protocol HistoryTransactionMapperProtocol {
-    func map(items: [TxHistoryItem]) throws -> [Transaction?]
+    func map(items: [TxHistoryItem]) throws -> [Transaction]
 }
 
 final class HistoryTransactionMapper {
     
     private let myAddress: String
-    private let assets: [AssetInfo]
+    private let feeAssetId: String
     
     init(myAddress: String, assets: [AssetInfo]) {
         self.myAddress = myAddress
-        self.assets = assets
+        feeAssetId = assets.first(where: \.isFeeAsset)?.identifier ?? WalletAssetId.xor.rawValue
     }
 }
 
 extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
-    func map(items: [TxHistoryItem]) throws -> [Transaction?] {
-        // Items of an unknown kind are left out; the result holds no nil.
-        let transactions: [Transaction] = try items.compactMap { item in
-            try transaction(for: item)
-        }
-        return transactions
+    func map(items: [TxHistoryItem]) throws -> [Transaction] {
+        try items.compactMap { try transaction(for: $0) }
     }
 
     private func transaction(for item: TxHistoryItem) throws -> Transaction? {
@@ -123,7 +119,7 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
 
         return ReferralBondTransaction(base: transactionBase,
                                        amount: try Self.validatedAmount(referralBondData.amount),
-                                       tokenId: assets.first { $0.isFeeAsset }?.identifier ?? WalletAssetId.xor.rawValue,
+                                       tokenId: feeAssetId,
                                        type: type)
     }
 
@@ -135,7 +131,7 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
         return SetReferrerTransaction(base: transactionBase,
                                       who: setReferrerData.address,
                                       isMyReferrer: setReferrerData.my,
-                                      tokenId: assets.first { $0.isFeeAsset }?.identifier ?? WalletAssetId.xor.rawValue)
+                                      tokenId: feeAssetId)
     }
 
     private func swapTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Swap {
@@ -143,7 +139,7 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
             throw HistoryTransactionMapperError.unexpectedError
         }
 
-        let market = LiquiditySourceType.allCases.first(where: { $0.rawValue == swapData.selectedMarket }) ?? LiquiditySourceType.smart
+        let market = LiquiditySourceType(rawValue: swapData.selectedMarket) ?? .smart
         return Swap(base: transactionBase,
                     fromTokenId: swapData.baseTokenId,
                     toTokenId: swapData.targetTokenId,
@@ -205,53 +201,44 @@ extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
     }
 
     static func validatedAmount(_ rawValue: String) throws -> Amount {
-        guard
-            !rawValue.hasPrefix("-"),
-            rawValue.utf8.count <= PIQuantity.maximumWireBytes,
-            rawValue.range(
-                of: #"^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$"#,
-                options: .regularExpression
-            ) != nil,
-            let parsed = Decimal(
-                string: rawValue,
-                locale: Locale(identifier: "en_US_POSIX")
-            )
-        else {
+        guard let quantity = try? PIQuantity(rawValue), !quantity.rawValue.hasPrefix("-") else {
             throw HistoryTransactionMapperError.unexpectedError
         }
-        var decimalValue = parsed
-        let roundTrip = NSDecimalString(
-            &decimalValue,
-            Locale(identifier: "en_US_POSIX")
-        )
-        guard canonicalDecimal(roundTrip) == canonicalDecimal(rawValue) else {
+        return try exactAmount(quantity)
+    }
+
+    static func validatedFee(_ rawValue: String) throws -> Amount {
+        guard let quantity = try? PIQuantity(rawValue),
+              PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(quantity) else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+        return try exactAmount(quantity)
+    }
+
+    private static let amountLocale = Locale(identifier: "en_US_POSIX")
+
+    private static func exactAmount(_ quantity: PIQuantity) throws -> Amount {
+        // Every UInt64 fits exactly in Decimal. Larger integers and fractions
+        // still need a round trip because Decimal(string:) can silently round.
+        let rawValue = quantity.rawValue
+        if let integer = UInt64(rawValue) {
+            return Amount(value: Decimal(integer))
+        }
+        guard var parsed = Decimal(string: rawValue, locale: amountLocale), parsed.isFinite,
+              canonicalDecimal(NSDecimalString(&parsed, amountLocale)) == canonicalDecimal(rawValue) else {
             throw HistoryTransactionMapperError.unexpectedError
         }
         return Amount(value: parsed)
     }
 
-    static func validatedFee(_ rawValue: String) throws -> Amount {
-        guard
-            rawValue.utf8.count <= PIQuantity.maximumWireBytes,
-            rawValue.range(
-                of: #"^(?:0|[1-9][0-9]*)$"#,
-                options: .regularExpression
-            ) != nil
-        else {
-            throw HistoryTransactionMapperError.unexpectedError
+    private static func canonicalDecimal(_ value: String) -> Substring {
+        let bytes = value.utf8
+        guard bytes.last == 0x30, let point = bytes.firstIndex(of: 0x2E) else {
+            return value[...]
         }
-        return try validatedAmount(rawValue)
-    }
-
-    private static func canonicalDecimal(_ rawValue: String) -> String {
-        guard let separator = rawValue.firstIndex(of: ".") else {
-            return rawValue
+        if let last = bytes.lastIndex(where: { $0 != 0x30 }), last > point {
+            return value[...last]
         }
-        let integer = rawValue[..<separator]
-        var fraction = String(rawValue[rawValue.index(after: separator)...])
-        while fraction.last == "0" {
-            fraction.removeLast()
-        }
-        return fraction.isEmpty ? String(integer) : "\(integer).\(fraction)"
+        return value[..<point]
     }
 }

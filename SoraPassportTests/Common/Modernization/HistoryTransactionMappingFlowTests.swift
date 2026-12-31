@@ -123,6 +123,46 @@ final class HistoryTransactionMappingFlowTests: XCTestCase {
     XCTAssertEqual(tx.base.fee.decimalValue, Decimal(string: "1000000000000000"))
     XCTAssertEqual(tx.base.status, .success)
   }
+  func testHistoryIntegersRemainExactAcrossTheUInt64Boundary() throws {
+    for text in [
+      "0", "1000000000000000", "9007199254740993", "18446744073709551615",
+      "18446744073709551616", "340282366920938463463374607431768211455",
+    ] {
+      let amount = try HistoryTransactionMapper.validatedAmount(text)
+      let fee = try HistoryTransactionMapper.validatedFee(text)
+      XCTAssertEqual(amount, fee)
+      XCTAssertEqual(NSDecimalNumber(decimal: fee.decimalValue).stringValue, text)
+    }
+    let inexact = "340282366920938463463374607431768211456"
+    XCTAssertThrowsError(try HistoryTransactionMapper.validatedFee(inexact))
+    XCTAssertThrowsError(try HistoryTransactionMapper.validatedAmount(inexact + ".000"))
+  }
+  func testHistoryAllowsInsignificantFractionZerosOnlyOnAmounts() throws {
+    for (text, expected) in [
+      ("0.000", "0"), ("100.00", "100"), ("120.012300", "120.0123"),
+      ("0.00000000000000000100", "0.000000000000000001"),
+    ] {
+      let amount = try HistoryTransactionMapper.validatedAmount(text)
+      XCTAssertEqual(amount.decimalValue, Decimal(string: expected))
+      XCTAssertFalse(PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(try PIQuantity(text)))
+      XCTAssertThrowsError(try HistoryTransactionMapper.validatedFee(text))
+    }
+    let rounded = "1." + String(repeating: "0", count: 38) + "1"
+    XCTAssertThrowsError(try HistoryTransactionMapper.validatedAmount(rounded))
+  }
+  func testHistoryRequiresWholeUnsignedWireValuesBeforeConversion() throws {
+    XCTAssertFalse(PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(nil))
+    XCTAssertFalse(PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(try PIQuantity("-0")))
+    XCTAssertTrue(PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(try PIQuantity("0")))
+    for text in [
+      "", "-0", "-0.0", "+1", "00", "01", ".1", "1.", "1e2", "1,5", "１", "1.٢",
+      " 1", "1\n", "1\r\n", "1\u{0}", "1\u{2028}", "1.0x",
+      "1." + String(repeating: "0", count: PIQuantity.maximumWireBytes - 1),
+    ] {
+      XCTAssertThrowsError(try HistoryTransactionMapper.validatedAmount(text), text.debugDescription)
+      XCTAssertThrowsError(try HistoryTransactionMapper.validatedFee(text), text.debugDescription)
+    }
+  }
   func testFailedCallRemainsFailed() throws {
     XCTAssertEqual(
       try mapped(TransferTransaction.self, item(.transfer, transfer, success: false)).base.status,
@@ -273,5 +313,78 @@ final class HistoryTransactionMappingFlowTests: XCTestCase {
     XCTAssertEqual(rows.count, 2)
     XCTAssertTrue(rows[0] is TransferTransaction)
     XCTAssertTrue(rows[1] is ClaimReward)
+  }
+}
+
+final class HistoryPageValidationTests: XCTestCase {
+  private typealias Validator = PIHistoryCheckpointValidator
+
+  func testCanonicalHistoryIdentifiersKeepSyntheticEventsSeparateFromPendingHashes() {
+    let digits = String(repeating: "aB", count: 32)
+    let canonical = "0x" + digits.lowercased()
+    for hash in [digits, "0X" + digits, canonical] {
+      XCTAssertEqual(Validator.canonicalHistoryIdentifier(hash), canonical)
+      XCTAssertEqual(Validator.normalizedTransactionHash(hash), canonical)
+    }
+    XCTAssertEqual(Validator.normalizedBlockHash("0X" + digits), canonical)
+    XCTAssertNil(Validator.normalizedBlockHash(digits))
+    for id in [canonical + "-mint", "イベント-1", String(repeating: "é", count: 256)] {
+      XCTAssertEqual(Validator.canonicalHistoryIdentifier(id), id)
+      XCTAssertNil(Validator.normalizedTransactionHash(id))
+    }
+    let zero = String(repeating: "0", count: 64)
+    for id in ["", zero, "0X" + zero, " " + digits, digits + "\n", "a\u{0}b",
+               String(repeating: "é", count: 257)] {
+      XCTAssertNil(Validator.canonicalHistoryIdentifier(id))
+      XCTAssertNil(Validator.normalizedTransactionHash(id))
+    }
+  }
+
+  func testConnectionChecksBoundsBeforeReadingIdentitiesAndStopsAtTheFirstDuplicate() {
+    let page = PIConnection<String>(
+      nodes: nil, edges: ["a", "a", "b"].map { .init(cursor: nil, node: $0) },
+      pageInfo: .init(hasNextPage: false, hasPreviousPage: false, startCursor: nil, endCursor: nil),
+      totalCount: 3)
+    var visits = 0
+    func validate(size: Int) throws {
+      try PIIndexerClient.validateConnectionPage(
+        page, requestedSize: size, hasPriorPage: false,
+        itemIdentity: { id in
+          visits += 1
+          return id
+        })
+    }
+    XCTAssertThrowsError(try validate(size: 2))
+    XCTAssertEqual(visits, 0)
+    visits = 0
+    XCTAssertThrowsError(try validate(size: 3))
+    XCTAssertEqual(visits, 2)
+  }
+
+  func testValidatedNodesAndEdgesKeepTheServerOrder() throws {
+    let info = PIPageInfo(
+      hasNextPage: false, hasPreviousPage: false, startCursor: nil, endCursor: nil)
+    let rows = ["z", "a"]
+    let pages = [
+      PIConnection(nodes: rows, edges: nil, pageInfo: info, totalCount: rows.count),
+      PIConnection<String>(
+        nodes: nil, edges: rows.map { .init(cursor: nil, node: $0) },
+        pageInfo: info, totalCount: rows.count),
+    ]
+    for page in pages {
+      let values = try PIIndexerClient.validateConnectionPage(
+        page, requestedSize: 10, hasPriorPage: false, itemIdentity: { $0 })
+      XCTAssertEqual(values, rows)
+    }
+  }
+
+  func testLaterHistoryPageCannotContainMoreRowsThanTheReportedTotal() throws {
+    let rows = try JSONDecoder().decode(
+      [PIHistoryElement].self, from: Data(#"[{"id":"first"},{"id":"second"}]"#.utf8))
+    let page = PIConnection(
+      nodes: rows, edges: nil,
+      pageInfo: .init(hasNextPage: false, hasPreviousPage: true, startCursor: nil, endCursor: nil),
+      totalCount: 1)
+    XCTAssertThrowsError(try PIHistoryPageValidator.validate(page, hasPriorPage: true, pageSize: 10))
   }
 }

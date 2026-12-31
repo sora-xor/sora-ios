@@ -31,6 +31,19 @@ final class HistoryMergeOrderingTests: XCTestCase {
   private func before(_ left: TransactionHistoryMergeItem, _ right: TransactionHistoryMergeItem)
     -> Bool
   { left.compareWithItem(right) }
+  func testJournalSkipsHashesAlreadyShownByRemoteOrLocalHistory() {
+    let now = Date(timeIntervalSince1970: 100)
+    let journal = ["AB", "cd", "ef"].map { byte in
+      Sora2PendingSubmission(
+        id: UUID(), account: address, extrinsicHash: String(repeating: byte, count: 32),
+        createdAt: now, updatedAt: now, state: .submissionUnknown)
+    }
+    let rows = TransactionHistoryMergeManager.pendingJournalOverlay(
+      address: address, submissions: journal,
+      visibleLocalItems: [local("0x" + String(repeating: "CD", count: 32))],
+      remoteHashes: [Data(repeating: 0xab, count: 32)], now: now)
+    XCTAssertEqual(rows.map { $0.txHash }, ["0x" + String(repeating: "ef", count: 32)])
+  }
   func testPendingLocalSortsBeforeNewerSuccessfulLocal() {
     XCTAssertTrue(
       before(
