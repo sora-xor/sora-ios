@@ -328,6 +328,119 @@ final class DemeterServiceFlowTests: XCTestCase {
     XCTAssertNotNil(f.service.getFarm(with: "\(xor)-\(val)-\(pswap)"))
     XCTAssertNil(f.service.getFarm(with: "missing"))
   }
+  func testFullPageSharesThreeStorageReadsAndOnePoolStateAcrossSimultaneousScreens() async throws {
+    let f = try fixture(prices: [val: "3"])
+    let service = f.service
+    let rewards = (1...100).map { String(format: "%064x", 256 + $0) }
+    let keys = rewards.map { f.poolPrefix + val.dropFirst(2) + $0 }
+    let tokens = rewards.map { f.tokenPrefix + $0 }
+    let value = try f.encode([f.pool()], at: .demeterFarmingPools)
+    try f.setToken()
+    for key in keys { f.engine.storage[key] = value }
+    for token in tokens { f.engine.storage[token] = f.engine.storage[f.tokenKey] }
+    f.engine.pages[f.poolPrefix] = keys
+    f.engine.pages[f.tokenPrefix] = tokens
+    f.engine.returnedKeys = { Array($0.reversed()) }
+
+    async let first = service.getAllFarms()
+    async let second = service.getAllFarms()
+    let (rows, same) = try await (first, second)
+    XCTAssertEqual(rows.map(\.id), rewards.map { "\(xor)-\(val)-0x\($0)" })
+    XCTAssertEqual(rows.map(\.id), same.map(\.id))
+    XCTAssertTrue(rows.allSatisfy { $0.tvl == 600 && !$0.aprIsKnown })
+    XCTAssertEqual(f.pools.reads, 1)
+    XCTAssertEqual(f.engine.queries.count, 3)
+    let batches = f.engine.queries.compactMap { $0.first as? [String] }
+    XCTAssertEqual(batches, [keys, tokens])
+  }
+  func testMultiplePoolsUseOnlyTheirDistinctRewardsInFirstAppearanceOrder() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    let second = f.poolPrefix + pswap.dropFirst(2) + pswap.dropFirst(2)
+    f.engine.storage[second] = try f.encode([f.pool(removed: true)], at: .demeterFarmingPools)
+    f.engine.pages[f.poolPrefix] = [second, f.poolKey, second.uppercased()]
+    f.engine.pages[f.tokenPrefix] = []
+    f.engine.returnedKeys = { Array($0.reversed()) }
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.map(\.id), ["\(xor)-\(pswap)-\(pswap)", "\(xor)-\(val)-\(pswap)"])
+    XCTAssertEqual(rows.map(\.isRemoved), [true, false])
+    // The fixture has reserves only for XOR-VAL. They must never price XOR-PSWAP.
+    XCTAssertEqual(rows.map(\.tvlIsKnown), [false, true])
+    XCTAssertEqual(rows.map(\.aprIsKnown), [false, true])
+    XCTAssertEqual(f.engine.queries.compactMap { $0.first as? [String] }, [[second, f.poolKey], [f.tokenKey]])
+  }
+  func testUnrelatedTruncatedOrMalformedCatalogKeysNeverReachStorage() async throws {
+    let f = try fixture()
+    let suffix = f.poolKey.suffix(128)
+    let malformed = [f.tokenPrefix + suffix, String(f.poolKey.dropLast()), f.poolKey + "00",
+                     String(f.poolKey.dropLast()) + "g"]
+    for key in malformed {
+      f.engine.pages[f.poolPrefix] = [f.poolKey, key]
+      await fails { try await f.service.getAllFarms() }
+    }
+    XCTAssertEqual(f.engine.queries.count, malformed.count)
+    XCTAssertEqual(f.pools.reads, 0)
+    try f.populate()
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.count, 1)
+  }
+  func testIncompleteOrUnexpectedBatchesCannotBeCachedAsValidFarms() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    let id = "\(xor)-\(val)-\(pswap)"
+    for invalid in [[], [f.poolKey, f.poolKey], [f.tokenKey]] {
+      f.engine.returnedKeys = { _ in invalid }
+      await fails { try await f.service.getAllFarms() }
+      XCTAssertNil(f.service.getFarm(with: id))
+    }
+    let token = f.tokenKey
+    f.engine.returnedKeys = { $0 == [token] ? [] : $0 }
+    await fails { try await f.service.getAllFarms() }
+    XCTAssertNil(f.service.getFarm(with: id))
+    f.engine.returnedKeys = { $0 }
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.first?.id, id)
+    XCTAssertTrue(try XCTUnwrap(rows.first).aprIsKnown)
+  }
+  func testEmptyCatalogSkipsDownstreamReadsAndRemainsRetryable() async throws {
+    let f = try fixture()
+    let empty = try await f.service.getAllFarms()
+    XCTAssertTrue(empty.isEmpty)
+    XCTAssertEqual(f.engine.queries.count, 1)
+    try f.populate()
+    try f.setPools([f.pool(isFarm: false)])
+    let noFarms = try await f.service.getAllFarms()
+    XCTAssertTrue(noFarms.isEmpty)
+    XCTAssertEqual(f.engine.queries.count, 3)
+    XCTAssertEqual(f.pools.reads, 0)
+    try f.setPools([f.pool()])
+    let refreshed = try await f.service.getAllFarms()
+    XCTAssertEqual(refreshed.count, 1)
+  }
+  func testCancelledCatalogCannotPublishWhileStorageIsInFlight() async throws {
+    let f = try fixture()
+    try f.populate()
+    let service = f.service
+    let started = expectation(description: "pool key read started")
+    let release = DispatchSemaphore(value: 0)
+    f.engine.beforeReply = {
+      started.fulfill()
+      _ = release.wait(timeout: .now() + 5)
+    }
+    let task = Task { try await service.getAllFarms() }
+    await fulfillment(of: [started], timeout: 5)
+    task.cancel()
+    release.signal()
+    do {
+      _ = try await task.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    XCTAssertEqual(f.engine.queries.count, 1)
+    XCTAssertNil(service.getFarm(with: "\(xor)-\(val)-\(pswap)"))
+    f.engine.beforeReply = nil
+    let rows = try await service.getAllFarms()
+    XCTAssertEqual(rows.count, 1)
+  }
   func testCatalogFailureDoesNotCacheAnInventedEmptySuccess() async throws {
     let f = try fixture()
     f.engine.failure = DemeterFlowFailure.offline
@@ -378,6 +491,8 @@ final class DemeterServiceFlowTests: XCTestCase {
       baseAssetId: xor, poolAssetId: val, rewardAssetId: pswap)
     XCTAssertFalse(try XCTUnwrap(rows.first).tvlIsKnown)
     XCTAssertFalse(try XCTUnwrap(rows.first).aprIsKnown)
+    XCTAssertEqual(rows.first?.tvl, 0)
+    XCTAssertEqual(rows.first?.apr, 0)
   }
 
 }
@@ -526,6 +641,8 @@ private final class DemeterFlowEngine: JSONRPCEngine {
   var pendingEngineRequests: [JSONRPCRequest] { [] }
   var storage: [String: String] = [:], pages: [String: [String]] = [:]
   var failure: Error?
+  var returnedKeys: ([String]) -> [String] = { $0 }
+  var beforeReply: (() -> Void)?
   private let lock = NSLock()
   private var records: [[Any]] = []
   var queries: [[Any]] {
@@ -554,13 +671,17 @@ private final class DemeterFlowEngine: JSONRPCEngine {
       value = [
         [
           "block": "0x" + String(repeating: "01", count: 32),
-          "changes": keys.map { [$0, storage[$0] as Any? ?? NSNull()] },
+          "changes": returnedKeys(keys).map { [$0, storage[$0] as Any? ?? NSNull()] },
         ]
       ]
     }
     let data = try JSONSerialization.data(withJSONObject: value)
     let decoded = try JSONDecoder().decode(T.self, from: data)
-    DispatchQueue.global().async { closure?(.success(decoded)) }
+    let beforeReply = self.beforeReply
+    DispatchQueue.global().async {
+      beforeReply?()
+      closure?(.success(decoded))
+    }
     return 1
   }
   func subscribe<P: Codable, T: Decodable>(
@@ -578,6 +699,9 @@ private final class DemeterFlowEngine: JSONRPCEngine {
   func unsubsribe(_ identifier: UInt16) throws {}
 }
 private final class DemeterFlowPools: PoolsServiceInputProtocol {
+  private let lock = NSLock()
+  private var count = 0
+  var reads: Int { lock.withLock { count } }
   var pool: PoolInfo? = PoolInfo(
     baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue,
     poolId: "pool", accountId: "fixture", totalIssuances: 10, baseAssetReserves: 100,
@@ -586,7 +710,10 @@ private final class DemeterFlowPools: PoolsServiceInputProtocol {
     .init(isPresented: true, isEnabled: true)
   }
   func loadPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? { pool }
-  func getPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? { pool }
+  func getPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? {
+    lock.withLock { count += 1 }
+    return pool
+  }
   func getPool(by id: String) -> PoolInfo? { pool }
   func getAccountPools() -> [PoolInfo] { pool.map { [$0] } ?? [] }
   func loadAccountPools() {}
@@ -672,7 +799,34 @@ final class UserFarmsSubscriptionCoverageTests: XCTestCase {
     func testSubscriptionsOnDifferentConnectionsAreEachCancelledOnce() async throws {
         let f = try make(); try await f.subscribe(); let first = f.engine
         let second = UserFarmSubscriptionEngine(); f.engine = second; try await f.subscribe()
+        XCTAssertEqual(first.cancelled, [1])
         f.subject = nil; await wait { first.cancelled == [1] && second.cancelled == [1] }
+    }
+    func testRetiredConnectionCannotPublishIntoTheReplacementFeed() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let old = f.engine
+        f.engine = UserFarmSubscriptionEngine()
+        try await f.subscribe()
+        try old.emit(value: nil)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.first?.count == 1 }
+        XCTAssertEqual(f.runtimeReads, 1)
+        XCTAssertEqual(f.snapshots.count, 1)
+    }
+    func testCancelledRequestCannotReplaceTheActiveFarmFeed() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await f.subscribe()
+        }
+        do {
+            try await cancelled.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(f.engine.methods.count, 1)
+        XCTAssertTrue(f.engine.cancelled.isEmpty)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.first?.count == 1 }
     }
     func testRuntimeDecodingPreservesExactPooledAndRewardAmounts() async throws {
         let f = try make(); await listen(f); try await f.subscribe()
@@ -697,9 +851,47 @@ final class UserFarmsSubscriptionCoverageTests: XCTestCase {
         let f = try make(); await listen(f); try await f.subscribe(); try f.engine.emit(value: nil)
         await wait { f.snapshots.count == 1 }; XCTAssertTrue(f.snapshots[0].isEmpty)
     }
-    func testAnUpdateWithoutChangesPublishesNoInventedFarms() async throws {
-        let f = try make(); await listen(f); try await f.subscribe(); try f.engine.emit(changes: [])
-        await wait { f.snapshots.count == 1 }; XCTAssertTrue(f.snapshots[0].isEmpty)
+    func testMissingMalformedOrRepeatedRowsCannotClearAnExistingFarm() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let key = try XCTUnwrap(f.engine.params.first?.first?.first)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.count == 1 }
+        try f.engine.emit(changes: [])
+        try f.engine.emit(changes: [["0x00", NSNull()]])
+        try f.engine.emit(changes: [[key, "not-hex"]])
+        try f.engine.emit(changes: [[key, NSNull()], [key, "0x00"]])
+        let valid = try f.storage.encode([f.storage.user()], at: .demeterFarmingUserInfo)
+        try f.engine.emit(changes: [["0x00", NSNull()], [key, valid]])
+        await wait { f.snapshots.count == 2 }
+        XCTAssertEqual(f.snapshots.map(\.count), [1, 1])
+        XCTAssertEqual(f.runtimeReads, 2)
+    }
+    func testBurstsKeepOneWaitingAccountSnapshotWhileRuntimeIsBusy() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let gate = BlockOperation {}
+        f.runtimeGate = gate
+        defer { if !gate.isFinished { gate.start() } }
+        try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }
+        for _ in 0..<12 { try f.engine.emit(value: nil) }
+        try f.emit([f.storage.user(), f.storage.user()])
+        gate.start()
+        await wait { f.snapshots.last?.count == 2 }
+        XCTAssertEqual(f.snapshots.map(\.count), [1, 2])
+        XCTAssertEqual(f.runtimeReads, 2)
+    }
+    func testAccountChangeDuringDecodeCannotPublishThePreviousAccountsFarms() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let gate = BlockOperation {}
+        f.runtimeGate = gate
+        try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }
+        let rechecked = expectation(description: "selection rechecked after decoding")
+        f.onNoAccount = { rechecked.fulfill() }
+        f.account = nil
+        gate.start()
+        await fulfillment(of: [rechecked], timeout: 3)
+        XCTAssertTrue(f.snapshots.isEmpty)
     }
     func testMissingRuntimeCannotCrashOrPublishAnInventedSnapshot() async throws {
         let f = try make(); f.runtimeAvailable = false; await listen(f); try await f.subscribe(); try f.emit([f.storage.user()])
@@ -732,6 +924,8 @@ private final class UserFarmSubscriptionFixture {
     var token: AnyCancellable?
     var snapshots = [[UserFarm]]()
     var runtimeAvailable = true, connectionAvailable = true
+    var runtimeGate: Operation?
+    var onNoAccount: (() -> Void)?
     var runtimeFailure: Error?
     var runtimeReads = 0, connectionReads = 0
     init(coder: RuntimeCoderFactory) throws {
@@ -739,12 +933,16 @@ private final class UserFarmSubscriptionFixture {
         let address = try SS58AddressFactory().address(fromAccountId: storage.account, type: 69)
         account = AccountItem(address: address, cryptoType: .sr25519, networkType: 69, username: "Public farm fixture", publicKeyData: storage.account,
                               settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
-        subject = UserFarmsService(selectedAccount: { [weak self] in self?.account }, connection: { [weak self] in
+        subject = UserFarmsService(selectedAccount: { [weak self] in
+            guard let account = self?.account else { self?.onNoAccount?(); return nil }
+            return account
+        }, connection: { [weak self] in
             guard let self else { return nil }; self.connectionReads += 1
             return self.connectionAvailable ? self.engine : nil
         }, runtimeOperation: { [weak self] in
             guard let self else { return nil }; self.runtimeReads += 1; guard self.runtimeAvailable else { return nil }
             let op = BaseOperation<RuntimeCoderFactoryProtocol>()
+            if let gate = self.runtimeGate { op.addDependency(gate) }
             if let failure = self.runtimeFailure { op.result = .failure(failure) } else { op.result = .success(self.storage.coder) }
             return op
         })
@@ -770,7 +968,8 @@ private final class UserFarmSubscriptionEngine: JSONRPCEngine {
     }
     func emit(value: String?) throws { try emit(changes: [[params[0][0][0], value ?? NSNull()]]) }
     func emit(changes: [[Any]]) throws {
-        let data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "state_storage", "params": ["subscription": "1", "result": ["block": "0x00", "changes": changes]]])
+        let hash = "0x" + String(repeating: "01", count: 32)
+        let data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "state_storage", "params": ["subscription": "1", "result": ["block": hash, "changes": changes]]])
         try callbacks[1]?(data)
     }
     func cancelForIdentifier(_ identifier: UInt16) { cancelled.append(identifier) }

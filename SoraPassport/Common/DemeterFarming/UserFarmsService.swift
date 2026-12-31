@@ -40,7 +40,18 @@ actor UserFarmsService {
     private let selectedAccount: () -> AccountItem?
     private let connection: () -> JSONRPCEngine?
     private let runtimeOperation: () -> BaseOperation<RuntimeCoderFactoryProtocol>?
-    private var subscriptions: [(engine: JSONRPCEngine, identifier: UInt16)] = []
+    private struct Subscription {
+        let engine: JSONRPCEngine
+        let identifier: UInt16
+        let worker: Task<Void, Never>
+
+        func cancel() {
+            worker.cancel()
+            engine.cancelForIdentifier(identifier)
+        }
+    }
+
+    private var subscription: Subscription?
 
     init(selectedAccount: @escaping () -> AccountItem? = { SelectedWalletSettings.shared.currentAccount },
          connection: @escaping () -> JSONRPCEngine? = {
@@ -55,80 +66,86 @@ actor UserFarmsService {
     }
 
     deinit {
-        print("deinited " + String(describing: type(of: self)))
-        subscriptions.forEach { $0.engine.cancelForIdentifier($0.identifier) }
+        subscription?.cancel()
     }
 }
 
 extension UserFarmsService: UserFarmsServiceProtocol {
-    
     func subscribeUserFarms(to baseAssetId: String, targetAssetId: String) async throws {
+        try Task.checkCancellation()
+        // The publisher represents the current screen's account and pair.
+        subscription?.cancel()
+        subscription = nil
         guard let account = selectedAccount(),
-              let accountId = try? SS58AddressFactory().accountId(fromAddress: account.address, type: account.networkType) else {
-            return
-        }
-        
-        let storageKey = try StorageKeyFactory().demeterFarmingUserInfo(identifier: accountId).toHex(includePrefix: true)
-        
-        let updateClosure: (JSONRPCSubscriptionUpdate<StorageUpdate>) -> Void = { [weak self] update in
-            Task { [weak self] in
-                await self?.publishUserFarms(with: update, baseAssetId: baseAssetId, targetAssetId: targetAssetId)
+              let accountId = try? SS58AddressFactory().accountId(
+                  fromAddress: account.address, type: account.networkType
+              ) else { return }
+        let key = try StorageKeyFactory().demeterFarmingUserInfo(identifier: accountId)
+        guard let engine = connection() else { throw ChainRegistryError.connectionUnavailable }
+
+        // Each value replaces the whole farm list. Decode in arrival order and
+        // keep at most the latest waiting snapshot while the runtime is busy.
+        let (updates, feed) = AsyncStream<StorageNotification.Change>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let identifier = try engine.subscribe(
+            RPCMethod.storageSubscribe,
+            params: [[key.toHex(includePrefix: true)]],
+            updateClosure: { (update: StorageSubscriptionUpdate) in
+                let notification = StorageNotification(update.params.result, longestKey: key.count) { $0 == key }
+                if let change = notification?.changes.first { feed.yield(change) }
+            },
+            failureClosure: { _, unsubscribed in
+                if unsubscribed { feed.finish() }
+            }
+        )
+        let address = account.address
+        let worker = Task { [weak self] in
+            for await change in updates {
+                guard !Task.isCancelled else { return }
+                await self?.publishUserFarms(
+                    change.value, address: address, baseAssetId: baseAssetId, targetAssetId: targetAssetId
+                )
             }
         }
-        
-        let failureClosure: (Swift.Error, Bool) -> Void = { error, _ in
-        }
-        
-        guard let engine = connection() else { throw ChainRegistryError.connectionUnavailable }
-        let subscriptionId = try engine.subscribe(RPCMethod.storageSubscribe,
-                                                  params: [[storageKey]],
-                                                  updateClosure: updateClosure,
-                                                  failureClosure: failureClosure)
-        subscriptions.append((engine, subscriptionId))
-    }
-    
-    private func publishUserFarms(with update: JSONRPCSubscriptionUpdate<StorageUpdate>, baseAssetId: String, targetAssetId: String) async {
-        guard let userFarms = try? await decodeUserFarms(with: update) else { return }
-        let filtered = userFarms.filter { baseAssetId == $0.baseAssetId && targetAssetId == $0.poolAssetId && $0.isFarm }
-        userFarmsSubject.send(filtered)
+        subscription = Subscription(engine: engine, identifier: identifier, worker: worker)
     }
 
-    private func decodeUserFarms(with update: JSONRPCSubscriptionUpdate<StorageUpdate>) async throws -> [UserFarm] {
-        guard let fetchCoderFactoryOperation = runtimeOperation() else {
-            throw ChainRegistryError.runtimeMetadaUnavailable
+    private func publishUserFarms(_ data: Data?, address: String, baseAssetId: String, targetAssetId: String) async {
+        guard selectedAccount()?.address == address,
+              let rows = try? await decodeUserFarms(data),
+              !Task.isCancelled, selectedAccount()?.address == address else { return }
+        let farms = rows.compactMap { row -> UserFarm? in
+            guard row.isFarm, row.baseAsset.value == baseAssetId, row.poolAsset.value == targetAssetId else {
+                return nil
+            }
+            return UserFarm(
+                id: "\(baseAssetId)-\(targetAssetId)-\(row.rewardAsset.value)",
+                baseAssetId: baseAssetId,
+                poolAssetId: targetAssetId,
+                rewardAssetId: row.rewardAsset.value,
+                isFarm: true,
+                pooledTokens: Decimal.fromSubstrateAmount(row.pooledTokens, precision: 18) ?? .zero,
+                rewards: Decimal.fromSubstrateAmount(row.rewards, precision: 18) ?? .zero
+            )
         }
-        
-        let decodingOperation = StorageFallbackDecodingListOperation<[UserFarmInfo]>(path: .demeterFarmingUserInfo)
-        decodingOperation.addDependency(fetchCoderFactoryOperation)
-        decodingOperation.configurationBlock = {
+        userFarmsSubject.send(farms)
+    }
+
+    private func decodeUserFarms(_ data: Data?) async throws -> [UserFarmInfo] {
+        guard let factory = runtimeOperation() else { throw ChainRegistryError.runtimeMetadaUnavailable }
+        let decode = StorageFallbackDecodingOperation<[UserFarmInfo]>(path: .demeterFarmingUserInfo, data: data)
+        decode.addDependency(factory)
+        decode.configurationBlock = {
             do {
-                decodingOperation.codingFactory = try fetchCoderFactoryOperation.extractNoCancellableResultData()
-                decodingOperation.dataList = StorageUpdateData(update: update.params.result).changes.map(\.value)
+                decode.codingFactory = try factory.extractNoCancellableResultData()
             } catch {
-                decodingOperation.result = .failure(error)
+                decode.result = .failure(error)
             }
         }
-        return try await withCheckedThrowingContinuation { continuetion in
-            decodingOperation.completionBlock = {
-                do {
-                    let result = try decodingOperation.extractNoCancellableResultData()
-                    let farms = result.first??.map {
-                        UserFarm(
-                            id: "\($0.baseAsset.value)-\($0.poolAsset.value)-\($0.rewardAsset.value)",
-                            baseAssetId: $0.baseAsset.value,
-                            poolAssetId: $0.poolAsset.value,
-                            rewardAssetId: $0.rewardAsset.value,
-                            isFarm: $0.isFarm,
-                            pooledTokens: Decimal.fromSubstrateAmount($0.pooledTokens, precision: 18) ?? .zero,
-                            rewards: Decimal.fromSubstrateAmount($0.rewards, precision: 18) ?? .zero
-                        )
-                    }
-                    continuetion.resume(returning: farms ?? [])
-                } catch {
-                    continuetion.resume(throwing: error)
-                }
+        return try await withCheckedThrowingContinuation { continuation in
+            decode.completionBlock = {
+                continuation.resume(with: Result { try decode.extractNoCancellableResultData() ?? [] })
             }
-            operationManager.enqueue(operations: [fetchCoderFactoryOperation, decodingOperation], in: .transient)
+            operationManager.enqueue(operations: [factory, decode], in: .transient)
         }
     }
 }

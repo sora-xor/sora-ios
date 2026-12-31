@@ -35,9 +35,10 @@ final class DemeterStorageReadTests: XCTestCase {
         try isolated(); let engine = DemeterReadEngine(); let factory = DemeterFarmingOperationFactory(engine: engine)
         let pool = WalletAssetId.val.rawValue, reward = WalletAssetId.pswap.rawValue
         let expected = try key(.demeterFarmingPools, bytes: [Data(hexStringSSF: pool), Data(hexStringSSF: reward)])
-        let wrapper = try factory.poolsOperation(poolAssetId: pool, rewardAssetId: reward, runtimeOperation: coderOperation())
+        let wrapper = try factory.poolsOperation(pairs: [.init(poolAssetId: pool, rewardAssetId: reward)], runtimeOperation: coderOperation())
         let result = try await run(wrapper)
-        XCTAssertTrue(result.isEmpty); XCTAssertEqual(engine.keys, [expected.toHex(includePrefix: true)])
+        XCTAssertEqual(result.count, 1)
+        XCTAssertTrue(try XCTUnwrap(result.first ?? nil).isEmpty); XCTAssertEqual(engine.keys, [expected.toHex(includePrefix: true)])
     }
     func testUserFarmReadUsesTheInjectedEngineAndExactAccountKey() async throws {
         try isolated(); let engine = DemeterReadEngine(); let factory = DemeterFarmingOperationFactory(engine: engine); let id = Data(repeating: 9, count: 32)
@@ -48,8 +49,10 @@ final class DemeterStorageReadTests: XCTestCase {
         try isolated(); let engine = DemeterReadEngine(); engine.returnMissing = true
         let factory = DemeterFarmingOperationFactory(engine: engine), asset = WalletAssetId.val.rawValue
         let expected = try key(.demeterFarmingTokenInfo, bytes: [Data(hexStringSSF: asset)])
-        let wrapper = try factory.tokenInfos(assetId: asset, runtimeOperation: coderOperation())
-        let result = try await run(wrapper); XCTAssertNil(result); XCTAssertEqual(engine.keys, [expected.toHex(includePrefix: true)])
+        let wrapper = try factory.tokenInfos(assetIds: [asset], runtimeOperation: coderOperation())
+        let result = try await run(wrapper)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertNil(result.first ?? nil); XCTAssertEqual(engine.keys, [expected.toHex(includePrefix: true)])
     }
     func testPoolEnumerationUsesItsPalletPrefixAndBoundedPageSize() async throws {
         let engine = DemeterReadEngine(); let op = try DemeterFarmingOperationFactory(engine: engine).poolsKeysPagedOperation()

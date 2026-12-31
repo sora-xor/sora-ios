@@ -52,6 +52,145 @@ final class APYRequestLifecycleTests: XCTestCase {
     }
     return condition()
   }
+  func testBatchReadsOneCatalogAndKeepsTheFirstMatchAcrossBothShapes() async throws {
+    let pairs = (0..<1_000).map { APYPoolPair(baseAssetId: base, targetAssetId: "token\($0)") }
+    var rows = try pairs.map { try pool(id: $0.identifier) }
+    rows[0] = try pool(id: "fields", base: base, target: pairs[0].targetAssetId, apy: "0.75")
+    rows[1] = try pool(id: pairs[1].identifier, apy: nil)
+    rows[2] = try pool(id: pairs[2].identifier, apy: "0")
+    rows.append(try pool(id: pairs[0].identifier, apy: "12"))
+    rows.append(try pool(id: "later", base: base, target: pairs[1].targetAssetId, apy: "99"))
+    let catalog = APYCatalog()
+    let engine = APYEngine()
+    let service = APYService(pools: { try await catalog.load() })
+    await service.setup(factory: PolkaswapNetworkOperationFactory(engine: engine))
+    let requested = pairs + [pairs[0], APYPoolPair(baseAssetId: base, targetAssetId: "missing")]
+    let task = Task { await service.rates(for: requested) }
+    await catalog.waitForCalls(1)
+    await catalog.release(rows)
+    let rates = await task.value
+    let reads = await catalog.count
+    XCTAssertEqual(reads, 1)
+    XCTAssertEqual(engine.count, 0)
+    XCTAssertEqual(rates.count, 998)
+    XCTAssertEqual(rates[pairs[0]], Decimal(string: "0.75"))
+    XCTAssertNil(rates[pairs[1]])
+    XCTAssertNil(rates[pairs[2]])
+    XCTAssertEqual(rates[pairs[999]], Decimal(string: "0.125"))
+  }
+
+  func testBatchSkipsEmptyPairsAndRefreshesTheCatalogOnEachCall() async throws {
+    let catalog = APYCatalog()
+    let service = APYService(pools: { try await catalog.load() })
+    await service.setup(factory: PolkaswapNetworkOperationFactory(engine: APYEngine()))
+    let invalid = APYPoolPair(baseAssetId: base, targetAssetId: "")
+    let pair = APYPoolPair(baseAssetId: base, targetAssetId: target)
+    let empty = await service.rates(for: [invalid])
+    XCTAssertTrue(empty.isEmpty)
+    let initial = await catalog.count
+    XCTAssertEqual(initial, 0)
+    for number in 1...2 {
+      let task = Task { await service.rates(for: [invalid, pair]) }
+      await catalog.waitForCalls(number)
+      await catalog.release([try pool(id: pair.identifier, apy: String(number))])
+      let rates = await task.value
+      XCTAssertEqual(rates, [pair: Decimal(number)])
+    }
+  }
+
+  func testChangingAccountOrFactoryDiscardsAPendingBatch() async throws {
+    let catalog = APYCatalog()
+    let service = APYService(pools: { try await catalog.load() })
+    let engine = APYEngine()
+    await service.setup(factory: PolkaswapNetworkOperationFactory(engine: engine))
+    let pair = APYPoolPair(baseAssetId: base, targetAssetId: target)
+    let first = Task { await service.rates(for: [pair]) }
+    await catalog.waitForCalls(1)
+    try select(4)
+    await catalog.release([try pool(id: pair.identifier)])
+    let switched = await first.value
+    XCTAssertTrue(switched.isEmpty)
+
+    let second = Task { await service.rates(for: [pair]) }
+    await catalog.waitForCalls(2)
+    await service.setup(factory: PolkaswapNetworkOperationFactory(engine: APYEngine()))
+    await catalog.release([try pool(id: pair.identifier)])
+    let replaced = await second.value
+    XCTAssertTrue(replaced.isEmpty)
+    XCTAssertEqual(engine.count, 0)
+  }
+
+  func testBatchSharesOneLegacyLookupForDuplicatePairs() async throws {
+    let key = Data(repeating: 8, count: 32)
+    let address = try SS58AddressFactory().address(fromAccountId: key, type: SNAddressType(chain: .sora))
+    let (service, engine) = await configured([try pool(id: address)])
+    engine.answer = try JSONEncoder().encode("0x" + key.toHex() + Data(repeating: 9, count: 32).toHex())
+    let pair = APYPoolPair(baseAssetId: base, targetAssetId: target)
+    let rates = await service.rates(for: [pair, pair])
+    XCTAssertEqual(rates[pair], Decimal(string: "0.125"))
+    XCTAssertEqual(engine.count, 1)
+  }
+
+  func testOverlappingBatchAndDetailsShareTheNodeReadButKeepTheirOwnRates() async throws {
+    let key = Data(repeating: 8, count: 32)
+    let address = try SS58AddressFactory().address(fromAccountId: key, type: SNAddressType(chain: .sora))
+    let catalog = APYCatalog()
+    let engine = APYEngine()
+    engine.hold = true
+    engine.answer = try JSONEncoder().encode("0x" + key.toHex() + Data(repeating: 9, count: 32).toHex())
+    let service = APYService(pools: { try await catalog.load() })
+    await service.setup(factory: PolkaswapNetworkOperationFactory(engine: engine))
+    let pair = APYPoolPair(baseAssetId: base, targetAssetId: target)
+    let batch = Task { await service.rates(for: [pair]) }
+    await catalog.waitForCalls(1)
+    await catalog.release([try pool(id: address, apy: "1")])
+    let started = await wait { engine.count == 1 }
+    XCTAssertTrue(started)
+    let detail = Task { await service.getApy(for: base, targetAssetId: target) }
+    await catalog.waitForCalls(2)
+    await catalog.release([try pool(id: address, apy: "2")])
+    try await Task.sleep(nanoseconds: 50_000_000)
+    engine.release()
+    let listRates = await batch.value
+    let detailRate = await detail.value
+    XCTAssertEqual(listRates[pair], 1)
+    XCTAssertEqual(detailRate, 2)
+    XCTAssertEqual(engine.count, 1)
+  }
+
+  func testLegacyBatchBoundsPendingReadsAndDrainsAllPairs() async throws {
+    let (service, engine) = await configured([try pool(id: "legacy")])
+    engine.hold = true
+    let pairs = (1...16).map {
+      APYPoolPair(baseAssetId: base, targetAssetId: "0x" + Data(repeating: UInt8($0), count: 32).toHex())
+    }
+    let task = Task { await service.rates(for: pairs) }
+    let started = await wait { engine.count > 0 }
+    XCTAssertTrue(started)
+    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertLessThanOrEqual(engine.count, 6)
+    engine.release()
+    let rates = await task.value
+    XCTAssertTrue(rates.isEmpty)
+    XCTAssertEqual(engine.count, pairs.count)
+  }
+
+  func testCancellingALegacyBatchStopsThePendingNodeRead() async throws {
+    let (service, engine) = await configured([try pool(id: "legacy")])
+    engine.hold = true
+    let pair = APYPoolPair(baseAssetId: base, targetAssetId: target)
+    let task = Task { await service.rates(for: [pair]) }
+    let started = await wait { engine.count == 1 }
+    XCTAssertTrue(started)
+    task.cancel()
+    let cancelled = await wait { !engine.cancellations.isEmpty }
+    engine.release()
+    let result = await task.value
+    XCTAssertTrue(cancelled)
+    XCTAssertTrue(result.isEmpty)
+    XCTAssertEqual(engine.cancellations, [1])
+  }
+
   func testPairFieldsReturnTheExactRateWithoutAChainRead() async throws {
     let (s, e) = await configured([try pool(base: base, target: target)])
     let value = await s.getApy(for: base, targetAssetId: target)
@@ -293,7 +432,7 @@ private final class APYEngine: JSONRPCEngine {
   private let lock = NSLock()
   private var recordedMethods: [String] = [], recordedParameters: [[String]] = [],
     cancelled: [UInt16] = []
-  private var held: (() -> Void)?
+  private var held: [() -> Void] = []
   var answer = Data("null".utf8), failure: Error?, hold = false
   var count: Int {
     lock.lock()
@@ -332,7 +471,7 @@ private final class APYEngine: JSONRPCEngine {
       }
     }
     if hold {
-      held = deliver
+      held.append(deliver)
       lock.unlock()
     } else {
       lock.unlock()
@@ -342,10 +481,11 @@ private final class APYEngine: JSONRPCEngine {
   }
   func release() {
     lock.lock()
-    let closure = held
-    held = nil
+    let callbacks = held
+    held.removeAll()
+    hold = false
     lock.unlock()
-    closure?()
+    callbacks.forEach { $0() }
   }
   func subscribe<P: Codable, T: Decodable>(
     _ method: String, params: P?, updateClosure: @escaping (T) -> Void,
