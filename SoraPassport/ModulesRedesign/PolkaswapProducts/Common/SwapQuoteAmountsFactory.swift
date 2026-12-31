@@ -78,6 +78,20 @@ enum SwapAmountText {
     }
 }
 
+extension SwapValues {
+    /// Change in the receive-per-pay rate relative to the same route without price impact.
+    func priceImpactPercent(_ direction: SwapVariant) -> Decimal? {
+        func raw(_ text: String) -> Decimal? {
+            guard text.utf8.count <= 39, text.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let value = BigUInt(text), value > 0, value.bitWidth <= 128 else { return nil }
+            return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        guard let amountWithoutImpact, let reference = raw(amountWithoutImpact), let actual = raw(amount) else { return nil }
+        let rate = direction == .desiredInput ? actual / reference : reference / actual
+        return (rate - 1) * 100
+    }
+}
+
 class SwapQuoteAmountsFactory: SwapQuoteConverterProtocol {
     func createAmounts(fromAsset: AssetInfo, toAsset: AssetInfo, params: PolkaswapMainInteractorQuoteParams, quote: SwapValues) -> SwapQuoteAmounts? {
         // Each raw amount is scaled by the decimals of the asset it is in.

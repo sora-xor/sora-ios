@@ -36,7 +36,7 @@ extension SendReviewItem: SoramitsuTableViewItemProtocol {
 
 final class SendReviewCell: SoramitsuTableViewCell {
     let reviewView = SendReviewView()
-    private var bindingID = UUID()
+    private var imageBinding: WalletImageBinding?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -58,7 +58,7 @@ final class SendReviewCell: SoramitsuTableViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        bindingID = UUID()
+        imageBinding = nil
         reviewView.assetImageView.image = nil
     }
 }
@@ -69,13 +69,8 @@ extension SendReviewCell: SoramitsuTableViewCellProtocol {
             assertionFailure("Incorect type of item")
             return
         }
-        let bindingID = UUID()
-        self.bindingID = bindingID
-        reviewView.assetImageView.image = item.imageViewModel?.image
-        item.imageViewModel?.loadImage { [weak self] icon, _ in
-            guard let self, self.bindingID == bindingID else { return }
-            reviewView.assetImageView.image = icon
-        }
+        imageBinding = nil
+        imageBinding = WalletImageBinding(item.imageViewModel, to: reviewView.assetImageView)
         reviewView.set(item)
     }
 }

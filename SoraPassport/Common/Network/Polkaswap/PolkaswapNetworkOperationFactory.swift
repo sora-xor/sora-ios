@@ -23,9 +23,27 @@ struct SwapValues: Decodable, Equatable {
     let amount: String
     let route: [String]
 
-    enum CodingKeys: String, CodingKey {
-        case amount
-        case route
+    /// Optional display data, in the same raw units as the quoted amount.
+    let amountWithoutImpact: String?
+
+    init(amount: String, route: [String], amountWithoutImpact: String? = nil) {
+        self.amount = amount
+        self.route = route
+        self.amountWithoutImpact = amountWithoutImpact
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case amount, route, amountWithoutImpact
+        case snakeCaseReference = "amount_without_impact"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        amount = try fields.decode(String.self, forKey: .amount)
+        route = try fields.decode([String].self, forKey: .route)
+        // Older nodes omit this field. Invalid optional data cannot invalidate a usable quote.
+        amountWithoutImpact = (try? fields.decode(String.self, forKey: .amountWithoutImpact))
+            ?? (try? fields.decode(String.self, forKey: .snakeCaseReference))
     }
 }
 

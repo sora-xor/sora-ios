@@ -416,8 +416,9 @@ private final class RemovalEditorView: UIViewController, LiquidityViewProtocol {
   func updateSecondAsset(balance: String) {}
   func updateFirstAsset(symbol: String, image: UIImage?) {}
   func updateSecondAsset(symbol: String, image: UIImage?) {}
-  func updateFirstAsset(fiatText: String) {}
-  func updateSecondAsset(fiatText: String) {}
+  var firstFiat = "", secondFiat = ""
+  func updateFirstAsset(fiatText: String) { firstFiat = fiatText }
+  func updateSecondAsset(fiatText: String) { secondFiat = fiatText }
   func updateFirstAsset(
     state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor
   ) {}
@@ -690,6 +691,20 @@ private final class RemovalEditorFarms: DemeterFarmingServiceProtocol {
         f.network.liquidityFeeClosure = { _ in 2 }
         f.routes.feeChanged?(); await wait { f.view.enabled }
         f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.removalReviews.last?.4, 2)
+    }
+    func testPricesArrivingAfterEditingFillBothAmounts() async throws {
+        let f = make()
+        let prices = HeldEditorPrices()
+        f.model.fiatService = prices
+        await ready(f)
+        await prices.waitForStart()
+        await prices.complete([
+            PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3")),
+            PIExactFiatData(id: f.val, priceUsd: try PIQuantity("2"))
+        ])
+        await wait { f.view.firstFiat == "$6" && f.view.secondFiat == "$8" }
+        XCTAssertEqual(f.model.inputedFirstAmount, 2)
+        XCTAssertEqual(f.model.inputedSecondAmount, 4)
     }
     func testQuotedFiatKeepsExactMultiplicationForInput() async throws {
         let f = make()

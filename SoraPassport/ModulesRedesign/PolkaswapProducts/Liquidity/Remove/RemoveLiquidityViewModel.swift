@@ -136,21 +136,22 @@ final class RemoveLiquidityViewModel {
         didSet {
             guard poolInfo != nil else { return }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            
             if availableBaseAssetPooledByAccount <= inputedFirstAmount {
+                let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
                 inputedFirstAmount = availableBaseAssetPooledByAccount
                 view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
             }
 
-            setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId) { [weak self] text in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    let state: InputFieldState = self.focusedField == .one ? .focused : .default
-                    self.view?.updateFirstAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
-                    self.view?.updateFirstAsset(fiatText: text)
-                }
-            }
+            showFirstAmount()
+        }
+    }
+
+    private func showFirstAmount() {
+        setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId) { [weak self] text in
+            guard let self else { return }
+            let state: InputFieldState = focusedField == .one ? .focused : .default
+            view?.updateFirstAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
+            view?.updateFirstAsset(fiatText: text)
         }
     }
     
@@ -158,21 +159,22 @@ final class RemoveLiquidityViewModel {
         didSet {
             guard poolInfo != nil else { return }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            
             if availableTargetAssetPooledByAccount <= inputedSecondAmount {
+                let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
                 inputedSecondAmount = availableTargetAssetPooledByAccount
                 view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
             }
 
-            setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId) { [weak self] text in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    let state: InputFieldState = self.focusedField == .two ? .focused : .default
-                    self.view?.updateSecondAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
-                    self.view?.updateSecondAsset(fiatText: text)
-                }
-            }
+            showSecondAmount()
+        }
+    }
+
+    private func showSecondAmount() {
+        setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId) { [weak self] text in
+            guard let self else { return }
+            let state: InputFieldState = focusedField == .two ? .focused : .default
+            view?.updateSecondAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
+            view?.updateSecondAsset(fiatText: text)
         }
     }
     
@@ -197,11 +199,7 @@ final class RemoveLiquidityViewModel {
         }
     }
     
-    private var fiatData: [PIExactFiatData] = [] {
-        didSet {
-            updateBalanceData()
-        }
-    }
+    private var prices = FiatPriceLookup()
     private var apy: Decimal?
     private var fee: Decimal = 0 {
         didSet {
@@ -491,21 +489,14 @@ extension RemoveLiquidityViewModel {
             complention(assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable"))
             return
         }
-        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        let price = prices.price(for: balanceData.identifier)
         complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String, complention: @escaping (String) -> Void) {
         guard let asset = assetManager?.assetInfo(for: assetId) else { return }
         
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = inputedAmount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        complention(fiatText)
+        complention(WalletUX.fiatText(amount: inputedAmount, price: prices.price(for: asset.assetId)))
     }
     
     func updatePairInfo() {
@@ -677,7 +668,7 @@ extension RemoveLiquidityViewModel {
                         targetAssetAmount: secondAmount,
                         pool: poolSnapshot,
                         apy: self.apy,
-                        fiatData: self.fiatData,
+                        fiatData: self.prices.data,
                         focusedField: focusedField,
                         slippageTolerance: slippageTolerance,
                         isPresented: true,
@@ -689,8 +680,11 @@ extension RemoveLiquidityViewModel {
                 self.details = makeDetails()
 
                 let fiatData = await fiatRead.value
-                if isCurrent(), fiatData != self.fiatData {
-                    self.fiatData = fiatData
+                if isCurrent(), fiatData != self.prices.data {
+                    self.prices = FiatPriceLookup(fiatData)
+                    self.updateBalanceData()
+                    self.showFirstAmount()
+                    self.showSecondAmount()
                     self.details = makeDetails()
                 }
                 let apy = await apyRead.value

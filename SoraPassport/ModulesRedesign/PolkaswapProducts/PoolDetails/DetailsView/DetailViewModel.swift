@@ -26,7 +26,7 @@ enum DetailsType: Hashable {
 
 final class DetailViewModel {
     /// Rates and the route can be expanded independently of the always-visible fee and limit.
-    enum SwapRole { case limit, rate, route }
+    enum SwapRole { case limit, impact, rate, route }
     let swapRole: SwapRole?
     var isSecondaryQuoteDetail: Bool { swapRole == .rate || swapRole == .route }
 

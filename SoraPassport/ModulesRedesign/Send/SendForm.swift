@@ -171,6 +171,9 @@ final class ReviewSummaryLayout {
             bar.insertArrangedSubview(summary, at: 0)
         } else {
             form.insertArrangedSubview(summary, at: index + 1)
+            // On iOS 26, inserting after a hidden warning can leave the old spacing
+            // constraints in place. Rebuild the arrangement so the quote gets its own row.
+            if preceding.isHidden { form.rearranging {} }
         }
         return true
     }

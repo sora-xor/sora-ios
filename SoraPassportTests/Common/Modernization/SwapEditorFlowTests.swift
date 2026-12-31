@@ -36,6 +36,60 @@ final class SwapEditorFlowTests: XCTestCase {
     }
     XCTAssertEqual(f.fees.count, count)
   }
+  func testLatePricesCannotReplaceTheLatestSwapValues() async throws {
+    let f = make()
+    let prices = HeldEditorPrices()
+    f.model.fiatService = prices
+    await ready(f)
+    await prices.waitForStart()
+    await ready(f)
+    await prices.waitForStart(count: 2)
+    await prices.completeLast([
+      PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3")),
+      PIExactFiatData(id: f.val, priceUsd: try PIQuantity("4"))
+    ])
+    let deadline = Date().addingTimeInterval(2)
+    while f.view.firstFiat != "$3" && Date() < deadline {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    await prices.complete([])
+    await settle()
+    XCTAssertEqual(f.view.firstFiat, "$3")
+    XCTAssertEqual(f.view.secondFiat, "$8")
+    XCTAssertEqual(f.model.amounts?.toAmount, 2)
+  }
+  func testCheckingThePairDoesNotRereadItsOwnFeeBalance() {
+    let f = make()
+    f.balances.reads = []
+    f.model.updateAssetsBalance()
+    XCTAssertEqual(f.balances.reads, [f.xor, f.val])
+    f.model.firstAssetId = f.pswap
+    f.balances.reads = []
+    _ = f.model.funds
+    XCTAssertEqual(f.balances.reads, [f.xor])
+  }
+  func testFirstAmountWarningUsesTheNewBalanceOfTheReceivedFeeToken() async {
+    let f = make()
+    f.model.firstAssetId = f.val
+    f.model.secondAssetId = f.xor
+    f.model.inputedFirstAmount = 1
+    let params = PolkaswapMainInteractorQuoteParams(
+      fromAssetId: f.val, toAssetId: f.xor, amount: "1000000", swapVariant: .desiredInput,
+      liquiditySources: [], filterMode: .disabled)
+    let quote = SwapValues(amount: "500000000000000000", route: [f.val, f.xor])
+    f.model.didLoadQuote(quote, dexId: 0, params: params)
+    await awaitAmounts(f)
+    XCTAssertTrue(f.view.enabled)
+    f.balances.values[f.xor] = 0
+    f.model.updateAssetsBalance()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertEqual(f.model.funds.shortfall, .feeAsset)
+    XCTAssertEqual(f.view.firstFiat, R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale))
+    f.balances.values[f.xor] = 1
+    f.model.updateAssetsBalance()
+    XCTAssertNil(f.model.funds.shortfall)
+    XCTAssertEqual(f.view.firstFiat, "")
+  }
   func testFirstLoadSelectsTheRequestedPairAndSubscribesToBalances() async {
     let f = make()
     f.model.viewDidLoad()
@@ -218,6 +272,21 @@ final class SwapEditorFlowTests: XCTestCase {
     XCTAssertTrue(f.view.enabled)
     XCTAssertEqual(f.model.amounts?.toAmount, 2)
   }
+  func testImpactIsVisibleWithTheLimitAndClearsOnAQuoteWithoutAReference() async throws {
+    let f = make()
+    let done = expectation(description: "quote with reference")
+    let quote = SwapValues(amount: "1800000", route: [f.xor, f.val], amountWithoutImpact: "2000000")
+    f.model.updateDetails(params: f.params, quote: quote, dexId: 0) { done.fulfill() }
+    await fulfillment(of: [done], timeout: 3)
+    let title = WalletUX.text("Price impact")
+    let impact = try XCTUnwrap(f.model.details.first { $0.title == title })
+    XCTAssertFalse(impact.isSecondaryQuoteDetail)
+    XCTAssertNotNil(impact.infoHandler)
+    XCTAssertEqual(impact.assetAmountText.text, "-10%")
+    XCTAssertTrue(f.model.details.contains { $0.swapRole == .limit })
+    await ready(f)
+    XCTAssertEqual(f.model.details.first { $0.title == title }?.assetAmountText.text, "—")
+  }
   func testOlderFeeCompletionCannotReplaceTheNewerQuote() async {
     let f = make()
     f.fees.holding = true
@@ -355,8 +424,10 @@ private final class SwapEditorBalances: AssetProviderProtocol {
     WalletAssetId.pswap.rawValue: 30,
   ]
   var additions = 0
+  var reads: [String] = []
   func getBalances(with assetIds: [String]) -> [BalanceData] {
-    assetIds.compactMap { id in
+    reads.append(contentsOf: assetIds)
+    return assetIds.compactMap { id in
       values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) }
     }
   }
@@ -465,8 +536,9 @@ private final class SwapEditorView: UIViewController, LiquidityViewProtocol {
   func updateSecondAsset(balance: String) {}
   func updateFirstAsset(symbol: String, image: UIImage?) {}
   func updateSecondAsset(symbol: String, image: UIImage?) {}
-  func updateFirstAsset(fiatText: String) {}
-  func updateSecondAsset(fiatText: String) {}
+  var firstFiat = "", secondFiat = ""
+  func updateFirstAsset(fiatText: String) { firstFiat = fiatText }
+  func updateSecondAsset(fiatText: String) { secondFiat = fiatText }
   func updateFirstAsset(
     state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor
   ) {}

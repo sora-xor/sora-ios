@@ -461,8 +461,9 @@ private final class SupplyEditorView: UIViewController, LiquidityViewProtocol {
   func updateSecondAsset(balance: String) {}
   func updateFirstAsset(symbol: String, image: UIImage?) {}
   func updateSecondAsset(symbol: String, image: UIImage?) {}
-  func updateFirstAsset(fiatText: String) {}
-  func updateSecondAsset(fiatText: String) {}
+  var firstFiat = "", secondFiat = ""
+  func updateFirstAsset(fiatText: String) { firstFiat = fiatText }
+  func updateSecondAsset(fiatText: String) { secondFiat = fiatText }
   func updateFirstAsset(
     state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor
   ) {}
@@ -714,6 +715,22 @@ private final class SupplyEditorAssets: AssetManagerProtocol {
         await wait { f.view.enabled }
         f.model.reviewButtonTapped()
         XCTAssertEqual(f.routes.supplyReviews.last?.4, 2)
+    }
+    func testPricesArrivingAfterEditingFillBothAmounts() async throws {
+        let f = make()
+        let prices = HeldEditorPrices()
+        f.model.fiatService = prices
+        f.model.viewDidLoad()
+        f.model.inputedFirstAmount = 2
+        f.model.inputedSecondAmount = 4
+        await prices.waitForStart()
+        await prices.complete([
+            PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3")),
+            PIExactFiatData(id: f.val, priceUsd: try PIQuantity("2"))
+        ])
+        await wait { f.view.firstFiat == "$6" && f.view.secondFiat == "$8" }
+        XCTAssertEqual(f.model.inputedFirstAmount, 2)
+        XCTAssertEqual(f.model.inputedSecondAmount, 4)
     }
     func testQuotedFiatFormatsBothBalanceAndInputExactly() async throws {
         let f = make()

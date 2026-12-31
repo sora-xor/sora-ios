@@ -130,7 +130,8 @@ final class InputAssetAmountViewModel {
     /// What a transfer costs before this one has an exact fee. Only shown, never checked against.
     private let feeEstimate: (() async -> Decimal)?
     private var estimatedFee: Decimal = 0
-    private var fiatData: [PIExactFiatData] = []
+    private var prices = FiatPriceLookup()
+    private var priceTask: Task<Void, Never>?
     private var fee: Decimal = 0 {
         didSet {
             guard fee > 0 else {
@@ -188,6 +189,7 @@ final class InputAssetAmountViewModel {
     }
 
     deinit {
+        priceTask?.cancel()
         assetsProvider?.remove(observer: self)
     }
 
@@ -313,8 +315,11 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
     }
 
     private func loadFiat() {
-        Task { @MainActor [weak self] in
-            let fiatData = await self?.fiatService?.getFiat() ?? []
+        priceTask?.cancel()
+        priceTask = Task { @MainActor [weak self, fiatService] in
+            guard !Task.isCancelled else { return }
+            let fiatData = await fiatService?.getFiat() ?? []
+            guard !Task.isCancelled else { return }
             self?.apply(fiatData: fiatData)
         }
     }
@@ -323,8 +328,8 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
     /// the balance and the value of the amount entered. Nothing else on the
     /// screen changes; the amount, the recipient and the button stay.
     private func apply(fiatData: [PIExactFiatData]) {
-        guard fiatData != self.fiatData else { return }
-        self.fiatData = fiatData
+        guard fiatData != prices.data else { return }
+        prices = FiatPriceLookup(fiatData)
         showFirstAssetBalance()
         refreshAmountValidation()
     }
@@ -394,7 +399,7 @@ extension InputAssetAmountViewModel: InputAssetAmountViewModelProtocol {
             }
             defer {
                 self.isReviewing = false
-                self.updateButtonState()
+                self.refreshAmountValidation()
             }
             do {
                 guard let reviewedAccount = account, reviewedAccount.isSelected,
@@ -634,19 +639,32 @@ extension InputAssetAmountViewModel {
         }
     }
 
-    /// Writes the line under the amount, its colours and the button again.
+    /// The hint and button use the same balance read and precision check.
+    /// Review still checks the current draft and balances independently.
     private func refreshAmountValidation() {
-        let fiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
+        let enoughFee = feeCovered
         let enoughAsset = checkBalances()
-        let enoughFee = checkXorBalance()
-        let hint = precisionHint
-        let isEnough = enoughAsset && enoughFee && hint == nil
-        let text = hint ?? validationText(with: fiatText, isEnoghtAssetBalance: enoughAsset, isEnoghtXorBalance: enoughFee)
+        let exact = !inputedFirstAmount.isNaN && inputedFirstAmount > 0 && exactInputPrecision != nil
+        let next = step(enoughAsset: enoughAsset, enoughFee: enoughFee, exact: exact)
+        let error: String?
+        if !exact, !inputedFirstAmount.isNaN, inputedFirstAmount > 0,
+           let asset = assetManager?.assetInfo(for: firstAssetId) {
+            error = WalletUX.decimalLimit(Int(asset.precision))
+        } else if enoughFee == false {
+            error = R.string.localizable.errorTransactionFeeTitle(preferredLanguages: .currentLocale)
+        } else if !enoughAsset {
+            error = R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+        } else {
+            error = nil
+        }
+        let isEnough = error == nil
+        let text = error ?? setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
         view?.updateFirstAsset(state: isEnough ? .focused : .fail,
                                amountColor: isEnough ? .fgPrimary : .statusError,
                                fiatColor: isEnough ? .fgSecondary : .statusError)
         view?.updateFirstAsset(fiatText: text)
-        updateButtonState()
+        view?.setupButton(isEnabled: next == .ready)
+        view?.show(step: next)
     }
 
     private func fullBalanceText(from balanceData: BalanceData) -> String {
@@ -656,13 +674,13 @@ extension InputAssetAmountViewModel {
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
-        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        let price = prices.price(for: balanceData.identifier)
         complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
         guard !inputedAmount.isNaN, inputedAmount > 0, let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        let price = prices.price(for: asset.assetId)
         return WalletUX.balanceFiatText(amount: inputedAmount, price: price)
     }
     
@@ -691,50 +709,31 @@ extension InputAssetAmountViewModel {
         return true
     }
     
-    func checkXorBalance() -> Bool {
-        // The same for the XOR that pays the fee.
-        guard let xorBalance = feeBalance else { return true }
+    /// An unread fee balance blocks Review without claiming a shortfall.
+    private var feeCovered: Bool? {
+        feeBalance.map { fee <= $0.balance.decimalValue }
+    }
 
-        // check have enough XOR to pay the fee
-        if fee > xorBalance.balance.decimalValue {
+    func checkXorBalance() -> Bool {
+        if feeCovered == false {
             view?.setupButton(isEnabled: false)
             return false
         }
-
         return true
     }
-    
-    func validationText(with text: String, isEnoghtAssetBalance: Bool, isEnoghtXorBalance: Bool) -> String {
-        if !isEnoghtXorBalance {
-            return R.string.localizable.errorTransactionFeeTitle(preferredLanguages: .currentLocale)
-        }
-        
-        if !isEnoghtAssetBalance {
-            return R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
-        }
 
-        return text
-    }
-    
-    /// What the form waits for now. The order is the one a person fills it in.
-    private var step: SendStep {
+    private func step(enoughAsset: Bool, enoughFee: Bool?, exact: Bool) -> SendStep {
         if isReviewing { return .reviewing }
         if selectedAddress?.isEmpty ?? true { return .needsRecipient }
-        if !walletSelectionUnchanged || neededBalanceUnavailable || firstAssetId.isEmpty { return .balanceUnavailable }
+        guard walletSelectionUnchanged, !firstAssetBalanceUnavailable, let enoughFee, !firstAssetId.isEmpty else {
+            return .balanceUnavailable
+        }
         if inputedFirstAmount.isNaN || inputedFirstAmount <= 0 { return .needsAmount }
-        if !isExactPositiveAmount { return .invalidPrecision }
-        if !checkBalances() { return .notEnough(assetManager?.assetInfo(for: firstAssetId)?.symbol ?? "") }
-        if !checkXorBalance() { return .notEnough(assetManager?.assetInfo(for: WalletAssetId.xor.rawValue)?.symbol ?? "XOR") }
+        if !exact { return .invalidPrecision }
+        if !enoughAsset { return .notEnough(assetManager?.assetInfo(for: firstAssetId)?.symbol ?? "") }
+        if !enoughFee { return .notEnough(assetManager?.assetInfo(for: WalletAssetId.xor.rawValue)?.symbol ?? "XOR") }
         return .ready
     }
-
-    private var precisionHint: String? {
-        guard !inputedFirstAmount.isNaN, inputedFirstAmount > 0,
-              let asset = assetManager?.assetInfo(for: firstAssetId), !isExactPositiveAmount else { return nil }
-        return WalletUX.decimalLimit(Int(asset.precision))
-    }
-
-    private var isExactPositiveAmount: Bool { exactInputPrecision != nil }
 
     private var exactInputPrecision: Int16? {
         guard let asset = assetManager?.assetInfo(for: firstAssetId),
@@ -742,11 +741,5 @@ extension InputAssetAmountViewModel {
               let precision = Int16(exactly: asset.precision),
               inputedFirstAmount.exactTransferUnits(precision: precision) != nil else { return nil }
         return precision
-    }
-
-    private func updateButtonState() {
-        let next = step
-        view?.setupButton(isEnabled: next == .ready)
-        view?.show(step: next)
     }
 }

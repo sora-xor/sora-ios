@@ -10,6 +10,66 @@ import UIKit
 import XCTest
 @testable import SoraPassport
 
+final class SendBalanceQualificationTests: XCTestCase {
+    private let xor = WalletAssetId.xor.rawValue
+    private let val = WalletAssetId.val.rawValue
+
+    private func row(_ id: String, _ value: Decimal) -> BalanceData {
+        BalanceData(identifier: id, balance: AmountDecimal(value: value))
+    }
+
+    func testXorFeeStillConsumesOneUnitAtTheBalanceLimit() throws {
+        let balance = try XCTUnwrap(Decimal(string: "340282366920938463463.374607431768211455"))
+        let maximum = try XCTUnwrap(Decimal(string: "340282366920938463463.374607431768211454"))
+        let fee = Decimal(sign: .plus, exponent: -18, significand: 1)
+        XCTAssertEqual(try Sora2TransferFeeQualification.maximumTransferAmount(
+            assetBalance: balance, exactFee: fee), maximum)
+        XCTAssertNoThrow(try Sora2TransferFeeQualification.requireSufficientBalances(
+            amount: maximum, assetId: xor, exactFee: fee, balances: [row(xor, balance)]))
+        XCTAssertThrowsError(try Sora2TransferFeeQualification.requireSufficientBalances(
+            amount: balance, assetId: xor, exactFee: fee, balances: [row(xor, balance)])) { error in
+            guard case WalletNetworkOperationFactoryError.insufficientBalance = error else {
+                return XCTFail("Expected insufficient balance")
+            }
+        }
+    }
+
+    func testMaximumCannotRoundAwayTheFee() throws {
+        let balance = Decimal(sign: .plus, exponent: 21, significand: 1)
+        let fee = Decimal(sign: .plus, exponent: -18, significand: 1)
+        XCTAssertThrowsError(try Sora2TransferFeeQualification.maximumTransferAmount(
+            assetBalance: balance, exactFee: fee))
+        XCTAssertThrowsError(try Sora2TransferFeeQualification.requireMaximumTransferAmount(
+            amount: balance, assetBalance: balance, exactFee: fee))
+    }
+
+    func testSeparateAssetAndFeeMustBothBeCoveredInEitherOrder() {
+        let token = row(val, 3)
+        let fee = row(xor, 1)
+        for balances in [[token, fee], [fee, token], [fee, row("other", 0), token]] {
+            XCTAssertNoThrow(try Sora2TransferFeeQualification.requireSufficientBalances(
+                amount: 3, assetId: val, exactFee: 1, balances: balances))
+        }
+        for balances in [[token], [fee], [token, row(xor, 0)], [row(val, 2), fee]] {
+            XCTAssertThrowsError(try Sora2TransferFeeQualification.requireSufficientBalances(
+                amount: 3, assetId: val, exactFee: 1, balances: balances))
+        }
+    }
+
+    func testMalformedRowsAfterBothBalancesStillRejectTheSnapshot() {
+        let valid = [row(val, 3), row(xor, 1)]
+        for extra in [[row(val, 3)], [row(xor, 0)], [row("other", 1), row("other", 1)],
+                      [row("other", -1)], [row("other", .nan)]] {
+            XCTAssertThrowsError(try Sora2TransferFeeQualification.requireSufficientBalances(
+                amount: 3, assetId: val, exactFee: 1, balances: valid + extra)) { error in
+                guard case WalletNetworkOperationFactoryError.invalidContext = error else {
+                    return XCTFail("Expected invalid context")
+                }
+            }
+        }
+    }
+}
+
 @MainActor
 final class SendAmountLifecycleTests: XCTestCase {
     private let xor = WalletAssetId.xor.rawValue; private let val = WalletAssetId.val.rawValue
@@ -33,6 +93,38 @@ final class SendAmountLifecycleTests: XCTestCase {
     private func pause() async { try? await Task.sleep(nanoseconds: 35_000_000) }
     private func wait(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<200 { if predicate() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }; XCTFail("Amount flow did not finish", file: file, line: line)
+    }
+    func testEditingAmountReadsFeeBalanceOnceAndReviewStillRechecksIt() {
+        let f = make(asset: val)
+        f.balances.reads = []
+        f.model.inputedFirstAmount = 2
+        XCTAssertEqual(f.balances.reads, [xor])
+        XCTAssertTrue(f.view.enabled)
+
+        f.balances.unavailable.insert(xor)
+        f.model.reviewButtonTapped()
+        XCTAssertFalse(f.view.enabled)
+        XCTAssertEqual(f.view.steps.last, .balanceUnavailable)
+        XCTAssertTrue(f.fee.requests.isEmpty)
+        XCTAssertTrue(f.route.confirmations.isEmpty)
+    }
+    func testOlderPriceReadCannotRestoreAnOutdatedSendValue() async throws {
+        let f = make()
+        let prices = HeldEditorPrices()
+        f.model.fiatService = prices
+        f.model.inputedFirstAmount = 2
+        NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil)
+        await prices.waitForStart()
+        NotificationCenter.default.post(name: PICatalogs.pricesDidChange, object: nil)
+        await prices.waitForStart(count: 2)
+        await prices.completeLast([PIExactFiatData(id: xor, priceUsd: try PIQuantity("3"))])
+        await wait { f.view.fiatText == "$6" }
+        await prices.complete([PIExactFiatData(id: xor, priceUsd: try PIQuantity("1"))])
+        await pause()
+        XCTAssertEqual(f.view.fiatText, "$6")
+        XCTAssertEqual(f.view.balance, "10 ($30)")
+        XCTAssertEqual(f.model.inputedFirstAmount, 2)
+        XCTAssertTrue(f.view.enabled)
     }
     func testAmountScreenStartsWithCurrentAssetRecipientAndNoReview() async {
         let f = make(); await pause(); XCTAssertEqual(f.view.symbol, "XOR"); XCTAssertEqual(f.view.recipient, recipient); XCTAssertEqual(f.view.amount, "0"); XCTAssertFalse(f.view.enabled); XCTAssertEqual(f.balances.observers, 1)
@@ -356,8 +448,10 @@ private final class SendAmountBalances: AssetProviderProtocol {
     var values: [String: Decimal]; var unavailable: Set<String> = []; var observers = 0
     var unread = Set<String>()
     init(values: [String: Decimal]) { self.values = values }
+    var reads: [String] = []
     func getBalances(with assetIds: [String]) -> [BalanceData] {
-        assetIds.compactMap { id in
+        reads.append(contentsOf: assetIds)
+        return assetIds.compactMap { id in
             if unread.contains(id) { return .unavailable(identifier: id, notRead: true) }
             return values[id].map { BalanceData(identifier: id, balance: AmountDecimal(value: $0)) }
         }

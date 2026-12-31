@@ -75,31 +75,9 @@ final class SwapViewModel {
     private(set) var firstAssetBalanceKnown = true
     private(set) var secondAssetBalanceKnown = true
 
-    var firstAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
-        didSet {
-            let fiatText = balanceText(known: firstAssetBalanceKnown, balance: firstAssetBalance, of: firstAssetId)
-            view?.updateFirstAsset(balance: fiatText)
-            checkBalances()
-            
-            let inputedFiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
-            let text = shouldShowBalanceError ? R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale) : inputedFiatText
-            let amountColor: SoramitsuColor = shouldShowBalanceError ? .statusError : .fgPrimary
-            let fiatColor: SoramitsuColor = shouldShowBalanceError ? .statusError : .fgSecondary
-            var state: InputFieldState = focusedField == .one ? .focused : .default
-            state = shouldShowBalanceError ? .fail : state
-            
-            view?.updateFirstAsset(state: state, amountColor: amountColor, fiatColor: fiatColor)
-            view?.updateFirstAsset(fiatText: text)
-        }
-    }
-    
-    var secondAssetBalance: BalanceData = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0)) {
-        didSet {
-            let fiatText = balanceText(known: secondAssetBalanceKnown, balance: secondAssetBalance, of: secondAssetId)
-            view?.updateSecondAsset(balance: fiatText)
-        }
-    }
-    
+    private(set) var firstAssetBalance = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0))
+    private(set) var secondAssetBalance = BalanceData(identifier: WalletAssetId.xor.rawValue, balance: AmountDecimal(value: 0))
+
     var firstAssetId: String = "" {
         didSet {
             guard let asset = assetManager?.assetInfo(for: firstAssetId) else { return }
@@ -148,18 +126,10 @@ final class SwapViewModel {
                 loadQuote()
             }
 
-            let inputedFiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
-            let text = shouldShowBalanceError ? R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale) : inputedFiatText
-            let amountColor: SoramitsuColor = shouldShowBalanceError ? .statusError : .fgPrimary
-            let fiatColor: SoramitsuColor = shouldShowBalanceError ? .statusError : .fgSecondary
-            var state: InputFieldState = focusedField == .one ? .focused : .default
-            state = shouldShowBalanceError ? .fail : state
-            
-            view?.updateFirstAsset(state: state, amountColor: amountColor, fiatColor: fiatColor)
-            view?.updateFirstAsset(fiatText: text)
+            showFirstAmount(shortfall: inputedFirstAmount > 0 && firstAssetBalanceKnown ? funds.shortfall : nil)
         }
     }
-    
+
     var inputedSecondAmount: Decimal = 0 {
         didSet(oldValue) {
             if oldValue != inputedSecondAmount, swapVariant == .desiredOutput {
@@ -257,11 +227,11 @@ final class SwapViewModel {
     private var marketSourcerPair: String?
     
     private let feeProvider: FeeProviderProtocol
-    private var fiatData: [PIExactFiatData] = [] {
-        didSet {
-            updateAssetsBalance()
-        }
-    }
+    private var prices = FiatPriceLookup()
+    private var priceTask: Task<Void, Never>?
+
+    deinit { priceTask?.cancel() }
+
     private var fee: Decimal = 0 {
         didSet {
 
@@ -285,16 +255,16 @@ final class SwapViewModel {
         }
     }
 
-    private var shouldShowBalanceError: Bool {
-        // An empty amount is not a failed swap. Readiness still requires a
-        // positive amount, a current quote, fee and sufficient balances.
-        // An unknown balance is not a balance that is too small.
-        guard inputedFirstAmount > 0, firstAssetBalanceKnown, let shortfall = funds.shortfall else { return false }
-        return shortfall != .feeAssetUnknown
-    }
-
-    private func hasSufficientSwapBalances() -> Bool {
-        funds.shortfall == nil
+    private func showFirstAmount(shortfall: SwapFunds.Shortfall?) {
+        // Use the same check for the text, colors and field state. An unknown balance is not a shortfall.
+        let hasError = inputedFirstAmount > 0 && firstAssetBalanceKnown && shortfall != nil && shortfall != .feeAssetUnknown
+        let text = hasError
+            ? R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+            : setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
+        let state: InputFieldState = hasError ? .fail : (focusedField == .one ? .focused : .default)
+        view?.updateFirstAsset(state: state, amountColor: hasError ? .statusError : .fgPrimary,
+                               fiatColor: hasError ? .statusError : .fgSecondary)
+        view?.updateFirstAsset(fiatText: text)
     }
 
     /// What the swap is paid from, as this screen knows it now.
@@ -308,8 +278,10 @@ final class SwapViewModel {
             tokens = SwapFunds.Tokens(sourceId: fromAsset.assetId, targetId: toAsset.assetId,
                                       feeAssetId: feeAsset.assetId, sourceIsFeeAsset: fromAsset.isFeeAsset,
                                       targetIsFeeAsset: toAsset.isFeeAsset)
-            // Unknown (not read yet, or the read failed) stays nil: it is never taken for 0. Read and not held is 0.
-            feeAssetBalance = swapBalance(for: feeAsset.assetId)?.balance.decimalValue
+            // SwapFunds uses the pair's balances directly when either asset pays the fee.
+            if !fromAsset.isFeeAsset && !toAsset.isFeeAsset {
+                feeAssetBalance = swapBalance(for: feeAsset.assetId)?.balance.decimalValue
+            }
         }
         return SwapFunds(direction: swapVariant, sold: inputedFirstAmount, received: inputedSecondAmount,
                          limit: slippageLimit, fee: fee, sourceBalance: firstAssetBalance.balance.decimalValue,
@@ -579,7 +551,7 @@ extension SwapViewModel: LiquidityViewModelProtocol {
                                         dexId: dexId,
                                         quoteParams: quoteParams,
                                         assetsProvider: assetsProvider,
-                                        fiatData: fiatData,
+                                        fiatData: prices.data,
                                         polkaswapNetworkFacade: polkaswapNetworkFacade)
     }
     
@@ -709,16 +681,23 @@ extension SwapViewModel {
         secondAssetBalanceKnown = target != nil
         firstAssetBalance = source ?? .unavailable(identifier: firstAssetId)
         secondAssetBalance = target ?? .unavailable(identifier: secondAssetId)
+
+        // The received token can pay the fee. Install both balances before checking either.
+        view?.updateFirstAsset(balance: balanceText(known: firstAssetBalanceKnown, balance: firstAssetBalance, of: firstAssetId))
+        view?.updateSecondAsset(balance: balanceText(known: secondAssetBalanceKnown, balance: secondAssetBalance, of: secondAssetId))
+        let shortfall = funds.shortfall
+        if shortfall != nil { setReviewEnabled(false) }
+        showFirstAmount(shortfall: shortfall)
     }
 
     func setupFullBalanceText(from balanceData: BalanceData) -> String {
         WalletUX.heldBalanceText(balanceData.balance.decimalValue,
-                                 price: fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue)
+                                 price: prices.price(for: balanceData.identifier))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
         guard !inputedAmount.isNaN, inputedAmount > 0, let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        let price = prices.price(for: asset.assetId)
         return WalletUX.balanceFiatText(amount: inputedAmount, price: price)
     }
     
@@ -811,28 +790,45 @@ extension SwapViewModel {
     private func makeDetails(fromAsset: AssetInfo, toAsset: AssetInfo, amounts: SwapQuoteAmounts) -> [DetailViewModel] {
         let amount = swapVariant == .desiredInput ? inputedFirstAmount : inputedSecondAmount
         let route = quote?.route.compactMap({ assetManager?.assetInfo(for: $0)?.symbol }).joined(separator: " → ")
-        return detailsFactory.createSwapViewModels(fromAsset: fromAsset,
+        var rows = detailsFactory.createSwapViewModels(fromAsset: fromAsset,
                                                    toAsset: toAsset,
                                                    slippage: slippageTolerance,
                                                    amount: amount,
                                                    quote: amounts,
                                                    direction: swapVariant,
-                                                   fiatData: fiatData,
+                                                   fiatData: prices.data,
                                                    swapFee: fee,
                                                    route: route ?? "",
                                                    viewModel: self)
+        let impact = quote?.priceImpactPercent(swapVariant)
+        let value = impact.map { percent -> String in
+            percent.formatted(.number.locale(LocalizationManager.shared.selectedLocale)
+                .precision(abs(percent) < 0.01 ? .significantDigits(1...2) : .fractionLength(0...2))) + "%"
+        } ?? "—"
+        let title = WalletUX.text("Price impact")
+        let row = DetailViewModel(title: title, assetAmountText: SoramitsuTextItem(
+            text: value, fontData: FontType.textS, textColor: .fgPrimary, alignment: .right), swapRole: .impact)
+        row.infoHandler = { [weak self] in
+            guard let self else { return }
+            self.wireframe?.present(
+                message: WalletUX.text("The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate."),
+                title: title, closeAction: R.string.localizable.commonOk(preferredLanguages: .currentLocale), from: self.view)
+        }
+        rows.append(row)
+        return rows
     }
 
     /// Reads the prices beside the quote. When they differ from the ones in
     /// use, the fiat texts and the details already on screen are worked out
     /// again; nothing else depends on them.
     private func loadFiatData() {
-        Task { @MainActor [weak self] in
-            let loaded = await self?.fiatService?.getFiat() ?? []
-            guard let self, loaded != self.fiatData else { return }
-            // Setting the prices also renews the balance texts and the fiat
-            // text of the first amount.
-            self.fiatData = loaded
+        priceTask?.cancel()
+        priceTask = Task { @MainActor [weak self, fiatService] in
+            guard !Task.isCancelled else { return }
+            let loaded = await fiatService?.getFiat() ?? []
+            guard !Task.isCancelled, let self, loaded != self.prices.data else { return }
+            self.prices = FiatPriceLookup(loaded)
+            self.updateAssetsBalance()
             let secondFiatText = self.setupInputedFiatText(from: self.inputedSecondAmount, assetId: self.secondAssetId)
             self.view?.updateSecondAsset(fiatText: secondFiatText)
 
@@ -1008,7 +1004,7 @@ extension SwapViewModel {
     }
     
     func checkBalances() -> Bool {
-        guard hasSufficientSwapBalances() else {
+        guard funds.shortfall == nil else {
             setReviewEnabled(false)
             return false
         }

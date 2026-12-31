@@ -64,8 +64,43 @@ final class RequestAmountFlowTests: XCTestCase {
         await settle()
         XCTAssertEqual(provider.observers, 0)
     }
+    func testPriceLookupKeepsTheFirstRowAndExactDecimalsUntilReplacement() throws {
+        var prices = FiatPriceLookup([
+            PIExactFiatData(id: "a", priceUsd: nil),
+            PIExactFiatData(id: "a", priceUsd: try PIQuantity("99")),
+            PIExactFiatData(id: "b", priceUsd: try PIQuantity("1.234567890123456789")),
+            PIExactFiatData(id: "b", priceUsd: try PIQuantity("98"))
+        ])
+        for _ in 0..<3 {
+            XCTAssertNil(prices.price(for: "a"))
+            XCTAssertEqual(prices.price(for: "b"), Decimal(string: "1.234567890123456789"))
+        }
+        XCTAssertNil(prices.price(for: "missing"))
+        XCTAssertNil(prices.price(for: "a"))
+        XCTAssertEqual(prices.price(for: "b"), Decimal(string: "1.234567890123456789"))
+        prices = FiatPriceLookup([PIExactFiatData(id: "a", priceUsd: try PIQuantity("3"))])
+        XCTAssertEqual(prices.price(for: "a"), 3)
+        XCTAssertNil(prices.price(for: "b"))
+    }
+    func testSwitchingTokensAndReplacingPricesUpdatesTheRequestedAmount() throws {
+        let f = make()
+        let xor = f.assets.assets[0], val = f.assets.assets[1]
+        f.model.asset = xor
+        f.model.inputedAmount = 2
+        f.model.fiatData = [
+            PIExactFiatData(id: xor.assetId, priceUsd: try PIQuantity("2")),
+            PIExactFiatData(id: val.assetId, priceUsd: try PIQuantity("3"))
+        ]
+        XCTAssertEqual(f.model.inputedFiatAmountText, "$4")
+        f.model.asset = val
+        XCTAssertEqual(f.model.inputedFiatAmountText, "$6")
+        f.model.fiatData = [PIExactFiatData(id: xor.assetId, priceUsd: try PIQuantity("5"))]
+        XCTAssertEqual(f.model.inputedFiatAmountText, "")
+        f.model.asset = xor
+        XCTAssertEqual(f.model.inputedFiatAmountText, "$10")
+    }
     func testDelayedPriceReadCannotReplaceANewerPriceForTheSameRequest() async throws {
-        let f = make(), prices = HeldRequestPrices()
+        let f = make(), prices = HeldEditorPrices()
         f.model.fiatService = prices
         f.model.viewDidLoad()
         f.model.inputedAmount = 2
@@ -83,7 +118,7 @@ final class RequestAmountFlowTests: XCTestCase {
     }
     func testPendingPriceReadDoesNotKeepAClosedRequestAlive() async {
         var f: RequestFlowFixture? = make()
-        let prices = HeldRequestPrices()
+        let prices = HeldEditorPrices()
         f?.model.fiatService = prices
         f?.model.viewDidLoad()
         await prices.waitForStart()
@@ -93,7 +128,7 @@ final class RequestAmountFlowTests: XCTestCase {
         await prices.complete([])
     }
     func testReloadedPaymentCodeIgnoresPricesFromItsFirstLoad() async throws {
-        let prices = HeldRequestPrices(), assets = RequestFlowAssets()
+        let prices = HeldEditorPrices(), assets = RequestFlowAssets()
         let model = ReceiveViewModel(
             qrService: WalletQRService(operationFactory: WalletQROperationFactory(), encoder: RequestFlowCoder()),
             sharingFactory: RequestFlowShare(), accountId: "public-account", address: "public-recipient",
@@ -402,7 +437,7 @@ private final class RequestFlowRoute: GenerateQRWireframeProtocol {
     func showFeeEstimationError(on controller: UIViewController?, retry: @escaping () -> Void) { errors += 1; self.retry = retry }
     func showSend(on controller: UIViewController?, selectedTokenId: String?, selectedAddress: String, fiatService: FiatServiceProtocol?, assetManager: AssetManagerProtocol?, providerFactory: BalanceProviderFactory, networkFacade: WalletNetworkOperationFactoryProtocol?, assetsProvider: AssetProviderProtocol, qrEncoder: WalletQREncoderProtocol, sharingFactory: AccountShareFactoryProtocol, marketCapService: MarketCapServiceProtocol) { sends.append((selectedTokenId, selectedAddress)) }
 }
-private actor HeldRequestPrices: FiatServiceProtocol {
+actor HeldEditorPrices: FiatServiceProtocol {
     private var waiting: [CheckedContinuation<[PIExactFiatData], Never>] = []
     func getFiat() async -> [PIExactFiatData] {
         await withCheckedContinuation { waiting.append($0) }

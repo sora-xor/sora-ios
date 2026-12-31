@@ -35,7 +35,7 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
     private let operationImageView = UIImageView()
     /// The arrow's own round pad, over the line between the two amounts.
     private let operationPad = GlassView()
-    private var bindingID = UUID()
+    private var imageBindings: [WalletImageBinding] = []
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -45,6 +45,13 @@ final class ConfirmAssetsCell: SoramitsuTableViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        imageBindings.removeAll()
+        firstAsset.imageView.image = nil
+        secondAsset.imageView.image = nil
+    }
 
     override func willMeasure(forWidth width: CGFloat) {
         firstAsset.prepare(forWidth: width - 32)
@@ -90,14 +97,10 @@ extension ConfirmAssetsCell: SoramitsuTableViewCellProtocol {
             return
         }
         
-        let binding = UUID()
-        bindingID = binding
+        imageBindings.removeAll(keepingCapacity: true)
         for (view, model) in [(firstAsset, item.firstAssetImageModel), (secondAsset, item.secondAssetImageModel)] {
-            view.imageView.image = model.imageViewModel?.image ?? PortfolioGlyphs.emptyTokenImage()
-            model.imageViewModel?.loadImage { [weak self, weak view] icon, _ in
-                guard self?.bindingID == binding, let icon else { return }
-                view?.imageView.image = icon
-            }
+            imageBindings.append(WalletImageBinding(model.imageViewModel, to: view.imageView,
+                                                     placeholder: PortfolioGlyphs.emptyTokenImage()))
             view.symbolLabel.sora.text = model.symbol
             view.amountLabel.sora.text = model.amountText
             view.isAccessibilityElement = true

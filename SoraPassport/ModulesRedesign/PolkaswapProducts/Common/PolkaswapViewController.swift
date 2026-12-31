@@ -482,7 +482,8 @@ extension PolkaswapViewController: LiquidityViewProtocol {
         }
         for model in details where !model.isSecondaryQuoteDetail {
             let row = DetailView(transaction: model)
-            if hasQuote {
+            // The limit and the fee stay above the keyboard. A third row there would cover the amount received.
+            if hasQuote, model.swapRole != .impact {
                 quoteSummary.addArrangedSubview(row)
             } else {
                 containerView.addArrangedSubview(row)

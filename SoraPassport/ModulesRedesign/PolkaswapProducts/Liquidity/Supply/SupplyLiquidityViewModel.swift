@@ -117,31 +117,33 @@ final class SupplyLiquidityViewModel {
     }
     
     var inputedFirstAmount: Decimal = 0 {
-        didSet {
-            let inputedFiatText = setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
-            let text = isEnoughtFirstAssetLiquidity ? inputedFiatText : R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
-            let amountColor: SoramitsuColor = isEnoughtFirstAssetLiquidity ? .fgPrimary : .statusError
-            let fiatColor: SoramitsuColor = isEnoughtFirstAssetLiquidity ? .fgSecondary : .statusError
-            var state: InputFieldState = focusedField == .one ? .focused : .default
-            state = isEnoughtFirstAssetLiquidity ? state : .fail
-            
-            view?.updateFirstAsset(state: state, amountColor: amountColor, fiatColor: fiatColor)
-            view?.updateFirstAsset(fiatText: text)
-        }
+        didSet { showFirstAmount() }
+    }
+
+    private func showFirstAmount() {
+        let enough = isEnoughtFirstAssetLiquidity
+        let text = enough
+            ? setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId)
+            : R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+        let state: InputFieldState = enough ? (focusedField == .one ? .focused : .default) : .fail
+        view?.updateFirstAsset(state: state, amountColor: enough ? .fgPrimary : .statusError,
+                                fiatColor: enough ? .fgSecondary : .statusError)
+        view?.updateFirstAsset(fiatText: text)
     }
     
     var inputedSecondAmount: Decimal = 0 {
-        didSet {
-            let inputedFiatText = setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId)
-            let text = isEnoughtSecondAssetLiquidity ? inputedFiatText : R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
-            let amountColor: SoramitsuColor = isEnoughtSecondAssetLiquidity ? .fgPrimary : .statusError
-            let fiatColor: SoramitsuColor = isEnoughtSecondAssetLiquidity ? .fgSecondary : .statusError
-            var state: InputFieldState = focusedField == .two ? .focused : .default
-            state = isEnoughtSecondAssetLiquidity ? state : .fail
-            
-            view?.updateSecondAsset(state: state, amountColor: amountColor, fiatColor: fiatColor)
-            view?.updateSecondAsset(fiatText: text)
-        }
+        didSet { showSecondAmount() }
+    }
+
+    private func showSecondAmount() {
+        let enough = isEnoughtSecondAssetLiquidity
+        let text = enough
+            ? setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId)
+            : R.string.localizable.commonNotEnoughBalance(preferredLanguages: .currentLocale)
+        let state: InputFieldState = enough ? (focusedField == .two ? .focused : .default) : .fail
+        view?.updateSecondAsset(state: state, amountColor: enough ? .fgPrimary : .statusError,
+                                fiatColor: enough ? .fgSecondary : .statusError)
+        view?.updateSecondAsset(fiatText: text)
     }
     
     var slippageTolerance: PolkaswapSlippage = .defaultValue {
@@ -169,11 +171,8 @@ final class SupplyLiquidityViewModel {
     private var apy: Decimal?
     /// The pair `apy` was read for; a rate is never shown for another pair.
     private var apyPair: String?
-    private var fiatData: [PIExactFiatData] = [] {
-        didSet {
-            updateBalanceData()
-        }
-    }
+    private var prices = FiatPriceLookup()
+    private var priceTask: Task<Void, Never>?
 
     private var fee: Decimal = 0 {
         didSet {
@@ -278,6 +277,7 @@ final class SupplyLiquidityViewModel {
     }
 
     deinit {
+        priceTask?.cancel()
         pairStateTask?.cancel()
         detailsTask?.cancel()
     }
@@ -355,8 +355,15 @@ extension SupplyLiquidityViewModel: LiquidityViewModelProtocol {
         
         updateBalanceData()
         
-        Task { @MainActor [weak self] in
-            self?.fiatData = await self?.fiatService?.getFiat() ?? []
+        priceTask?.cancel()
+        priceTask = Task { @MainActor [weak self, fiatService] in
+            guard !Task.isCancelled else { return }
+            let data = await fiatService?.getFiat() ?? []
+            guard !Task.isCancelled, let self, data != self.prices.data else { return }
+            self.prices = FiatPriceLookup(data)
+            self.updateBalanceData()
+            self.showFirstAmount()
+            self.showSecondAmount()
         }
 
         assetsProvider?.add(observer: self)
@@ -539,21 +546,14 @@ extension SupplyLiquidityViewModel {
             complention(assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable"))
             return
         }
-        let price = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue
+        let price = prices.price(for: balanceData.identifier)
         complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
         guard let asset = assetManager?.assetInfo(for: assetId) else { return "" }
         
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = inputedAmount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        return fiatText
+        return WalletUX.fiatText(amount: inputedAmount, price: prices.price(for: asset.assetId))
     }
     
     func updatePairInfo() {
@@ -771,7 +771,7 @@ extension SupplyLiquidityViewModel {
                         targetAssetAmount: targetAmount,
                         pool: poolSnapshot,
                         apy: self.apy,
-                        fiatData: self.fiatData,
+                        fiatData: self.prices.data,
                         focusedField: focusedField,
                         slippageTolerance: slippageTolerance,
                         isPresented: pairPresented,

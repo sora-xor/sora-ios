@@ -148,6 +148,51 @@ final class ContactSearchLifecycleTests: XCTestCase {
         XCTAssertNil(model.name(for: "wallet"))
     }
 
+    func testLateLocalWalletsReplacePeerAliasesAndKeepNamesBeyondTheLimit() async {
+        let peers = (0..<8).map { contact("address\($0)") }
+        let local = [4, 0, 2, 9, 10, 11].map {
+            SearchData(accountId: "\($0)", firstName: "address\($0)", lastName: "Wallet \($0)")
+        }
+        let (model, _, _, _) = fixture(contacts: peers + local)
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.viewDidLoad()
+        await waitForTitles(["address4", "address0", "address2", "address9", "address10"], rows: { rows })
+        XCTAssertEqual(rows.first?.choice?.name, "Wallet 4")
+        XCTAssertEqual(model.name(for: "address11"), "Wallet 11")
+        XCTAssertNil(model.name(for: "address1"))
+    }
+
+    func testLateLocalDuplicatesLeaveSpaceForDistinctPeers() async throws {
+        let (model, service, _, _) = fixture()
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.search("address")
+        await pause(600)
+        let peers = (0..<9).map { contact("address\($0)") }
+        let own = SearchData(accountId: "1", firstName: "address1", lastName: "My wallet")
+        try XCTUnwrap(service.completions.first)(.success(peers + [own, own]))
+        await waitForTitles(["address1", "address0", "address2", "address3", "address4"], rows: { rows })
+        XCTAssertEqual(rows.first?.choice?.name, "My wallet")
+        XCTAssertNil(model.name(for: "address1"), "Search results must not replace cached wallet names")
+    }
+
+    func testUnusableCachedAndScannedAddressesCannotBecomeRecipients() async {
+        SelectedWalletSettings.shared.commitInternalValue(selectedAccount())
+        let invalid = ["", " current-wallet\n", "peer ", "split\naddress"]
+        let (model, _, view, route) = fixture(contacts: (invalid + ["peer"]).map(contact))
+        var rows: [SendRecipientRow] = []
+        model.setupItems = { rows = $0 }
+        model.completion = { _ in XCTFail("Invalid recipient") }
+        model.viewDidLoad()
+        await waitForTitles(["peer"], rows: { rows })
+        for address in invalid {
+            model.openQR()
+            route.completion?(ScanQRResult(firstName: address))
+        }
+        XCTAssertEqual(view.errors.count, invalid.count)
+    }
+
     func testDuplicateRecipientsAndBlankRowsCannotCrowdOutOtherSearchResults() async throws {
         let (model, service, _, _) = fixture()
         var rows: [SendRecipientRow] = []
@@ -264,6 +309,49 @@ final class ContactSearchLifecycleTests: XCTestCase {
         XCTAssertEqual(selected, ["complete"])
         XCTAssertEqual(titles(model.items), ["first", "second"])
     }
+    func testLocalSearchParametersFollowTheCurrentAccountWhenTheFormStartsWithoutOne() throws {
+        let engine = ContactLocalMatches()
+        let (model, _, _, _) = fixture(local: engine)
+        for value: UInt8 in [3, 4] {
+            let key = Data(repeating: value, count: 32)
+            let address = try SS58AddressFactory().addressFromAccountId(data: key, type: 69)
+            let account = AccountItem(address: address, cryptoType: .sr25519, networkType: 69, username: "Wallet",
+                                      publicKeyData: key, settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []),
+                                      order: 0, isSelected: true)
+            SelectedWalletSettings.shared.commitInternalValue(account)
+            model.search("part")
+            model.search("partial")
+            XCTAssertEqual(engine.lastParameters?.accountId, key.toHex(includePrefix: true))
+            XCTAssertEqual(engine.lastParameters?.assetId, WalletAssetId.xor.rawValue)
+        }
+    }
+
+    func testReleasingFormBeforeDebounceDoesNotStartARead() async {
+        weak var released: ContactsViewModel?
+        let service: ContactSearchService
+        do {
+            let (model, source, _, _) = fixture()
+            service = source
+            released = model
+            model.search("partial")
+        }
+        XCTAssertNil(released)
+        await pause(600)
+        XCTAssertTrue(service.queries.isEmpty)
+    }
+
+    func testReleasingFormCancelsAnActiveRead() async {
+        let service: ContactSearchService
+        do {
+            let (model, source, _, _) = fixture()
+            service = source
+            model.search("partial")
+            await pause(600)
+            withExtendedLifetime(model) {}
+        }
+        XCTAssertEqual(service.calls.first?.cancellations, 1)
+    }
+
     func testContactSearchDebouncesEditsAndUsesTheLatestPattern() async {
         let (model, source, _, _) = fixture(); model.search("first"); model.search("second"); model.search("third"); await pause(600)
         XCTAssertEqual(source.queries, ["third"])
@@ -663,7 +751,13 @@ private final class ContactSearchService: WalletServiceProtocol {
 
 private final class ContactLocalMatches: ContactsLocalSearchEngineProtocol {
     var results: [ContactViewModelProtocol]?; var queries: [String] = []
-    func search(query: String, parameters: ContactModuleParameters, locale: Locale, delegate: ContactViewModelDelegate?) -> [ContactViewModelProtocol]? { queries.append(query); return results }
+    var lastParameters: ContactModuleParameters?
+    func search(query: String, parameters: ContactModuleParameters, locale: Locale,
+                delegate: ContactViewModelDelegate?) -> [ContactViewModelProtocol]? {
+        queries.append(query)
+        lastParameters = parameters
+        return results
+    }
 }
 
 @MainActor

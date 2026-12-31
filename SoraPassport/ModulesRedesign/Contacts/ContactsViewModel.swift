@@ -38,6 +38,49 @@ public struct ContactModuleParameters {
     public let assetId: String
 }
 
+private struct RecipientSuggestions {
+    typealias Entry = (address: String, name: String?)
+    let entries: [Entry]
+    private(set) var localNames: [String: String] = [:]
+
+    init(_ contacts: [SearchData], sender: String?, limit: Int, collectNames: Bool) {
+        var local: [Entry] = []
+        var peers: [String] = []
+        var localAddresses = Set<String>()
+        for contact in contacts {
+            let address = contact.firstName
+            if Self.isOwnAccount(contact) {
+                guard address != sender, Self.isUsable(address) else { continue }
+                let name = contact.lastName.isEmpty ? nil : contact.lastName
+                if collectNames, let name, localNames[address] == nil { localNames[address] = name }
+                guard local.count < limit, localAddresses.insert(address).inserted else { continue }
+                local.append((address, name))
+                if local.count == limit && !collectNames { break }
+            } else if peers.count < limit, address != sender, Self.isUsable(address), !peers.contains(address) {
+                peers.append(address)
+            }
+        }
+
+        // Each late local wallet can displace at most one of the first
+        // distinct peers, and fills that slot itself.
+        for address in peers where !localAddresses.contains(address) {
+            guard local.count < limit else { break }
+            local.append((address, nil))
+        }
+        entries = local
+    }
+
+    static func isUsable(_ address: String) -> Bool {
+        !address.isEmpty && !address.contains(where: \.isWhitespace)
+    }
+
+    private static func isOwnAccount(_ contact: SearchData) -> Bool {
+        // Older cached entries have no destination flag.
+        guard let context = contact.context else { return !contact.lastName.isEmpty }
+        return ContactContext(context: context).destination == .local
+    }
+}
+
 final class ContactsViewModel: NSObject {
     
     private struct Constants {
@@ -71,13 +114,13 @@ final class ContactsViewModel: NSObject {
 
     private var searchRequestID: UUID?
     private var searchOperation: CancellableCall?
-    private var isWaitingSearch: Bool = false
+    private let searchDebouncer = Debouncer(interval: Constants.inputSearchDelay)
+    private var cachedParameters: (identifier: String, parameters: ContactModuleParameters)?
     var completion: ((ScanQRResult) -> Void)?
 
     /// The rows shown while nothing is typed: the user's other accounts, then recent recipients.
     var recentRows: [SendRecipientRow] = []
-    /// The wallet's own accounts and the addresses it has sent to.
-    private var contacts: [SearchData]?
+    private var localNames: [String: String] = [:]
     static let maximumRecentRows = 5
     
     deinit {
@@ -160,39 +203,17 @@ final class ContactsViewModel: NSObject {
         // The provider can deliver an empty change set on its first refresh.
         // A later no-change notification must retain the last known recipients.
         guard updatedContacts != nil || recentRows.isEmpty else { return }
-        let contacts = updatedContacts ?? []
-        if updatedContacts != nil { self.contacts = contacts }
-        recentRows = rows(for: contacts)
+        let suggestions = RecipientSuggestions(updatedContacts ?? [], sender: settingsManager.currentAccount?.address,
+                                               limit: Self.maximumRecentRows, collectNames: true)
+        localNames = suggestions.localNames
+        recentRows = suggestions.entries.map(row)
         if searchPattern.isEmpty { show(recentRows) }
     }
 
-    /// Older cached entries have no destination flag. Only those entries
-    /// need the original name-based fallback.
-    private static func isOwnAccount(_ contact: SearchData) -> Bool {
-        guard let context = contact.context else { return !contact.lastName.isEmpty }
-        return ContactContext(context: context).destination == .local
-    }
-
-    private func rows(for contacts: [SearchData]) -> [SendRecipientRow] {
-        let own = contacts.filter(Self.isOwnAccount)
-        let recent = contacts.filter { !Self.isOwnAccount($0) }
-        let sender = settingsManager.currentAccount?.address
-        var seen = Set<String>()
-        var rows: [SendRecipientRow] = []
-        for contact in own + recent {
-            let address = contact.firstName
-            guard address != sender, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  seen.insert(address).inserted else { continue }
-            rows.append(row(for: contact))
-            if rows.count == Self.maximumRecentRows { break }
-        }
-        return rows
-    }
-
-    private func row(for contact: SearchData) -> SendRecipientRow {
-        let name = Self.isOwnAccount(contact) && !contact.lastName.isEmpty ? contact.lastName : nil
-        return .choice(SendRecipientChoice(address: contact.firstName, name: name) { [weak self] in
-            self?.choose(ScanQRResult(firstName: contact.firstName))
+    private func row(_ entry: RecipientSuggestions.Entry) -> SendRecipientRow {
+        let address = entry.address
+        return .choice(SendRecipientChoice(address: address, name: entry.name) { [weak self] in
+            self?.choose(ScanQRResult(firstName: address))
         })
     }
 
@@ -200,6 +221,10 @@ final class ContactsViewModel: NSObject {
     private func choose(_ result: ScanQRResult) {
         guard isCurrentWallet else { return }
         actions.cancelScan()
+        guard RecipientSuggestions.isUsable(result.firstName) else {
+            view?.show(error: R.string.localizable.addressNotFound1(preferredLanguages: .currentLocale))
+            return
+        }
         guard result.firstName != settingsManager.currentAccount?.address else {
             view?.show(error: R.string.localizable.invoiceScanErrorMatch(preferredLanguages: .currentLocale))
             return
@@ -211,45 +236,38 @@ final class ContactsViewModel: NSObject {
     }
 
     private func handleSearch(with foundData: [SearchData]) {
-        let filtered = rows(for: foundData)
+        let filtered = RecipientSuggestions(foundData, sender: settingsManager.currentAccount?.address,
+                                            limit: Self.maximumRecentRows, collectNames: false).entries
 
         if filtered.isEmpty {
             showNoResults()
             return
         }
-        show(filtered)
+        show(filtered.map(row))
     }
 
     private func cancelSearch() {
         searchRequestID = nil
-        if isWaitingSearch {
-
-            NSObject.cancelPreviousPerformRequests(withTarget: self,
-                                                   selector: #selector(performSearch),
-                                                   object: nil)
-            isWaitingSearch = false
-        }
-
+        searchDebouncer.cancel()
         searchOperation?.cancel()
         searchOperation = nil
     }
-    
+
+    private func localSearchParameters() -> ContactModuleParameters {
+        let identifier = settingsManager.currentAccount?.identifier ?? ""
+        if let cachedParameters, cachedParameters.identifier == identifier { return cachedParameters.parameters }
+        let accountId = try? SS58AddressFactory().accountId(from: identifier).toHex(includePrefix: true)
+        let parameters = ContactModuleParameters(accountId: accountId ?? "", assetId: assetId)
+        cachedParameters = (identifier, parameters)
+        return parameters
+    }
+
     private func scheduleSearch() {
         cancelSearch()
-        searchRequestID = UUID()
-
-        let accountId = try? SS58AddressFactory().accountId(from: settingsManager.currentAccount?.identifier ?? "").toHex(includePrefix: true)
-        let parameters = ContactModuleParameters(accountId: accountId ?? "",
-                                                 assetId: assetId)
-
         if let localSearchResults = localSearchEngine?.search(query: searchPattern,
-                                                              parameters: parameters,
+                                                              parameters: localSearchParameters(),
                                                               locale: Locale.current,
                                                               delegate: self) {
-            if isWaitingSearch {
-                cancelSearch()
-            }
-
             // A whole valid address is the recipient: there is nothing to pick. An empty answer is this
             // wallet's own address.
             guard let found = localSearchResults.first else {
@@ -262,22 +280,19 @@ final class ContactsViewModel: NSObject {
         }
 
         if let note = otherNetworkNote?(searchPattern) {
-            cancelSearch()
             show([.note(note)])
             return
         }
 
-        if !isWaitingSearch {
-
-            isWaitingSearch = true
-
-            self.perform(#selector(performSearch), with: nil, afterDelay: Constants.inputSearchDelay)
+        let requestID = UUID()
+        searchRequestID = requestID
+        searchDebouncer.perform { [weak self] in
+            self?.performSearch(requestID)
         }
     }
-    
-    @objc private func performSearch() {
-        isWaitingSearch = false
-        guard isCurrentWallet, let requestID = searchRequestID else { return }
+
+    private func performSearch(_ requestID: UUID) {
+        guard isCurrentWallet, searchRequestID == requestID else { return }
         let pattern = searchPattern
         searchOperation = walletService.search(for: pattern, runCompletionIn: .main) { [weak self] result in
             // A service can complete synchronously or from a background queue.
@@ -357,7 +372,7 @@ extension ContactsViewModel: ContactsViewModelProtocol {
 
     func name(for address: String) -> String? {
         guard isCurrentWallet else { return nil }
-        return contacts?.first { $0.firstName == address && Self.isOwnAccount($0) && !$0.lastName.isEmpty }?.lastName
+        return localNames[address]
     }
 }
 
@@ -366,7 +381,7 @@ extension ContactsViewModel: EventVisitorProtocol {
         guard !isCurrentWallet else { return }
         cancelSearch()
         actions.cancelScan()
-        contacts = nil
+        localNames = [:]
         recentRows = []
         show([])
     }

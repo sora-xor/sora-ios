@@ -8,6 +8,19 @@ import XCTest
 /// Why Review on the swap screen cannot be pressed yet: one reason at a time, the first that applies, said in
 /// the app's language. The funds rule is the one Review has always used, now in one place.
 final class SwapReviewReadinessTests: XCTestCase {
+    func testImpactUsesRateDirectionAndAnOptionalReferenceFromTheSameResponse() throws {
+        func decode(_ fields: String) throws -> SwapValues {
+            try JSONDecoder().decode(SwapValues.self, from: Data(("{\"amount\":\"90\",\"route\":[]" + fields + "}").utf8))
+        }
+        XCTAssertEqual(try decode(",\"amountWithoutImpact\":\"100\"").priceImpactPercent(.desiredInput), -10)
+        XCTAssertEqual(try decode(",\"amount_without_impact\":\"81\"").priceImpactPercent(.desiredOutput), -10)
+        for fields in ["", ",\"amountWithoutImpact\":false", ",\"amountWithoutImpact\":\"0\"", ",\"amountWithoutImpact\":\"1e3\""] {
+            let response = try decode(fields)
+            XCTAssertNil(response.priceImpactPercent(.desiredInput))
+            XCTAssertEqual(response.amount, "90")
+        }
+    }
+
     private var language: String?
 
     override func setUp() {

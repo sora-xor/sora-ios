@@ -67,8 +67,11 @@ final class InputSendInfoViewModel {
         }
     }
     
-    var fiatData: [PIExactFiatData] = [] {
-        didSet {
+    private var prices = FiatPriceLookup()
+    var fiatData: [PIExactFiatData] {
+        get { prices.data }
+        set {
+            prices = FiatPriceLookup(newValue)
             guard let asset = asset else { return }
             balanceFiatText = setupFullBalanceText(from: assetBalance)
             inputedFiatAmountText = setupInputedFiatText(from: inputedAmount, assetId: asset.assetId)
@@ -210,12 +213,12 @@ final class InputSendInfoViewModel {
         guard !balanceUnavailable else { return WalletUX.balanceUnavailableText }
         let assetId = assetManager?.assetInfo(for: balanceData.identifier)?.assetId
         return WalletUX.heldBalanceText(balanceData.balance.decimalValue,
-                                        price: fiatData.first(where: { $0.id == assetId })?.priceUsd?.decimalValue)
+                                        price: assetId.flatMap { prices.price(for: $0) })
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String) -> String {
         guard !inputedAmount.isNaN, inputedAmount > 0, let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        let price = prices.price(for: asset.assetId)
         return WalletUX.balanceFiatText(amount: inputedAmount, price: price)
     }
 }

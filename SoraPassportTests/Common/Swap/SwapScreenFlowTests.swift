@@ -614,6 +614,52 @@ final class SwapScreenFlowTests: XCTestCase {
 
     // MARK: Room on the screen
 
+    func testQuoteReturnsBelowSettingsAfterTheKeyboardCloses() async throws {
+        let chain = SwapFixtureChain()
+        let screen = try await open(chain, size: CGSize(width: 402, height: 874))
+        let parts = try Parts(screen)
+        let root = try XCTUnwrap(rootView)
+        SwapScreenProbe.type(decimal("0.2"), into: parts.cards.firstAsset.textField)
+        try await until("the swap quote") { parts.isReady && screen.model.isReviewEnabled }
+        try await settle()
+        let summary = try XCTUnwrap(SwapScreenProbe.all(UIStackView.self, in: root).first {
+            $0.accessibilityIdentifier == "swap.quote-summary"
+        })
+
+        // Also exercise the transition on simulators with a hardware keyboard.
+        let keyboard = CGRect(x: 0, y: 510, width: root.bounds.width, height: root.bounds.height - 510)
+        let screenFrame = window.map { $0.convert(keyboard, to: $0.screen.coordinateSpace) } ?? keyboard
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: screenFrame),
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0
+        ])
+        try await until("the quote pinned above Review") { summary.superview?.accessibilityIdentifier == "swap.action-bar" }
+        try await settle()
+        // The limit and the fee. The price impact stands in the page, so the amount received is not covered.
+        XCTAssertEqual(SwapScreenProbe.all(DetailView.self, in: summary).count, 2)
+        let received = parts.cards.secondAsset.textField
+        XCTAssertLessThanOrEqual(received.convert(received.bounds, to: root).maxY,
+                                 summary.convert(summary.bounds, to: root).minY, "the amount received is in view")
+        if let window { UIView.performWithoutAnimation { _ = window.endEditing(true) } }
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil, userInfo: [
+            UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: .zero),
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0
+        ])
+        try await until("the quote back in the form") { summary.superview === parts.options.superview }
+        try await settle()
+        XCTAssertGreaterThan(summary.frame.height, 0)
+        XCTAssertGreaterThanOrEqual(summary.frame.minY, parts.options.frame.maxY)
+        let details = try XCTUnwrap(SwapScreenProbe.all(SwapQuoteDetailsView.self, in: root).first)
+        XCTAssertLessThanOrEqual(summary.frame.maxY, details.frame.minY)
+        let title = WalletUX.text("Price impact")
+        XCTAssertTrue(screen.model.details.contains { $0.title == title })
+        let impact = try XCTUnwrap(SwapScreenProbe.all(DetailView.self, in: root).first {
+            $0.superview === summary.superview
+        }, "the price impact in the page")
+        XCTAssertLessThanOrEqual(summary.frame.maxY, impact.frame.minY)
+        XCTAssertLessThanOrEqual(impact.frame.maxY, details.frame.minY)
+    }
+
     /// Review stands above the keyboard, and the card being typed in is in view above Review.
     func testReviewStaysAboveTheKeyboard() async throws {
         let chain = SwapFixtureChain()
