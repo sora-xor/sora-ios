@@ -1229,7 +1229,7 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
         var recents: [String] = []
         let sent = pendingRows.filter { $0.kind == .currentXor }.map(\.transaction.receiver)
             + history.filter { $0.sender == account.address }.map(\.receiver)
-        for receiver in sent where receiver != account.address && !recents.contains(receiver) {
+        for receiver in sent.map(IrohaAddressCodec.current) where receiver != account.address && !recents.contains(receiver) {
             recents.append(receiver)
         }
         sendFlow.recipientViewModel.recents = recents
@@ -1927,7 +1927,8 @@ final class NexusNetworkDetailViewController: SoramitsuViewController {
                 guard draftIsCurrent() else { return }
                 let request = NexusTransferRequest(
                     walletId: account.walletId, networkId: account.networkId,
-                    sender: account.address, receiver: receiver, amount: quantity
+                    sender: account.address, senderPublicKey: account.publicKey,
+                    receiver: receiver, amount: quantity
                 )
                 let prepared = try await coordinator.prepare(
                     request, isMaximum: isMaximum,

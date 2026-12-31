@@ -146,7 +146,7 @@ final class PortfolioWalletHomeTests: XCTestCase {
     func testOtherNetworkRowsStayReachableUnderTheList() {
         let home = home()
         let account = NetworkAccount(walletId: "A", networkId: .taira, derivationVersion: 1,
-                                     publicKey: Data(repeating: 1, count: 32), address: "testu-a")
+                                     publicKey: Data(repeating: 1, count: 32), address: "testQ-a")
         var opened: [NetworkAccount] = []
         home.otherNetworksItem.onOpen = { opened.append($0) }
         home.otherNetworksItem.rows = [NetworkAssetRow(account: account, title: "XOR · Taira", amount: "5,000 XOR",

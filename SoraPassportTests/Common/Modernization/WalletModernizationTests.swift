@@ -1510,7 +1510,7 @@ final class WalletModernizationTests: XCTestCase {
         )
         XCTAssertEqual(
             taira.address,
-            "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+            "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         )
     }
 
@@ -1538,7 +1538,7 @@ final class WalletModernizationTests: XCTestCase {
         )
         XCTAssertEqual(
             taira.address,
-            "testuﾛ1PDｵｾNｸkﾁoｹﾐyTW2Xiﾙo1yﾔｵhｷ7CﾃgｷｵｶkｶﾋWｴﾎn73BW7C"
+            "testQｹｻｻiKhｷﾔｶﾐmﾑｿｶm7iKﾙﾛﾑgKﾉYｳnﾗjbzｸCDdwｺｵ3oEﾌｽｸ3CﾗﾋヰFﾄXcUjﾇnﾙ85HXUP"
         )
     }
 
@@ -1785,7 +1785,7 @@ final class WalletModernizationTests: XCTestCase {
     {
         let configuration = try Self.admittedTairaConfiguration()
         let tairaAddress =
-            "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+            "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         func row(
             chainId: UUID,
             assetDefinitionID: String
@@ -2058,9 +2058,9 @@ final class WalletModernizationTests: XCTestCase {
 
     private func verifyCurrentTairaInstructionProjection() throws {
         let sender =
-            "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+            "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         let receiver =
-            "testuﾛ1PDｵｾNｸkﾁoｹﾐyTW2Xiﾙo1yﾔｵhｷ7CﾃgｷｵｶkｶﾋWｴﾎn73BW7C"
+            "testQｹｻｻiKhｷﾔｶﾐmﾑｿｶm7iKﾙﾛﾑgKﾉYｳnﾗjbzｸCDdwｺｵ3oEﾌｽｸ3CﾗﾋヰFﾄXcUjﾇnﾙ85HXUP"
         let definition = NexusAssetDefinitionIdentity.tairaXorDefinitionID
         func instruction(
             hash: String,
@@ -2265,7 +2265,7 @@ final class WalletModernizationTests: XCTestCase {
         let receiver =
             "sorauﾛ1NﾍﾖﾁﾘﾗoEuKﾗﾁK2ｴA9ｸxmxBﾈｴDﾋﾐﾐﾅｴjuXvｾﾍｵn5FAXTS3"
         let tairaReceiver =
-            "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+            "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         let hash = String(repeating: "b", count: 64)
         func result(
             amount: Any,
@@ -3152,6 +3152,7 @@ final class WalletModernizationTests: XCTestCase {
             walletId: "wallet",
             networkId: .minamoto,
             sender: sender,
+            senderPublicKey: Data(repeating: 1, count: 32),
             receiver: receiver,
             amount: amount
         )

@@ -488,7 +488,7 @@ final class ContactSearchLifecycleTests: XCTestCase {
 
     func testAddressRefreshKeepsExpandedStateButANewRecipientCannotCopyThePreviousValue() {
         let card = SendRecipientCard()
-        let original = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+        let original = "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         let next = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
         var copies: [String] = []
         card.copyAddress = { copies.append($0) }

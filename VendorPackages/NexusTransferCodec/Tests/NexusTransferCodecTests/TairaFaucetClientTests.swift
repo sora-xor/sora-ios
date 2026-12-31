@@ -4,7 +4,10 @@ import XCTest
 @testable import NexusTransferCodec
 
 final class TairaFaucetClientTests: XCTestCase {
-    private let account = "testuﾛ1NhｶﾅmVﾛFnｽﾔSvaWﾉﾇ9ｹLBﾛhmMﾙｸHﾈﾁﾍｺoﾀpbHjｵ7S9LE9"
+    // `faucet-prepared.json` is written by the Iroha release with a test faucet key (see UPSTREAM.json).
+    private let account = "testQｹﾙwdﾋﾉYﾑC8ﾀｵヰﾎdｳb6QｷﾈKewﾐｴｽPKWCJL3vｲﾄｱU6pqLJﾚﾙﾘYzﾗｼDpXoﾎqﾆTH8RV8"
+    private let faucet = "testQｴtｵ9ｳKvﾑkﾔﾀuwiﾕn7ｼYｼYﾅfSﾙﾊSEﾑｼmrﾈHﾍVﾂwﾃﾓ2ﾙｸwzﾌFﾁﾌ5ｶ5ﾗﾘ8csｱVWPPTR"
+    private let faucetID = Data(hexadecimal: "0402737bb51a549662bd982a3436d827d984cbd81961681602aa4d1aff1a61f61b92072cd1ea75d9d3ea352a9645505bd737")!
     private let publicKey = Data(hexadecimal: "076247e3e97ab20c74cb766d948d0cb19b8f3b529112e4f80d06d32681937f5d")!
     private let now: UInt64 = 1_793_578_885_193
     private let requestID = "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4"
@@ -15,18 +18,43 @@ final class TairaFaucetClientTests: XCTestCase {
         "anchor_block_hash_hex": String(repeating: "01", count: 32), "challenge_salt_hex": NSNull(),
         "scrypt_log_n": 13, "scrypt_r": 8, "scrypt_p": 1, "max_anchor_age_blocks": 6] }
     private func policy() -> [String: Any] { ["schema_version": 1, "network_id": TairaClient.networkLiteral,
-        "network_prefix": 369, "authority": TairaFaucetClient.authority,
+        "network_prefix": 369, "authority": faucet,
         "asset_definition_id": TairaClient.xorDefinition, "amount": TairaFaucetClient.amount] }
-    private func validate(_ data: Data, key: Data? = nil, target: String? = nil) throws -> String {
+    private func validate(_ data: Data, key: Data? = nil, target: String? = nil, authority: Data? = nil) throws -> String {
         let original = try TairaFaucetClient.object(fixture())
         return try TairaFaucetClient.validatePrepared(data, account: target ?? account, publicKey: key ?? publicKey,
             claim: original["claim"] as! [String: Any], binding: original["binding"] as! [String: Any],
-            semantic: original["semantic_hash_hex"] as! String, now: now)
+            semantic: original["semantic_hash_hex"] as! String, now: now, authority: authority ?? faucetID)
     }
-    func testRealFaucetFixtureSignatureAndExactClaimValidate() throws {
+    func testReleaseFaucetFixtureSignatureAndExactClaimValidate() throws {
         let data = try fixture(), root = try TairaFaucetClient.object(data)
         XCTAssertEqual(try validate(data), root["transaction_hash_hex"] as? String)
         XCTAssertEqual(TairaFaucetClient.semanticHash(account: account, height: 10085, nonce: "3800000000000000"), root["semantic_hash_hex"] as? String)
+    }
+    /// An account that already exists is not registered again: the claim is the transfer alone.
+    func testAClaimForAnExistingAccountValidates() throws {
+        let data = try Data(contentsOf: Bundle.module.url(forResource: "faucet-prepared-existing", withExtension: "json")!)
+        XCTAssertEqual(try validate(data), try TairaFaucetClient.object(data)["transaction_hash_hex"] as? String)
+    }
+    func testOnlyThePinnedFaucetsKeyIsTrusted() throws {
+        let data = try fixture()
+        XCTAssertThrowsError(try validate(data, authority: TairaFaucetClient.authorityID))
+        // A signature by another key, with that key's own witness, is not the faucet's.
+        guard #available(macOS 26, iOS 26, *) else { throw XCTSkip("Requires CryptoKit ML-DSA") }
+        var changed = try TairaFaucetClient.object(data)
+        let wire = Data(hexadecimal: changed["signed_transaction_wire_hex"] as! String)!
+        let payload = try TairaFaucetClient.signedPayload(wire).payload
+        let other = try MLDSA65.PrivateKey(), key = other.publicKey.rawRepresentation
+        let signature = try other.signature(for: NexusTransferCodec.signingMessage(payload))
+        let f = NexusTransferCodec.field
+        let framed = NexusTransferCodec.u64(UInt64(signature.count)) + Data(signature.flatMap { [UInt8(1), $0] })
+        let forged = Data([1]) + f(f(framed)) + f(payload) + f(Data([0])) + f(try NexusTransferCodec.witness(key))
+        changed["signed_transaction_wire_hex"] = forged.hexadecimal
+        changed["signed_transaction_wire_sha256"] = Data(SHA256.hash(data: forged)).hexadecimal
+        XCTAssertThrowsError(try validate(TairaFaucetClient.json(changed)))
+    }
+    func testPinnedFaucetAccountIsAnMLDSAKeyAccount() throws {
+        XCTAssertEqual(try NexusAccountID(bytes: TairaFaucetClient.authorityID).algorithm, .mlDSA65)
     }
     func testPreparedRejectsAddressKeyAmountBindingAndWireSubstitution() throws {
         let data = try fixture()
@@ -169,7 +197,7 @@ final class TairaFaucetClientTests: XCTestCase {
             case "/v1/accounts/faucet/prepare": return earlier < refusals.count ? refusals[earlier] : .init(data: data)
             default: XCTFail("unexpected \(path)"); return .init(data: Data())
             }
-        }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" }, pacing: pacing)
+        }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" }, pacing: pacing, authority: faucet, authorityID: faucetID)
     }
     private func anchors(_ requests: [URLRequest]) throws -> [Int] {
         try requests.filter { $0.url?.path == "/v1/accounts/faucet/prepare" }.map { request in
@@ -324,7 +352,7 @@ final class TairaFaucetClientTests: XCTestCase {
             case "/v1/accounts/faucet": XCTAssertEqual(request.httpBody, data); return .init(data: response, statusCode: 202)
             default: return .init(data: status)
             }
-        }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" })
+        }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" }, authority: faucet, authorityID: faucetID)
         let claim = try await client.prepare(account: account, publicKey: publicKey)
         XCTAssertEqual(claim.transactionHash, hash)
         let sent = try await client.submit(claim); XCTAssertEqual(sent.state, .pending)
@@ -414,7 +442,7 @@ final class TairaFaucetClientTests: XCTestCase {
                     if mode == 1 { return .init(data: Data("{}".utf8)) }
                     return .init(data: Data(), statusCode: 429, retryAfterSeconds: 75)
                 }
-            }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" })
+            }, clock: { 1_793_578_885_193 }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" }, authority: faucet, authorityID: faucetID)
             let claim = try await client.prepare(account: account, publicKey: publicKey)
             do {
                 let outcome = try await client.submit(claim)

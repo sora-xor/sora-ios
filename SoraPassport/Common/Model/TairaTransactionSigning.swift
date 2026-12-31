@@ -34,10 +34,13 @@ actor TairaTransactionSigner: NexusTransactionSigning {
                        configuration: NexusNetworkConfiguration) async throws -> NexusTransferFeeQuote {
         guard isQualified(for: configuration), request.networkId == .taira,
               assetDefinitionID == TairaClient.xorDefinition else { throw NexusToriiError.wrongWalletOrNetwork }
-        let sender = try IrohaAddressCodec.parse(request.sender, expectedDiscriminant: configuration.i105Discriminant)
-        let receiver = try IrohaAddressCodec.parse(request.receiver, expectedDiscriminant: configuration.i105Discriminant)
-        let policy = try await currentPolicy(for: request, sender: sender.algorithm, receiver: receiver.algorithm)
-        let publicKey = try Data(hex: sender.publicKeyHex)
+        let publicKey = request.senderPublicKey
+        guard try IrohaAddressCodec.encode(publicKey: publicKey, chainDiscriminant: configuration.i105Discriminant) == request.sender,
+              let recipient = try IrohaAddressCodec.parse(request.receiver, expectedDiscriminant: configuration.i105Discriminant).accountID else {
+            throw NexusToriiError.wrongWalletOrNetwork
+        }
+        let (sender, receiver) = try algorithms(of: request, configuration: configuration)
+        let policy = try await currentPolicy(for: request, sender: sender, receiver: receiver)
         let context = IrohaConnectWalletContext(walletId: request.walletId, networkId: request.networkId,
                                               accountId: request.sender, publicKey: publicKey)
         cached.removeAll { (try? $0.draft.requireFresh()) == nil }
@@ -46,8 +49,7 @@ actor TairaTransactionSigner: NexusTransactionSigning {
             draft = prior.draft
         } else {
             draft = try TairaClient.Draft(authority: request.sender,
-                authorityHeader: sender.canonicalHex.hasPrefix("0x") ? sender.canonicalHex : "0x" + sender.canonicalHex,
-                authorityKey: publicKey, recipientKey: Data(hex: receiver.publicKeyHex), amount: request.amount.rawValue, policy: policy)
+                authorityKey: publicKey, recipient: recipient, amount: request.amount.rawValue, policy: policy)
             if cached.count >= 8 { cached.removeFirst() }
             cached.append((request, draft, nil))
         }
@@ -84,9 +86,20 @@ actor TairaTransactionSigner: NexusTransactionSigning {
         guard isQualified(for: configuration), request.networkId == .taira else {
             throw NexusToriiError.wrongWalletOrNetwork
         }
-        let sender = try IrohaAddressCodec.parse(request.sender, expectedDiscriminant: configuration.i105Discriminant)
-        let receiver = try IrohaAddressCodec.parse(request.receiver, expectedDiscriminant: configuration.i105Discriminant)
-        _ = try await currentPolicy(for: request, sender: sender.algorithm, receiver: receiver.algorithm)
+        let (sender, receiver) = try algorithms(of: request, configuration: configuration)
+        _ = try await currentPolicy(for: request, sender: sender, receiver: receiver)
+    }
+
+    /// An address names its curve, so the policy also covers a recipient whose key is not known.
+    private func algorithms(of request: NexusTransferRequest, configuration: NexusNetworkConfiguration) throws
+        -> (sender: NexusKeyAlgorithm, receiver: NexusKeyAlgorithm) {
+        func algorithm(_ address: String) throws -> NexusKeyAlgorithm {
+            guard let algorithm = try IrohaAddressCodec.parse(address, expectedDiscriminant: configuration.i105Discriminant).algorithm else {
+                throw IrohaAddressError(code: .unknownCurve)
+            }
+            return algorithm
+        }
+        return (try algorithm(request.sender), try algorithm(request.receiver))
     }
 
     private func currentPolicy(for request: NexusTransferRequest,

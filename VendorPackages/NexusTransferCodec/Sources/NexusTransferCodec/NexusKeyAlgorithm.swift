@@ -71,6 +71,19 @@ public enum NexusKeyAlgorithm: UInt8, CaseIterable, Sendable {
         return secp256k1_ec_pubkey_parse(context, &point, Array(publicKey), publicKeySize) == 1
     }
 
+    /// The network's text form of a public key: multicodec and size as lowercase
+    /// hex, the key itself as uppercase hex.
+    func text(_ publicKey: Data) -> String {
+        let codec: String
+        switch self {
+        case .ed25519: codec = "ed0120"
+        case .secp256k1: codec = "e70121"
+        case .mlDSA65: codec = "ee01a00f"
+        case .mlDSA87: codec = "9224a014"
+        }
+        return codec + publicKey.hexadecimal.uppercased()
+    }
+
     static func admitsTairaKey(_ key: Data, policy: TairaSigningPolicy = .baseline) -> Bool {
         guard let algorithm = Self(publicKeySize: key.count), policy.allows(algorithm) else { return false }
         return algorithm.accepts(key)

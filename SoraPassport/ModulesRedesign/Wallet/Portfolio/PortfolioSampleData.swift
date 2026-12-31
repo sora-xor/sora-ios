@@ -144,7 +144,7 @@ enum PortfolioSampleData {
             switch network {
             case .sora2: return wallet
             case .minamoto: return "sorau" + String(wallet.suffix(20)).lowercased()
-            case .taira: return "testu" + String(wallet.suffix(20)).lowercased()
+            case .taira: return "testQ" + String(wallet.suffix(20)).lowercased()
             }
         }
         func addresses(_ wallet: String, _ list: [PortfolioNetwork]) -> [PortfolioNetwork: String] {

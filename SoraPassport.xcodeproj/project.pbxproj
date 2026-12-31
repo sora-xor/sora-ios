@@ -289,6 +289,7 @@
 		52A2C7EA69384A42BA74D3F4 /* TairaFaucetScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7741F28FAD74AA196579E32 /* TairaFaucetScreenTests.swift */; };
 		86C53C32397148978F8E327E /* WalletRecoveryExporterBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0574E8E6CDAF496394A72E69 /* WalletRecoveryExporterBoundaryTests.swift */; };
 		D72B975B77184C6FA46EBB7C /* NexusTransferHistoryBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6585EEB5268840E2849F07CA /* NexusTransferHistoryBoundaryTests.swift */; };
+		A5D1F0A2B9C34E7D81B62031 /* TairaAddressFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D1F0A2B9C34E7D81B62032 /* TairaAddressFormatTests.swift */; };
 		08C06DFEB62A4EA29A571758 /* RetainedEvidenceStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C309C92A6E974599AA818C30 /* RetainedEvidenceStateTests.swift */; };
 		A9502932ADA642A8B33D4624 /* PreparedWalletTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C41C74363F0F45789F0200E8 /* PreparedWalletTreeTests.swift */; };
 		7EE5F9D77EBD49688E6C9B37 /* FoundationValidationBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A58050BF59AF4509BA99C996 /* FoundationValidationBoundaryTests.swift */; };
@@ -2811,6 +2812,7 @@
 		D7741F28FAD74AA196579E32 /* TairaFaucetScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TairaFaucetScreenTests.swift; sourceTree = "<group>"; };
 		0574E8E6CDAF496394A72E69 /* WalletRecoveryExporterBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRecoveryExporterBoundaryTests.swift; sourceTree = "<group>"; };
 		6585EEB5268840E2849F07CA /* NexusTransferHistoryBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusTransferHistoryBoundaryTests.swift; sourceTree = "<group>"; };
+		A5D1F0A2B9C34E7D81B62032 /* TairaAddressFormatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TairaAddressFormatTests.swift; sourceTree = "<group>"; };
 		C309C92A6E974599AA818C30 /* RetainedEvidenceStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetainedEvidenceStateTests.swift; sourceTree = "<group>"; };
 		C41C74363F0F45789F0200E8 /* PreparedWalletTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedWalletTreeTests.swift; sourceTree = "<group>"; };
 		A58050BF59AF4509BA99C996 /* FoundationValidationBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationValidationBoundaryTests.swift; sourceTree = "<group>"; };
@@ -4494,6 +4496,7 @@
 				D7741F28FAD74AA196579E32 /* TairaFaucetScreenTests.swift */,
 				0574E8E6CDAF496394A72E69 /* WalletRecoveryExporterBoundaryTests.swift */,
 				6585EEB5268840E2849F07CA /* NexusTransferHistoryBoundaryTests.swift */,
+				A5D1F0A2B9C34E7D81B62032 /* TairaAddressFormatTests.swift */,
 				C309C92A6E974599AA818C30 /* RetainedEvidenceStateTests.swift */,
 				C41C74363F0F45789F0200E8 /* PreparedWalletTreeTests.swift */,
 				A58050BF59AF4509BA99C996 /* FoundationValidationBoundaryTests.swift */,
@@ -9478,6 +9481,7 @@
 				52A2C7EA69384A42BA74D3F4 /* TairaFaucetScreenTests.swift in Sources */,
 				86C53C32397148978F8E327E /* WalletRecoveryExporterBoundaryTests.swift in Sources */,
 				D72B975B77184C6FA46EBB7C /* NexusTransferHistoryBoundaryTests.swift in Sources */,
+				A5D1F0A2B9C34E7D81B62031 /* TairaAddressFormatTests.swift in Sources */,
 				08C06DFEB62A4EA29A571758 /* RetainedEvidenceStateTests.swift in Sources */,
 				A9502932ADA642A8B33D4624 /* PreparedWalletTreeTests.swift in Sources */,
 				7EE5F9D77EBD49688E6C9B37 /* FoundationValidationBoundaryTests.swift in Sources */,

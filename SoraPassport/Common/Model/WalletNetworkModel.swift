@@ -2279,6 +2279,24 @@ struct NetworkAccount: Codable, Hashable, Swift.Identifiable, Sendable {
     let address: String
 }
 
+extension NetworkAccount {
+    /// Accounts saved before 2026-12-11 hold a Taira address with the whole key in it, which
+    /// the network no longer takes. The key is saved beside it, so the current address is
+    /// known as soon as the account is read. The file changes with its next ordinary save.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let networkId = try values.decode(NetworkId.self, forKey: .networkId)
+        let publicKey = try values.decode(Data.self, forKey: .publicKey)
+        let address = try values.decode(String.self, forKey: .address)
+        self.init(
+            walletId: try values.decode(String.self, forKey: .walletId), networkId: networkId,
+            derivationVersion: try values.decode(Int.self, forKey: .derivationVersion), publicKey: publicKey,
+            address: networkId == .taira
+                ? IrohaAddressCodec.currentTairaAddress(address, publicKey: publicKey) : address
+        )
+    }
+}
+
 struct WalletNetworkSnapshot: Codable, Equatable {
     static let currentSchemaVersion = 1
 
@@ -3240,9 +3258,13 @@ struct NexusNetworkConfiguration: Codable, Equatable {
         // Wire validity is independent of the current network policy. Check
         // live admission separately at the point of use, including for recipients.
         let details = try IrohaAddressCodec.parse(address, expectedDiscriminant: i105Discriminant)
-        // The codec still decodes an all-zero Ed25519 key (history rows can
-        // name one); an address used here must hold a key its algorithm accepts.
-        guard details.algorithm.accepts(try Data(hex: details.publicKeyHex)) else {
+        // History can name accounts no wallet key can own. None is used here.
+        guard let algorithm = details.algorithm else {
+            throw IrohaAddressError(code: .unknownCurve)
+        }
+        // Where an address holds its key, the codec still decodes an all-zero Ed25519
+        // key (history rows can name one); its algorithm must accept a key used here.
+        guard try details.publicKeyHex.map({ algorithm.accepts(try Data(hex: $0)) }) ?? true else {
             throw IrohaAddressError(code: .invalidHexAddress)
         }
     }

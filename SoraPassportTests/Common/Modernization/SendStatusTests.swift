@@ -161,7 +161,7 @@ final class SacredSendSceneTests: XCTestCase {
 @MainActor
 final class SendStatusScreenTests: XCTestCase {
   private var time = 1_000.0
-  private func make(_ recipient: String = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN",
+  private func make(_ recipient: String = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG",
                     sound: SendSound = SendSound(play: { _ in })) -> SendStatusViewController {
     let screen = SendStatusViewController(
       content: SendStatusContent(amount: "12.5 XOR", tokenImage: nil, recipient: recipient), clock: { self.time }, sendSound: sound)

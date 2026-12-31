@@ -45,11 +45,11 @@ final class NexusSigningKeyTests: XCTestCase {
         // SHA-256 of the raw public key and the exact UTF-8 I105 literal, shared with Android.
         let vectors: [(NexusDerivationProfile, NexusKeyAlgorithm, String, String)] = [
             (.minamoto, .secp256k1, "36bc5f595f92ede330123d90ebb6939f07b0944f9a25f6b085eef528a4adf32e", "0bd7465398cd59836dcab899874bbc346ad9166cb92804e9d75863d620556dd4"),
-            (.taira, .secp256k1, "4478ef74293dce64005d6a0c5239271be3b9b693e7eed25a82d31be42c86811a", "3148287bb388ccb432e18dfeb230bfea055eaff2fc89d3284760d5759fd1ec4f"),
+            (.taira, .secp256k1, "4478ef74293dce64005d6a0c5239271be3b9b693e7eed25a82d31be42c86811a", "34f0b3d949472766a0972d50929a5c02af10805fad4fcb948e131fe69e2cccd5"),
             (.minamoto, .mlDSA65, "358b5609d507c52aab6fefb2544be4b2194d6468c7581f7710a382a02bc0804a", "62bb946e5d21c4de600188b34cb8434fff6ee58c00c51f662b1b78c3201f9337"),
-            (.taira, .mlDSA65, "1dcb9d980324d83ae058d80292e1c90cd111011888abe24f479026255ebf2130", "bad11307602272e120f234ffb9e520784a9a1391d4972877b75cf450919401d6"),
+            (.taira, .mlDSA65, "1dcb9d980324d83ae058d80292e1c90cd111011888abe24f479026255ebf2130", "63e8d62a2984564661f580d8b0f762f87e338aeea60cad4491e8f7841f4fae7a"),
             (.minamoto, .mlDSA87, "14977ca5f5c8ba92f2278bfe63cb02c7f10094f568b97fbfec393c22dde41142", "44eefc2c17be3c0ad8b23ba6ed3576d76d3ac712f89ee5167f749ffed2c4cb56"),
-            (.taira, .mlDSA87, "30b0cf90fc4c5997f0cad4644f84eb70561b6af9316beb9a026296874a1671ec", "a1ecbaf0247704620b4dc02346489910efde494556cde1d1668ea4a99bbbfad2")
+            (.taira, .mlDSA87, "30b0cf90fc4c5997f0cad4644f84eb70561b6af9316beb9a026296874a1671ec", "8fa509cdab13b6350f17cbb87eb06e9337405e4333d5e6c39fa55a2fe3e19848")
         ]
         for (profile, algorithm, keyHash, addressHash) in vectors {
             if !algorithm.isSupported {
@@ -62,7 +62,9 @@ final class NexusSigningKeyTests: XCTestCase {
             XCTAssertEqual(Data(SHA256.hash(data: Data(child.address.utf8))).soraHex.lowercased(), addressHash)
             let parsed = try IrohaAddressCodec.parse(child.address, expectedDiscriminant: profile.i105Discriminant)
             XCTAssertEqual(parsed.algorithm, algorithm)
-            XCTAssertEqual(parsed.publicKeyHex, child.publicKey.soraHex.lowercased())
+            // Taira's address commits to the key; the others still hold it.
+            XCTAssertEqual(parsed.publicKeyHex, profile == .taira ? nil : child.publicKey.soraHex.lowercased())
+            XCTAssertEqual(parsed.accountID, profile == .taira ? try NexusAccountID(publicKey: child.publicKey) : nil)
             XCTAssertThrowsError(try IrohaAddressCodec.parse(child.address, expectedDiscriminant: 0))
             XCTAssertThrowsError(try IrohaAddressCodec.parse(child.address + "1"))
             let message = Data("Nexus".utf8)
@@ -180,7 +182,7 @@ final class NexusSigningKeyTests: XCTestCase {
             }), admission: change.admission)
             for (from, to) in [(selected, taira), (taira, selected)] {
                 let request = NexusTransferRequest(walletId: from.walletId, networkId: .taira, sender: from.address,
-                    receiver: to.address, amount: try PIQuantity("1"))
+                    senderPublicKey: from.publicKey, receiver: to.address, amount: try PIQuantity("1"))
                 do {
                     _ = try await revoked.quoteTransfer(request, assetDefinitionID: TairaClient.xorDefinition,
                                                         configuration: network)
@@ -195,7 +197,7 @@ final class NexusSigningKeyTests: XCTestCase {
         XCTAssertEqual(try retainedEntropyKeyBytes(keys), originals)
     }
 
-    func testTairaLongAddressesRoundTripThroughHistoryAndPendingFaucet() async throws {
+    func testTairaAddressesOfLongKeysRoundTripThroughHistoryAndPendingFaucet() async throws {
         let network = try XCTUnwrap(NexusNetworkConfiguration.taira)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -210,7 +212,9 @@ final class NexusSigningKeyTests: XCTestCase {
             id: "history", account: first, assetDefinitionID: asset, cursor: "more")
         let args = try XCTUnwrap(request.params.objectValue?["arguments"]?.objectValue)
         XCTAssertEqual(args["path"], .object(["account_id": .string(first)]))
-        XCTAssertEqual(args["limit"], .number("25"))
+        // The address is short whatever the key, so a page is never cut down for it.
+        XCTAssertLessThan(first.utf8.count, 256)
+        XCTAssertEqual(args["limit"], .number("100"))
         XCTAssertEqual(args["cursor"], .string("more"))
         let row: NexusJSONValue = .object([
             "id": .string("\(hash):\(first):0"), "source": .string("transaction"),
@@ -240,12 +244,17 @@ final class NexusSigningKeyTests: XCTestCase {
     /// refuse it up front instead of failing late with a generic error.
     func testAddressValidationRefusesAnAllZeroEd25519Key() throws {
         let taira = try XCTUnwrap(NexusNetworkConfiguration.taira)
+        // Where the address only commits to a key, such a key gets no address at all.
+        XCTAssertThrowsError(try IrohaAddressCodec.encode(publicKey: Data(count: 32),
+                                                          chainDiscriminant: taira.i105Discriminant))
         for network in [taira, NexusNetworkConfiguration.minamoto] {
-            let zero = try IrohaAddressCodec.encode(publicKey: Data(count: 32),
-                                                    chainDiscriminant: network.i105Discriminant)
-            XCTAssertEqual(try IrohaAddressCodec.parse(zero, expectedDiscriminant: network.i105Discriminant).algorithm,
-                           .ed25519)
-            XCTAssertThrowsError(try network.validate(address: zero), network.displayName)
+            if network.networkId != .taira {
+                let zero = try IrohaAddressCodec.encode(publicKey: Data(count: 32),
+                                                        chainDiscriminant: network.i105Discriminant)
+                XCTAssertEqual(try IrohaAddressCodec.parse(zero, expectedDiscriminant: network.i105Discriminant).algorithm,
+                               .ed25519)
+                XCTAssertThrowsError(try network.validate(address: zero), network.displayName)
+            }
             let real = try IrohaAddressCodec.encode(publicKey: Data(repeating: 0x42, count: 32),
                                                     chainDiscriminant: network.i105Discriminant)
             XCTAssertNoThrow(try network.validate(address: real), network.displayName)
@@ -353,6 +362,7 @@ final class NexusSigningKeyTests: XCTestCase {
         let algorithm = try XCTUnwrap(sender.nexusAlgorithm)
         let client = TairaClient(transport: { request, _ in
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Iroha-Account"), header)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Iroha-Public-Key"), sender.publicKey.base64EncodedString())
             let timestamp = try XCTUnwrap(request.value(forHTTPHeaderField: "X-Iroha-Timestamp-Ms").flatMap(UInt64.init))
             let nonce = try XCTUnwrap(request.value(forHTTPHeaderField: "X-Iroha-Nonce"))
             let body = try XCTUnwrap(request.httpBody)
@@ -378,7 +388,7 @@ final class NexusSigningKeyTests: XCTestCase {
         let signer = TairaTransactionSigner(client: client, admission: observed,
                                             signMessage: { try provider.sign($0, context: $1) })
         let request = NexusTransferRequest(walletId: sender.walletId, networkId: .taira,
-            sender: sender.address, receiver: recipient.address, amount: try PIQuantity("1"))
+            sender: sender.address, senderPublicKey: sender.publicKey, receiver: recipient.address, amount: try PIQuantity("1"))
         let asset = TairaClient.xorDefinition
         if algorithm.isPostQuantum {
             let previous = try await signer.quoteTransfer(request, assetDefinitionID: asset, configuration: network)

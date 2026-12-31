@@ -16,17 +16,15 @@ public enum NexusTransferCodec {
     }
 
     public static func payload(
-        network: Data, authorityKey: Data, recipientKey: Data, assetDefinition: String,
+        network: Data, authority: NexusAccountID, recipient: NexusAccountID, assetDefinition: String,
         amount: String, creationTimeMs: UInt64, ttlMs: UInt64 = 100_000,
         nonce: UInt32? = nil, fees: [FeeLimit] = [], metadata: [String: String] = [:]
     ) throws -> Data {
         guard network.count == 32, network.last! & 1 == 1 else { throw Error.invalidNetwork }
         guard creationTimeMs > 0, ttlMs > 0, ttlMs <= 100_000, nonce != 0,
               creationTimeMs <= UInt64.max - ttlMs else { throw Error.invalidLifetime }
-        let authority = try account(authorityKey)
-        let source = field(authority) + field(try asset(assetDefinition)) + field(u32(0))
-        let transfer = field(source) + field(try quantity(amount, allowZero: false)) + field(try account(recipientKey))
-        let frame = framedTransfer(u32(2) + field(transfer))
+        let frame = try transferFrame(authority: authority, recipient: recipient,
+                                      assetDefinition: assetDefinition, amount: amount)
         let wireName = Data("iroha.transfer".utf8)
         let instruction = field(field(wireName)) + field(u64(UInt64(frame.count)) + frame)
         let executable = u32(0) + field(u64(1) + field(instruction))
@@ -42,7 +40,7 @@ public enum NexusTransferCodec {
             let value = try JSONEncoder().encode(metadata[name]!)
             meta += field(field(field(Data(name.utf8))) + field(field(field(value))))
         }
-        return field(u32(0) + field(network)) + field(authority) + field(u64(creationTimeMs)) + field(executable)
+        return field(u32(0) + field(network)) + field(account(authority)) + field(u64(creationTimeMs)) + field(executable)
             + field(Data([1]) + field(u64(ttlMs)))
             + field(nonce.map { Data([1]) + field(u32($0)) } ?? Data([0]))
             + field(feePayment) + field(meta) + field(Data([0]))
@@ -51,22 +49,44 @@ public enum NexusTransferCodec {
     public static func signingMessage(_ payload: Data) -> Data { hash(payload) }
     public static func transactionHash(_ payload: Data) -> Data { hash(u32(0) + field(payload)) }
 
+    /// The payload names its account by ID only, so the envelope also carries the key.
+    /// The network checks that the key belongs to that ID before it checks the signature.
     public static func envelope(payload: Data, signature: Data, publicKey: Data) throws -> Data {
-        guard !payload.isEmpty, let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+              try authorityField(of: payload) == account(NexusAccountID(publicKey: publicKey)),
               algorithm.verifies(signature, for: signingMessage(payload), publicKey: publicKey) else { throw Error.invalidSignature }
         let signatureBytes = u64(UInt64(signature.count)) + byteFields(signature)
-        return Data([1]) + field(field(signatureBytes)) + field(payload) + field(Data([0]))
+        return Data([1]) + field(field(signatureBytes)) + field(payload) + field(Data([0])) + field(try witness(publicKey))
+    }
+
+    /// The account in the second field of a payload, after the 38-byte network domain.
+    private static func authorityField(of payload: Data) -> Data {
+        Data(payload.dropFirst(39).prefix(8 + NexusAccountID.size))
+    }
+
+    /// What proves that a key belongs to an account ID: `AuthorityWitness::Single`.
+    static func witness(_ publicKey: Data) throws -> Data {
+        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+              algorithm.accepts(publicKey) else { throw Error.invalidKey }
+        return u32(0) + field(u32(UInt32(algorithm.rawValue))) + field(u64(UInt64(publicKey.count)) + publicKey)
+    }
+
+    /// The same witness as Torii's fee quote takes it.
+    static func witnessJSON(_ publicKey: Data) throws -> [String: String] {
+        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
+              algorithm.accepts(publicKey) else { throw Error.invalidKey }
+        return ["kind": "Single", "payload": algorithm.text(publicKey)]
     }
 
     /// Dynamic instruction payload used in Torii's exact unsigned fee quote.
-    public static func transferFrame(authorityKey: Data, recipientKey: Data, assetDefinition: String, amount: String) throws -> Data {
-        let source = field(try account(authorityKey)) + field(try asset(assetDefinition)) + field(u32(0))
-        return framedTransfer(u32(2) + field(field(source) + field(try quantity(amount, allowZero: false)) + field(try account(recipientKey))))
+    public static func transferFrame(authority: NexusAccountID, recipient: NexusAccountID, assetDefinition: String, amount: String) throws -> Data {
+        let source = field(account(authority)) + field(try asset(assetDefinition)) + field(u32(0))
+        return framedTransfer(u32(2) + field(field(source) + field(try quantity(amount, allowZero: false)) + field(account(recipient))))
     }
 
     /// JSON InstructionBox is base64 of the framed (wire name, framed payload) pair.
-    public static func instructionJSON(authorityKey: Data, recipientKey: Data, assetDefinition: String, amount: String) throws -> String {
-        let transfer = try transferFrame(authorityKey: authorityKey, recipientKey: recipientKey, assetDefinition: assetDefinition, amount: amount)
+    public static func instructionJSON(authority: NexusAccountID, recipient: NexusAccountID, assetDefinition: String, amount: String) throws -> String {
+        let transfer = try transferFrame(authority: authority, recipient: recipient, assetDefinition: assetDefinition, amount: amount)
         let body = field(field(Data("iroha.transfer".utf8))) + field(u64(UInt64(transfer.count)) + transfer)
         let schema = Data([0x86,0x2a,0x7d,0x77,0x07,0x5d,0x4d,0x23,0xff,0x6c,0x12,0x61,0xdb,0x02,0x78,0x11])
         return frame(body, schema: schema).base64EncodedString()
@@ -83,12 +103,7 @@ public enum NexusTransferCodec {
         return value
     }
 
-    static func account(_ publicKey: Data) throws -> Data {
-        guard let algorithm = NexusKeyAlgorithm(publicKeySize: publicKey.count),
-              algorithm.accepts(publicKey) else { throw Error.invalidKey }
-        let tagged = Data([algorithm.rawValue]) + publicKey
-        return u32(0) + field(u64(UInt64(tagged.count)) + byteFields(tagged))
-    }
+    static func account(_ id: NexusAccountID) -> Data { u64(UInt64(NexusAccountID.size)) + id.bytes }
 
     static func asset(_ literal: String) throws -> Data {
         guard let uuid = AssetDefinitionAddress.decode(literal) else { throw Error.invalidAsset }

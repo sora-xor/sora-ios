@@ -207,7 +207,7 @@ final class WalletSendSheet {
             return (try? SS58AddressFactory().accountId(fromAddress: text, type: SNAddressType(chain: .sora))) != nil
         }
         guard let configuration = NexusNetworkConfiguration.configuration(for: network) else { return false }
-        return (try? configuration.validate(address: text)) != nil
+        return (try? configuration.validate(address: IrohaAddressCodec.current(text))) != nil
     }
 
     private func close() {

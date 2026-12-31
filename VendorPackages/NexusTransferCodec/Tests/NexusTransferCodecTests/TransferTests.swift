@@ -9,8 +9,8 @@ final class TransferTests: XCTestCase {
     private let network = Data(hex: "32c903e5b3497e34c2b844ebfe8a39c19e6cf8f95d44c1ffb8ba9dcb42f91149")
 
     private func fixturePayload(fees: [NexusTransferCodec.FeeLimit] = []) throws -> Data {
-        try NexusTransferCodec.payload(network: network, authorityKey: sender, recipientKey: recipient,
-            assetDefinition: "53SSUt68Qn5PdKMMrViDK57X6DG2", amount: "12.34", creationTimeMs: 1_700_000_000_000,
+        try NexusTransferCodec.payload(network: network, authority: NexusAccountID(publicKey: sender),
+            recipient: NexusAccountID(publicKey: recipient), assetDefinition: "53SSUt68Qn5PdKMMrViDK57X6DG2", amount: "12.34", creationTimeMs: 1_700_000_000_000,
             ttlMs: 30_000, nonce: 7, fees: fees, metadata: ["purpose": "nexus-app-fixture"])
     }
 
@@ -27,6 +27,91 @@ final class TransferTests: XCTestCase {
         XCTAssertEqual(wire.first, 1)
         XCTAssertThrowsError(try NexusTransferCodec.envelope(payload: payload + Data([0]), signature: signature, publicKey: sender))
         XCTAssertThrowsError(try NexusTransferCodec.envelope(payload: payload, signature: signature, publicKey: recipient))
+    }
+
+    /// The same transfer from an ML-DSA-65 account, with its whole signed wire.
+    func testMLDSASDKTransferVector() throws {
+        guard #available(macOS 26, iOS 26, *) else { throw XCTSkip("Requires CryptoKit ML-DSA") }
+        let data = try Data(contentsOf: Bundle.module.url(forResource: "transfer-ml-dsa", withExtension: "json")!)
+        let fixture = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let expected = fixture["expected"] as! [String: Any]
+        let approval = (fixture["connect"] as! [String: Any])["approval_frame"] as! [String: Any]
+        let key = Data(hex: approval["signing_public_key_hex"] as! String)
+        let payload = try NexusTransferCodec.payload(network: network, authority: NexusAccountID(publicKey: key),
+            recipient: NexusAccountID(publicKey: recipient), assetDefinition: "53SSUt68Qn5PdKMMrViDK57X6DG2",
+            amount: "12.34", creationTimeMs: 1_700_000_000_000, ttlMs: 30_000, nonce: 7,
+            metadata: ["purpose": "nexus-app-fixture"])
+        XCTAssertEqual(payload.hex, expected["payload_bytes_hex"] as? String)
+        XCTAssertEqual(NexusTransferCodec.signingMessage(payload).hex, expected["payload_hash_hex"] as? String)
+        XCTAssertEqual(NexusTransferCodec.transactionHash(payload).hex, expected["signed_transaction_hash_hex"] as? String)
+        let wire = try NexusTransferCodec.envelope(payload: payload,
+            signature: Data(hex: expected["wallet_signature_hex"] as! String), publicKey: key)
+        XCTAssertEqual(wire.hex, expected["signed_transaction_versioned_hex"] as? String)
+    }
+
+    /// Written by the Iroha release that runs Taira, for each algorithm the wallet signs with:
+    /// payload, hashes, signed envelope and the body of the fee quote.
+    func testReleaseVectorsForEveryAlgorithm() throws {
+        let data = try Data(contentsOf: Bundle.module.url(forResource: "taira-transfers", withExtension: "json")!)
+        let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(root["network"] as? String, TairaClient.networkLiteral)
+        XCTAssertEqual(root["network_hex"] as? String, TairaClient.networkBytes.hexadecimal)
+        var algorithms: Set<String> = []
+        for transfer in root["transfers"] as! [[String: Any]] {
+            let name = transfer["name"] as! String
+            let sender = transfer["sender"] as! [String: Any], recipient = transfer["recipient"] as! [String: Any]
+            let key = Data(hex: sender["public_key_hex"] as! String)
+            let authority = try NexusAccountID(publicKey: key)
+            let receiver = try NexusAccountID(publicKey: Data(hex: recipient["public_key_hex"] as! String))
+            XCTAssertEqual("0x" + authority.bytes.hex, sender["account_id_hex"] as? String, name)
+            XCTAssertEqual(NexusTransferCodec.account(authority).hex, sender["account_id_bare_hex"] as? String, name)
+            XCTAssertEqual(NexusTransferCodec.account(receiver).hex, recipient["account_id_bare_hex"] as? String, name)
+            XCTAssertEqual(try NexusTransferCodec.witness(key).hex, sender["witness_bare_hex"] as? String, name)
+            XCTAssertEqual(try NexusTransferCodec.witnessJSON(key), sender["witness_json"] as? [String: String], name)
+            let created = (transfer["creation_time_ms"] as! NSNumber).uint64Value
+            let fees = (transfer["fees"] as! [[String: Any]]).map {
+                NexusTransferCodec.FeeLimit(kind: ($0["kind"] as! NSNumber).uint32Value,
+                                            assetDefinition: TairaClient.xorDefinition, maximum: $0["maximum"] as! String)
+            }
+            let payload = try NexusTransferCodec.payload(network: TairaClient.networkBytes, authority: authority, recipient: receiver,
+                assetDefinition: transfer["asset_definition"] as! String, amount: transfer["amount"] as! String,
+                creationTimeMs: created, ttlMs: (transfer["ttl_ms"] as! NSNumber).uint64Value,
+                nonce: (transfer["nonce"] as? NSNumber)?.uint32Value, fees: fees,
+                metadata: transfer["metadata"] as! [String: String])
+            XCTAssertEqual(payload.hex, transfer["payload_hex"] as? String, name)
+            XCTAssertEqual(NexusTransferCodec.signingMessage(payload).hex, transfer["payload_hash_hex"] as? String, name)
+            XCTAssertEqual(NexusTransferCodec.transactionHash(payload).hex, transfer["transaction_hash_hex"] as? String, name)
+            algorithms.insert(sender["algorithm"] as! String)
+            if NexusKeyAlgorithm(publicKeySize: key.count)!.isSupported {
+                let wire = try NexusTransferCodec.envelope(payload: payload,
+                    signature: Data(hex: transfer["signature_hex"] as! String), publicKey: key)
+                XCTAssertEqual(wire.hex, transfer["envelope_hex"] as? String, name)
+            }
+            guard transfer["asset_definition"] as? String == TairaClient.xorDefinition,
+                  transfer["ttl_ms"] as? Int == 100_000, let nonce = transfer["nonce"] as? NSNumber else { continue }
+            let all: Set<String> = Set(NexusKeyAlgorithm.allCases.map(\.signingName))
+            let curves = Set(NexusKeyAlgorithm.allCases.map(\.curveID))
+            let draft = try TairaClient.Draft(authority: sender["taira"] as! String, authorityKey: key, recipient: receiver,
+                amount: transfer["amount"] as! String, createdAt: created, nonce: nonce.uint32Value,
+                policy: TairaSigningPolicy(nodeSigning: all, nodeCurves: curves, chainSigning: all, chainCurves: curves))
+            XCTAssertEqual(try draft.payload(fees: fees), payload, name)
+            let body = try JSONSerialization.jsonObject(with: draft.quoteBody()) as! NSDictionary
+            XCTAssertEqual(body, transfer["quote_request"] as? NSDictionary, name)
+        }
+        XCTAssertEqual(algorithms, ["ed25519", "secp256k1", "ml-dsa", "ml-dsa-87"])
+    }
+
+    func testEnvelopeCarriesOnlyTheKeyOfThePayloadsAccount() throws {
+        let owner = Curve25519.Signing.PrivateKey(), other = Curve25519.Signing.PrivateKey()
+        let payload = try payload(sender: owner.publicKey.rawRepresentation)
+        let message = NexusTransferCodec.signingMessage(payload)
+        XCTAssertNoThrow(try NexusTransferCodec.envelope(payload: payload, signature: owner.signature(for: message),
+                                                         publicKey: owner.publicKey.rawRepresentation))
+        // A valid signature by a key that is not the account's would be refused by the network.
+        XCTAssertThrowsError(try NexusTransferCodec.envelope(payload: payload, signature: other.signature(for: message),
+                                                             publicKey: other.publicKey.rawRepresentation))
+        XCTAssertThrowsError(try NexusTransferCodec.envelope(payload: Data(), signature: owner.signature(for: Data()),
+                                                             publicKey: owner.publicKey.rawRepresentation))
     }
 
     func testAssetChecksumAndCanonicalAmount() throws {
@@ -124,15 +209,17 @@ final class TransferTests: XCTestCase {
         XCTAssertThrowsError(try fixturePayload(fees: [gas, nexus]))
         XCTAssertThrowsError(try fixturePayload(fees: [.init(kind: 0, assetDefinition: asset, maximum: "-1")]))
         XCTAssertThrowsError(try fixturePayload(fees: [.init(kind: 0, assetDefinition: asset + "x", maximum: "1")]))
-        XCTAssertThrowsError(try NexusTransferCodec.transferFrame(authorityKey: sender, recipientKey: recipient,
+        XCTAssertThrowsError(try NexusTransferCodec.transferFrame(authority: NexusAccountID(publicKey: sender),
+                                                                 recipient: NexusAccountID(publicKey: recipient),
                                                                  assetDefinition: asset + "x", amount: "1"))
     }
 
     private func payload(network: Data? = nil, sender: Data? = nil, recipient: Data? = nil,
                          creation: UInt64 = 1_700_000_000_000, ttl: UInt64 = 30_000,
                          nonce: UInt32? = 7, metadata: [String: String] = [:]) throws -> Data {
-        try NexusTransferCodec.payload(network: network ?? self.network, authorityKey: sender ?? self.sender,
-                                       recipientKey: recipient ?? self.recipient,
+        try NexusTransferCodec.payload(network: network ?? self.network,
+                                       authority: NexusAccountID(publicKey: sender ?? self.sender),
+                                       recipient: NexusAccountID(publicKey: recipient ?? self.recipient),
                                        assetDefinition: "53SSUt68Qn5PdKMMrViDK57X6DG2", amount: "12.34",
                                        creationTimeMs: creation, ttlMs: ttl, nonce: nonce, metadata: metadata)
     }

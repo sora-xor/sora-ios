@@ -551,7 +551,7 @@ import XCTest
     }
     func testOtherNetworkRowDrawsItsAmountInTheTokenAmountType() throws {
         let account = NetworkAccount(walletId: "A", networkId: .taira, derivationVersion: 1,
-                                     publicKey: Data(repeating: 1, count: 32), address: "testu-a")
+                                     publicKey: Data(repeating: 1, count: 32), address: "testQ-a")
         let view = PortfolioNetworkAssetRowView()
         view.configure(NetworkAssetRow(account: account, title: "XOR · Taira", amount: "5,000 XOR", tag: .testnet, icon: nil))
         view.frame = CGRect(x: 0, y: 0, width: 375, height: PortfolioNetworkAssetRowView.height); view.layoutIfNeeded()

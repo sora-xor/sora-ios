@@ -1,13 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// Public testnet funding. No user signing key is read or sent. The canonical
+/// Public testnet funding. No private key is read or sent. The canonical
 /// HTTPS node supplies a faucet-signed transaction; its exact instructions,
 /// network, claim binding and signature are checked before a one-shot submit.
 public actor TairaFaucetClient {
     public static let amount = "25000"
-    public static let authority = "testuﾛ1PpﾜｲﾇLikｦdMxLﾖ8QﾜXRbﾈTｴｷｵg9juｲCｴS9Cyﾎ3ﾐUXHFVF"
-    static let authorityKey = Data(hexadecimal: "9df446200b9ddc5c76d17935ec2f4a4e3efd56cbcaba436289abdd1e398e6021")!
+    public static let authority = "testQｴtｻﾑｾﾈｵQrDｸｹMwzｸｺnzi5qﾅBjｲﾇｶtﾀﾑcEﾈbu8ﾛYpD6sShpLoﾗｺﾋｵcﾁZﾜqｿPB524Y"
+    /// The account ID in `authority`: an ML-DSA-65 key, which each claim brings with it.
+    static let authorityID = Data(hexadecimal: "04027395b97e7dfd0e074cfd3acf16a0987e0aac7f7d3e38769c8da89b96f26d4822ef803d1efed29487d8a6b5c1f8cfbad9")!
     public typealias Scrypt = @Sendable (Data, Data, UInt64, UInt32, UInt32) throws -> Data
     public typealias Transport = @Sendable (URLRequest, Int) async throws -> Response
     public struct Response: Sendable {
@@ -52,18 +53,23 @@ public actor TairaFaucetClient {
     private let clientID = UUID()
     private let requestIDGenerator: @Sendable () -> String
     private let pacing: SolvePacing
+    private let authority: String
+    private let authorityID: Data
     private var attempted: Set<String> = []
 
     public init(scrypt: @escaping Scrypt, transport: Transport? = nil,
                 clock: @escaping @Sendable () -> UInt64 = { TairaClient.now() }) {
         self.scrypt = scrypt; self.transport = transport ?? { request, maximum in try await Self.send(request, maximum: maximum) }; self.clock = clock
         self.requestIDGenerator = { Self.requestID() }; self.pacing = SolvePacing()
+        self.authority = Self.authority; self.authorityID = Self.authorityID
     }
 
     init(scrypt: @escaping Scrypt, transport: @escaping Transport,
          clock: @escaping @Sendable () -> UInt64, requestID: @escaping @Sendable () -> String,
-         pacing: SolvePacing = SolvePacing()) {
+         pacing: SolvePacing = SolvePacing(), authority: String = TairaFaucetClient.authority,
+         authorityID: Data = TairaFaucetClient.authorityID) {
         self.scrypt = scrypt; self.transport = transport; self.clock = clock; self.requestIDGenerator = requestID; self.pacing = pacing
+        self.authority = authority; self.authorityID = authorityID
     }
 
     /// What the screen says when a claim ends in `error`, as a key of the app's
@@ -80,14 +86,14 @@ public actor TairaFaucetClient {
     /// public key. App context may be checked again between prepare and submit.
     public func prepare(account: String, publicKey: Data, signingPolicy: TairaSigningPolicy = .baseline) async throws -> PreparedClaim {
         try Task.checkCancellation()
-        guard account.hasPrefix("test"), account.utf8.count <= (publicKey.count > 255 ? 9_600 : 256),
+        guard account.hasPrefix("test"), account.utf8.count <= 256,
               !account.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
               NexusKeyAlgorithm.admitsTairaKey(publicKey, policy: signingPolicy) else { throw Failure.invalidResponse }
         let policy = try await get("v1/accounts/faucet/policy")
         guard TairaClient.integer(policy["schema_version"]) == 1,
               policy["network_id"] as? String == TairaClient.networkLiteral,
               TairaClient.integer(policy["network_prefix"]) == 369 else { throw Failure.wrongNetwork }
-        guard policy["authority"] as? String == Self.authority,
+        guard policy["authority"] as? String == authority,
               policy["asset_definition_id"] as? String == TairaClient.xorDefinition,
               policy["amount"] as? String == Self.amount else { throw Failure.invalidResponse }
         var proof = try Self.puzzle(try await get("v1/accounts/faucet/puzzle"), account: account)
@@ -115,7 +121,7 @@ public actor TairaFaucetClient {
             try Self.requireSuccess(response)
             try Task.checkCancellation()
             let hash = try Self.validatePrepared(response.data, account: account, publicKey: publicKey,
-                claim: claim, binding: binding, semantic: semantic, now: clock())
+                claim: claim, binding: binding, semantic: semantic, now: clock(), authority: authorityID)
             return PreparedClaim(account: account, amount: Self.amount, transactionHash: hash,
                 expiresAt: expires, body: response.data, clientID: clientID)
         }

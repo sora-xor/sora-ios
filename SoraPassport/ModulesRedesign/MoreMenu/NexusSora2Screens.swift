@@ -922,7 +922,7 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
 
     func search(_ pattern: String) {
         actions.cancelScan()
-        let address = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = Self.address(in: pattern)
         guard !address.isEmpty else {
             self.pattern = ""
             showMatches()
@@ -946,7 +946,7 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
         guard let controller = view?.controller else { return }
         let scanner = WalletAddressScanner(completion: actions.scan { [weak self] value in
             guard let self else { return }
-            let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let address = Self.address(in: value)
             if self.isValid(address) {
                 self.select(address)
             } else {
@@ -954,6 +954,12 @@ final class NexusRecipientSearchViewModel: ContactsViewModelProtocol {
             }
         })
         controller.present(UINavigationController(rootViewController: scanner), animated: true)
+    }
+
+    /// An address or QR code from before Taira's new addresses still names its owner's key.
+    /// The form takes the address that key has now, and shows it in the review.
+    private static func address(in text: String) -> String {
+        IrohaAddressCodec.current(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func select(_ address: String) {

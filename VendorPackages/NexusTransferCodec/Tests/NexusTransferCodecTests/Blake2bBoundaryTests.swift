@@ -35,6 +35,9 @@ final class Blake2bBoundaryTests: XCTestCase {
             XCTAssertEqual(hex(Blake2b.hash256(input, personal: Data(personal.utf8))), expected256)
             XCTAssertEqual(hex(Blake2b.hash512(input, personal: Data(personal.utf8))), expected512)
         }
+        // The account commitment's check value, from Iroha's specs/account_id_commitment.md.
+        XCTAssertEqual(hex(Blake2b.hash384(input, personal: Data("iroha:acct:id:v1".utf8))),
+                       "94288dad9e877de98eb3311679e8c0bdb01ad58327c85972194263470731b4f997b5b20818ab26a410564a1fbfc189c4")
         XCTAssertEqual(Blake2b.hash256(input, personal: Data()), Blake2b.hash256(input))
         XCTAssertEqual(Blake2b.hash512(input, personal: Data()), Blake2b.hash512(input))
         XCTAssertEqual(Blake2b.hash256(input, personal: Data("a".utf8)),

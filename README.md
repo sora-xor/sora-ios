@@ -71,6 +71,11 @@ of production rollout qualification; Nexus visibility and the user's Taira setti
 
 `VendorPackages/NexusTransferCodec` contains the small current-protocol codec and transport,
 with upstream golden vectors and focused tests (`swift test --package-path VendorPackages/NexusTransferCodec`).
+On Taira an account is a 50-byte commitment to its public key, and its address has 69 characters for
+every algorithm (`testR…` for ML-DSA-87, `testQ…` for the other three). The key travels in the
+transaction's authority witness. Addresses from before 2026-12-11 (`testu…`) held the key itself; the
+network refuses them, so the app shows and pays the current address of the same key instead. Minamoto
+still uses the older layout. `UPSTREAM.json` names the Iroha revision whose vectors the tests compare.
 A [controlled 2026-10-13 transfer](Fixtures/Modernization/taira-https-transfer-canary-v1.json)
 of 0.001 XOR with a 0.01 XOR fee reached Applied at block 74:
 `4a48384ad05a8e1669baf4cd0ed83773f006f178e486ad421bcf2abcadd658a1`.

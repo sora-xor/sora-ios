@@ -11,8 +11,8 @@ import XCTest
 @MainActor
 final class NexusCoordinatorLifecycleTests: XCTestCase {
   private var directories: [URL] = []
-  private let sender = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
-  private let receiver = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN"
+  private let sender = "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
+  private let receiver = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG"
   private let asset = NexusAssetDefinitionIdentity.tairaXorDefinitionID
   private let transactionHash = String(repeating: "a", count: 64)
   override func tearDown() {
@@ -106,7 +106,8 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
       pending: pending,
       settings: settings, store: store, gate: gate, lifecycle: lifecycle, account: account,
       request: NexusTransferRequest(
-        walletId: account.walletId, networkId: .taira, sender: sender, receiver: receiver,
+        walletId: account.walletId, networkId: .taira, sender: sender,
+        senderPublicKey: account.publicKey, receiver: receiver,
         amount: try PIQuantity(amount)),
       selection: CoordinatorSelection(account))
   }
@@ -229,7 +230,8 @@ final class NexusCoordinatorLifecycleTests: XCTestCase {
   func testPrepareRejectsMalformedReceiverBeforeQuote() async throws {
     let f = try make()
     let request = NexusTransferRequest(
-      walletId: f.account.walletId, networkId: .taira, sender: sender, receiver: "not-an-address",
+      walletId: f.account.walletId, networkId: .taira, sender: sender,
+      senderPublicKey: f.account.publicKey, receiver: "not-an-address",
       amount: f.request.amount)
     await fails { try await f.model.prepare(request, selectedAccount: { f.account }) }
     XCTAssertEqual(f.sign.quotes, 0)

@@ -3,8 +3,8 @@ import XCTest
 @testable import SoraPassport
 
 final class NexusTransferHistoryBoundaryTests: XCTestCase {
-    private let account = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN"
-    private let receiver = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+    private let account = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG"
+    private let receiver = "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
     private let asset = NexusAssetDefinitionIdentity.tairaXorDefinitionID
     private let transactionHash = String(repeating: "a", count: 64)
     private var configuration: NexusNetworkConfiguration { NexusNetworkConfiguration.taira! }

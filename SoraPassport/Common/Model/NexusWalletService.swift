@@ -4450,6 +4450,8 @@ struct NexusTransferRequest: Equatable {
     let walletId: String
     let networkId: NetworkId
     let sender: String
+    /// The key of `sender`. A Taira address does not contain it, and the network asks for it.
+    let senderPublicKey: Data
     let receiver: String
     let amount: PIQuantity
 }
@@ -4623,7 +4625,7 @@ extension NexusTransactionSigning {
         guard configuration.networkId == .taira else { return }
         for address in [request.sender, request.receiver] {
             let parsed = try IrohaAddressCodec.parse(address, expectedDiscriminant: configuration.i105Discriminant)
-            if parsed.algorithm.isPostQuantum { throw TairaKeyAdmission.Failure.unavailable }
+            if parsed.algorithm?.isPostQuantum != false { throw TairaKeyAdmission.Failure.unavailable }
         }
     }
 }
@@ -5393,14 +5395,13 @@ actor NexusPendingTransactionStore {
                 throw NexusToriiError.invalidResponse
             }
         }
-        _ = try IrohaAddressCodec.parse(
-            transaction.sender,
-            expectedDiscriminant: addressDiscriminant
-        )
-        _ = try IrohaAddressCodec.parse(
-            transaction.receiver,
-            expectedDiscriminant: addressDiscriminant
-        )
+        for address in [transaction.sender, transaction.receiver] {
+            // Rows from before 2026-12-11 keep the address form of their time.
+            _ = try IrohaAddressCodec.parse(
+                allowsReadOnlyHistoricalChain ? IrohaAddressCodec.current(address) : address,
+                expectedDiscriminant: addressDiscriminant
+            )
+        }
 
         try validateHashAndHeight(transaction)
         try validateStateInvariants(transaction)
@@ -5610,8 +5611,8 @@ actor NexusTransactionCoordinator {
         func withAmount(_ amount: String) throws -> NexusTransferRequest {
             NexusTransferRequest(
                 walletId: request.walletId, networkId: request.networkId,
-                sender: request.sender, receiver: request.receiver,
-                amount: try PIQuantity(amount)
+                sender: request.sender, senderPublicKey: request.senderPublicKey,
+                receiver: request.receiver, amount: try PIQuantity(amount)
             )
         }
 
@@ -5664,7 +5665,8 @@ actor NexusTransactionCoordinator {
             let selected = await selectedAccount(),
             selected.walletId == request.walletId,
             selected.networkId == request.networkId,
-            selected.address == request.sender
+            selected.address == request.sender,
+            selected.publicKey == request.senderPublicKey
         else {
             throw NexusToriiError.wrongWalletOrNetwork
         }
@@ -5844,7 +5846,8 @@ actor NexusTransactionCoordinator {
             let selected = await selectedAccount(),
             selected.walletId == request.walletId,
             selected.networkId == request.networkId,
-            selected.address == request.sender
+            selected.address == request.sender,
+            selected.publicKey == request.senderPublicKey
         else {
             throw NexusToriiError.wrongWalletOrNetwork
         }

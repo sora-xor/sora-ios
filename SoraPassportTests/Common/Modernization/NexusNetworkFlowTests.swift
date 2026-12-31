@@ -12,8 +12,8 @@ import XCTest
 
 @MainActor final class NexusNetworkFlowTests: XCTestCase {
   private var directories: [URL] = []
-  private let sender = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
-  private let receiver = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN"
+  private let sender = "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
+  private let receiver = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG"
   private let asset = NexusAssetDefinitionIdentity.tairaXorDefinitionID
   private let transactionHash = String(repeating: "a", count: 64)
   private var previous: AccountItem?, oldWindow: UIWindow?, window: UIWindow!,
@@ -125,7 +125,8 @@ import XCTest
       pending: pending,
       settings: settings, store: store, gate: gate, account: account,
       request: NexusTransferRequest(
-        walletId: account.walletId, networkId: .taira, sender: sender, receiver: receiver,
+        walletId: account.walletId, networkId: .taira, sender: sender,
+        senderPublicKey: account.publicKey, receiver: receiver,
         amount: try PIQuantity(amount)),
       selection: NetworkUISelection(account))
   }
@@ -1245,8 +1246,9 @@ final class TairaTransactionSigningCoverageTests: XCTestCase {
         func address(_ data: Data) throws -> String {
             try IrohaAddressCodec.encode(publicKeyHex: data.map { String(format: "%02x", $0) }.joined(), chainDiscriminant: configuration.i105Discriminant)
         }
-        func request(amount: String = "1.25", wallet: String = "local-signer-fixture", receiver: String? = nil, sender: String? = nil, network: NetworkId = .taira) throws -> NexusTransferRequest {
-            NexusTransferRequest(walletId: wallet, networkId: network, sender: sender ?? self.sender, receiver: receiver ?? self.receiver, amount: try PIQuantity(amount))
+        func request(amount: String = "1.25", wallet: String = "local-signer-fixture", receiver: String? = nil, sender: String? = nil, senderKey: Data? = nil, network: NetworkId = .taira) throws -> NexusTransferRequest {
+            NexusTransferRequest(walletId: wallet, networkId: network, sender: sender ?? self.sender,
+                                 senderPublicKey: senderKey ?? key.publicKey.rawRepresentation, receiver: receiver ?? self.receiver, amount: try PIQuantity(amount))
         }
         func body(_ request: URLRequest) throws -> [String: Any] {
             try XCTUnwrap((JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])?["payload"] as? [String: Any])
@@ -1273,9 +1275,8 @@ final class TairaTransactionSigningCoverageTests: XCTestCase {
         func decodedQuote() throws -> TairaClient.Quote {
             let request = try XCTUnwrap(requests.last)
             let payload = try body(request)
-            let parsed = try IrohaAddressCodec.parse(sender, expectedDiscriminant: configuration.i105Discriminant)
-            let draft = try TairaClient.Draft(authority: sender, authorityHeader: parsed.canonicalHex.hasPrefix("0x") ? parsed.canonicalHex : "0x" + parsed.canonicalHex,
-                authorityKey: key.publicKey.rawRepresentation, recipientKey: recipientKey.publicKey.rawRepresentation,
+            let draft = try TairaClient.Draft(authority: sender, authorityKey: key.publicKey.rawRepresentation,
+                recipient: NexusAccountID(publicKey: recipientKey.publicKey.rawRepresentation),
                 amount: "1.25", createdAt: XCTUnwrap(payload["creation_time_ms"] as? UInt64), nonce: XCTUnwrap(payload["nonce"] as? UInt32))
             return try TairaClient.decodeQuote(response(request), draft: draft)
         }

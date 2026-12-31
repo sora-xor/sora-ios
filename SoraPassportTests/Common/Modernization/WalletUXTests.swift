@@ -34,12 +34,12 @@ final class AnalyticsPriceAdmissionTests: XCTestCase {
 }
 
 final class TairaFaucetAppTests: XCTestCase {
-    private let receiveAddress = "testuﾛ1NhｶﾅmVﾛFnｽﾔSvaWﾉﾇ9ｹLBﾛhmMﾙｸHﾈﾁﾍｺoﾀpbHjｵ7S9LE9"
+    private let receiveAddress = "testQｹﾙwdﾋﾉYﾑC8ﾀｵヰﾎdｳb6QｷﾈKewﾐｴｽPKWCJL3vｲﾄｱU6pqLJﾚﾙﾘYzﾗｼDpXoﾎqﾆTH8RV8"
 
     private func account(network: NetworkId = .taira, key: Data? = nil) throws -> NetworkAccount {
-        let parsed = try IrohaAddressCodec.parse(receiveAddress, expectedDiscriminant: 369)
-        return NetworkAccount(walletId: "faucet-test-wallet", networkId: network, derivationVersion: 1,
-            publicKey: try key ?? Data(hex: parsed.publicKeyHex), address: receiveAddress)
+        NetworkAccount(walletId: "faucet-test-wallet", networkId: network, derivationVersion: 1,
+            publicKey: try key ?? Data(hex: "076247e3e97ab20c74cb766d948d0cb19b8f3b529112e4f80d06d32681937f5d"),
+            address: receiveAddress)
     }
 
     func testNativeFaucetScryptMatchesIndependentKnownAnswer() throws {
@@ -136,8 +136,8 @@ final class WalletUXTests: XCTestCase {
         var pending = NexusPendingTransaction(
             id: UUID(), idempotencyKey: UUID(), walletId: "test-wallet", networkId: .taira,
             chainId: configuration.chainId, signingNetworkId: TairaClient.networkLiteral,
-            sender: "testuﾛ1PﾍeｸﾊVZeｸYjﾛABRiﾕLｱｦｺjMﾀMAdYqﾊﾊCﾇｿﾓfreﾙ9M8GPH",
-            receiver: "testuﾛ1Pｷﾁﾉﾛｶﾋ2rﾃﾏjﾑtﾒﾛヱﾑ6783ｸwoZPi5ﾑﾇfM5JﾌｼzﾕT5VTX6",
+            sender: "testQｹvﾗk39G3QﾃﾐRｲﾌ8ﾏﾜ7xvﾍｾｻEQoﾁCyﾇFzﾜﾚQﾛﾆHﾑﾙzC4qQﾂﾎｽpCﾐRt3HfﾅﾄHSFCFQ",
+            receiver: "testQｹｳEﾉQHSﾆﾂﾊﾙWMuREｽkMｳkyﾒRｳKbtxｲGヰｹｼQKiﾖﾙﾅpﾄｱﾜﾚvｻCﾀXp9zﾏLﾜﾇ3CMJB9T",
             assetDefinitionID: TairaClient.xorDefinition, amount: try PIQuantity("0.001"),
             fee: try PIQuantity("0.01"), createdAt: now, updatedAt: now, hash: nil,
             state: .signing, terminalBlockHeight: nil, errorClass: nil, historyReconciledAt: nil)
@@ -169,8 +169,8 @@ final class WalletUXTests: XCTestCase {
         return NexusPendingTransaction(
             id: UUID(), idempotencyKey: UUID(), walletId: "test-wallet", networkId: .taira,
             chainId: TairaDeploymentBinding.canonicalChainId, signingNetworkId: genesis,
-            sender: "testuﾛ1PﾍeｸﾊVZeｸYjﾛABRiﾕLｱｦｺjMﾀMAdYqﾊﾊCﾇｿﾓfreﾙ9M8GPH",
-            receiver: "testuﾛ1Pｷﾁﾉﾛｶﾋ2rﾃﾏjﾑtﾒﾛヱﾑ6783ｸwoZPi5ﾑﾇfM5JﾌｼzﾕT5VTX6",
+            sender: "testQｹvﾗk39G3QﾃﾐRｲﾌ8ﾏﾜ7xvﾍｾｻEQoﾁCyﾇFzﾜﾚQﾛﾆHﾑﾙzC4qQﾂﾎｽpCﾐRt3HfﾅﾄHSFCFQ",
+            receiver: "testQｹｳEﾉQHSﾆﾂﾊﾙWMuREｽkMｳkyﾒRｳKbtxｲGヰｹｼQKiﾖﾙﾅpﾄｱﾜﾚvｻCﾀXp9zﾏLﾜﾇ3CMJB9T",
             assetDefinitionID: TairaClient.xorDefinition, amount: try PIQuantity("0.001"),
             fee: try PIQuantity("0.01"), createdAt: time, updatedAt: time,
             hash: state == .signing ? nil : hash ?? String(repeating: "ab", count: 32),
@@ -357,8 +357,8 @@ final class WalletUXTests: XCTestCase {
 
     func testTairaCursorMovementProjectionAndLocalRoute() throws {
         let configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
-        let account = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN"
-        let receiver = "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP"
+        let account = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG"
+        let receiver = "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN"
         let asset = NexusAssetDefinitionIdentity.tairaXorDefinitionID
         let hash = String(repeating: "a", count: 64)
         var row: [String: NexusJSONValue] = [
@@ -398,7 +398,7 @@ final class WalletUXTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SORA_LIVE_TAIRA_READS"] == "1", "Opt-in public read-only integration check")
         let configuration = try XCTUnwrap(NexusNetworkConfiguration.taira)
         let client = NexusToriiClient()
-        let account = "testuﾛ1NｼXCeｱﾈﾁRｴUﾀPWﾏVｱrﾋhESEbpﾂｾ9Vﾗ5ﾇJｵavsｷ26TMSNN"
+        let account = "testQﾌVｱVGvfﾐﾓﾕｾ9bgｿCeｻﾏﾁNwｾeﾁﾊwｿaYaｻｴﾚﾘﾖｹﾅk8ｾYﾇﾓEｲa2ﾓｴﾋﾎﾎPYﾜ9f9P5VCG"
         try await client.health(configuration: configuration)
         let definition = try await client.xorAssetDefinition(configuration: configuration)
         XCTAssertEqual(definition.id, NexusAssetDefinitionIdentity.tairaXorDefinitionID)
@@ -2697,7 +2697,8 @@ final class WalletUXTests: XCTestCase {
         try enterAmount("12.5", in: flow)
         let quantity = try PIQuantity("12.5")
         let request = NexusTransferRequest(walletId: "test-wallet", networkId: .taira,
-            sender: "test-sender", receiver: "test-recipient-address", amount: quantity)
+            sender: "test-sender", senderPublicKey: Data(repeating: 1, count: 32),
+            receiver: "test-recipient-address", amount: quantity)
         let quote = NexusTransferFeeQuote(networkId: .taira, authority: "test-sender", receiver: "test-recipient-address",
             assetDefinitionId: "test-asset", amount: quantity, fee: try PIQuantity("0.01"), quoteIdentity: "test-quote", validUntilBlock: 100)
         let prepared = NexusPreparedTransfer(request: request, canonicalReceiver: "test-recipient-address",
@@ -4117,7 +4118,7 @@ private final class FaucetPersistenceFixture: @unchecked Sendable {
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         hash = try XCTUnwrap(root["transaction_hash_hex"] as? String)
         policy = try JSONSerialization.data(withJSONObject: ["schema_version": 1, "network_id": TairaClient.networkLiteral,
-            "network_prefix": 369, "authority": TairaFaucetClient.authority, "asset_definition_id": TairaClient.xorDefinition, "amount": TairaFaucetClient.amount])
+            "network_prefix": 369, "authority": Self.faucet, "asset_definition_id": TairaClient.xorDefinition, "amount": TairaFaucetClient.amount])
         puzzle = try JSONSerialization.data(withJSONObject: ["algorithm": "scrypt-leading-zero-bits-v1", "network_id": TairaClient.networkLiteral,
             "chain_discriminant": 369, "difficulty_bits": 8, "anchor_height": 10085, "anchor_block_hash_hex": String(repeating: "01", count: 32),
             "challenge_salt_hex": NSNull(), "scrypt_log_n": 13, "scrypt_r": 8, "scrypt_p": 1, "max_anchor_age_blocks": 6])
@@ -4147,8 +4148,11 @@ private final class FaucetPersistenceFixture: @unchecked Sendable {
                 return mode == .missing ? .init(data: Data(), statusCode: 404) : .init(data: status)
             default: XCTFail("Unexpected request"); throw URLError(.badURL)
             }
-        }, clock: { [clock] in clock.now() }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" })
+        }, clock: { [clock] in clock.now() }, requestID: { "6ddfcc7d143e4c88a6232812ab8de1d45038167b3baf4aedae245d6f534824f4" },
+           authority: Self.faucet, authorityID: (try? IrohaAddressCodec.parse(Self.faucet).accountID?.bytes) ?? Data())
     }
+    /// The test faucet that signed `faucet-prepared.json`; see the package's UPSTREAM.json.
+    private static let faucet = "testQｴtｵ9ｳKvﾑkﾔﾀuwiﾕn7ｼYｼYﾅfSﾙﾊSEﾑｼmrﾈHﾍVﾂwﾃﾓ2ﾙｸwzﾌFﾁﾌ5ｶ5ﾗﾘ8csｱVWPPTR"
 }
 
 // MARK: - Every screen fits its window
@@ -4452,12 +4456,12 @@ final class ScreenFitTests: XCTestCase {
             screen.show(fee: "0.0007 XOR")
             screen.show(step: .needsRecipient)
         case .otherNetwork:
-            screen.recipientCard.setText("testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP")
+            screen.recipientCard.setText("testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN")
             search.setupItems?(search.rows)
             screen.show(step: .needsRecipient)
         case .checking:
             screen.recipientImage = { _ in NexusSora2Presentation.recipientImage }
-            screen.updateRecipientView(with: "testuﾛ1Q1ﾘﾚxgﾁﾃﾀdRZﾀWｿfXLGﾜﾘPﾐﾉﾉkﾃ7ﾖｶBｹssﾙﾈjｷｹUNYWHP")
+            screen.updateRecipientView(with: "testQﾌrPSmｱxｱ2ﾒﾃｷoﾗiWｴﾚAｵ4EwBtﾎｴSｻjﾂ6ﾇG3ｷｺﾐﾅﾑb79bHUDｳfWNﾜヰﾓKﾏrSXJRLXN")
             screen.show(step: .checking)
         case .short:
             screen.updateRecipientView(with: address)

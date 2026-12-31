@@ -14,6 +14,7 @@ let package = Package(
             .product(name: "secp256k1", package: "secp256k1.swift")
         ]),
         .testTarget(name: "NexusTransferCodecTests", dependencies: ["NexusTransferCodec"],
-                    resources: [.copy("transfer.json"), .copy("faucet-prepared.json")])
+                    resources: [.copy("transfer.json"), .copy("transfer-ml-dsa.json"), .copy("taira-transfers.json"),
+                                .copy("account-ids.json"), .copy("faucet-prepared.json"), .copy("faucet-prepared-existing.json")])
     ]
 )

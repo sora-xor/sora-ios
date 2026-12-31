@@ -262,7 +262,7 @@ final class ReusablePresentationFlowTests: XCTestCase {
     XCTAssertEqual(SendAddress.groups("abcdefghij"), ["abcd", "efghij"], "A letter or two alone are no end to compare")
     XCTAssertEqual(SendAddress.groups("ab"), ["ab"])
     XCTAssertEqual(SendAddress.groups(""), [])
-    let kana = "testuﾛ1NｼXCeｱﾈﾁ"
+    let kana = "testQﾌVｱVGvfﾐﾓﾕ"
     XCTAssertEqual(SendAddress.groups(kana).joined(), kana)
     XCTAssertEqual(SendAddress.short("short"), "short")
     XCTAssertEqual(SendAddress.short(Self.reviewAddress), "cnVkoGs3…paSRe8qm")

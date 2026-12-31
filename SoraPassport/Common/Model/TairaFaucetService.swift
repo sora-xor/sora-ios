@@ -74,11 +74,12 @@ actor TairaFaucetService: TairaFaucetServing {
         let address = try IrohaAddressCodec.parse(
             account.address, expectedDiscriminant: configuration.i105Discriminant
         )
-        let key = try Data(hex: address.publicKeyHex)
-        guard address.algorithm == account.nexusAlgorithm, key == account.publicKey else {
+        guard address.algorithm == account.nexusAlgorithm,
+              try IrohaAddressCodec.encode(publicKey: account.publicKey,
+                                           chainDiscriminant: configuration.i105Discriminant) == account.address else {
             throw Failure.wrongAccount
         }
-        return key
+        return account.publicKey
     }
 
     func hasPending(account: String) throws -> Bool {

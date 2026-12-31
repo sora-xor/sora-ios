@@ -12,8 +12,8 @@ final class NexusKeyAlgorithmTests: XCTestCase {
         let recipient = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
         for (algorithm, pub) in [(NexusKeyAlgorithm.mlDSA65, k65.publicKey.rawRepresentation),
                                  (.mlDSA87, k87.publicKey.rawRepresentation)] {
-            let payload = try NexusTransferCodec.payload(network: TairaClient.networkBytes, authorityKey: pub,
-                recipientKey: recipient, assetDefinition: TairaClient.xorDefinition, amount: "1", creationTimeMs: 1)
+            let payload = try NexusTransferCodec.payload(network: TairaClient.networkBytes,
+                authority: NexusAccountID(publicKey: pub), recipient: NexusAccountID(publicKey: recipient), assetDefinition: TairaClient.xorDefinition, amount: "1", creationTimeMs: 1)
             let digest = NexusTransferCodec.signingMessage(payload)
             let signature = try algorithm == .mlDSA65 ? k65.signature(for: digest) : k87.signature(for: digest)
             XCTAssertEqual(signature.count, algorithm.signatureSize)
@@ -35,16 +35,14 @@ final class NexusKeyAlgorithmTests: XCTestCase {
                 XCTAssertFalse(NexusKeyAlgorithm.admitsTairaKey(pub, policy: denied))
             }
             for (from, to) in [(pub, recipient), (recipient, pub)] {
-                XCTAssertNoThrow(try TairaClient.Draft(authority: "test", authorityHeader: "0x02",
-                    authorityKey: from, recipientKey: to, amount: "1", policy: policy))
-                XCTAssertThrowsError(try TairaClient.Draft(authority: "test", authorityHeader: "0x02",
-                    authorityKey: from, recipientKey: to, amount: "1"))
+                XCTAssertNoThrow(try TairaClient.Draft(authority: "test",
+                    authorityKey: from, recipient: NexusAccountID(publicKey: to), amount: "1", policy: policy))
+                XCTAssertThrowsError(try TairaClient.Draft(authority: "test",
+                    authorityKey: from, recipient: NexusAccountID(publicKey: to), amount: "1"))
             }
-            let account = try NexusTransferCodec.account(pub)
-            let tagged = Data([algorithm == .mlDSA65 ? 4 : 11]) + pub
-            let bytes = Data(tagged.flatMap { [UInt8(1), $0] })
-            let key = NexusTransferCodec.u64(UInt64(tagged.count)) + bytes
-            XCTAssertEqual(account, Data(repeating: 0, count: 4) + NexusTransferCodec.field(key))
+            XCTAssertEqual(try NexusTransferCodec.witness(pub), Data(repeating: 0, count: 4)
+                + Data([4, algorithm.rawValue, 0, 0, 0])
+                + NexusTransferCodec.field(NexusTransferCodec.u64(UInt64(pub.count)) + pub))
         }
     }
 
@@ -53,10 +51,8 @@ final class NexusKeyAlgorithmTests: XCTestCase {
         XCTAssertTrue(NexusKeyAlgorithm.admitsTairaKey(pub))
         XCTAssertFalse(NexusKeyAlgorithm.admitsTairaKey(Data([2]) + Data(repeating: 255, count: 32)))
         XCTAssertFalse(NexusKeyAlgorithm.admitsTairaKey(Data(repeating: 1, count: 33)))
-        let tagged = Data([1]) + pub
-        let bytes = Data(tagged.flatMap { [UInt8(1), $0] })
-        let account = try NexusTransferCodec.account(pub)
-        XCTAssertEqual(account, Data([0, 0, 0, 0, 76]) + NexusTransferCodec.u64(34) + bytes)
+        XCTAssertEqual(try NexusTransferCodec.witness(pub),
+                       Data([0, 0, 0, 0, 4, 1, 0, 0, 0, 41]) + NexusTransferCodec.u64(33) + pub)
         XCTAssertFalse(NexusKeyAlgorithm.secp256k1.verifies(Data(repeating: 0, count: 64), for: Data(), publicKey: pub))
     }
 }

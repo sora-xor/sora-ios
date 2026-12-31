@@ -6,8 +6,8 @@ import Foundation
 /// this is deliberately not an independently verified consensus light client.
 public final class TairaClient {
     public static let origin = URL(string: "https://taira.sora.org")!
-    public static let networkLiteral = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774"
-    public static let networkBytes = Data(hexadecimal: "4978d0bd15fc32b834672b27bbd8a03653b1df060a1eee7e9374d29af3886d91")!
+    public static let networkLiteral = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5"
+    public static let networkBytes = Data(hexadecimal: "2536f59628ad89451c8b54a43ad37d59c7a002381d38041a682624624ffaee5b")!
     public static let xorDefinition = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
     public enum Failure: Error { case invalidResponse, quoteExpired, rejected(Int), wrongNetwork }
     public typealias Transport = (URLRequest, Int) async throws -> Data
@@ -24,30 +24,30 @@ public final class TairaClient {
     }
 
     public struct Draft {
+        /// The sender's address. `authorityKey` signs for it.
         public let authority: String
-        public let authorityHeader: String
         public let authorityKey: Data
-        public let recipientKey: Data
+        public let authorityID: NexusAccountID
+        public let recipient: NexusAccountID
         public let amount: String
         public let createdAt: UInt64
         public let nonce: UInt32
-        public init(authority: String, authorityHeader: String, authorityKey: Data, recipientKey: Data, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max),
+        public init(authority: String, authorityKey: Data, recipient: NexusAccountID, amount: String, createdAt: UInt64 = TairaClient.now(), nonce: UInt32 = .random(in: 1...UInt32.max),
                     policy: TairaSigningPolicy = .baseline) throws {
             guard NexusKeyAlgorithm.admitsTairaKey(authorityKey, policy: policy),
-                  NexusKeyAlgorithm.admitsTairaKey(recipientKey, policy: policy),
-                  authorityHeader.hasPrefix("0x"), authorityHeader.utf8.allSatisfy({ $0 < 128 }) else { throw Failure.invalidResponse }
-            self.authority = authority; self.authorityHeader = authorityHeader
-            self.authorityKey = authorityKey; self.recipientKey = recipientKey
+                  recipient.algorithm.map(policy.allows) == true else { throw Failure.invalidResponse }
+            self.authority = authority; self.authorityKey = authorityKey
+            self.authorityID = try NexusAccountID(publicKey: authorityKey); self.recipient = recipient
             self.amount = try NexusTransferCodec.canonicalQuantity(amount)
             self.createdAt = createdAt; self.nonce = nonce
         }
         public func payload(fees: [NexusTransferCodec.FeeLimit]) throws -> Data {
-            try NexusTransferCodec.payload(network: TairaClient.networkBytes, authorityKey: authorityKey,
-                recipientKey: recipientKey, assetDefinition: TairaClient.xorDefinition, amount: amount,
+            try NexusTransferCodec.payload(network: TairaClient.networkBytes, authority: authorityID,
+                recipient: recipient, assetDefinition: TairaClient.xorDefinition, amount: amount,
                 creationTimeMs: createdAt, ttlMs: 100_000, nonce: nonce, fees: fees)
         }
         public func quoteBody() throws -> Data {
-            let instruction = try NexusTransferCodec.instructionJSON(authorityKey: authorityKey, recipientKey: recipientKey,
+            let instruction = try NexusTransferCodec.instructionJSON(authority: authorityID, recipient: recipient,
                 assetDefinition: TairaClient.xorDefinition, amount: amount)
             return try JSONSerialization.data(withJSONObject: ["payload": [
                 "domain": ["kind": "network", "value": TairaClient.networkLiteral],
@@ -55,7 +55,7 @@ public final class TairaClient {
                 "instructions": ["Instructions": [instruction]], "time_to_live_ms": 100_000,
                 "nonce": nonce, "fee_payment": ["payer": "authority", "value": ["charge_limits": [], "gas_limit": NSNull()]],
                 "metadata": [:], "attachments": NSNull()
-            ]], options: [.sortedKeys])
+            ], "authority_witness": NexusTransferCodec.witnessJSON(authorityKey)], options: [.sortedKeys])
         }
         public func requireFresh(now: UInt64 = TairaClient.now()) throws {
             // Subtract only the smaller timestamp: addition can overflow for a
@@ -83,7 +83,9 @@ public final class TairaClient {
         let signature = try sign(message)
         guard let algorithm = NexusKeyAlgorithm(publicKeySize: draft.authorityKey.count),
               algorithm.verifies(signature, for: message, publicKey: draft.authorityKey) else { throw Failure.invalidResponse }
-        request.setValue(draft.authorityHeader, forHTTPHeaderField: "X-Iroha-Account")
+        // The account is a commitment, so the node also needs the key to check the signature.
+        request.setValue("0x" + draft.authorityID.bytes.hexadecimal, forHTTPHeaderField: "X-Iroha-Account")
+        request.setValue(draft.authorityKey.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Public-Key")
         request.setValue(signature.base64EncodedString(), forHTTPHeaderField: "X-Iroha-Signature")
         request.setValue(String(timestamp), forHTTPHeaderField: "X-Iroha-Timestamp-Ms")
         request.setValue(nonce, forHTTPHeaderField: "X-Iroha-Nonce")
