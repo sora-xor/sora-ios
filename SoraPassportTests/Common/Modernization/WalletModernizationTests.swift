@@ -1614,7 +1614,7 @@ final class WalletModernizationTests: XCTestCase {
             let launch = IrohaConnectLaunch(originalURL: URL(string: "iroha://connect")!,
                 sid: Data(repeating: 1, count: 32), sidText: "synthetic-session",
                 network: try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId),
-                appPublicKey: Data(repeating: 2, count: 32), nonce: Data(repeating: 3, count: 16),
+                nonce: Data(repeating: 3, count: 16),
                 node: TairaDeploymentBinding.canonicalToriiBaseURL, networkId: .taira,
                 token: "synthetic-token", relayToken: "synthetic-relay", receivedAt: Date())
             XCTAssertThrowsError(try provider.context(for: launch))
@@ -11953,7 +11953,7 @@ final class WalletModernizationTests: XCTestCase {
         let launch = IrohaConnectLaunch(originalURL: URL(string: "iroha://connect")!,
             sid: Data(repeating: 1, count: 32), sidText: "synthetic-session",
             network: try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId),
-            appPublicKey: Data(repeating: 2, count: 32), nonce: Data(repeating: 3, count: 16),
+            nonce: Data(repeating: 3, count: 16),
             node: TairaDeploymentBinding.canonicalToriiBaseURL, networkId: .taira,
             token: "synthetic-token", relayToken: "synthetic-relay", receivedAt: Date())
         if source == .legacyMnemonicEntropy {

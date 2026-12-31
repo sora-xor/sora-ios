@@ -21,8 +21,10 @@ final class ProductSurfacePolicyTests: XCTestCase {
 
     func testIrohaConnectLinksAreAccepted() throws {
         for scheme in ["iroha", "irohaconnect"] {
-            let url = try XCTUnwrap(URL(string: "\(scheme)://connect?v=1"))
-            XCTAssertTrue(IrohaConnectCoordinator.shared.canHandle(url))
+            for version in 1 ... 2 {
+                let url = try XCTUnwrap(URL(string: "\(scheme)://connect?v=\(version)"))
+                XCTAssertTrue(IrohaConnectCoordinator.shared.canHandle(url))
+            }
         }
     }
 

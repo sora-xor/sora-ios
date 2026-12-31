@@ -9,7 +9,13 @@ The wire format follows Iroha revision
 ## Connect and register
 
 The wallet checks the 1,184-byte app public key, network, session identifier
-and Open frame. Uranai requests `sign_transaction` then `sign_raw`, with
+and Open frame. A version 1 link must carry the key as `app_pk`. A version 2
+link, which websites show as a QR code because it is much shorter, must not.
+For both versions the wallet uses only the key in the Open frame, and only if
+the frame names the link's network and `sid` is BLAKE2b-256 of
+`iroha-connect|sid|ml-kem-768|`, the network, that key and the nonce. A relay
+therefore cannot put in a key of its own, and no approval is sent before this
+check. Uranai requests `sign_transaction` then `sign_raw`, with
 no events and only the resource `iroha:torii:canonical-request:v1`. A
 raw-only permission cannot request Torii authentication. Separate,
 explicitly scoped text-message grants for other apps retain their own

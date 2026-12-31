@@ -16,7 +16,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     private var fixtures: [ConnectScreenFixture] = []
     override func setUp() { super.setUp(); language = LocalizationManager.shared.selectedLocalization; LocalizationManager.shared.selectedLocalization = "en" }
     override func tearDown() { fixtures.forEach { $0.screen.applicationDidEnterBackground(); $0.window.isHidden = true }; fixtures.removeAll(); LocalizationManager.shared.selectedLocalization = language; super.tearDown() }
-    private func make(start: Bool = true, age: TimeInterval = 0) throws -> ConnectScreenFixture { let f = try ConnectScreenFixture(age: age); fixtures.append(f); f.screen.loadViewIfNeeded(); if start { f.screen.viewDidAppear(false) }; return f }
+    private func make(start: Bool = true, age: TimeInterval = 0, version: Int = 1) throws -> ConnectScreenFixture { let f = try ConnectScreenFixture(age: age, version: version); fixtures.append(f); f.screen.loadViewIfNeeded(); if start { f.screen.viewDidAppear(false) }; return f }
     private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async { for _ in 0..<100 { if condition() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }; XCTFail("Connect screen did not reach the expected state", file: file, line: line) }
     func testInitialScreenShowsNetworkAccountAndDisabledConnectAction() throws { let f = try make(start: false); XCTAssertTrue(f.text.contains("SORA Taira Testnet")); XCTAssertTrue(f.text.contains(f.account.connectID)); XCTAssertFalse(try f.button("Connecting…").isEnabled); XCTAssertEqual(f.socket.connects, 0) }
     func testFirstAppearanceUsesOnlyTheQualifiedRelayAndProtocol() throws { let f = try make(); XCTAssertEqual(f.socket.connects, 1); XCTAssertEqual(f.transportURL, f.launch.webSocketURL); XCTAssertEqual(f.transportProtocol, f.launch.webSocketProtocol) }
@@ -37,6 +37,17 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     func testAuthenticationStartsOnlyAfterTheApproveButtonIsTapped() throws { let f = try make(); try f.open(); XCTAssertTrue(f.auth.completions.isEmpty); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); XCTAssertEqual(f.auth.completions.count, 1); XCTAssertTrue(f.signatures.isEmpty); XCTAssertFalse(try f.button("Authenticate & connect").isEnabled) }
     func testAuthenticationCancellationAllowsAReviewRetryWithoutSigning() throws { let f = try make(); try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.auth.finish(.failure(IrohaConnectError.authenticationFailed)); XCTAssertTrue(f.text.contains("Nothing was approved")); XCTAssertTrue(try f.button("Authenticate & connect").isEnabled); XCTAssertTrue(f.signatures.isEmpty) }
     func testSuccessfulApprovalReturnsARealAccountBoundProof() throws { let f = try make(); try f.approve(); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("Connected securely")); XCTAssertFalse(try f.button("Waiting for a request…").isEnabled); let frame = try IrohaConnectWire.decodeFrame(try XCTUnwrap(f.socket.sent.first)); guard case let .control(.approve(_, account, _, _, signature)) = frame.kind else { return XCTFail("Expected approval proof") }; XCTAssertEqual(account, f.account.connectID); XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: f.signatures[0])) }
+    func testTheShortLinkOfAQRCodeConnectsAndReturnsASignature() throws { let f = try make(version: 2); try f.approve(); XCTAssertTrue(f.text.contains("Connected securely")); try f.request(); XCTAssertTrue(f.text.contains("Review me")) }
+    func testARelayThatPutsInItsOwnKeyIsBlockedBeforeAnyReview() throws {
+        for version in 1 ... 2 {
+            let f = try make(version: version)
+            try f.open(appPublicKey: MLKEM768.PrivateKey.generate().publicKey.rawRepresentation)
+            XCTAssertTrue(f.text.contains("Request blocked"))
+            XCTAssertFalse(f.text.contains("Fixture app"))
+            XCTAssertTrue(f.socket.sent.isEmpty); XCTAssertTrue(f.signatures.isEmpty); XCTAssertTrue(f.auth.completions.isEmpty)
+            XCTAssertGreaterThan(f.socket.cancels, 0)
+        }
+    }
     func testApprovalSigningFailureBlocksSession() throws { let f = try make(); f.rejectSigning = true; try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.auth.finish(.success(())); XCTAssertTrue(f.text.contains("Request blocked")); XCTAssertGreaterThan(f.socket.cancels, 0) }
     func testBackgroundingDuringAuthenticationCannotApproveLater() throws { let f = try make(); try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.screen.applicationDidEnterBackground(); f.auth.finish(.success(())); XCTAssertTrue(f.signatures.isEmpty); XCTAssertGreaterThan(f.socket.cancels, 0) }
     func testBackgroundingBeforeAppearanceCannotStartANewConnection() throws { let f = try make(start: false); f.screen.applicationDidEnterBackground(); f.screen.viewDidAppear(false); XCTAssertEqual(f.socket.connects, 0) }
@@ -381,7 +392,7 @@ private final class ConnectScreenFixture {
             }, now: { [unowned self] in self.now }
         )
     }()
-    init(age: TimeInterval) throws {
+    init(age: TimeInterval, version: Int = 1) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appPrivate = try MLKEM768.PrivateKey.generate()
@@ -392,7 +403,7 @@ private final class ConnectScreenFixture {
         let network = try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId), nonce = Data((0..<16).map { UInt8($0) })
         let sid = try (Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
         var url = URLComponents(); url.scheme = "irohaconnect"; url.host = "connect"
-        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: "https://taira.sora.org"), URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)]
+        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: "https://taira.sora.org"), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)].filter { version == 1 || $0.name != "app_pk" }
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         now = start
         launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), receivedAt: start.addingTimeInterval(-age))
@@ -422,7 +433,7 @@ private final class ConnectScreenFixture {
         guard case let .signResult(signature) = try lastPayload() else { return XCTFail("Expected encrypted signature") }
         XCTAssertTrue(offchainKey.publicKey.isValidSignature(signature, for: bytes))
     }
-    func open(metadata: IrohaConnectAppMetadata? = .init(name: "Fixture app", url: "https://example.app", iconHash: nil), permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { socket.onData?(IrohaConnectWire.encodeOpenForTesting(sid: launch.sid, appPublicKey: launch.appPublicKey, network: launch.network, metadata: metadata, permissions: permissions)) }
+    func open(metadata: IrohaConnectAppMetadata? = .init(name: "Fixture app", url: "https://example.app", iconHash: nil), permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"]), appPublicKey: Data? = nil) throws { socket.onData?(IrohaConnectWire.encodeOpenForTesting(sid: launch.sid, appPublicKey: appPublicKey ?? appPrivate.publicKey.rawRepresentation, network: launch.network, metadata: metadata, permissions: permissions)) }
     func approve(permissions: IrohaConnectPermissions? = .init(methods: ["sign_raw"], events: [], resources: ["example.app"])) throws { try open(permissions: permissions); try button("Authenticate & connect").sendActions(for: .touchUpInside); auth.finish(.success(())); let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.first)); guard case let .control(.approve(walletPublicKey, _, _, _, _)) = frame.kind else { throw IrohaConnectError.authenticationFailed }; keys = IrohaConnectCrypto.directionKeys(sessionKey: try appPrivate.decapsulate(walletPublicKey), sid: launch.sid) }
     func send(_ payload: IrohaConnectEnvelopePayload) throws { let envelope = try IrohaConnectWire.encodeEnvelope(sequence: sequence, payload: payload); let cipher = try IrohaConnectCrypto.encrypt(envelope: envelope, key: XCTUnwrap(keys).appToWallet, sid: launch.sid, direction: 0, sequence: sequence); socket.onData?(IrohaConnectWire.encodeCiphertext(sid: launch.sid, direction: 0, sequence: sequence, bytes: cipher)); sequence += 1 }
     func lastPayload() throws -> IrohaConnectEnvelopePayload { let frame = try IrohaConnectWire.decodeFrame(XCTUnwrap(socket.sent.last)); guard case let .ciphertext(_, data) = frame.kind else { throw IrohaConnectError.protocolViolation("Expected encrypted fixture response") }; let plain = try IrohaConnectCrypto.decrypt(ciphertext: data, key: XCTUnwrap(keys).walletToApp, sid: launch.sid, direction: 1, sequence: frame.sequence); return try IrohaConnectWire.decodeEnvelope(plain).1 }

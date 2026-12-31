@@ -405,7 +405,7 @@ private final class ConnectBoundaryFixture {
   ) throws -> IrohaConnectSessionResult {
     try engine.receive(
       IrohaConnectWire.encodeOpenForTesting(
-        sid: launch.sid, appPublicKey: launch.appPublicKey, network: launch.network,
+        sid: launch.sid, appPublicKey: app.publicKey.rawRepresentation, network: launch.network,
         metadata: metadata, permissions: permissions), now: now ?? self.now)
   }
   func approve() throws {

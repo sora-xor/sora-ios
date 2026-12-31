@@ -96,6 +96,9 @@ struct IrohaConnectNetworkLiteral: Equatable {
     }
 }
 
+/// A checked wallet link. Version 1 carries the application key. Version 2, which websites show as a QR code,
+/// leaves it out, because an ML-KEM key makes the code too dense to scan well. The launch therefore holds no key
+/// for either version: the session takes it from the Open frame, once `binds(appPublicKey:)` has accepted it.
 struct IrohaConnectLaunch: Equatable {
     // The network that the wallet's own transfers use.
     static let tairaNetworkId = TairaClient.networkLiteral
@@ -104,13 +107,27 @@ struct IrohaConnectLaunch: Equatable {
     let sid: Data
     let sidText: String
     let network: IrohaConnectNetworkLiteral
-    let appPublicKey: Data
     let nonce: Data
     let node: URL
     let networkId: NetworkId
     let token: String
     let relayToken: String
     let receivedAt: Date
+
+    /// Whether the sid is the hash of the network, this key and the nonce. No other key has that hash, so a relay
+    /// cannot put in one of its own.
+    func binds(appPublicKey: Data) -> Bool {
+        guard
+            #available(iOS 26, macOS 26, *),
+            appPublicKey.contains(where: { $0 != 0 }),
+            (try? MLKEM768.PublicKey(rawRepresentation: appPublicKey)) != nil
+        else {
+            return false
+        }
+        return sid == Blake2b.hash256(
+            Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + appPublicKey + nonce
+        )
+    }
 
     var webSocketURL: URL {
         var components = URLComponents()
@@ -152,12 +169,12 @@ struct IrohaConnectLaunch: Equatable {
             )
         }
 
-        let expectedNames: Set<String> = [
-            "sid", "network_id", "app_pk", "nonce", "node", "v", "role", "token", "relay",
+        let requiredNames: Set<String> = [
+            "sid", "network_id", "nonce", "node", "v", "role", "token", "relay",
         ]
         var values: [String: String] = [:]
         for item in components.queryItems ?? [] {
-            guard expectedNames.contains(item.name) else {
+            guard requiredNames.contains(item.name) || item.name == "app_pk" else {
                 throw IrohaConnectError.invalidURI("unsupported parameter \(item.name)")
             }
             guard values[item.name] == nil else {
@@ -168,17 +185,29 @@ struct IrohaConnectLaunch: Equatable {
             }
             values[item.name] = value
         }
-        guard Set(values.keys) == expectedNames else {
-            throw IrohaConnectError.invalidURI("all current v1 parameters are required")
+        guard requiredNames.isSubset(of: values.keys) else {
+            throw IrohaConnectError.invalidURI("a required parameter is missing")
         }
-        guard values["v"] == "1", values["role"] == "wallet" else {
-            throw IrohaConnectError.invalidURI("only current wallet-role v=1 requests are supported")
+        guard values["role"] == "wallet" else {
+            throw IrohaConnectError.invalidURI("only wallet-role requests are supported")
+        }
+        switch (values["v"], values["app_pk"]) {
+        case ("1", .some), ("2", .none):
+            break
+        case ("1", .none):
+            throw IrohaConnectError.invalidURI("a version 1 link must carry app_pk")
+        case ("2", .some):
+            throw IrohaConnectError.invalidURI("a version 2 link must not carry app_pk")
+        default:
+            throw IrohaConnectError.invalidURI("only v=1 and v=2 links are supported")
         }
         let network = try IrohaConnectNetworkLiteral(values["network_id"]!)
-        let appPublicKey = try Data(canonicalBase64URL: values["app_pk"]!, length: 1184, label: "app_pk")
+        let appPublicKey = try values["app_pk"].map {
+            try Data(canonicalBase64URL: $0, length: 1184, label: "app_pk")
+        }
         let nonce = try Data(canonicalBase64URL: values["nonce"]!, length: 16, label: "nonce")
         let sid = try Data(canonicalBase64URL: values["sid"]!, length: 32, label: "sid")
-        guard appPublicKey.contains(where: { $0 != 0 }),
+        guard appPublicKey?.contains(where: { $0 != 0 }) != false,
               nonce.contains(where: { $0 != 0 }) else {
             throw IrohaConnectError.invalidURI("app_pk and nonce must not be all zero")
         }
@@ -209,25 +238,15 @@ struct IrohaConnectLaunch: Equatable {
             throw IrohaConnectError.invalidURI("network_id does not match the pinned node")
         }
 
-        var sidPreimage = Data("iroha-connect|sid|ml-kem-768|".utf8)
-        sidPreimage.append(network.bytes)
-        sidPreimage.append(appPublicKey)
-        sidPreimage.append(nonce)
         guard #available(iOS 26, macOS 26, *) else {
             throw IrohaConnectError.invalidURI("ML-KEM Connect requires iOS 26 or later")
         }
-        _ = try MLKEM768.PublicKey(rawRepresentation: appPublicKey)
-        let expectedSID = Blake2b.hash256(sidPreimage)
-        guard sid == expectedSID else {
-            throw IrohaConnectError.invalidURI("sid does not bind the advertised session")
-        }
 
-        return IrohaConnectLaunch(
+        let launch = IrohaConnectLaunch(
             originalURL: url,
             sid: sid,
             sidText: values["sid"]!,
             network: network,
-            appPublicKey: appPublicKey,
             nonce: nonce,
             node: node,
             networkId: resolvedNetwork,
@@ -235,6 +254,10 @@ struct IrohaConnectLaunch: Equatable {
             relayToken: relayToken,
             receivedAt: receivedAt
         )
+        if let appPublicKey, !launch.binds(appPublicKey: appPublicKey) {
+            throw IrohaConnectError.invalidURI("sid does not bind the advertised session")
+        }
+        return launch
     }
 
     private static func token(_ value: String, name: String) throws -> String {
@@ -717,6 +740,7 @@ enum IrohaConnectWire {
 
     static func approvalPreimage(
         launch: IrohaConnectLaunch,
+        appPublicKey: Data,
         walletKey: Data,
         accountPublicKey: Data,
         accountId: String,
@@ -733,7 +757,7 @@ enum IrohaConnectWire {
         output += taggedField("network_id", launch.network.bytes)
         output += taggedField("constraints", constraintsHash)
         output += taggedField("sid", launch.sid)
-        output += taggedField("app_pk", launch.appPublicKey)
+        output += taggedField("app_pk", appPublicKey)
         output += taggedField("wallet_ct", walletKey)
         output += taggedField("account_id", Data(accountId.utf8))
         output += taggedField("account_public_key", compactPublicKey(accountPublicKey))

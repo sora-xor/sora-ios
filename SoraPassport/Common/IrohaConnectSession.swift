@@ -180,7 +180,8 @@ final class IrohaConnectSessionEngine {
 
     private enum State {
         case awaitingOpen
-        case awaitingApproval(IrohaConnectAppMetadata?, IrohaConnectPermissions?)
+        /// The application key comes from the Open frame, after the launch has accepted it.
+        case awaitingApproval(appPublicKey: Data, IrohaConnectAppMetadata?, IrohaConnectPermissions?)
         case connected(IrohaConnectAppMetadata?, IrohaConnectPermissions?)
         case closed
     }
@@ -250,8 +251,8 @@ final class IrohaConnectSessionEngine {
             guard
                 frame.sequence == 1,
                 case let .control(.open(appPublicKey, metadata, network, permissions)) = frame.kind,
-                appPublicKey == launch.appPublicKey,
-                network == launch.network
+                network == launch.network,
+                launch.binds(appPublicKey: appPublicKey)
             else {
                 throw closeWithViolation("first frame is not the bound Open request")
             }
@@ -260,7 +261,7 @@ final class IrohaConnectSessionEngine {
                 try validate(metadata: metadata)
             }
             expectedAppSequence = 2
-            state = .awaitingApproval(metadata, permissions)
+            state = .awaitingApproval(appPublicKey: appPublicKey, metadata, permissions)
             return IrohaConnectSessionResult(
                 event: .open(metadata: metadata, permissions: permissions),
                 outbound: []
@@ -321,19 +322,20 @@ final class IrohaConnectSessionEngine {
         now: Date = Date()
     ) throws -> Data {
         try requireActive(now)
-        guard case let .awaitingApproval(metadata, permissions) = state else {
+        guard case let .awaitingApproval(appPublicKey, metadata, permissions) = state else {
             throw closeWithViolation("session is not awaiting approval")
         }
         guard account.networkId == launch.networkId, account.publicKey.count == 32 else {
             throw closeWithViolation("wallet account does not match this network")
         }
         let (walletPublicKey, negotiated) = try IrohaConnectCrypto.encapsulate(
-            appPublicKey: launch.appPublicKey, sid: launch.sid
+            appPublicKey: appPublicKey, sid: launch.sid
         )
         var keys = negotiated
         do {
             let preimage = try IrohaConnectWire.approvalPreimage(
                 launch: launch,
+                appPublicKey: appPublicKey,
                 walletKey: walletPublicKey,
                 accountPublicKey: account.publicKey,
                 accountId: account.connectID,
