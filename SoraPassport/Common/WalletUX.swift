@@ -20,13 +20,15 @@ enum WalletUX {
     }
 
     static func text(_ value: String, language: String? = nil, bundle: Bundle = .main) -> String {
-        let selected = language ?? LocalizationManager.shared.selectedLocalization
-        for locale in [selected, "en"] {
-            guard let localized = R.languageBundle(locale, in: bundle) else { continue }
+        func translation(_ locale: String) -> String? {
+            guard let localized = R.languageBundle(locale, in: bundle) else { return nil }
             let result = localized.localizedString(forKey: value, value: value, table: "Localizable")
-            if !result.isEmpty && result != value { return result }
+            return result.isEmpty || result == value ? nil : result
         }
-        return value
+
+        let selected = language ?? LocalizationManager.shared.selectedLocalization
+        if let result = translation(selected) { return result }
+        return selected == "en" ? value : translation("en") ?? value
     }
 
     static func format(_ value: String, _ arguments: CVarArg...) -> String {

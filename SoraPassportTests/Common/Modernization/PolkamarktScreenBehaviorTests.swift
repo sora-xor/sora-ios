@@ -125,6 +125,15 @@ final class PolkamarktScreenBehaviorTests: XCTestCase {
         XCTAssertNil(controller.tableView(controller.tableView, titleForHeaderInSection: 99))
     }
 
+    func testActivityKeepsSeparatePrecisionForSmallAndAbbreviatedAmounts() async throws {
+        PIStubIndexerProtocol.install { [server] in
+            server.respond($0, totalVolumeUsd: "123.456", liquidityUsd: "12678")
+        }
+        let controller = try await openCatalog()
+        await waitForCatalog(controller)
+        XCTAssertEqual(configuration(controller, section: 0)?.secondaryText, "Volume $123.46 · Liquidity $12.7K")
+    }
+
     func testSearchMatchesMetadataCaseInsensitivelyAndCombinesWithStatusScope() async throws {
         let controller = try await openCatalog()
         await waitForCatalog(controller)
@@ -251,7 +260,11 @@ private final class MarketScreenServer {
         set { lock.lock(); failures = newValue; lock.unlock() }
     }
     func reset() { failedOperations = []; indexedAt = Int(Date().timeIntervalSince1970) - 2 }
-    func respond(_ request: PIStubIndexerProtocol.Request) -> PIStubIndexerProtocol.Response {
+    func respond(
+        _ request: PIStubIndexerProtocol.Request,
+        totalVolumeUsd: String = "2500000",
+        liquidityUsd: String = "12500"
+    ) -> PIStubIndexerProtocol.Response {
         if failedOperations.contains(request.operation) { return .init(status: 503, body: "{}") }
         switch request.operation {
         case "MobileHealth":
@@ -265,7 +278,7 @@ private final class MarketScreenServer {
                 market(3, title: "Was the experiment successful?", category: "Science", status: "resolved", timestamp: 300, extra: "")
             ]))
         case "MobilePolkamarktSignals":
-            return .init(body: #"{"data":{"polkamarktSignals":{"totalVolumeUsd":"2500000","activeMarkets":2,"activeAccounts":17,"liquidityUsd":"12500","liquiditySeries":[],"answerBreakdown":[],"accuracySummary":{"accuracyPercent":75}}}}"#)
+            return .init(body: #"{"data":{"polkamarktSignals":{"totalVolumeUsd":"\#(totalVolumeUsd)","activeMarkets":2,"activeAccounts":17,"liquidityUsd":"\#(liquidityUsd)","liquiditySeries":[],"answerBreakdown":[],"accuracySummary":{"accuracyPercent":75}}}}"#)
         case "MobilePolkamarktSnapshots":
             let filter = request.variables["filter"] as? [String: Any]
             let condition = filter?["marketId"] as? [String: Any]

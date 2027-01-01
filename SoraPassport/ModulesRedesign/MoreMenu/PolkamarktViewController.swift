@@ -1248,6 +1248,9 @@ final class PolkamarktViewController: WalletTableViewController {
         return status.uppercased()
     }
 
+    private static let tenthsFormatter = makeFormatter(maximumFractionDigits: 1)
+    private static let hundredthsFormatter = makeFormatter(maximumFractionDigits: 2)
+
     private static func shortNumber(_ quantity: PIQuantity) -> String {
         guard let decimal = Decimal(
             string: quantity.rawValue,
@@ -1262,12 +1265,12 @@ final class PolkamarktViewController: WalletTableViewController {
         let million = NSDecimalNumber(value: 1_000_000)
         let thousand = NSDecimalNumber(value: 1_000)
         if absolute.compare(million) != .orderedAscending {
-            return "\(formatted(value.dividing(by: million), digits: 1))M"
+            return "\(formatted(value.dividing(by: million), using: tenthsFormatter))M"
         }
         if absolute.compare(thousand) != .orderedAscending {
-            return "\(formatted(value.dividing(by: thousand), digits: 1))K"
+            return "\(formatted(value.dividing(by: thousand), using: tenthsFormatter))K"
         }
-        return formatted(value, digits: 2)
+        return formatted(value, using: hundredthsFormatter)
     }
 
     private static func percent(_ quantity: PIQuantity) -> String {
@@ -1280,7 +1283,7 @@ final class PolkamarktViewController: WalletTableViewController {
         let scaled = NSDecimalNumber(decimal: decimal).multiplying(
             by: NSDecimalNumber(value: 100)
         )
-        return formatted(scaled, digits: 1) + "%"
+        return formatted(scaled, using: tenthsFormatter) + "%"
     }
 
     private static func percentage(_ quantity: PIQuantity) -> String {
@@ -1290,20 +1293,24 @@ final class PolkamarktViewController: WalletTableViewController {
         ) else {
             return quantity.rawValue
         }
-        return formatted(NSDecimalNumber(decimal: decimal), digits: 1) + "%"
+        return formatted(NSDecimalNumber(decimal: decimal), using: tenthsFormatter) + "%"
     }
 
     private static func formatted(
         _ value: NSDecimalNumber,
-        digits: Int
+        using formatter: NumberFormatter
     ) -> String {
+        formatter.string(from: value) ?? value.stringValue
+    }
+
+    private static func makeFormatter(maximumFractionDigits: Int) -> NumberFormatter {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = false
         formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = digits
-        return formatter.string(from: value) ?? value.stringValue
+        formatter.maximumFractionDigits = maximumFractionDigits
+        return formatter
     }
 }
 
