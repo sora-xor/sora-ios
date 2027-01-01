@@ -38,6 +38,29 @@ final class PortfolioWalletHomeTests: XCTestCase {
     }
 
     @MainActor
+    func testClockUpdatesBothSpokenLabelsAndStopsUpdatingAReusedCell() throws {
+        let home = home()
+        home.viewModel.update()
+        var model = try XCTUnwrap(home.heroItem.model)
+        let cell = PortfolioHeroCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: home.heroItem, context: nil)
+        let elements = try XCTUnwrap(cell.accessibilityElements as? [UIView])
+        let chip = try XCTUnwrap(elements.compactMap { $0 as? PortfolioFreshnessChip }.first)
+        let total = try XCTUnwrap(elements.first { $0.accessibilityLabel == model.accessibilityTotal })
+        model.chipText = "LIVE · 47s"
+        home.viewModel.onAgeChange?(model)
+        XCTAssertEqual(chip.accessibilityLabel, model.chipText)
+        XCTAssertEqual(total.accessibilityLabel, model.accessibilityTotal)
+
+        let next = PortfolioHeroItem()
+        next.model = model
+        cell.set(item: next, context: nil)
+        home.heroItem.model?.chipText = "LIVE · 1m"
+        XCTAssertEqual(chip.accessibilityLabel, model.chipText)
+        XCTAssertEqual(total.accessibilityLabel, model.accessibilityTotal)
+    }
+
+    @MainActor
     func testHomeShowsTheKeyWarningOnlyWhileTheSelectedAccountCannotSign() {
         let home = home()
         // No Tokens / Networks / Wallets switch on the home: the assets follow the hero.

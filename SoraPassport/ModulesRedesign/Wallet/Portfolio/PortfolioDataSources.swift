@@ -417,9 +417,11 @@ final class PortfolioReadStore {
         return (reads, prices, wallets)
     }
 
-    /// `wallets` is the list account storage gave in this run, or nil to keep the one saved before.
+    /// Nil keeps the saved roster. On failure the caller must supply the roster again.
+    @discardableResult
     func save(reads: [String: PortfolioWalletReadState], prices: PortfolioPriceSource,
-              wallets listed: [PortfolioWalletSource]? = nil) {
+              wallets listed: [PortfolioWalletSource]? = nil) -> Bool {
+        guard !wasRemoved else { return false }
         let wallets = reads.mapValues { state in
             Saved.Wallet(
                 sora2: state.sora2?.filter { $0.value.total > 0 }.mapValues { balance in
@@ -441,21 +443,22 @@ final class PortfolioReadStore {
         let saved = Saved(wallets: wallets, usd: prices.usd.mapValues { "\($0)" },
                           change: prices.change.mapValues { "\($0)" }, asOf: prices.asOf, readAt: prices.readAt,
                           roster: roster)
-        guard !wasRemoved, saved != lastSaved else { return }
+        guard saved != lastSaved else { return true }
         guard let json = try? JSONEncoder().encode(saved), let data = PortfolioReadEncoding.store(json) else {
             // A previous, smaller snapshot may still contain a wallet the user has removed.
             defaults.removeObject(forKey: Self.key)
             lastSaved = nil
-            return
+            return false
         }
         defaults.set(data, forKey: Self.key)
         // The last wallet is forgotten off the main thread. Forgotten while this was written: the
         // mark is gone, and what was just written goes too.
         guard !wasRemoved else {
             defaults.removeObject(forKey: Self.key)
-            return
+            return false
         }
         lastSaved = saved
+        return true
     }
 
     /// From here on, everything the app saved being removed is noticed (`wasRemoved`).
@@ -490,17 +493,29 @@ final class PortfolioReadCache {
     static let shared = PortfolioReadCache(store: PortfolioReadStore(), preferences: PortfolioPreferences())
     fileprivate let visibleSources = NSHashTable<LivePortfolioDataSource>.weakObjects()
     fileprivate var priceRequest: UInt64 = 0
+    // The inventory, balances and prices arrive separately. A pass can save
+    // several times without changing any of them. Skip the decimal formatting
+    // and catalog filtering in that case, before constructing the disk model.
+    private var contentChanged = true
+    private var rosterChanged = false
     /// The wallets account storage listed in this process. Empty until it has answered once.
     var wallets: [PortfolioWalletSource] = [] {
-        didSet { walletsAreRead = true }
+        didSet {
+            if !walletsAreRead || wallets != oldValue { rosterChanged = true }
+            walletsAreRead = true
+        }
     }
     /// `wallets` came from account storage in this process (not only from the store).
     private(set) var walletsAreRead = false
     /// The wallets as the last run listed them, from the store: they stand in for the first frame of
     /// a launch only, until account storage answers.
     private(set) var savedWallets: [PortfolioWalletSource] = []
-    var reads: [String: PortfolioWalletReadState] = [:]
-    var prices = PortfolioPriceSource()
+    var reads: [String: PortfolioWalletReadState] = [:] {
+        didSet { contentChanged = true }
+    }
+    var prices = PortfolioPriceSource() {
+        didSet { if prices != oldValue { contentChanged = true } }
+    }
     /// How many times everything saved was found removed from the device (the last wallet was
     /// forgotten). A data source built before the latest of them reads wallets that are gone
     /// (`LivePortfolioDataSource.isCurrent`).
@@ -554,8 +569,15 @@ final class PortfolioReadCache {
 
     func save() {
         // What is held of forgotten wallets is dropped, never written back.
-        guard !dropIfForgotten() else { return }
-        store?.save(reads: reads, prices: prices, wallets: walletsAreRead ? wallets : nil)
+        guard !dropIfForgotten(), let store, contentChanged || rosterChanged else { return }
+        let listed = rosterChanged && walletsAreRead ? wallets : nil
+        // Clear before writing so a change from a defaults observer isn't lost.
+        contentChanged = false
+        rosterChanged = false
+        if !store.save(reads: reads, prices: prices, wallets: listed) {
+            contentChanged = true
+            rosterChanged = walletsAreRead
+        }
     }
 
     /// A data source is built on this cache: what is held of forgotten wallets is dropped first, and
@@ -577,9 +599,11 @@ final class PortfolioReadCache {
         forgotten += 1
         wallets = []
         walletsAreRead = false
+        rosterChanged = false
         savedWallets = []
         reads = [:]
         prices = PortfolioPriceSource()
+        contentChanged = false
         return true
     }
 }
@@ -625,7 +649,8 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     private var retryTask: Task<Void, Never>?
     /// Prices are read on their own, so a slow price service never holds back the next balance read.
     private var priceTask: Task<Void, Never>?
-    private var pendingPriceIds: [String]?
+    /// The newest request from this tab, whether running or waiting for the previous one.
+    private var requestedPrices: (ids: [String], request: UInt64)?
     private var pendingForce = false
     private var pendingRefresh = false
     private var selectedBalanceRevision: UInt64 = 0
@@ -764,6 +789,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
 
     /// A pass is under way (tests wait for this instead of for time).
     var isReading: Bool { refreshTask != nil }
+    var isReadingPrices: Bool { priceTask != nil }
 
     /// False once the last wallet was forgotten after this data source was built. Its wallets are
     /// gone: a read of them that was still under way puts nothing into the shared cache, saves
@@ -825,7 +851,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         // price service never holds back a balance, nor the end of loading.
         let catalogIds = assets.lazy.map(\.assetId)
         let pricedIds = PortfolioPriceSource.requestedIds(in: catalogIds, reads: cache.reads)
-        readPrices(ids: pricedIds)
+        let priceRequest = readPrices(ids: pricedIds, force: force)
         // The selected wallet first, then the others, a few at a time.
         var waiting = (due.filter(\.isSelected) + due.filter { !$0.isSelected }).makeIterator()
         await withTaskGroup(of: Void.self) { group in
@@ -849,9 +875,11 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         save()
         publishShared(passCompleted: firstPassDone)
         scheduleRetryAfterFailures()
-        // A token this pass found held that the price read did not ask about.
+        // A replacement tab may have priced a newer inventory while these
+        // balances were in flight. Don't refresh its quotes from this tab.
+        guard priceRequest == cache.priceRequest else { return }
         let newIds = PortfolioPriceSource.requestedIds(in: catalogIds, reads: cache.reads, after: Set(pricedIds))
-        if !newIds.isEmpty { readPrices(ids: newIds) }
+        if !newIds.isEmpty { readPrices(ids: newIds, force: false) }
     }
 
     /// What a pass asks every wallet about: each token with its precision.
@@ -859,22 +887,35 @@ final class LivePortfolioDataSource: PortfolioDataSource {
         "\(asset.assetId):\(Int16(clamping: asset.precision))"
     }
 
-    /// One price read at a time; a request made meanwhile runs once it has finished.
-    private func readPrices(ids: [String]) {
-        guard !ids.isEmpty, isCurrent else { return }
-        guard priceTask == nil else {
-            pendingPriceIds = ids
-            return
+    /// Reserve the order when work is requested. A queued read from an old
+    /// tab must never become the newest request just because it started late.
+    @discardableResult
+    private func readPrices(ids: [String], force: Bool) -> UInt64 {
+        guard !ids.isEmpty, isCurrent else { return cache.priceRequest }
+        if !force, let current = requestedPrices, current.request == cache.priceRequest, current.ids == ids {
+            return current.request
         }
         cache.priceRequest &+= 1
         let request = cache.priceRequest
+        requestedPrices = (ids, request)
+        startPriceReadIfNeeded()
+        return request
+    }
+
+    private func startPriceReadIfNeeded() {
+        guard priceTask == nil, let next = requestedPrices else { return }
+        guard isCurrent, next.request == cache.priceRequest else {
+            requestedPrices = nil
+            return
+        }
         priceTask = Task { @MainActor [weak self] in
-            await self?.loadPrices(ids: ids, request: request)
+            await self?.loadPrices(ids: next.ids, request: next.request)
             guard let self, !Task.isCancelled else { return }
             self.priceTask = nil
-            if let next = self.pendingPriceIds {
-                self.pendingPriceIds = nil
-                self.readPrices(ids: next)
+            if self.requestedPrices?.request == next.request {
+                self.requestedPrices = nil
+            } else {
+                self.startPriceReadIfNeeded()
             }
         }
     }
@@ -1053,6 +1094,7 @@ final class LivePortfolioDataSource: PortfolioDataSource {
     }
 
     private func loadPrices(ids: [String], request: UInt64) async {
+        guard isCurrent, request == cache.priceRequest else { return }
         let priceService = self.priceService
         let info = try? await PortfolioReadDeadline.run(seconds: readDeadline) {
             await priceService.getPriceInfo(for: ids)

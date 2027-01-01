@@ -48,6 +48,7 @@ final class PortfolioHome {
         PortfolioFormat.locale = LocalizationManager.shared.isArabic ? Locale(identifier: "en_US")
             : LocalizationManager.shared.selectedLocale
         viewModel.onRender = { [weak self] render in self?.apply(render) }
+        viewModel.onAgeChange = { [weak self] hero in self?.heroItem.model = hero }
         bindItems()
     }
 

@@ -90,7 +90,8 @@ enum PortfolioReadiness: Equatable {
     }
 
     static func canSwap(_ holding: PortfolioHolding, in snapshot: PortfolioSnapshot) -> Bool {
-        holding.transferable > 0 && snapshot.liveNetworks.contains(holding.network)
+        !holding.isHidden && !holding.isBlacklisted && holding.hasTransferableBalance
+            && snapshot.liveNetworks.contains(holding.network)
             && evaluate(holding, swapsAvailable: snapshot.swapsAvailable) == .ready
     }
 
@@ -134,12 +135,12 @@ struct PortfolioActionPlan: Equatable {
         let moveReason: UnavailableReason? = {
             if !networkIsLive { return .networkNotLive(holding.network) }
             if otherWalletsOnNetwork == 0 { return .noOtherWallet }
-            if holding.transferable <= 0 { return .nothingTransferable }
+            if !holding.hasTransferableBalance { return .nothingTransferable }
             return nil
         }()
         let sendReason: UnavailableReason? = {
             if !networkIsLive { return .networkNotLive(holding.network) }
-            if holding.transferable <= 0 { return .nothingTransferable }
+            if !holding.hasTransferableBalance { return .nothingTransferable }
             return nil
         }()
 

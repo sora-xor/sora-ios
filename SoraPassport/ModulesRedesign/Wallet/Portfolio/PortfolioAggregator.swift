@@ -206,6 +206,13 @@ enum PortfolioAggregator {
         sortedLargestFirst(Array(scopedHoldings(snapshot, scope: scope).filter { !$0.isHidden }))
     }
 
+    /// Only price and sort the holdings that will appear in the swap picker.
+    static func swappableHoldings(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [PortfolioHolding] {
+        guard snapshot.swapsAvailable else { return [] }
+        let eligible = scopedHoldings(snapshot, scope: scope).filter { PortfolioReadiness.canSwap($0, in: snapshot) }
+        return sortedLargestFirst(Array(eligible))
+    }
+
     /// Share one grouping between the chart and its per-token breakdown.
     static func countedByToken(_ snapshot: PortfolioSnapshot, scope: PortfolioScope) -> [String: [PortfolioHolding]] {
         var groups: [String: [PortfolioHolding]] = [:]

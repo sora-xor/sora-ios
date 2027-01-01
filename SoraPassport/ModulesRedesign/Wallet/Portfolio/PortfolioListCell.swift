@@ -1,6 +1,7 @@
 // This file is part of the SORA network and Polkaswap app.
 // SPDX-License-Identifier: Apache-2.0
 
+import SoraFoundation
 import SoraUIKit
 import UIKit
 
@@ -235,6 +236,11 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     private let shimmer = PortfolioShimmerRowsView()
     private var rowViews: [String: PortfolioRowView] = [:]
     private var wellViews: [String: PortfolioWellView] = [:]
+    private struct RowStyle: Equatable {
+        let language = LocalizationManager.shared.selectedLocalization
+        let isDark = PortfolioTheme.isDark
+    }
+    private var rowStyle: RowStyle?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -296,13 +302,13 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 
     private func reload(previous: PortfolioListModel?) {
         guard let item, let model = item.model else { return }
-        let animate = previous != nil && previous?.lens == model.lens &&
-            previous?.rows.map(\.key) == model.rows.map(\.key) && !UIAccessibility.isReduceMotionEnabled
+        let sameOrder = previous?.lens == model.lens &&
+            previous?.rows.elementsEqual(model.rows, by: { $0.key == $1.key }) == true
         let changes = {
-            self.rebuild(model)
+            self.rebuild(model, reusingRows: sameOrder)
             self.layoutIfNeeded()
         }
-        if animate {
+        if sameOrder && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: NeonMotion.base, delay: 0, options: [.curveEaseInOut]) {
                 changes()
             }
@@ -314,7 +320,11 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 
     /// Rows stay the same views across updates and are named in `accessibilityElements`:
     /// `PortfolioOtherNetworksCell.reload()` says why.
-    private func rebuild(_ model: PortfolioListModel) {
+    private func rebuild(_ model: PortfolioListModel, reusingRows: Bool = false) {
+        // Rebinding, reordering (including the first separator) and palette updates always refresh every row.
+        let style = RowStyle()
+        let canReuse = reusingRows && rowStyle == style && rowViews.count == model.rows.count
+        rowStyle = style
         card.apply()
         titleLabel.attributedText = NSAttributedString(string: PortfolioStrings.assets, attributes: [
             .font: titleLabel.font as Any, .foregroundColor: PortfolioTheme.textPrimary
@@ -339,18 +349,24 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
             if entering { hasEntered = true }
             for (index, row) in model.rows.enumerated() {
                 let rowView = availableRows.removeValue(forKey: row.key) ?? PortfolioRowView()
-                rowView.configure(row, showsSeparator: index > 0)
-                rowView.onTap = { [weak self] in self?.item?.onRow?(row) }
-                rowView.onCustomAction = { [weak self] action in self?.item?.onRowAction?(row, action) }
+                let needsUpdate = !canReuse || !rowView.matches(row)
+                if needsUpdate {
+                    rowView.configure(row, showsSeparator: index > 0)
+                    rowView.onTap = { [weak self] in self?.item?.onRow?(row) }
+                    rowView.onCustomAction = { [weak self] action in self?.item?.onRowAction?(row, action) }
+                }
                 rowViews[row.key] = rowView
                 views.append(rowView)
                 elements.append(rowView)
                 if entering, index < 8 { LitMotion.rise(rowView, by: 10, after: 0.04 * Double(index)) }
                 if row.isExpanded {
-                    let well = availableWells.removeValue(forKey: row.key) ?? PortfolioWellView()
-                    well.configure(row.children, link: row.link)
-                    well.onChild = { [weak self] child in self?.item?.onChild?(child) }
-                    well.onLink = { [weak self] in self?.item?.onLink?(row) }
+                    let existing = availableWells.removeValue(forKey: row.key)
+                    let well = existing ?? PortfolioWellView()
+                    if needsUpdate || existing == nil {
+                        well.configure(row.children, link: row.link)
+                        well.onChild = { [weak self] child in self?.item?.onChild?(child) }
+                        well.onLink = { [weak self] in self?.item?.onLink?(row) }
+                    }
                     wellViews[row.key] = well
                     views.append(well)
                     elements.append(contentsOf: well.elements)
@@ -365,7 +381,9 @@ final class PortfolioListCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
 extension UIStackView {
     /// Makes `views` the arranged subviews, in this order, and leaves alone those already in place.
     func portfolioArrange(_ views: [UIView]) {
-        arrangedSubviews.filter { !views.contains($0) }.forEach { $0.removeFromSuperview() }
+        let current = arrangedSubviews
+        guard !current.elementsEqual(views, by: ===) else { return }
+        current.filter { !views.contains($0) }.forEach { $0.removeFromSuperview() }
         for (index, view) in views.enumerated() where index >= arrangedSubviews.count || arrangedSubviews[index] !== view {
             insertArrangedSubview(view, at: index)
         }
@@ -402,6 +420,7 @@ final class PortfolioRowView: UIControl {
     private let columnSpacer = UIView()
     private let main = UIStackView()
     private var row: PortfolioRow?
+    private var configuredContentSize: UIContentSizeCategory?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -477,6 +496,10 @@ final class PortfolioRowView: UIControl {
         fatalError("init(coder:) has not been implemented")
     }
 
+    fileprivate func matches(_ row: PortfolioRow) -> Bool {
+        self.row == row && configuredContentSize == traitCollection.preferredContentSizeCategory
+    }
+
     func configure(_ row: PortfolioRow, showsSeparator: Bool) {
         let tokens = PortfolioTheme.tokens
         defer { self.row = row }
@@ -514,7 +537,9 @@ final class PortfolioRowView: UIControl {
             chevron.transform = turned
         }
 
-        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let category = traitCollection.preferredContentSizeCategory
+        configuredContentSize = category
+        let large = category.isAccessibilityCategory
         main.axis = large ? .vertical : .horizontal
         // The flexible spacer absorbs spare width. Keep one small gap between columns when funds
         // and price change both need their full line on a narrow phone.

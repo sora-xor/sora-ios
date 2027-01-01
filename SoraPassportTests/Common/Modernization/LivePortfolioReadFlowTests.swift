@@ -387,6 +387,99 @@ final class LivePortfolioReadFlowTests: XCTestCase {
         try await checkLateQuote(nil)
     }
 
+    func testQueuedPriceReadCannotSupersedeAReplacementTab() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let f = make(store: PortfolioReadStore(defaults: defaults))
+        f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2"))], marketCapInfo: [])
+        f.prices.held = true
+        f.subject.start()
+        await wait { f.prices.waiting == 1 && f.subject.finishedPasses == 1 }
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses == 2 }
+        f.subject.stop()
+
+        let fresh = LiveReadPrices()
+        fresh.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3"))], marketCapInfo: [])
+        let next = replacementTab(f, prices: fresh)
+        defer { next.stop() }
+        next.start()
+        await wait { next.snapshot.holdings.first?.token.priceUSD == 3 }
+        f.prices.held = false
+        f.prices.release()
+        await wait { !f.subject.isReadingPrices }
+        XCTAssertEqual(f.prices.calls, [[f.xor]])
+        XCTAssertEqual(next.snapshot.holdings.first?.token.priceUSD, 3)
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.prices.usd[f.xor], 3)
+    }
+
+    func testLateBalanceDiscoveryCannotRestartAnOlderTabsPriceRead() async throws {
+        let f = make()
+        f.reader.value = .success([f.val: PortfolioRawBalance(free: 4, reserved: 0, frozen: 0)])
+        f.reader.held = true
+        f.subject.start()
+        await wait { f.prices.answered == 1 && !f.subject.isReadingPrices && f.reader.calls.count == 1 }
+        f.subject.stop()
+        let fresh = LiveReadPrices()
+        fresh.info = PriceInfo(fiatData: [PIExactFiatData(id: f.val, priceUsd: try PIQuantity("3"))], marketCapInfo: [])
+        let next = replacementTab(f, prices: fresh)
+        defer { next.stop() }
+        next.start()
+        await wait { next.finishedPasses == 1 && f.cache.prices.usd[f.val] == 3 }
+        f.reader.release()
+        await wait { !f.subject.isReading && !f.subject.isReadingPrices }
+        XCTAssertEqual(f.prices.calls, [[f.xor]])
+        XCTAssertNil(f.cache.prices.asOf)
+        XCTAssertEqual(next.snapshot.holdings.first?.token.priceUSD, 3)
+    }
+
+    func testRepeatedBalanceEventsReuseThePendingQuoteForTheSameTokens() async throws {
+        let f = make()
+        f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2"))], marketCapInfo: [])
+        f.prices.held = true
+        f.subject.start()
+        await wait { f.prices.waiting == 1 && f.subject.finishedPasses == 1 }
+        f.subject.processBalanceChanged(event: WalletBalanceChanged())
+        await wait { f.subject.finishedPasses == 2 }
+        f.prices.held = false
+        f.prices.release()
+        await wait { !f.subject.isReadingPrices }
+        XCTAssertEqual(f.reader.calls.count, 2)
+        XCTAssertEqual(f.prices.calls, [[f.xor]])
+        XCTAssertEqual(f.subject.snapshot.holdings.first?.token.priceUSD, 2)
+    }
+
+    func testForceRefreshStillQueuesOneNewPriceReadForTheSameTokens() async throws {
+        let f = make()
+        f.prices.held = true
+        f.subject.start()
+        await wait { f.prices.waiting == 1 && f.subject.finishedPasses == 1 }
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses == 2 }
+        f.subject.refreshAll()
+        await wait { f.subject.finishedPasses == 3 }
+        f.prices.info = PriceInfo(fiatData: [PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("4"))], marketCapInfo: [])
+        f.prices.held = false
+        f.prices.release()
+        await wait { !f.subject.isReadingPrices }
+        XCTAssertEqual(f.prices.calls, [[f.xor], [f.xor]])
+        XCTAssertEqual(f.subject.snapshot.holdings.first?.token.priceUSD, 4)
+    }
+
+    func testBalanceDiscoveryWhilePricesAreBusyExpandsTheNextPriceRequest() async {
+        let f = make()
+        f.prices.held = true
+        f.reader.held = true
+        f.reader.value = .success([f.val: PortfolioRawBalance(free: 4, reserved: 0, frozen: 0)])
+        f.subject.start()
+        await wait { f.prices.waiting == 1 && f.reader.calls.count == 1 }
+        f.reader.release()
+        await wait { f.subject.finishedPasses == 1 }
+        f.prices.held = false
+        f.prices.release()
+        await wait { !f.subject.isReadingPrices }
+        XCTAssertEqual(f.prices.calls, [[f.xor], [f.xor, f.val]])
+    }
+
     func testDisabledNetworkFailureDoesNotMakeTheCurrentWalletPartial() {
         let f = make(cached: true)
         f.cache.reads["wallet-a"]?.failed = [.minamoto]
@@ -771,6 +864,43 @@ final class PortfolioReadStoreTests: XCTestCase {
         XCTAssertNil(preferences.scope)
     }
 
+    func testCleanCacheStillNoticesRemovalAndDoesNotRecreateSavedData() {
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        _ = cache.adopt()
+        cache.reads["old"] = PortfolioWalletReadState(lastRead: Date())
+        cache.save()
+        XCTAssertNotNil(defaults.data(forKey: PortfolioReadStore.key))
+        defaults.removeObject(forKey: PortfolioReadStore.key)
+        defaults.removeObject(forKey: PortfolioReadStore.markKey)
+        cache.save()
+        XCTAssertEqual(cache.forgotten, 1)
+        XCTAssertTrue(cache.reads.isEmpty)
+        cache.save()
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+    }
+
+    func testNestedChangesAndRosterEditsSurviveUnchangedInventoryPasses() throws {
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        func wallet(_ name: String) -> PortfolioWalletSource {
+            PortfolioWalletSource(id: "w", name: name, order: 0, isSelected: true, visibleAssetIds: nil,
+                                  orderedAssetIds: [WalletAssetId.val.rawValue], addresses: [:])
+        }
+        cache.reads["w"] = PortfolioWalletReadState(sora2: [:])
+        cache.updateWallets([wallet("First")])
+        cache.updateWallets([wallet("First")])
+        cache.save()
+        cache.reads["w"]?.sora2?["token"] = PortfolioRawBalance(free: 12, reserved: 3, frozen: 1)
+        cache.save()
+        cache.prices.usd["token"] = 4
+        cache.save()
+        let stored = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load())
+        XCTAssertEqual(stored.reads, cache.reads)
+        XCTAssertEqual(stored.prices, cache.prices)
+        XCTAssertEqual(stored.wallets.first?.name, "First")
+        cache.updateWallets([wallet("Renamed")])
+        XCTAssertEqual(PortfolioReadStore(defaults: defaults).load()?.wallets.first?.name, "Renamed")
+    }
+
     func testOversizedReplacementDropsPreviousCache() {
         let store = PortfolioReadStore(defaults: defaults)
         store.save(reads: ["old": PortfolioWalletReadState()], prices: PortfolioPriceSource())
@@ -778,6 +908,21 @@ final class PortfolioReadStoreTests: XCTestCase {
         let tooLong = String(repeating: "a", count: 8 * 1024 * 1024)
         store.save(reads: [:], prices: PortfolioPriceSource(usd: [tooLong: 1]))
         XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+    }
+
+    func testSmallerSaveRestoresTheRosterAfterAnOversizedWrite() throws {
+        let cache = PortfolioReadCache(store: PortfolioReadStore(defaults: defaults))
+        let wallet = PortfolioWalletSource(id: "kept", name: "Kept", order: 0, isSelected: true,
+                                           visibleAssetIds: nil, orderedAssetIds: nil, addresses: [:])
+        cache.updateWallets([wallet])
+        cache.prices.usd = [String(repeating: "x", count: 8 * 1024 * 1024): 1]
+        cache.save()
+        XCTAssertNil(defaults.object(forKey: PortfolioReadStore.key))
+        cache.prices.usd = ["token": 2]
+        cache.save()
+        let stored = try XCTUnwrap(PortfolioReadStore(defaults: defaults).load())
+        XCTAssertEqual(stored.wallets.first?.id, wallet.id)
+        XCTAssertEqual(stored.prices, cache.prices)
     }
 }
 

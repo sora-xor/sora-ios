@@ -79,6 +79,10 @@ struct PortfolioHolding: Hashable {
 
     var id: String { "\(walletId)|\(network.rawValue)|\(token.id)" }
 
+    var hasTransferableBalance: Bool {
+        amount.isFinite && transferable.isFinite && transferable > 0 && transferable <= amount
+    }
+
     /// Reserved, frozen or bonded: everything that is counted but cannot move now.
     var locked: Decimal { max(0, amount - transferable) }
 }

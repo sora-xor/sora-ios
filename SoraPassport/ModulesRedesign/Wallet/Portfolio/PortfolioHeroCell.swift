@@ -7,7 +7,16 @@ import UIKit
 /// The hero row: sky, scope chip and the glass card with the total.
 final class PortfolioHeroItem: NSObject {
     var model: PortfolioHeroModel? {
-        didSet { if model != oldValue { onModelChange?() } }
+        didSet {
+            if let model, var previous = oldValue, previous.chipText != model.chipText {
+                previous.chipText = model.chipText
+                if previous == model {
+                    onAgeChange?(model)
+                    return
+                }
+            }
+            if model != oldValue { onModelChange?() }
+        }
     }
 
     /// The line of the total over time. Nil while there is nothing to draw.
@@ -50,6 +59,7 @@ final class PortfolioHeroItem: NSObject {
     var onHeightChange: (() -> Void)?
 
     fileprivate var onChartChange: (() -> Void)?
+    fileprivate var onAgeChange: ((PortfolioHeroModel) -> Void)?
     fileprivate var onModelChange: (() -> Void)?
     fileprivate var onVisibilityChange: ((Bool) -> Void)?
     fileprivate var onScroll: ((CGFloat) -> Void)?
@@ -270,6 +280,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
     func set(item: SoramitsuTableViewItemProtocol, context: SoramitsuTableViewContext?) {
         guard let item = item as? PortfolioHeroItem else { return }
         self.item?.onModelChange = nil
+        self.item?.onAgeChange = nil
         self.item?.onChartChange = nil
         self.item?.onVisibilityChange = nil
         self.item?.onScroll = nil
@@ -277,6 +288,7 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         item.onScroll = { [weak self] offset in self?.sky.setScroll(offset: offset) }
         sky.setScroll(offset: item.scrollOffset)
         item.onModelChange = { [weak self] in self?.reload(animated: true) }
+        item.onAgeChange = { [weak self] in self?.updateAge($0) }
         item.onChartChange = { [weak self] in self?.chartDidChange() }
         item.onVisibilityChange = { [weak self] visible in
             self?.parallax.setHeroVisible(visible)
@@ -303,6 +315,12 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         }
     }
 
+    private func updateAge(_ model: PortfolioHeroModel) {
+        chip.configure(text: model.chipText, tone: model.chipTone)
+        chip.isHidden = model.isLoading || model.chipText.isEmpty
+        totalLabel.accessibilityLabel = model.accessibilityTotal
+    }
+
     private func reload(animated: Bool) {
         guard let item, let model = item.model else { return }
         let tokens = PortfolioTheme.tokens
@@ -312,11 +330,8 @@ final class PortfolioHeroCell: SoramitsuTableViewCell, SoramitsuTableViewCellPro
         sky.overhang = item.skyOverhang
 
         scopeButton.configure(title: model.scopeTitle, icon: model.scopeIcon, enabled: model.canChangeScope)
-        chip.configure(text: model.chipText, tone: model.chipTone)
-        chip.isHidden = model.isLoading || model.chipText.isEmpty
-
         showTotal(animated: animated)
-        totalLabel.accessibilityLabel = model.accessibilityTotal
+        updateAge(model)
         showChange()
 
         captionButton.isHidden = model.caption == nil

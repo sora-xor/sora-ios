@@ -712,6 +712,63 @@ final class PortfolioViewModelTests: XCTestCase {
         XCTAssertEqual(source.stopped, 1)
     }
 
+    func testAgeTicksMatchFullRendersWithoutRebuildingTokenRows() throws {
+        let source = PortfolioFakeSource(PortfolioFixtures.snapshot())
+        var now = Date(timeIntervalSince1970: 1_031)
+        let model = PortfolioViewModel(dataSource: source, preferences: PortfolioPreferences(defaults: defaults),
+                                       now: { now })
+        var headers: [PortfolioHeroModel] = []
+        var fullRenders = 0
+        model.onRender = { _ in fullRenders += 1 }
+        model.onAgeChange = { headers.append($0) }
+        model.viewWillAppear()
+        model.viewWillAppear()
+        XCTAssertEqual(source.started, 1)
+        let original = try XCTUnwrap(model.render)
+        now.addTimeInterval(30)
+        model.refreshAge()
+        let expected = PortfolioPresenter.render(source.snapshot, state: model.state, store: PortfolioMemorySlots(), now: now)
+        XCTAssertEqual(model.render, expected)
+        XCTAssertEqual(headers, [expected.hero])
+        XCTAssertEqual(model.render?.list, original.list)
+        XCTAssertTrue(expected.hero.accessibilityTotal.hasSuffix("LIVE · 1m"))
+        now.addTimeInterval(15)
+        model.refreshAge()
+        XCTAssertEqual(headers.count, 1, "The displayed minute is unchanged")
+        XCTAssertEqual(fullRenders, 1)
+        model.viewDidDisappear()
+        now.addTimeInterval(60)
+        model.refreshAge()
+        XCTAssertEqual(model.render, expected)
+    }
+
+    func testWalletAgesAndLoadingChipsSurviveTicksAndNewSnapshots() throws {
+        var loading = PortfolioSnapshot.empty
+        loading.isLoading = true
+        let source = PortfolioFakeSource(loading)
+        var now = Date(timeIntervalSince1970: 1_031)
+        let model = PortfolioViewModel(dataSource: source, preferences: PortfolioPreferences(defaults: defaults),
+                                       now: { now })
+        model.viewWillAppear()
+        defer { model.viewDidDisappear() }
+        model.refreshAge()
+        XCTAssertEqual(model.render?.hero.chipText, "")
+        source.publish(PortfolioFixtures.snapshot(freshnessB: .saved(Date(timeIntervalSince1970: 900))))
+        now.addTimeInterval(60)
+        model.refreshAge()
+        XCTAssertEqual(model.render?.hero.chipText, "SAVED · 3m")
+        model.selectLens(.wallets)
+        let old = try XCTUnwrap(model.render?.list)
+        now.addTimeInterval(60)
+        model.refreshAge()
+        XCTAssertNotEqual(model.render?.list, old)
+        XCTAssertEqual(model.render?.list.rows.first { $0.key == "B" }?.detail, "SAVED · 4m")
+        model.selectScope(.wallet("A"))
+        now.addTimeInterval(60)
+        model.refreshAge()
+        XCTAssertEqual(model.render?.hero.chipText, "LIVE · 3m")
+    }
+
     func testTransferableChangeUpdatesDetailWhileTheDashboardStaysEqual() throws {
         let original = PortfolioFixtures.snapshot()
         let (viewModel, source) = makeViewModel(original)
@@ -738,6 +795,23 @@ final class PortfolioViewModelTests: XCTestCase {
     func testSwappableHoldings() {
         let (viewModel, _) = makeViewModel()
         XCTAssertEqual(Set(viewModel.swappableHoldings.map(\.token.symbol)), ["XOR", "ETH"])
+    }
+
+    func testSwapPickerKeepsValueOrderAndSkipsInvalidOrOutOfScopeBalances() {
+        let base = PortfolioFixtures.snapshot()
+        let tooLarge = PortfolioFixtures.holding("A", .sora2, PortfolioFixtures.pswap, "1", transferable: "2")
+        let locked = PortfolioFixtures.holding("B", .sora2, PortfolioFixtures.val, "700", transferable: "0")
+        let orphan = PortfolioFixtures.holding("missing", .sora2, PortfolioFixtures.eth, "100")
+        let snapshot = PortfolioSnapshot(wallets: base.wallets, holdings: base.holdings + [tooLarge, locked, orphan],
+                                         networks: base.networks, swapsAvailable: true,
+                                         swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+        let (model, _) = makeViewModel(snapshot)
+        XCTAssertEqual(model.swappableHoldings, [base.holdings[5], base.holdings[0], base.holdings[4]])
+        XCTAssertNil(model.holding(orphan.id))
+        XCTAssertNil(model.holding(base.holdings[2].id))
+        model.selectScope(.wallet("B"))
+        XCTAssertEqual(model.swappableHoldings, [base.holdings[5], base.holdings[4]])
+        XCTAssertNil(model.holding(base.holdings[0].id))
     }
 
     func testHandoffInboxOnlyRunsForTheWalletItWasMadeFor() {

@@ -130,6 +130,7 @@ enum PortfolioRoute: Equatable {
 @MainActor
 final class PortfolioViewModel {
     var onRender: ((PortfolioRender) -> Void)?
+    var onAgeChange: ((PortfolioHeroModel) -> Void)?
     var onDetailChange: (() -> Void)?
     var onRoute: ((PortfolioRoute) -> Void)?
 
@@ -175,15 +176,39 @@ final class PortfolioViewModel {
 
     // MARK: Lifecycle
 
+    deinit { ticker?.invalidate() }
+
     func viewWillAppear() {
+        guard !isVisible else { return }
         isVisible = true
+        let hadRender = render != nil
         dataSource.start()
-        update()
-        ticker?.invalidate()
+        // A source can synchronously deliver its first snapshot during start().
+        if hadRender || render == nil { update() }
         // Ages ("LIVE · 31s") move on without new reads; nothing is animated.
         ticker = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.update() }
+            Task { @MainActor in self?.refreshAge() }
         }
+    }
+
+    /// Without a new snapshot only the clock has advanced. Wallet rows have
+    /// their own ages and a saved-price caption can change at midnight.
+    func refreshAge() {
+        guard isVisible, var current = render else { return }
+        let snapshot = dataSource.snapshot
+        guard state.lens != .wallets, snapshot.pricesAsOf == nil else {
+            update()
+            return
+        }
+        guard current.hero.chipTone == .live || current.hero.chipTone == .saved,
+              !current.hero.chipText.isEmpty else { return }
+        let wallets = PortfolioAggregator.wallets(in: snapshot, scope: state.scope)
+        let freshness = PortfolioFreshnessPolicy.combined(wallets.map(\.freshness))
+        let chip = PortfolioPresenter.chip(freshness, now: now())
+        guard chip.text != current.hero.chipText else { return }
+        current.hero.chipText = chip.text
+        render = current
+        if let onAgeChange { onAgeChange(current.hero) } else { onRender?(current) }
     }
 
     func viewDidDisappear() {
@@ -324,7 +349,11 @@ final class PortfolioViewModel {
     }
 
     func holding(_ id: String) -> PortfolioHolding? {
-        dataSource.snapshot.holdings.first { $0.id == id }
+        let snapshot = dataSource.snapshot
+        guard let holding = snapshot.holdings.first(where: { $0.id == id }),
+              state.scope.contains(walletId: holding.walletId), snapshot.wallet(holding.walletId) != nil,
+              !holding.isHidden, !holding.isBlacklisted, holding.amount.isFinite, holding.amount > 0 else { return nil }
+        return holding
     }
 
     /// Wallets in scope for the Send and Receive pickers (selected first).
@@ -338,9 +367,6 @@ final class PortfolioViewModel {
 
     /// Holdings that can be swapped now.
     var swappableHoldings: [PortfolioHolding] {
-        let snapshot = dataSource.snapshot
-        return PortfolioAggregator.visibleHoldings(snapshot, scope: state.scope).filter {
-            PortfolioReadiness.canSwap($0, in: snapshot)
-        }
+        PortfolioAggregator.swappableHoldings(dataSource.snapshot, scope: state.scope)
     }
 }

@@ -229,6 +229,23 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
     let alert = try shown(UIAlertController.self, f)
     XCTAssertEqual(alert.message, HashiBridgeL10n.unreachable)
   }
+  func testQuickSwapOpensAnEmptyWalletOnlyWhenSwapsAreAvailable() throws {
+    let base = PortfolioFixtures.snapshot()
+    func emptyWallet(swapsAvailable: Bool) -> PortfolioSnapshot {
+      PortfolioSnapshot(
+        wallets: [base.wallets[0]], holdings: [], networks: base.networks, swapsAvailable: swapsAvailable,
+        swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+    }
+    let disabled = make(snapshot: emptyWallet(swapsAvailable: false))
+    disabled.coordinator.quickAction(.swap)
+    XCTAssertTrue(disabled.router.routes.isEmpty)
+    XCTAssertFalse(try shown(UIAlertController.self, disabled).message?.isEmpty ?? true)
+
+    let enabled = make(snapshot: emptyWallet(swapsAvailable: true))
+    enabled.coordinator.quickAction(.swap)
+    XCTAssertEqual(enabled.router.routes, [.swap(from: WalletAssetId.xor.rawValue, to: "")])
+    XCTAssertTrue(enabled.host.shown.isEmpty)
+  }
   /// Each picker row prices the amount it shows: 20 of 100 XOR transferable at $2 is $40, not $200.
   func testHoldingPickerPricesTheTransferableAmountItShows() throws {
     PortfolioFormat.locale = Locale(identifier: "en_US")
@@ -281,6 +298,62 @@ final class PortfolioCoordinatorFlowTests: XCTestCase {
     f.coordinator.showMove(holdingId: "missing")
     f.coordinator.showSwap(holdingId: "missing")
     XCTAssertTrue(f.host.shown.isEmpty)
+  }
+  func testMoveRechecksBalanceRecipientAndWalletAfterSheetOpens() throws {
+    let f = make()
+    let base = f.source.snapshot
+    let shown = base.holdings[0]
+    f.coordinator.showMove(holdingId: shown.id)
+    let sheet = try self.shown(PortfolioMoveSheet.self, f)
+    let destination = try XCTUnwrap(sheet.destinations.first)
+    func review(_ amount: PortfolioAmountChoice) {
+      f.coordinator.reviewMove(from: shown, to: destination, amount: amount, selectedWhenShown: "A")
+    }
+    let reduced = PortfolioFixtures.holding("A", .sora2, shown.token, "100", transferable: "3")
+    f.source.snapshot = PortfolioSnapshot(
+      wallets: base.wallets, holdings: [reduced], networks: base.networks, swapsAvailable: true,
+      swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+    review(.exact(4))
+    review(.max)
+    review(.exact(0))
+    f.switcher.selectedWalletId = "B"
+    review(.exact(1))
+    f.switcher.selectedWalletId = "A"
+    f.source.snapshot = PortfolioSnapshot(
+      wallets: [base.wallets[0]], holdings: [reduced], networks: base.networks, swapsAvailable: true,
+      swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+    review(.exact(1))
+    XCTAssertTrue(f.router.routes.isEmpty)
+    XCTAssertTrue(f.switcher.requests.isEmpty)
+    f.source.snapshot = base
+    review(.exact(1))
+    XCTAssertEqual(f.router.routes, [.send(assetId: shown.token.id, recipient: destination.address, amount: .exact(1))])
+  }
+  func testSwapRechecksEligibilityAfterSheetOpens() throws {
+    let f = make()
+    let base = f.source.snapshot
+    let source = base.holdings[0]
+    f.coordinator.showSwap(holdingId: source.id)
+    let sheet = try shown(PortfolioSwapSheet.self, f)
+    let target = try XCTUnwrap(sheet.targets.first)
+    func open(_ id: String) {
+      f.coordinator.openSwap(holdingId: source.id, targetId: id, selectedWhenShown: "A")
+    }
+    open(source.token.id)
+    f.switcher.selectedWalletId = "B"
+    open(target.id)
+    f.switcher.selectedWalletId = "A"
+    let locked = PortfolioFixtures.holding("A", .sora2, source.token, "1", transferable: "0")
+    f.source.snapshot = PortfolioSnapshot(
+      wallets: base.wallets, holdings: [locked], networks: base.networks, swapsAvailable: true,
+      swapDisclaimerAccepted: true, liveNetworks: base.liveNetworks)
+    open(target.id)
+    f.coordinator.detailAction(.send, holdingId: locked.id)
+    XCTAssertTrue(f.router.routes.isEmpty)
+    XCTAssertTrue(f.switcher.requests.isEmpty)
+    f.source.snapshot = base
+    open(target.id)
+    XCTAssertEqual(f.router.routes, [.swap(from: source.token.id, to: target.id)])
   }
   func testSwapTargetsExcludeTheSourceAndRetainKnownSymbols() throws {
     let f = make()

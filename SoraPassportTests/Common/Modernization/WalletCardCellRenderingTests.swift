@@ -1,3 +1,4 @@
+import SoraFoundation
 import SoraUIKit
 // SPDX-License-Identifier: Apache-2.0
 import UIKit
@@ -394,14 +395,149 @@ import XCTest
         XCTAssertEqual(selected, [.wallets]); XCTAssertEqual(oldCalls, 0)
         XCTAssertEqual(descendants(UIButton.self, control).count, 2)
     }
-    private func row(_ kind: PortfolioRow.Kind = .token) -> PortfolioRow {
-        PortfolioRow(key: "token", kind: kind, icon: .token(id: "token", symbol: "XOR", icon: nil), title: "XOR", change: nil,
-            direction: .flat, subtitle: "SORA", walletDots: [], value: "2 XOR", detail: "$10", tag: nil,
-            isExpandable: true, isExpanded: false, children: [], link: nil, accessibilityLabel: "XOR, 2 XOR, $10, SORA")
+    private func row(_ kind: PortfolioRow.Kind = .token, key: String = "token", amount: Int = 2,
+                     icon: String? = nil, children: [PortfolioChildRow] = [], link: String? = nil) -> PortfolioRow {
+        PortfolioRow(key: key, kind: kind, icon: .token(id: key, symbol: "XOR", icon: icon), title: "XOR", change: nil,
+            direction: .flat, subtitle: "SORA", walletDots: [], value: "\(amount) XOR", detail: "$10", tag: nil,
+            isExpandable: true, isExpanded: !children.isEmpty, children: children, link: link,
+            accessibilityLabel: "XOR, \(amount) XOR, $10, SORA")
     }
     private func child() -> PortfolioChildRow {
         PortfolioChildRow(key: "holding", icon: .network(.sora2), title: "SORA", subtitle: "Wallet", walletSlot: .slot(0),
             value: "2 XOR", detail: "$10", tag: nil, target: .holding("holding"), accessibilityLabel: "SORA, Wallet, 2 XOR, $10")
+    }
+    private func list(_ rows: [PortfolioRow]) -> PortfolioListModel {
+        .init(lenses: [.tokens], lens: .tokens, rows: rows, emptyText: nil)
+    }
+    func testOneChangedBalanceOnlyReconfiguresOneOfOneHundredRows() throws {
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil), item = PortfolioListItem()
+        var rows = (0..<100).map { row(key: "token-\($0)") }
+        item.model = list(rows)
+        cell.set(item: item, context: nil)
+        let views = try XCTUnwrap(cell.accessibilityElements).compactMap { $0 as? PortfolioRowView }
+        XCTAssertEqual(views.count, rows.count)
+        // Each configure creates fresh VoiceOver actions, even when it reuses the same view.
+        let actions = try views.map { try XCTUnwrap($0.accessibilityCustomActions?.first) }
+        rows[50] = row(key: "token-50", amount: 3)
+        item.model = list(rows)
+        let updated = try XCTUnwrap(cell.accessibilityElements).compactMap { $0 as? PortfolioRowView }
+        XCTAssertTrue(updated.elementsEqual(views, by: ===))
+        XCTAssertEqual(views.indices.filter { views[$0].accessibilityCustomActions?.first !== actions[$0] }, [50])
+        let changed = try XCTUnwrap(views.dropFirst(50).first)
+        XCTAssertEqual(changed.accessibilityLabel, rows[50].accessibilityLabel)
+        _ = try shownLabel("3 XOR", in: changed)
+        var taps = [PortfolioRow]()
+        item.onRow = { taps.append($0) }
+        item.onRowAction = { row, _ in taps.append(row) }
+        views.first?.sendActions(for: .touchUpInside)
+        changed.sendActions(for: .touchUpInside)
+        let action = try XCTUnwrap(changed.accessibilityCustomActions?.first)
+        XCTAssertEqual(action.actionHandler?(action), true)
+        XCTAssertEqual(taps, [rows[0], rows[50], rows[50]])
+    }
+    func testReorderingUpdatesTheFirstSeparatorAndVoiceOverOrder() throws {
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil), item = PortfolioListItem()
+        let a = row(key: "a"), b = row(key: "b", amount: 3)
+        item.model = list([a, b])
+        cell.set(item: item, context: nil)
+        let before = try XCTUnwrap(cell.accessibilityElements).compactMap { $0 as? PortfolioRowView }
+        let first = try XCTUnwrap(before.first), last = try XCTUnwrap(before.last)
+        let stack = try XCTUnwrap(first.superview as? UIStackView)
+        item.model = list([b, a])
+        XCTAssertEqual(stack.arrangedSubviews.compactMap { $0 as? PortfolioRowView }, [last, first])
+        XCTAssertEqual(cell.accessibilityElements?.compactMap { $0 as? PortfolioRowView }, [last, first])
+        XCTAssertEqual(descendants(LitEngravedLine.self, last).first?.isHidden, true)
+        XCTAssertEqual(descendants(LitEngravedLine.self, first).first?.isHidden, false)
+    }
+    func testUnchangedExpandedRowKeepsItsWellAndUpdatesItsLinkBeforeCollapse() throws {
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil), item = PortfolioListItem()
+        item.model = list([row(), row(key: "other")])
+        cell.set(item: item, context: nil)
+        let open = row(children: [child()], link: "Open")
+        item.model = list([open, row(key: "other")])
+        let well = try XCTUnwrap(descendants(PortfolioWellView.self, cell).first)
+        let holding = try XCTUnwrap(well.elements.first as? PortfolioChildRowView)
+        let button = try XCTUnwrap(well.elements.last as? UIButton)
+        item.model = list([open, row(key: "other", amount: 3)])
+        XCTAssertTrue(descendants(PortfolioWellView.self, cell).first === well)
+        XCTAssertTrue(well.elements.first === holding)
+        let changed = row(children: [child()], link: "Open wallet")
+        item.model = list([changed, row(key: "other", amount: 3)])
+        var links = [PortfolioRow](), children = [PortfolioChildRow]()
+        item.onLink = { links.append($0) }
+        item.onChild = { children.append($0) }
+        button.sendActions(for: .touchUpInside)
+        holding.sendActions(for: .touchUpInside)
+        XCTAssertEqual(links, [changed])
+        XCTAssertEqual(children, [child()])
+        let elements = try XCTUnwrap(cell.accessibilityElements as? [UIView])
+        XCTAssertEqual(Array(elements.dropFirst(2).prefix(2)), [holding, button])
+        item.model = list([row(), row(key: "other", amount: 3)])
+        XCTAssertNil(well.superview)
+        XCTAssertTrue(cell.accessibilityElements?.compactMap { $0 as? PortfolioChildRowView }.isEmpty == true)
+    }
+    func testRebindingAndPaletteChangesRefreshEvenIdenticalRows() throws {
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil)
+        let old = PortfolioListItem(), new = PortfolioListItem()
+        old.model = list([row()])
+        new.model = old.model
+        old.onRow = { _ in XCTFail("Tapped the previous item") }
+        cell.set(item: old, context: nil)
+        let view = try XCTUnwrap(descendants(PortfolioRowView.self, cell).first)
+        view.accessibilityCustomActions = nil
+        cell.set(item: new, context: nil)
+        XCTAssertEqual(view.accessibilityCustomActions?.count, 3)
+        view.accessibilityCustomActions = nil
+        cell.styleDidChange(options: .palette)
+        XCTAssertEqual(view.accessibilityCustomActions?.count, 3)
+        var taps = [PortfolioRow]()
+        new.onRow = { taps.append($0) }
+        old.model = list([])
+        view.sendActions(for: .touchUpInside)
+        XCTAssertEqual(taps, [row()])
+    }
+    func testLanguageAndDynamicTypeChangesRefreshAnUnchangedRow() throws {
+        let language = LocalizationManager.shared.selectedLocalization
+        defer { LocalizationManager.shared.selectedLocalization = language }
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil), item = PortfolioListItem()
+        item.model = list([row(), row(key: "other")])
+        cell.set(item: item, context: nil)
+        let view = try XCTUnwrap(cell.accessibilityElements?.compactMap { $0 as? PortfolioRowView }.first)
+        view.accessibilityCustomActions = nil
+        LocalizationManager.shared.selectedLocalization = language == "ja" ? "en" : "ja"
+        item.model = list([row(), row(key: "other", amount: 3)])
+        XCTAssertEqual(view.accessibilityCustomActions?.first?.name, PortfolioStrings.whereItLives)
+        if #available(iOS 17.0, *) {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+            window.rootViewController = UIViewController()
+            cell.frame = window.bounds
+            window.rootViewController?.view.addSubview(cell)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let main = try XCTUnwrap(view.subviews.compactMap { $0 as? UIStackView }.first)
+            view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            view.updateTraitsIfNeeded()
+            item.model = list([row(), row(key: "other", amount: 4)])
+            XCTAssertEqual(main.axis, .vertical)
+            view.traitOverrides.preferredContentSizeCategory = .large
+            view.updateTraitsIfNeeded()
+            item.model = list([row(), row(key: "other", amount: 5)])
+            XCTAssertEqual(main.axis, .horizontal)
+        }
+    }
+    func testIconOnlyChangeReplacesTheLetterFallback() throws {
+        let cell = PortfolioListCell(style: .default, reuseIdentifier: nil), item = PortfolioListItem()
+        item.model = list([row()])
+        cell.set(item: item, context: nil)
+        let icon = try XCTUnwrap(descendants(PortfolioTokenIconView.self, cell).first)
+        let image = try XCTUnwrap(descendants(UIImageView.self, icon).first)
+        XCTAssertTrue(image.isHidden)
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData {
+            $0.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        item.model = list([row(icon: "data:image/png;base64," + data.base64EncodedString())])
+        XCTAssertFalse(image.isHidden)
+        XCTAssertNotNil(image.image)
     }
     func testTokenAccessibilityActionsKeepTheirDistinctIntent() throws {
         let view = PortfolioRowView(); view.configure(row(), showsSeparator: false)

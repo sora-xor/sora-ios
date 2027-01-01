@@ -62,7 +62,7 @@ struct PortfolioHeroModel: Equatable {
     let changePercent: String?
     let direction: PortfolioChangeDirection
     let caption: String?
-    let chipText: String
+    var chipText: String
     let chipTone: PortfolioChipTone
     let unreachable: [PortfolioNetwork]
     let sky: PortfolioSkyModel
@@ -70,7 +70,10 @@ struct PortfolioHeroModel: Equatable {
     let isEmpty: Bool
     /// The first read is running and nothing is known yet: a dash for the total, no chip.
     let isLoading: Bool
-    let accessibilityTotal: String
+    let accessibilityBalance: String
+    var accessibilityTotal: String {
+        isLoading ? accessibilityBalance : accessibilityBalance + ". " + chipText
+    }
 }
 
 struct PortfolioChildRow: Equatable {
@@ -133,7 +136,7 @@ struct PortfolioListModel: Equatable {
 struct PortfolioRender: Equatable {
     /// The chart ends at this exact value, before the hero rounds it for display.
     let total: Decimal
-    let hero: PortfolioHeroModel
+    var hero: PortfolioHeroModel
     let list: PortfolioListModel
 }
 
@@ -292,7 +295,7 @@ enum PortfolioPresenter {
                                       caption: nil, chipText: "", chipTone: chip.tone, unreachable: [],
                                       sky: PortfolioSkyModel(),
                                       legend: [], isEmpty: false, isLoading: true,
-                                      accessibilityTotal: PortfolioStrings.text("Total balance") + ", " +
+                                      accessibilityBalance: PortfolioStrings.text("Total balance") + ", " +
                                           PortfolioStrings.readingBalances)
         }
         var spoken = "\(PortfolioStrings.text("Total balance")), \(parts.whole)\(parts.fraction)"
@@ -300,8 +303,6 @@ enum PortfolioPresenter {
             spoken += ". " + PortfolioStrings.format("%@, %@ in 24 hours", changeAmount, changePercent)
         }
         if let caption { spoken += ". " + caption }
-        spoken += ". " + chip.text
-
         return PortfolioHeroModel(scopeTitle: scopeTitle,
                                   scopeIcon: scopeIcon,
                                   canChangeScope: !snapshot.wallets.isEmpty,
@@ -319,7 +320,7 @@ enum PortfolioPresenter {
                                   legend: legend,
                                   isEmpty: isEmpty,
                                   isLoading: false,
-                                  accessibilityTotal: spoken)
+                                  accessibilityBalance: spoken)
     }
 
     /// A scope's total for a row or a sheet.
