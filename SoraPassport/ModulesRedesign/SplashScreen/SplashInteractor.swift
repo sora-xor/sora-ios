@@ -983,7 +983,7 @@ final class SplashInteractor: SplashInteractorProtocol {
                     WalletStartupDiagnostic.record(error, phase: .selectedAccount, settings: self.settings)
                     if self.repeatChecksOnceAfterStartupFailure() { return }
                 }
-                self?.presenter.setupComplete()
+                self?.presenter.setupComplete(hasSelectedAccount: false)
             }
         }
     }
@@ -1009,7 +1009,7 @@ final class SplashInteractor: SplashInteractorProtocol {
 
     private func completeSplashOnMain() {
         DispatchQueue.main.async { [weak self] in
-            self?.presenter.setupComplete()
+            self?.presenter.setupComplete(hasSelectedAccount: false)
         }
     }
 
@@ -1057,7 +1057,7 @@ final class SplashInteractor: SplashInteractorProtocol {
                         hasSelectedAccount: selectedAccount != nil,
                         network: self.network
                     )
-                    self.presenter.setupComplete()
+                    self.presenter.setupComplete(hasSelectedAccount: selectedAccount != nil)
                 }
             } catch {
                 settings.setWalletMigrationRecovery(
@@ -1071,7 +1071,7 @@ final class SplashInteractor: SplashInteractorProtocol {
                 )
                 if self.repeatChecksOnceAfterStartupFailure() { return }
                 DispatchQueue.main.async {
-                    self.presenter.setupComplete()
+                    self.presenter.setupComplete(hasSelectedAccount: false)
                 }
             }
         }

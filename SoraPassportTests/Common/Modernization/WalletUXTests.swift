@@ -697,6 +697,96 @@ final class WalletUXTests: XCTestCase {
     }
 
     @MainActor
+    func testRestoredWalletReadyBeforeAppearanceShowsTheLandedMarkAndRoutesOnce() throws {
+        let previousEffects = FxPolicy.reduceEffects
+        FxPolicy.reduceEffects = false
+        defer { FxPolicy.reduceEffects = previousEffects }
+        let controller = SplashViewController()
+        var routes = 0
+        controller.finishStartup(hasSelectedAccount: true) { routes += 1 }
+        controller.finishStartup(hasSelectedAccount: false) { XCTFail("Duplicate readiness") }
+        XCTAssertNil(controller.flight)
+        XCTAssertEqual(routes, 0)
+
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        let still = try XCTUnwrap(controller.flight as? SacredRingsView)
+        XCTAssertEqual(still.phase, .arrived)
+        XCTAssertEqual(routes, 1)
+        controller.showStorageSpaceRetry { XCTFail("Late prompt") }
+        controller.finishStartup(hasSelectedAccount: true) { XCTFail("Already routed") }
+        XCTAssertEqual(still.phase, .arrived)
+    }
+
+    @MainActor
+    func testRestoredWalletEndsTheRunningIntroAsSoonAsSetupCompletes() throws {
+        try XCTSkipIf(FxPolicy.current.reduceMotion, "The system has disabled the intro")
+        let previousEffects = FxPolicy.reduceEffects
+        let previousScene = SacredTenmonView.isEnabled
+        FxPolicy.reduceEffects = false
+        SacredTenmonView.isEnabled = false
+        defer {
+            FxPolicy.reduceEffects = previousEffects
+            SacredTenmonView.isEnabled = previousScene
+        }
+        let controller = SplashViewController()
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        let rings = try XCTUnwrap(controller.flight as? SacredRingsView)
+        XCTAssertEqual(rings.phase, .intro)
+        var routes = 0
+        controller.finishStartup(hasSelectedAccount: true) {
+            XCTAssertEqual(rings.phase, .arrived)
+            routes += 1
+            controller.finishStartup(hasSelectedAccount: true) { XCTFail("Reentrant readiness") }
+        }
+        XCTAssertEqual(routes, 1)
+        XCTAssertNil(rings.layer.sublayers?.first { !($0.animationKeys() ?? []).isEmpty })
+    }
+
+    @MainActor
+    func testRestoredWalletWaitingOnTheRingsSkipsTheOutro() async throws {
+        try XCTSkipIf(FxPolicy.current.reduceMotion, "The system has disabled the intro")
+        let previousEffects = FxPolicy.reduceEffects
+        let previousScene = SacredTenmonView.isEnabled
+        FxPolicy.reduceEffects = false
+        SacredTenmonView.isEnabled = false
+        defer {
+            FxPolicy.reduceEffects = previousEffects
+            SacredTenmonView.isEnabled = previousScene
+        }
+        let controller = SplashViewController()
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        let rings = try XCTUnwrap(controller.flight as? SacredRingsView)
+        try await waitForWalletOpening { rings.phase == .holding }
+        XCTAssertEqual(rings.phase, .holding)
+        var routes = 0
+        controller.finishStartup(hasSelectedAccount: true) { routes += 1 }
+        XCTAssertEqual(routes, 1)
+        XCTAssertEqual(rings.phase, .arrived)
+    }
+
+    @MainActor
+    func testRestoredWalletRequiresFreshReadinessAfterStorageRetry() throws {
+        let controller = SplashViewController()
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        var retries = 0
+        controller.showStorageSpaceRetry { retries += 1 }
+        controller.finishStartup(hasSelectedAccount: true) { XCTFail("The prompt still blocks routing") }
+        let retry = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+            $0.accessibilityIdentifier == "wallet-upgrade-storage-retry"
+        })
+        retry.sendActions(for: .touchUpInside)
+        XCTAssertEqual(retries, 1)
+        var routes = 0
+        controller.finishStartup(hasSelectedAccount: true) { routes += 1 }
+        XCTAssertEqual(routes, 1)
+        XCTAssertFalse(retry.isDescendant(of: controller.view))
+    }
+
+    @MainActor
     func testFastStartupStillSpreadsTheRingsBeforeLeaving() async throws {
         let previousTheme = SoramitsuUI.shared.themeMode
         let previousEffects = FxPolicy.reduceEffects
@@ -716,7 +806,7 @@ final class WalletUXTests: XCTestCase {
         var completions = 0
         let start = CACurrentMediaTime()
         // Startup may be ready even before UIKit displays its root controller.
-        controller.animate(duration: 2) { completions += 1; finished.fulfill() }
+        controller.finishStartup(hasSelectedAccount: false) { completions += 1; finished.fulfill() }
         XCTAssertEqual(completions, 0)
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -733,7 +823,7 @@ final class WalletUXTests: XCTestCase {
                              SacredTenmonScene.introDuration + SacredTenmonScene.outroDuration - 0.1)
         XCTAssertEqual(rings.phase, .arrived)
         XCTAssertEqual(completions, 1)
-        controller.animate(duration: 2) { XCTFail("Duplicate readiness must not navigate twice") }
+        controller.finishStartup(hasSelectedAccount: false) { XCTFail("Duplicate readiness must not navigate twice") }
     }
 
     @MainActor
@@ -773,7 +863,7 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(plain.frame, controller.view.bounds)
         XCTAssertEqual(descendants(controller.view).filter { $0 is SacredTenmonView }.count, 0)
         let finished = expectation(description: "the plain scene carries the mark on")
-        controller.animate(duration: 2) { finished.fulfill() }
+        controller.finishStartup(hasSelectedAccount: false) { finished.fulfill() }
         await fulfillment(of: [finished], timeout: 3)
         XCTAssertEqual(plain.phase, .arrived)
     }
@@ -814,7 +904,7 @@ final class WalletUXTests: XCTestCase {
         // From here on the GPU fails every frame.
         SplashViewController.tracedSceneIsDrawing = { _ in false }
         let finished = expectation(description: "the plain scene carries the mark on")
-        controller.animate(duration: 2) { finished.fulfill() }
+        controller.finishStartup(hasSelectedAccount: false) { finished.fulfill() }
         let plain = try XCTUnwrap(controller.flight as? SacredRingsView, "the plain scene took its place at once")
         XCTAssertEqual(plain.phase, .outro, "and the mark flies off from it")
         XCTAssertEqual(descendants(controller.view).filter { $0 is SacredTenmonView }.count, 0)
@@ -867,7 +957,7 @@ final class WalletUXTests: XCTestCase {
                 let point = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
                 let seen = Seen()
                 try await Task.sleep(nanoseconds: 200_000_000)
-                controller.animate(duration: 2) {
+                controller.finishStartup(hasSelectedAccount: false) {
                     window.rootViewController = next
                     // Right after the hand-over, on the main thread's next turn: the first tap.
                     DispatchQueue.main.async {
@@ -918,7 +1008,7 @@ final class WalletUXTests: XCTestCase {
         XCTAssertEqual(rings.phase, .holding, "It waits with the rings spread")
         let finished = expectation(description: "Ready startup sends the mark on")
         let start = CACurrentMediaTime()
-        controller.animate(duration: 2) { finished.fulfill() }
+        controller.finishStartup(hasSelectedAccount: false) { finished.fulfill() }
         await fulfillment(of: [finished], timeout: 2)
         XCTAssertLessThan(CACurrentMediaTime() - start, 1.5, "Slow startup must not replay the rings")
         XCTAssertEqual(rings.phase, .arrived)
@@ -934,7 +1024,7 @@ final class WalletUXTests: XCTestCase {
         window.rootViewController = controller
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        controller.animate(duration: 2) { XCTFail("Old readiness must not bypass the storage prompt") }
+        controller.finishStartup(hasSelectedAccount: false) { XCTFail("Old readiness must not bypass the storage prompt") }
         try await Task.sleep(nanoseconds: 200_000_000)
         var retries = 0
         controller.showStorageSpaceRetry { retries += 1 }
@@ -945,7 +1035,7 @@ final class WalletUXTests: XCTestCase {
         retry.sendActions(for: .touchUpInside)
         XCTAssertEqual(retries, 1)
         let finished = expectation(description: "Only fresh readiness leaves the storage retry")
-        controller.animate(duration: 2) { finished.fulfill() }
+        controller.finishStartup(hasSelectedAccount: false) { finished.fulfill() }
         await fulfillment(of: [finished], timeout: 2)
     }
 
@@ -972,7 +1062,7 @@ final class WalletUXTests: XCTestCase {
         retry.sendActions(for: .touchUpInside)
         XCTAssertEqual(retries, 1)
         var completions = 0
-        controller.animate(duration: 2) { completions += 1 }
+        controller.finishStartup(hasSelectedAccount: false) { completions += 1 }
         XCTAssertEqual(completions, 1)
         XCTAssertNil(still.layer.sublayers?.first { !($0.animationKeys() ?? []).isEmpty })
     }

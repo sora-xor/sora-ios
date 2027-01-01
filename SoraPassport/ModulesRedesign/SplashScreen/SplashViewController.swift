@@ -27,7 +27,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private var isWaitingForStorage = false
     private enum AnimationPhase { case notStarted, intro, holding, outro, finished }
     private var animationPhase: AnimationPhase = .notStarted
-    private var startupCompletion: (() -> Void)?
+    private var startup: (hasSelectedAccount: Bool, completion: () -> Void)?
     
     /// The launch scene: the mark comes down onto the page and rings of mother of pearl spread out from
     /// under it. They wait there, a pulse running through them, until the wallet is ready; then the mark
@@ -45,8 +45,9 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     /// The launch page: the light page whatever theme is stored, the same as the launch screen before it.
     static let page = SoramitsuThemeType.light.palette.color(.bgPage)
 
-    /// Reduced effects and Reduce Motion show where the mark lands, and nothing moves.
-    private var showsMotion: Bool { !(FxPolicy.reduceEffects || FxPolicy.current.reduceMotion) }
+    private var showsMotion: Bool {
+        startup?.hasSelectedAccount != true && !FxPolicy.reduceEffects && !FxPolicy.current.reduceMotion
+    }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
@@ -149,7 +150,7 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         guard animationPhase == .intro else { return }
         animationPhase = .holding
         replaceTracedSceneIfItIsNotDrawing()
-        if startupCompletion != nil {
+        if startup != nil {
             finishAnimationIfReady()
         } else {
             presenter?.showIsLoading(after: 5.0) { [weak self] in
@@ -212,21 +213,25 @@ class SplashViewController: UIViewController, SplashViewProtocol {
         loaderView.stopAnimating()
     }
     
-    func animate(duration animationDurationBase: Double, completion: @escaping () -> Void) {
-        guard animationPhase != .finished, startupCompletion == nil else { return }
+    func finishStartup(hasSelectedAccount: Bool, completion: @escaping () -> Void) {
+        guard animationPhase != .finished, startup == nil, !isWaitingForStorage else { return }
         loadViewIfNeeded()
         storageRetryView?.removeFromSuperview()
         storageRetryView = nil
-        isWaitingForStorage = false
         hideLoader()
-        // Local startup can finish before the view even appears. The rings still spread first, and
-        // the mark flies off once startup is ready.
-        startupCompletion = completion
-        finishAnimationIfReady()
+        // Only local setup can tell us the wallet was restored. Let the scene run until then.
+        // If we're still waiting for the shader or the rings, end the intro here. A result
+        // before first appearance is consumed by viewDidAppear instead.
+        startup = (hasSelectedAccount, completion)
+        if hasSelectedAccount && animationPhase == .intro {
+            introCompleted()
+        } else {
+            finishAnimationIfReady()
+        }
     }
 
     private func finishAnimationIfReady() {
-        guard animationPhase == .holding, startupCompletion != nil, !isWaitingForStorage else { return }
+        guard animationPhase == .holding, startup != nil, !isWaitingForStorage else { return }
         animationPhase = .outro
         // The GPU may have failed while the rings waited: the mark then flies off from the plain scene.
         replaceTracedSceneIfItIsNotDrawing()
@@ -235,6 +240,9 @@ class SplashViewController: UIViewController, SplashViewProtocol {
                 self?.animationCompleted()
             }
         } else {
+            // showArrival cancels any pending intro completion and keeps the PIN handover still.
+            if flight == nil { install(plainScene()) }
+            flight?.showArrival()
             animationCompleted()
         }
     }
@@ -242,8 +250,8 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     private func animationCompleted() {
         guard animationPhase == .outro else { return }
         animationPhase = .finished
-        let completion = startupCompletion
-        startupCompletion = nil
+        let completion = startup?.completion
+        startup = nil
         let window = view.window
         completion?()
         handOver(in: window)
@@ -269,9 +277,10 @@ class SplashViewController: UIViewController, SplashViewProtocol {
     }
 
     func showStorageSpaceRetry(onRetry: @escaping () -> Void) {
+        guard animationPhase != .finished else { return }
         loadViewIfNeeded()
         isWaitingForStorage = true
-        startupCompletion = nil
+        startup = nil
         animationPhase = .holding
         hideLoader()
         flight?.rest()
