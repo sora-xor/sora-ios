@@ -187,6 +187,31 @@ final class AssetManagerOrderingBoundaryTests: XCTestCase {
         let m = manager(); let values = [wallet("z", symbol: "ZZZ"), wallet("a", symbol: "AAA")]
         XCTAssertEqual(m.sortedAssets(values).map(\.identifier), ["a", "z"])
     }
+    func testCatalogChangesWithTheSameIdsRefreshPrecisionAndDisplayData() {
+        let original = asset("custom", symbol: "A")
+        let saved = ["custom": original]
+        XCTAssertTrue(AssetManager.matchesCatalog(saved, saved))
+        var changed = original
+        changed.precision = 6
+        XCTAssertFalse(AssetManager.matchesCatalog(["custom": changed], saved))
+        changed = original
+        changed.icon = "updated"
+        XCTAssertFalse(AssetManager.matchesCatalog(["custom": changed], saved))
+        changed = original
+        changed.symbol = "B"
+        XCTAssertFalse(AssetManager.matchesCatalog(["custom": changed], saved))
+    }
+    func testVisibleSubsetUsesSavedOrderAndKeepsEqualUnknownSymbolsStable() {
+        let m = manager()
+        let rows = (0..<256).map { asset("t\($0)", symbol: "T", visible: $0.isMultiple(of: 32)) }
+        m.saveAssetList(rows)
+        let unknown = [wallet("b", symbol: "Z"), wallet("c", symbol: "A"), wallet("a", symbol: "Z")]
+        let input = unknown + rows.reversed().map { wallet($0.identifier, symbol: $0.symbol) }
+        XCTAssertEqual(m.sortedAssets(input, onlyVisible: true).map(\.identifier),
+                       rows.filter(\.visible).map(\.identifier) + ["c", "b", "a"])
+        XCTAssertEqual(m.sortedAssets(input, onlyVisible: false).map(\.identifier),
+                       rows.map(\.identifier) + ["c", "b", "a"])
+    }
     func testNewSymbolsFollowTheSavedOrderEvenWhenTheInputIsInterleaved() {
         let m = manager()
         m.saveAssetList([asset(xor, symbol: "XOR"), asset(val, symbol: "VAL")])
@@ -204,6 +229,33 @@ final class AssetManagerOrderingBoundaryTests: XCTestCase {
         let result = AssetManager.arrangedAssets(values, settings: settings)
         XCTAssertEqual(result.map(\.identifier), [val, xor, "new"])
         XCTAssertEqual(result.map(\.visible), [true, false, true])
+    }
+    func testRepeatedCatalogEntriesCannotInflateVisibleCountsOrOverrideTheFirstRow() {
+        let m = manager()
+        let first = asset(val, symbol: "VAL", visible: false)
+        let duplicate = asset(val, symbol: "Other")
+        let list = [first, duplicate, asset(xor, symbol: "XOR")]
+        XCTAssertEqual(AssetManager.arrangedAssets(list, settings: nil).map(\.symbol), ["XOR", "VAL"])
+        m.saveAssetList(list)
+        XCTAssertEqual(m.getAssetList()?.map(\.symbol), ["VAL", "XOR"])
+        XCTAssertEqual(m.visibleCount(), 1)
+        XCTAssertEqual(AssetManager.savedSelection(for: list, keeping: nil).visible, [xor])
+        XCTAssertEqual(m.assetInfo(for: val)?.visible, false)
+    }
+    func testEditsKeepCurrentMetadataAndNeverRestoreRemovedTokens() {
+        let stale = asset("token", symbol: "OLD", visible: false)
+        var live = asset("token", symbol: "CURRENT")
+        live.precision = 6
+        live.icon = "updated"
+        let current = [asset("just-listed", symbol: "NEW"), live]
+        let edited = [asset("removed", symbol: "GONE"), stale, stale]
+        let saved = ManageAssetListViewModel.listToSave(edited: edited, current: current)
+        XCTAssertEqual(saved.map(\.identifier), ["token", "just-listed"])
+        XCTAssertEqual(saved.first?.precision, 6)
+        XCTAssertEqual(saved.first?.symbol, "CURRENT")
+        XCTAssertEqual(saved.first?.icon, "updated")
+        XCTAssertEqual(saved.first?.visible, false)
+        XCTAssertTrue(ManageAssetListViewModel.listToSave(edited: edited, current: []).isEmpty)
     }
     func testMissingRunsFollowTheirSavedPredecessorWhenTheUserReordersAssets() {
         let previous = AccountSettings(visibleAssetIds: [xor, "b", "d"],

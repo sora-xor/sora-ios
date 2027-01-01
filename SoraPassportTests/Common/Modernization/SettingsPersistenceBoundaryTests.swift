@@ -466,6 +466,57 @@ final class NodeMapperPersistenceBoundaryTests: XCTestCase {
             XCTAssertNil(try mapper.transform(entity: row).apikey)
         }
     }
+    private func catalog(_ ids: [String], chainId: String = "catalog") -> ChainModel {
+        let node = ChainNodeModel(url: endpoint.appendingPathComponent(chainId), name: "Fixture", apikey: nil)
+        let chain = ChainModel(chainId: chainId, name: "Fixture", nodes: [node], addressPrefix: 69,
+                               icon: nil, iosMinAppVersion: nil)
+        chain.assets = Set(ids.map { id in
+            let info = AssetInfo(id: id, symbol: id, chainId: chainId, precision: 6, icon: nil,
+                                 displayName: id, visible: false)
+            return ChainAssetModel(assetId: id, type: .normal, asset: info, chain: chain)
+        })
+        return chain
+    }
+    func testCatalogBatchesReusePendingMetadataAndKeepExistingLinks() throws {
+        let context = try context("SubstrateDataModel"), mapper = ChainModelMapper()
+        let row = CDChain(context: context), other = CDChain(context: context)
+        let ids = (0..<503).map { "token-\($0)" }
+        try mapper.populate(entity: row, from: catalog(ids), using: context)
+        let links = try XCTUnwrap(row.assets as? Set<CDChainAsset>)
+        let kept = try XCTUnwrap(links.first { $0.assetId == "token-502" })
+        let removed = try XCTUnwrap(links.first { $0.assetId == "token-0" })
+        try mapper.populate(entity: other, from: catalog(["token-502"], chainId: "other"), using: context)
+        let shared = try XCTUnwrap((other.assets as? Set<CDChainAsset>)?.first)
+        XCTAssertTrue(shared.asset === kept.asset)
+        try context.save()
+        let replacement = catalog(Array(ids.dropFirst()) + ["added"])
+        replacement.assets.first { $0.assetId == "token-502" }?.asset.symbol = "updated"
+        try mapper.populate(entity: row, from: replacement, using: context)
+        let updated = try XCTUnwrap(row.assets as? Set<CDChainAsset>)
+        XCTAssertEqual(updated.count, 503)
+        XCTAssertTrue(updated.contains(kept))
+        XCTAssertTrue(removed.isDeleted)
+        XCTAssertEqual(shared.asset?.symbol, "updated")
+        try context.save()
+        XCTAssertEqual(try context.count(for: NSFetchRequest<CDAssetInfo>(entityName: "CDAssetInfo")), 504)
+        XCTAssertEqual(try mapper.transform(entity: row).assets.count, 503)
+    }
+    func testInvalidCatalogIdentityCannotChangeExistingRows() throws {
+        let context = try context("SubstrateDataModel"), mapper = ChainModelMapper()
+        let row = CDChain(context: context)
+        try mapper.populate(entity: row, from: catalog(["existing"]), using: context)
+        let invalid = catalog(["new"])
+        let link = try XCTUnwrap(invalid.assets.first)
+        link.asset = AssetInfo(id: "existing", symbol: "wrong", chainId: "", precision: 3, icon: nil,
+                               displayName: nil, visible: true)
+        XCTAssertThrowsError(try mapper.populate(entity: row, from: invalid, using: context))
+        link.asset = nil
+        XCTAssertThrowsError(try mapper.populate(entity: row, from: invalid, using: context))
+        let existing = try XCTUnwrap((row.assets as? Set<CDChainAsset>)?.first)
+        XCTAssertEqual(existing.asset?.symbol, "existing")
+        existing.assetId = "different"
+        XCTAssertTrue(try mapper.transform(entity: row).assets.isEmpty)
+    }
     func testChainOptionsAndExternalServicesAreReadFromThePersistedRecord() throws {
         let context = try context("SubstrateDataModel"), row = CDChain(context: context)
         row.chainId = "fixture"; row.name = "Fixture"; row.addressPrefix = 69
