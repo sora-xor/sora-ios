@@ -778,32 +778,54 @@ final class HashiBridgeLogicTests: XCTestCase {
         }
     }
 
-    /// Bytes that count how many of them were asked for.
-    private final class CountedBytes: AsyncSequence, AsyncIteratorProtocol {
-        typealias Element = UInt8
-        private(set) var taken = 0
-        private let total: Int
-        init(total: Int) { self.total = total }
-        func makeAsyncIterator() -> CountedBytes { self }
-        func next() async -> UInt8? {
-            guard taken < total else { return nil }
-            taken += 1
-            return 0x20
-        }
+    func testAnOversizedEthereumAnswerIsDroppedAtTheLimit() async throws {
+        let session = PIStubIndexerProtocol.session()
+        defer { session.invalidateAndCancel(); PIStubIndexerProtocol.uninstall() }
+        let transport = URLSessionEthereumTransport(session: session)
+        let url = try XCTUnwrap(HashiBridgeContract.ethereumEndpoints.first)
+        let limit = URLSessionEthereumTransport.maximumResponseBytes
+        let text = String(repeating: "a", count: limit)
+        PIStubIndexerProtocol.install { _ in .init(body: text, contentLength: limit) }
+        let data = try await transport.post(url, body: Data())
+        XCTAssertEqual(data, Data(text.utf8))
+
+        // Never send EOF. The first excess byte must be enough to stop the transport.
+        let stopped = expectation(description: "Oversized Ethereum stream cancelled")
+        PIStubIndexerProtocol.install { _ in .init(body: text + "x", holdOpen: {}, onStop: { stopped.fulfill() }) }
+        let read = Task { try await transport.post(url, body: Data()) }
+        await fulfillment(of: [stopped], timeout: 10)
+        read.cancel()
+        do {
+            _ = try await read.value
+            XCTFail("Expected the read to stop")
+        } catch EthereumRPCError.unavailable {}
     }
 
-    /// I-S: an answer is read as it arrives and dropped at the limit; the rest is never taken in.
-    func testAnOversizedEthereumAnswerIsDroppedAtTheLimit() async throws {
-        let oversized = CountedBytes(total: 10_000)
-        do {
-            _ = try await URLSessionEthereumTransport.collect(oversized, limit: 64)
-            XCTFail("Expected the read to stop")
-        } catch {
-            XCTAssertEqual(error as? EthereumRPCError, .unavailable)
+    func testBridgeConfigChecksSizeAndIdentityLengthBeforeParsing() async throws {
+        let session = PIStubIndexerProtocol.session()
+        defer { session.invalidateAndCancel(); PIStubIndexerProtocol.uninstall() }
+        let reports = HashiBridgeRemoteConfigReportFetcher(session: session)
+        PIStubIndexerProtocol.install { _ in .init(body: "{}", contentLength: 2) }
+        let absent = try await reports.fetchReport()
+        XCTAssertNil(absent)
+        for length in [0, 1, 3, 1_048_577] {
+            PIStubIndexerProtocol.install { _ in .init(body: "{}", contentLength: length) }
+            do {
+                _ = try await reports.fetchReport()
+                XCTFail("Invalid config length accepted")
+            } catch HashiBridgeError.statusUnavailable {}
         }
-        XCTAssertEqual(oversized.taken, 65, "Stopped at the first byte past the limit")
-        let small = CountedBytes(total: 64)
-        let data = try await URLSessionEthereumTransport.collect(small, limit: 64)
-        XCTAssertEqual(data, Data(repeating: 0x20, count: 64), "Exactly the limit is still an answer")
+
+        let stopped = expectation(description: "Oversized config stream cancelled")
+        PIStubIndexerProtocol.install { _ in
+            .init(body: String(repeating: " ", count: 1_048_577), holdOpen: {}, onStop: { stopped.fulfill() })
+        }
+        let read = Task { try await reports.fetchReport() }
+        await fulfillment(of: [stopped], timeout: 5)
+        read.cancel()
+        do {
+            _ = try await read.value
+            XCTFail("The config reader waited for EOF beyond the size limit")
+        } catch HashiBridgeError.statusUnavailable {}
     }
 }

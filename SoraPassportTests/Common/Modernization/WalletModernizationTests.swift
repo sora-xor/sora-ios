@@ -17720,34 +17720,6 @@ final class WalletModernizationTests: XCTestCase {
         XCTAssertThrowsError(
             try NexusToriiClient.validateHealthPayload(Data("healthy".utf8))
         )
-        XCTAssertNoThrow(
-            try NexusToriiClient.validateResponseLength(-1, maximumBytes: 2)
-        )
-        XCTAssertNoThrow(
-            try NexusToriiClient.validateResponseLength(2, maximumBytes: 2)
-        )
-        XCTAssertThrowsError(
-            try NexusToriiClient.validateResponseLength(3, maximumBytes: 2)
-        )
-        var boundedResponse = Data()
-        try NexusToriiClient.appendResponseByte(
-            0x01,
-            to: &boundedResponse,
-            maximumBytes: 2
-        )
-        try NexusToriiClient.appendResponseByte(
-            0x02,
-            to: &boundedResponse,
-            maximumBytes: 2
-        )
-        XCTAssertEqual(boundedResponse, Data([0x01, 0x02]))
-        XCTAssertThrowsError(
-            try NexusToriiClient.appendResponseByte(
-                0x03,
-                to: &boundedResponse,
-                maximumBytes: 2
-            )
-        )
     }
 
     func testNexusMCPAccountHistoryContractNegotiatesExactToolSchema() throws {

@@ -105,21 +105,24 @@ protocol HashiBridgeSignerReportFetching: AnyObject {
 final class HashiBridgeRemoteConfigReportFetcher: HashiBridgeSignerReportFetching {
     private let session: URLSession
 
-    init() {
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
-        session = URLSession(configuration: configuration)
+        self.session = URLSession(configuration: configuration)
     }
 
     func fetchReport() async throws -> HashiBridgeSignerReport? {
         guard let url = HashiBridgeContract.operatorReportURL else { throw HashiBridgeError.statusUnavailable }
-        let (data, response) = try await session.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 1_048_576 else {
-            throw HashiBridgeError.statusUnavailable
-        }
+        let data = try await BoundedHTTPBody.load(
+            URLRequest(url: url), using: session, maximumBytes: 1_048_576, failure: HashiBridgeError.statusUnavailable
+        )
         return try HashiBridgeSignerReportRule.parse(configJSON: data)
     }
 }

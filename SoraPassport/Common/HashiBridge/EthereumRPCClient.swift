@@ -23,7 +23,11 @@ final class URLSessionEthereumTransport: EthereumRPCTransport, @unchecked Sendab
     static let maximumResponseBytes = 4 * 1024 * 1024
     private let session: URLSession
 
-    init() {
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
@@ -33,32 +37,19 @@ final class URLSessionEthereumTransport: EthereumRPCTransport, @unchecked Sendab
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration)
+        self.session = URLSession(configuration: configuration)
     }
 
     func post(_ url: URL, body: Data) async throws -> Data {
         guard url.scheme == "https" else { throw EthereumRPCError.unavailable }
-        var request = URLRequest(url: url)
+        // Make the root path explicit before checking the response URL.
+        var request = URLRequest(url: url.path.isEmpty ? url.appendingPathComponent("/") : url)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Read as it arrives and dropped at the limit: an oversized answer is never held in memory whole.
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.expectedContentLength <= Int64(Self.maximumResponseBytes) else {
-            throw EthereumRPCError.unavailable
-        }
-        return try await Self.collect(bytes, limit: Self.maximumResponseBytes)
-    }
-
-    /// The bytes of `source`, or `unavailable` as soon as there are more than `limit` (the rest is not read).
-    static func collect<Source: AsyncSequence>(_ source: Source, limit: Int) async throws -> Data where Source.Element == UInt8 {
-        var data = Data()
-        for try await byte in source {
-            guard data.count < limit else { throw EthereumRPCError.unavailable }
-            data.append(byte)
-        }
-        return data
+        return try await BoundedHTTPBody.load(
+            request, using: session, maximumBytes: Self.maximumResponseBytes, failure: EthereumRPCError.unavailable
+        )
     }
 }
 

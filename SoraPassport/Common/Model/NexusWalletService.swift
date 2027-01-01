@@ -3110,19 +3110,6 @@ final class NexusToriiClient {
         }
     }
 
-    static func validateResponseLength(
-        _ expectedContentLength: Int64,
-        maximumBytes: Int
-    ) throws {
-        guard
-            maximumBytes >= 0,
-            expectedContentLength < 0 ||
-                expectedContentLength <= Int64(maximumBytes)
-        else {
-            throw NexusToriiError.responseTooLarge
-        }
-    }
-
     static func validateOuterAvailabilityStatus(
         _ statusCode: Int,
         for url: URL? = nil
@@ -3135,17 +3122,6 @@ final class NexusToriiClient {
         if statusCode == 502 || statusCode == 503 {
             throw NexusToriiError.deploymentUnavailable
         }
-    }
-
-    static func appendResponseByte(
-        _ byte: UInt8,
-        to data: inout Data,
-        maximumBytes: Int
-    ) throws {
-        guard maximumBytes >= 0, data.count < maximumBytes else {
-            throw NexusToriiError.responseTooLarge
-        }
-        data.append(byte)
     }
 
     /// A 2xx proxy response is authoritative only when its declared fanout completed in full.
@@ -4120,7 +4096,10 @@ final class NexusToriiClient {
         else {
             throw NexusToriiError.invalidRoute
         }
+        try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request)
+        var bodyRead = false
+        defer { if !bodyRead { bytes.task.cancel() } }
         guard let response = response as? HTTPURLResponse else {
             throw NexusToriiError.invalidResponse
         }
@@ -4133,9 +4112,11 @@ final class NexusToriiClient {
         )
         let isSuccessful = (200 ... 299).contains(response.statusCode)
         let maximumResponseBytes = isSuccessful ? responseLimit : 64 * 1_024
-        try Self.validateResponseLength(
-            response.expectedContentLength,
-            maximumBytes: maximumResponseBytes
+        let reader = try BoundedHTTPBody(
+            response: response,
+            maximumBytes: maximumResponseBytes,
+            tooLarge: NexusToriiError.responseTooLarge,
+            invalidResponse: NexusToriiError.invalidResponse
         )
         if isSuccessful {
             guard
@@ -4156,17 +4137,8 @@ final class NexusToriiClient {
             // bounded error body.
             try Self.validateFanoutHeaders(response)
         }
-        var data = Data()
-        if response.expectedContentLength > 0 {
-            data.reserveCapacity(Int(response.expectedContentLength))
-        }
-        for try await byte in bytes {
-            try Self.appendResponseByte(
-                byte,
-                to: &data,
-                maximumBytes: maximumResponseBytes
-            )
-        }
+        let data = try await reader.read(bytes)
+        bodyRead = true
         guard isSuccessful else {
             if try NexusToriiDeploymentHealthContract.isRouteUnavailable(
                 rejectCode: response.value(

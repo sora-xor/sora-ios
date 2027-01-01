@@ -20,13 +20,48 @@ final class PIRedirectRejectingDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
-/// Streams identity-encoded responses into Data in blocks. A known length
+/// Streams responses into Data in blocks. A known identity-encoded length
 /// must match exactly, even if a shorter body would also decode as JSON.
 struct BoundedHTTPBody {
     private let limit: Int
     private let hasLength: Bool
     private let overflow: Error
     private let invalidResponse: Error
+
+    /// Bridge reads require a direct 200 response from the requested endpoint.
+    static func load(
+        _ request: URLRequest, using session: URLSession, maximumBytes: Int, failure: Error
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request, delegate: PIRedirectRejectingDelegate.shared)
+        do {
+            guard let http = response as? HTTPURLResponse, http.url == request.url, http.statusCode == 200 else {
+                throw failure
+            }
+            let reader = try Self(response: http, maximumBytes: maximumBytes, tooLarge: failure, invalidResponse: failure)
+            return try await reader.read(bytes)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
+    }
+
+    init(response: HTTPURLResponse, maximumBytes: Int, tooLarge: Error, invalidResponse: Error) throws {
+        // URLSession delivers decompressed bytes. Cap both the advertised wire
+        // size and the decoded stream, but only compare lengths for identity.
+        let length = response.expectedContentLength
+        guard length <= Int64(maximumBytes) else { throw tooLarge }
+        let encoding = response.value(forHTTPHeaderField: "Content-Encoding")?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        let decodedLength: Int64
+        switch encoding {
+        case nil, "identity": decodedLength = length
+        case "gzip", "x-gzip", "br", "deflate", "zstd": decodedLength = -1
+        default: throw invalidResponse
+        }
+        try self.init(expectedLength: decodedLength, maximumBytes: maximumBytes,
+                      tooLarge: tooLarge, invalidResponse: invalidResponse)
+    }
 
     init(expectedLength: Int64, maximumBytes: Int, tooLarge: Error, invalidResponse: Error) throws {
         guard maximumBytes >= 0, expectedLength <= Int64(maximumBytes) else {

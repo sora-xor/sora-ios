@@ -355,6 +355,35 @@ final class NexusTransportCoverageTests: XCTestCase {
         catch NexusToriiError.responseTooLarge { }
         catch { XCTFail("Wrong error: \(error)") }
     }
+    func testValidJSONWithIncorrectIdentityLengthStopsDiscovery() async throws {
+        for length in [0, 1, 16_384] {
+            NexusTransportFixture.reset()
+            answer("Healthy", type: "text/plain")
+            NexusTransportFixture.extraHeaders = ["Content-Length": String(length), "Content-Encoding": "identity"]
+            do { try await health(); XCTFail("Accepted a response with a mismatched length") }
+            catch NexusToriiError.invalidResponse {}
+            XCTAssertEqual(NexusTransportFixture.requests.map(\.method), ["server/discover"])
+        }
+    }
+    func testDiscoveryCountsDecodedBytesIndependentlyOfCompressedLength() async throws {
+        // URLProtocol supplies the bytes that URLSession delivers after decompression.
+        NexusTransportFixture.extraHeaders = ["Content-Encoding": "gzip", "Content-Length": "100"]
+        answer("Healthy", type: "text/plain")
+        try await health()
+        for (status, limit) in [(200, 2_097_152), (400, 65_536)] {
+            NexusTransportFixture.statusCode = status
+            NexusTransportFixture.discoveryResult = ["value": String(repeating: "x", count: limit)]
+            do { try await health(); XCTFail("Exceeded the decoded body limit") }
+            catch NexusToriiError.responseTooLarge {}
+        }
+    }
+    func testUnknownContentEncodingCannotBypassTheDeclaredLength() async throws {
+        NexusTransportFixture.extraHeaders = ["Content-Encoding": "unknown", "Content-Length": "1"]
+        answer("Healthy", type: "text/plain")
+        do { try await health(); XCTFail("Accepted an unsupported encoding") }
+        catch NexusToriiError.invalidResponse {}
+        XCTAssertEqual(NexusTransportFixture.requests.map(\.method), ["server/discover"])
+    }
     func testEmbeddedRouteFailureCannotBecomeHealthy() async {
         NexusTransportFixture.configure(result: routed("Healthy", type: "text/plain", status: 500))
         await failure { try await self.health() }

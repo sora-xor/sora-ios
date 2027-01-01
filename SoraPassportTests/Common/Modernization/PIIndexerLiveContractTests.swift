@@ -87,6 +87,7 @@ final class PIStubIndexerProtocol: URLProtocol {
         var contentLength: Int?
         /// Pause after the first bytes until the consumer cancels.
         var holdOpen: (() -> Void)?
+        var onStop: (() -> Void)?
     }
 
     struct Request {
@@ -97,6 +98,7 @@ final class PIStubIndexerProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var handler: ((Request) -> Response)?
     private static var recorded: [String] = []
+    private var onStop: (() -> Void)?
 
     static func install(_ handler: @escaping (Request) -> Response) {
         lock.lock()
@@ -153,6 +155,7 @@ final class PIStubIndexerProtocol: URLProtocol {
         Self.lock.unlock()
         let stub = handler?(stubRequest)
             ?? Response(status: 500, body: "{}")
+        onStop = stub.onStop
         if let code = stub.transportError {
             client?.urlProtocol(self, didFailWithError: URLError(code))
             return
@@ -183,7 +186,7 @@ final class PIStubIndexerProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() { onStop?() }
 
     private static func body(of request: URLRequest) -> Data {
         if let body = request.httpBody {
