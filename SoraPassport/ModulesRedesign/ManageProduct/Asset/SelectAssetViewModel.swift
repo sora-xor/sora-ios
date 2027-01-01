@@ -64,7 +64,9 @@ final class SelectAssetViewModel {
     var priceInfo: PriceInfo? {
         didSet {
             guard !isClosed else { return }
-            fiatText = FiatTextBuilder(fiatData: priceInfo?.fiatData ?? [])
+            // A saved quote would look current in the picker, which has no as-of label.
+            let current = priceInfo?.pricesAsOf == nil ? priceInfo : nil
+            fiatText = FiatTextBuilder(fiatData: current?.fiatData ?? [])
             applyPrices(to: assetItems)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosed else { return }

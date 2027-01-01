@@ -69,18 +69,13 @@ extension AssetViewModelFactory {
     
     /// The row of an asset whose balance could not be read. It keeps its
     /// place in the list and says so; it shows no amount and no value.
-    func createBalanceUnavailableViewModel(assetId: String, mode: WalletViewMode) -> AssetViewModel? {
-        guard let asset = walletAssets[assetId],
-              let assetInfo = assetManager.assetInfo(for: asset.identifier) else {
-            return nil
-        }
+    private func createBalanceUnavailableViewModel(asset: AssetInfo, mode: WalletViewMode) -> AssetViewModel {
         var viewModel = AssetViewModel(identifier: asset.identifier,
                                        title: asset.name,
                                        subtitle: WalletUX.balanceUnavailableText,
                                        fiatText: "",
-                                       icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                                        mode: mode,
-                                       isFavorite: assetInfo.visible,
+                                       isFavorite: asset.visible,
                                        deltaPriceText: nil)
         // Nothing more will arrive for this row: no loading placeholder.
         viewModel.priceLoadFinished = true
@@ -118,34 +113,46 @@ extension AssetViewModelFactory {
         mode: WalletViewMode,
         build: (BalanceData, AssetInfo) -> AssetViewModel?
     ) -> [AssetListItem] {
+        // An ambiguous or failed read must never become a spendable amount, even
+        // when the provider's separate failure snapshot has not caught up yet.
+        var unavailable = unavailable
+        var seen = Set<String>(minimumCapacity: balances.count)
+        for balance in balances {
+            let id = balance.identifier
+            let amount = balance.balance.decimalValue
+            if balance.isUnavailable || amount.isNaN || amount < 0 || !seen.insert(id).inserted {
+                unavailable.insert(id)
+            }
+        }
         guard !unavailable.isEmpty else {
             return balances.compactMap { item(for: $0, build: build) }
         }
         let byId = Dictionary(balances.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         var listed = Set<String>()
-        var items: [AssetListItem] = assetIds.compactMap { assetId in
+        func row(for assetId: String) -> AssetListItem? {
             guard listed.insert(assetId).inserted else { return nil }
             // A newer failure may already have invalidated the delivered amount.
             if !unavailable.contains(assetId) {
                 return byId[assetId].flatMap { item(for: $0, build: build) }
             }
-            guard let assetInfo = assetManager.assetInfo(for: assetId),
-                  let viewModel = createBalanceUnavailableViewModel(assetId: assetId, mode: mode) else {
-                return nil
-            }
+            // The manager can know about tokens added since this factory was created.
+            guard let assetInfo = assetManager.assetInfo(for: assetId), assetInfo.identifier == assetId else { return nil }
+            let viewModel = createBalanceUnavailableViewModel(asset: assetInfo, mode: mode)
             let item = AssetListItem(assetInfo: assetInfo, assetViewModel: viewModel, balance: 0)
             item.balanceUnavailable = true
             return item
         }
+        var items = assetIds.compactMap(row(for:))
         // A balance for an asset the caller did not name keeps its row.
-        for balance in balances where !listed.contains(balance.identifier) && !unavailable.contains(balance.identifier) {
-            if let row = item(for: balance, build: build) { items.append(row) }
+        for balance in balances where !listed.contains(balance.identifier) {
+            if let item = row(for: balance.identifier) { items.append(item) }
         }
         return items
     }
 
     private func item(for balance: BalanceData, build: (BalanceData, AssetInfo) -> AssetViewModel?) -> AssetListItem? {
         guard let assetInfo = assetManager.assetInfo(for: balance.identifier),
+              assetInfo.identifier == balance.identifier,
               let viewModel = build(balance, assetInfo) else {
             return nil
         }
@@ -174,7 +181,6 @@ extension AssetViewModelFactory {
                               subtitle: assetInfo.symbol,
                               amountText: isRTL ? balanceReversed : balance,
                               fiatText: fiatText,
-                              icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
                               mode: mode,
                               isFavorite: assetInfo.visible,
                               deltaPriceText: deltaArributedText)

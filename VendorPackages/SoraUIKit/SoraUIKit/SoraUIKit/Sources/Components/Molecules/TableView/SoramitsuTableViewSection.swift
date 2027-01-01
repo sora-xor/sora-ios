@@ -5,12 +5,25 @@ open class SoramitsuTableViewSection: SoramitsuTableViewSectionProtocol {
 
 	public var rows: [SoramitsuTableViewItemProtocol] {
 		didSet {
-			guard let sections = context?.scrollView?.sora.sections else { return }
-			let sectionIndex = sections.firstIndex(where: { $0 === self }) ?? 0
-			context?.scrollView?.sora.register(rows)
+			guard let table = context?.scrollView else { return }
+			let sections = table.sora.sections
+			guard let sectionIndex = sections.firstIndex(where: { $0 === self }) else { return }
+			table.sora.register(rows)
+			// An offscreen table may have discarded the old counts. A shared
+			// section changes more than one count for the same assignment.
+			guard table.window != nil, !sections.dropFirst(sectionIndex + 1).contains(where: { $0 === self }),
+				  sectionIndex < table.numberOfSections, table.numberOfRows(inSection: sectionIndex) == oldValue.count else {
+				table.reloadData()
+				return
+			}
 
 			if let oldValue: [AnyHashable] = oldValue as? [AnyHashable], let rows = rows as? [AnyHashable] {
 				let result = oldValue.getDifference(form: rows)
+				// A set cannot describe deleting just one of two equal rows.
+				guard !result.hasDuplicates else {
+					table.reloadData()
+					return
+				}
 
 				let removedIndexes = result.removed.map {
 					IndexPath(row: $0.offset, section: sectionIndex)
@@ -19,13 +32,13 @@ open class SoramitsuTableViewSection: SoramitsuTableViewSectionProtocol {
 					IndexPath(row: $0.offset, section: sectionIndex)
 				}
 
-				context?.scrollView?.performBatchUpdates({
-					context?.scrollView?.deleteRows(at: removedIndexes, with: .fade)
-					context?.scrollView?.insertRows(at: insertedIndexes, with: .automatic)
-				})
-				context?.scrollView?.layoutIfNeeded()
+				table.performBatchUpdates {
+					table.deleteRows(at: removedIndexes, with: .fade)
+					table.insertRows(at: insertedIndexes, with: .automatic)
+				}
+				table.layoutIfNeeded()
 			} else {
-				context?.scrollView?.reloadData()
+				table.reloadData()
 			}
 		}
 	}

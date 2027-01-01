@@ -52,7 +52,7 @@ public final class SoramitsuTableView: UITableView, Molecule {
 
 	public func reloadItems(items: [SoramitsuTableViewItemProtocol],
 							with animation: UITableView.RowAnimation = .automatic) {
-		let indexes = items.compactMap { sora.sections.indexPath(of: $0) }
+		let indexes = sora.sections.indexPaths(of: items)
 		if !indexes.isEmpty {
 			reloadRows(at: indexes, with: animation)
 		}
@@ -60,10 +60,13 @@ public final class SoramitsuTableView: UITableView, Molecule {
     
 	public func deleteItems(items: [SoramitsuTableViewItemProtocol],
 							mode: DeleteMode = .default) {
-		let indexes = items.compactMap { sora.sections.indexPath(of: $0) }
-		indexes.forEach {
-			guard sora.sections[safe: $0.section]?.rows[safe: $0.row] != nil else { return }
-			sora.sections[$0.section].rows.remove(at: $0.row)
+		let sections = sora.sections
+		let indexes = sections.indexPaths(of: items)
+		// All paths refer to the original rows. Publish one change per affected section.
+		for (index, paths) in Dictionary(grouping: indexes, by: \.section) {
+			let rows = sections[index].rows
+			let removed = Set(paths.map(\.row))
+			sections[index].rows = rows.indices.compactMap { removed.contains($0) ? nil : rows[$0] }
 		}
 	}
 
@@ -214,22 +217,19 @@ extension SoramitsuTableView: UITableViewDataSource {
 	}
 
 	public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-		return sora.sections[section].rows.count
+		sora.sections[safe: section]?.rows.count ?? 0
 	}
 
 	public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard indexPath.section < sora.sections.count else { return UITableViewCell() }
-		return sora.sections[indexPath.section].cellForRow(at: indexPath, in: self)
+		sora.sections.section(containing: indexPath)?.cellForRow(at: indexPath, in: self) ?? UITableViewCell()
 	}
 
 	public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-		guard section < sora.sections.count else { return nil }
-		return sora.sections[section].viewForHeader(in: self)
+		sora.sections[safe: section]?.viewForHeader(in: self)
 	}
 
     public func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        guard indexPath.section < sora.sections.count else { return false }
-        return sora.sections[indexPath.section].canMoveRow(at: indexPath)
+        sora.sections.section(containing: indexPath)?.canMoveRow(at: indexPath) ?? false
     }
 
     public func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
@@ -240,49 +240,44 @@ extension SoramitsuTableView: UITableViewDataSource {
 extension SoramitsuTableView: UITableViewDelegate {
 
 	public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-		guard section < sora.sections.count else { return 0 }
-		return sora.sections[section].heightForHeader(in: section, in: self)
+		sora.sections[safe: section]?.heightForHeader(in: section, in: self) ?? 0
 	}
 
 	public func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-		guard indexPath.section < sora.sections.count else { return 0 }
-		return sora.sections[indexPath.section].heightForRow(at: indexPath, boundingWidth: readableRowWidth)
+		sora.sections.section(containing: indexPath)?.heightForRow(at: indexPath, boundingWidth: readableRowWidth) ?? 0
 	}
 
 	public func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-		if let height = sora.sections[indexPath.section].estimatedHeightForRow(at: indexPath, boundingWidth: readableRowWidth) {
-			return height
-		} else {
-			return estimatedRowHeight
-		}
+		guard let section = sora.sections.section(containing: indexPath) else { return 0 }
+		return section.estimatedHeightForRow(at: indexPath, boundingWidth: readableRowWidth) ?? estimatedRowHeight
 	}
 
 	public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+		guard let item = sora.sections.item(for: indexPath) else { return }
 		tableViewObserver?.didSelectRow(at: indexPath)
-
-		sora.sections[indexPath.section].didSelectRow(at: indexPath)
+		// A selection observer can synchronously replace or remove the tapped row.
+		guard let section = sora.sections.section(containing: indexPath), section.rows[indexPath.row] === item else { return }
+		section.didSelectRow(at: indexPath)
 		tableView.deselectRow(at: indexPath, animated: true)
 	}
 
 	public func tableView(_ tableView: UITableView,
 						  leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-		guard let actions = sora.sections[indexPath.section].leadingActions(at: indexPath) else { return nil }
+		guard let actions = sora.sections.section(containing: indexPath)?.leadingActions(at: indexPath) else { return nil }
 		let config = UISwipeActionsConfiguration(actions: actions)
 		return config
 	}
 
 	public func tableView(_ tableView: UITableView,
 						  trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-		guard let actions = sora.sections[indexPath.section].trailingActions(at: indexPath) else { return nil }
+		guard let actions = sora.sections.section(containing: indexPath)?.trailingActions(at: indexPath) else { return nil }
 		let config = UISwipeActionsConfiguration(actions: actions)
 		return config
 	}
 
 	public func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
-        guard indexPath.section < sora.sections.count else { return false }
-		let trailingActionsEmpty = sora.sections[indexPath.section].trailingActions(at: indexPath)?.isEmpty ?? true
-		let leadingActionsEmpty = sora.sections[indexPath.section].trailingActions(at: indexPath)?.isEmpty ?? true
-		return !trailingActionsEmpty || !leadingActionsEmpty
+		guard let section = sora.sections.section(containing: indexPath) else { return false }
+		return section.trailingActions(at: indexPath)?.isEmpty == false || section.leadingActions(at: indexPath)?.isEmpty == false
 	}
 
 	public func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
@@ -322,8 +317,7 @@ extension SoramitsuTableView: UITableViewDelegate {
 	}
 
 	public func tableView(_ tableView: UITableView, shouldShowMenuForRowAt indexPath: IndexPath) -> Bool {
-		let item = sora.sections[indexPath.section].rows[indexPath.row]
-		guard let actions = item.menuActions, !actions.isEmpty else { return false }
+		guard let actions = sora.sections.item(for: indexPath)?.menuActions, !actions.isEmpty else { return false }
 		UIMenuController.shared.menuItems = actions.map { $0.makeMenuItem() }
 		UIMenuController.shared.arrowDirection = .down
 		return true
@@ -331,8 +325,8 @@ extension SoramitsuTableView: UITableViewDelegate {
 
 	public func tableView(_ tableView: UITableView, canPerformAction action: Selector, forRowAt indexPath: IndexPath,
 						  withSender sender: Any?) -> Bool {
-		let actions = sora.sections[indexPath.section].rows[indexPath.row].menuActions
-		return actions?.map({ action -> Selector in action.selector }).contains(action) ?? false
+		let actions = sora.sections.item(for: indexPath)?.menuActions
+		return actions?.contains { $0.selector == action } ?? false
 	}
 
 	public func tableView(_ tableView: UITableView, performAction action: Selector, forRowAt indexPath: IndexPath, withSender sender: Any?) {

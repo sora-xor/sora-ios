@@ -33,20 +33,10 @@ final class AssetListCell: SoramitsuTableViewCell {
         view.sora.favoriteButtonImage = R.image.wallet.star()
         view.sora.unfavoriteButtonImage = R.image.wallet.unstar()
         view.sora.dragDropImage = R.image.wallet.burger()
-        view.assetImageView.sora.loadingPlaceholder.type = .none
-        view.titleLabel.sora.loadingPlaceholder.type = .none
-        view.subtitleLabel.sora.loadingPlaceholder.type = .none
-        view.amountUpLabel.sora.loadingPlaceholder.type = .none
-        view.amountDownLabel.sora.loadingPlaceholder.type = .none
         view.favoriteButton.sora.associate(states: .pressed) { [weak self] _ in
-            guard let item = self?.assetItem else {
-                return
-            }
-            
-            if item.canFavorite {
-                view.sora.isFavorite.toggle()
-                self?.assetItem?.favoriteHandle?(item)
-            }
+            guard let self, let item = self.assetItem, item.canFavorite else { return }
+            self.assetView.sora.isFavorite.toggle()
+            item.favoriteHandle?(item)
         }
         return view
     }()
@@ -82,7 +72,8 @@ extension AssetListCell: SoramitsuTableViewCellProtocol {
             return
         }
 
-        assetView.sora.firstAssetImage = item.assetViewModel.icon
+        // Decode only when UIKit requests a cell. The cache owns the raster, not every catalog row.
+        assetView.sora.firstAssetImage = item.assetViewModel.icon ?? PortfolioIconCache.image(for: item.assetInfo.icon, size: 40)
         assetView.sora.titleText = item.assetViewModel.title
         // Editing hides the right-hand column: the amount moves to the line under the name until it ends.
         let subtitle = Self.subtitle(of: item.assetViewModel, symbol: item.assetInfo.symbol)

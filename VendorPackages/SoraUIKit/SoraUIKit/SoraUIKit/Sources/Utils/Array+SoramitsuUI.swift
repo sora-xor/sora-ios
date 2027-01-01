@@ -27,33 +27,33 @@ extension Array {
 
 public extension Array where Element: Hashable {
 
-	struct DiffableResult<Element> {
-		struct DiffableItem<Element> {
-			let element: Element
+	struct DiffableResult<Value> {
+		struct DiffableItem<Item> {
+			let element: Item
 			let offset: Int
 		}
 
-		let inserted: [DiffableItem<Element>]
-		let removed: [DiffableItem<Element>]
+		let inserted: [DiffableItem<Value>]
+		let removed: [DiffableItem<Value>]
+		let hasDuplicates: Bool
 	}
 
 	func getDifference(form other: [Element]) -> DiffableResult<Element> {
 		let thisSet = Set(self)
 		let otherSet = Set(other)
 
-		let insertedElements = Array(otherSet.subtracting(thisSet))
-		let removedElements = Array(thisSet.subtracting(otherSet))
-
-		let inserted = insertedElements.compactMap { element -> DiffableResult<Element>.DiffableItem<Element>? in
-			guard let index = other.firstIndex(of: element) else { return nil }
-			return DiffableResult.DiffableItem(element: element, offset: index)
+		guard thisSet.count == count, otherSet.count == other.count else {
+			return DiffableResult(inserted: [], removed: [], hasDuplicates: true)
 		}
 
-		let removed = removedElements.compactMap { element -> DiffableResult<Element>.DiffableItem<Element>? in
-			guard let index = self.firstIndex(of: element) else { return nil }
-			return DiffableResult.DiffableItem(element: element, offset: index)
-		}
-
-		return DiffableResult(inserted: inserted, removed: removed)
+		return DiffableResult(
+			inserted: other.enumerated().compactMap { offset, element in
+				thisSet.contains(element) ? nil : .init(element: element, offset: offset)
+			},
+			removed: enumerated().compactMap { offset, element in
+				otherSet.contains(element) ? nil : .init(element: element, offset: offset)
+			},
+			hasDuplicates: false
+		)
 	}
 }

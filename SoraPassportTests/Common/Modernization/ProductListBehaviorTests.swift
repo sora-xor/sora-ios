@@ -109,6 +109,96 @@ func drawnAlignment(of label: UILabel) -> NSTextAlignment? {
     return (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment
 }
 
+private final class BatchListRow: NSObject, SoramitsuTableViewItemProtocol {
+    let id: Int
+    var comparisons = 0
+    var cellType: AnyClass { UITableViewCell.self }
+    override var hash: Int { id }
+
+    init(_ id: Int) { self.id = id }
+    override func isEqual(_ object: Any?) -> Bool {
+        comparisons += 1
+        return (object as? BatchListRow)?.id == id
+    }
+}
+
+@MainActor
+final class TableBatchUpdateTests: XCTestCase {
+    func testDeleteMatchesOriginalRowsOnceAcrossSections() {
+        checkBatchDelete(in: nil)
+        checkBatchDelete(in: UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600)))
+    }
+
+    private func checkBatchDelete(in window: UIWindow?) {
+        let table = SoramitsuTableView(type: .plain)
+        if let window {
+            table.frame = window.bounds
+            window.addSubview(table)
+        }
+        defer { table.removeFromSuperview() }
+        table.sora.context = SoramitsuTableViewContext(scrollView: table)
+        let rows = (0..<8).map(BatchListRow.init)
+        let first = SoramitsuTableViewSection(rows: Array(rows.prefix(5)))
+        let second = SoramitsuTableViewSection(rows: Array(rows.suffix(3)))
+        table.sora.sections = [first, second]
+        table.layoutIfNeeded()
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 5)
+        let requested = [rows[1], rows[7], BatchListRow(3), rows[1], rows[5], BatchListRow(99)]
+        table.reloadItems(items: requested, with: .none)
+        table.deleteItems(items: requested)
+        XCTAssertEqual(first.rows.compactMap { ($0 as? BatchListRow)?.id }, [0, 2, 4])
+        XCTAssertEqual(second.rows.compactMap { ($0 as? BatchListRow)?.id }, [6])
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 3)
+        XCTAssertEqual(table.numberOfRows(inSection: 1), 1)
+    }
+
+    func testEqualRowsKeepFirstMatchSemanticsAndIgnoreStalePaths() {
+        let table = SoramitsuTableView(type: .plain)
+        table.sora.context = SoramitsuTableViewContext(scrollView: table)
+        let last = BatchListRow(1)
+        let section = SoramitsuTableViewSection(rows: [BatchListRow(1), BatchListRow(2), last])
+        table.sora.sections = [section]
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 3)
+        table.deleteItems(items: [BatchListRow(1), BatchListRow(1)])
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 2)
+        XCTAssertTrue(section.rows.last === last)
+        for path in [IndexPath(), IndexPath(row: -1, section: 0), IndexPath(row: 2, section: 0), IndexPath(row: 0, section: 1)] {
+            XCTAssertFalse(table.tableView(table, canMoveRowAt: path))
+            XCTAssertFalse(table.tableView(table, canEditRowAt: path))
+            XCTAssertEqual(table.tableView(table, heightForRowAt: path), 0)
+            table.tableView(table, didSelectRowAt: path)
+        }
+    }
+
+    func testSharedSectionMutationUpdatesBothRowCounts() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let table = SoramitsuTableView(type: .plain)
+        table.frame = window.bounds
+        window.addSubview(table)
+        defer { table.removeFromSuperview() }
+        table.sora.context = SoramitsuTableViewContext(scrollView: table)
+        let section = SoramitsuTableViewSection(rows: [BatchListRow(1), BatchListRow(2)])
+        table.sora.sections = [section, section]
+        table.layoutIfNeeded()
+        XCTAssertEqual(table.numberOfRows(inSection: 1), 2)
+        table.deleteItems(items: [BatchListRow(1)])
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
+        XCTAssertEqual(table.numberOfRows(inSection: 1), 1)
+    }
+
+    func testBulkLookupDoesNotRescanTheCatalogForEachRow() {
+        let rows = (0..<512).map(BatchListRow.init)
+        let table = SoramitsuTableView(type: .plain)
+        let section = SoramitsuTableViewSection(rows: rows)
+        table.sora.sections = [section]
+        let requested = rows.reversed().map { BatchListRow($0.id) }
+        table.deleteItems(items: requested)
+        XCTAssertTrue(section.rows.isEmpty)
+        let comparisons = (rows + requested).reduce(0) { $0 + $1.comparisons }
+        XCTAssertLessThan(comparisons, rows.count * 20)
+    }
+}
+
 @MainActor
 final class ProductListBehaviorTests: XCTestCase {
     private var language = "en"
@@ -542,6 +632,138 @@ final class ProductListBehaviorTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(prices.calls, 1); XCTAssertEqual(provider.additions, 1)
         XCTAssertFalse(model.assetItems.isEmpty)
+    }
+
+    func testClosingManagedListCancelsPricesAndStopsPublishingOnce() async {
+        let started = expectation(description: "Reading prices")
+        let cancelled = expectation(description: "Price read cancelled")
+        let (pending, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        prices.reply = { _ in
+            started.fulfill()
+            for await _ in pending {}
+            if Task.isCancelled { cancelled.fulfill() }
+            return PriceInfo(fiatData: [], marketCapInfo: [])
+        }
+        provider.balances = [BalanceData(identifier: manager.assets[0].identifier, balance: AmountDecimal(value: 2))]
+        let model = manage()
+        var changes = 0
+        model.updateHandler = { _ in changes += 1 }
+        model.viewDidLoad()
+        model.viewDidLoad()
+        await fulfillment(of: [started], timeout: 3)
+        model.setupItems = { _ in XCTFail("Closed list published balances") }
+        model.reloadItems = { _ in XCTFail("Closed list published prices") }
+        model.processBalance(data: provider.balances)
+        model.viewdismissed()
+        model.viewdismissed()
+        model.viewDidLoad()
+        model.processBalance(data: [])
+        model.isActiveSearch = true
+        model.searchText = "late edit"
+        await fulfillment(of: [cancelled], timeout: 3)
+        await Task.yield()
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(prices.calls, 1)
+        XCTAssertEqual(provider.additions, 1)
+        XCTAssertEqual(provider.removals, 1)
+    }
+
+    func testManageRejectsAmbiguousAndFailedBalancesWithoutPricingThem() async {
+        let ids = manager.assets.map(\.identifier)
+        let model = manage()
+        model.processBalance(data: [
+            BalanceData(identifier: ids[0], balance: AmountDecimal(value: 1)),
+            BalanceData(identifier: ids[0], balance: AmountDecimal(value: 5)),
+            .unavailable(identifier: ids[1]),
+            BalanceData(identifier: ids[2], balance: AmountDecimal(value: -1)),
+            BalanceData(identifier: ids[3], balance: AmountDecimal(value: .nan))
+        ])
+        await until { !model.assetItems.isEmpty }
+        XCTAssertEqual(identifiers, ids)
+        XCTAssertTrue(model.assetItems.allSatisfy { $0.balanceUnavailable && $0.assetViewModel.amountText.isEmpty })
+        await Task.yield()
+        XCTAssertEqual(prices.calls, 0)
+    }
+
+    func testNewAssetWithFailedBalanceKeepsItsRowAfterTheListOpens() async throws {
+        let added = manager.assets.removeLast()
+        let model = manage()
+        manager.assets.append(added)
+        model.processBalance(data: [.unavailable(identifier: added.identifier)])
+        await until { !model.assetItems.isEmpty }
+        let row = try XCTUnwrap(model.assetItems.first)
+        XCTAssertEqual(row.assetInfo.identifier, added.identifier)
+        XCTAssertTrue(row.balanceUnavailable)
+        XCTAssertEqual(row.assetViewModel.title, added.name)
+        XCTAssertEqual(identifiers, [added.identifier])
+    }
+
+    func testCollapsedReplacedAndClosedRowsCannotOpenAssetDetails() async throws {
+        let id = manager.assets[2].identifier
+        let route = ProductRoute()
+        let model = manage()
+        model.wireframe = route
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 0))])
+        await until { !model.assetItems.isEmpty }
+        model.isNeedZeroBalance = true
+        let zero = try XCTUnwrap(model.assetItems.first)
+        zero.itemActionTap(with: nil)
+        XCTAssertEqual(route.opened, [id])
+        model.isNeedZeroBalance = false
+        zero.itemActionTap(with: nil)
+        model.processBalance(data: [BalanceData(identifier: id, balance: AmountDecimal(value: 4))])
+        await until { model.assetItems.first?.balance == 4 }
+        model.isNeedZeroBalance = true
+        zero.itemActionTap(with: nil)
+        let current = try XCTUnwrap(model.assetItems.first)
+        model.viewdismissed()
+        current.itemActionTap(with: nil)
+        XCTAssertEqual(route.opened, [id])
+    }
+
+    func testSavedQuotesCannotAppearCurrentInAssetLists() throws {
+        let asset = manager.assets[1]
+        var prices = PriceInfo(fiatData: [PIExactFiatData(id: asset.identifier, priceUsd: try PIQuantity("5"))],
+                               marketCapInfo: [MarketCapInfo(assetId: asset.identifier, hourDelta: 3)])
+        let picker = selection()
+        let managed = manage()
+        let pickerRow = item(asset)
+        let managedRow = item(asset)
+        picker.assetItems = [pickerRow]
+        managed.assetItems = [managedRow]
+        picker.priceInfo = prices
+        managed.updatePrices(prices)
+        XCTAssertEqual(pickerRow.assetViewModel.fiatText, "$5")
+        XCTAssertEqual(managedRow.assetViewModel.fiatText, "$5")
+        prices.pricesAsOf = Date(timeIntervalSince1970: 1)
+        picker.priceInfo = prices
+        managed.updatePrices(prices)
+        XCTAssertEqual(pickerRow.assetViewModel.fiatText, "")
+        XCTAssertEqual(managedRow.assetViewModel.fiatText, "")
+        XCTAssertNil(managedRow.assetViewModel.deltaPriceText)
+    }
+
+    func testManagedIconsLoadInCellsAndClearOnReuse() async throws {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        manager.assets[0].icon = "data:image/png;base64," + data.base64EncodedString()
+        manager.assets[1].icon = manager.assets[0].icon
+        provider.unavailable = [manager.assets[1].identifier]
+        let model = manage()
+        model.processBalance(data: [BalanceData(identifier: manager.assets[0].identifier, balance: AmountDecimal(value: 1))])
+        await until { model.assetItems.count == 2 }
+        XCTAssertEqual(model.assetItems.count, 2)
+        let cell = AssetListCell(style: .default, reuseIdentifier: nil)
+        let view = try XCTUnwrap(descendants(AssetView.self, in: cell).first)
+        for row in model.assetItems {
+            XCTAssertNil(row.assetViewModel.icon)
+            cell.set(item: row, context: nil)
+            XCTAssertNotNil(view.assetImageView.image)
+            cell.set(item: item(manager.assets[2]), context: nil)
+            XCTAssertNil(view.assetImageView.image)
+        }
     }
     func testManagedPriceRefreshKeepsSubCentValuesAndClearsMissingPrices() throws {
         let model = manage()
@@ -1299,6 +1521,7 @@ private final class ProductFarms: DemeterFarmingServiceProtocol {
     func getSingleSidedXorFarmedPools(completion: @escaping ([UserFarmInfo]) -> Void) { completion([]) }
 }
 private final class ProductRoute: AssetListWireframeProtocol {
+    var opened: [String] = []
     func showAssetDetails(on viewController: UIViewController?,
                           assetInfo: AssetInfo,
                           assetManager: AssetManagerProtocol,
@@ -1316,7 +1539,9 @@ private final class ProductRoute: AssetListWireframeProtocol {
                           referralFactory: ReferralsOperationFactoryProtocol,
                           assetsProvider: AssetProviderProtocol?,
                           marketCapService: MarketCapServiceProtocol,
-                          farmingService: DemeterFarmingServiceProtocol) {}
+                          farmingService: DemeterFarmingServiceProtocol) {
+        opened.append(assetInfo.identifier)
+    }
 }
 private final class ProductReferrals: ReferralsOperationFactoryProtocol {
     func createReferrerBalancesOperation() -> JSONRPCListOperation<JSONScaleDecodable<SoraPassport.Balance>>? { nil }
