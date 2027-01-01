@@ -12,15 +12,19 @@ enum PortfolioFreshnessPolicy {
     /// The worst wallet's state. Live and saved report their oldest update;
     /// partial names every unreachable network.
     static func combined(_ items: [PortfolioFreshness]) -> PortfolioFreshness {
-        guard let worst = items.map(\.state).max() else { return .offline }
-        let same = items.filter { $0.state == worst }
-        let oldest = same.compactMap(\.updatedAt).min()
+        guard let worst = items.lazy.map(\.state).max() else { return .offline }
+        var oldest: Date?
         var unreachable: [PortfolioNetwork] = []
-        for network in same.flatMap(\.unreachable) where !unreachable.contains(network) {
-            unreachable.append(network)
+        for item in items where item.state == worst {
+            if let date = item.updatedAt {
+                oldest = min(oldest ?? date, date)
+            }
+            for network in item.unreachable where !unreachable.contains(network) {
+                unreachable.append(network)
+            }
         }
         return PortfolioFreshness(state: worst, updatedAt: oldest,
-                                  unreachable: PortfolioNetwork.ordered(unreachable))
+                                  unreachable: unreachable.isEmpty ? [] : PortfolioNetwork.ordered(unreachable))
     }
 
     /// State of one wallet from the time of its last complete read and the counted
@@ -41,8 +45,8 @@ enum PortfolioFreshnessPolicy {
 
     /// Compact age: 31s, 12m, 2h, 3d.
     static func ageText(since date: Date?, now: Date) -> String? {
-        guard let date else { return nil }
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        guard let date, let elapsed = Int(exactly: now.timeIntervalSince(date).rounded(.towardZero)) else { return nil }
+        let seconds = max(0, elapsed)
         switch seconds {
         case ..<60: return "\(seconds)s"
         case ..<3_600: return "\(seconds / 60)m"
@@ -51,10 +55,20 @@ enum PortfolioFreshnessPolicy {
         }
     }
 
+    /// The first retry after a failed SORA2 read; each further failure doubles it, up to
+    /// `refreshInterval`. A read lost to a node that was still connecting is not a minute lost.
+    static let retryAfterFailure: TimeInterval = 5
+
+    /// How long after an attempt a wallet is read again.
+    static func retryInterval(failedReads: Int) -> TimeInterval {
+        guard failedReads > 0 else { return refreshInterval }
+        return min(refreshInterval, retryAfterFailure * pow(2, Double(min(failedReads, 8) - 1)))
+    }
+
     /// Whether a non-selected wallet is due for another read.
-    static func isDue(lastAttempt: Date?, now: Date) -> Bool {
+    static func isDue(lastAttempt: Date?, failedReads: Int = 0, now: Date) -> Bool {
         guard let lastAttempt else { return true }
-        return now.timeIntervalSince(lastAttempt) >= refreshInterval
+        return now.timeIntervalSince(lastAttempt) >= retryInterval(failedReads: failedReads)
     }
 }
 
@@ -73,6 +87,12 @@ enum PortfolioReadiness: Equatable {
         if holding.network.isTestnet { return .test }
         guard holding.network.hostsPolkaswap else { return .noRoute(holding.network) }
         return holding.token.isSwappable && swapsAvailable ? .ready : .notTradable
+    }
+
+    static func canSwap(_ holding: PortfolioHolding, in snapshot: PortfolioSnapshot) -> Bool {
+        !holding.isHidden && !holding.isBlacklisted && holding.hasTransferableBalance
+            && snapshot.liveNetworks.contains(holding.network)
+            && evaluate(holding, swapsAvailable: snapshot.swapsAvailable) == .ready
     }
 
     /// Lists show a chip only when it is actionable or a testnet tag.
@@ -115,18 +135,18 @@ struct PortfolioActionPlan: Equatable {
         let moveReason: UnavailableReason? = {
             if !networkIsLive { return .networkNotLive(holding.network) }
             if otherWalletsOnNetwork == 0 { return .noOtherWallet }
-            if holding.transferable <= 0 { return .nothingTransferable }
+            if !holding.hasTransferableBalance { return .nothingTransferable }
             return nil
         }()
         let sendReason: UnavailableReason? = {
             if !networkIsLive { return .networkNotLive(holding.network) }
-            if holding.transferable <= 0 { return .nothingTransferable }
+            if !holding.hasTransferableBalance { return .nothingTransferable }
             return nil
         }()
 
         switch readiness {
         case .ready:
-            return PortfolioActionPlan(primary: Entry(action: .swap, unavailableReason: nil),
+            return PortfolioActionPlan(primary: Entry(action: .swap, unavailableReason: sendReason),
                                        secondary: [Entry(action: .send, unavailableReason: sendReason),
                                                    Entry(action: .move, unavailableReason: moveReason)])
         case .notTradable:

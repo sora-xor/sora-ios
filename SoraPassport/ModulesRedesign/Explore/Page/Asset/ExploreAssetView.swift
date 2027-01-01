@@ -29,6 +29,8 @@ public final class ExploreAssetView: SoramitsuView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.distribution = .fill
+        // Keep the 24-point sparkline centered next to the 40-point asset icon.
+        stackView.alignment = .center
         stackView.spacing = 0
         stackView.isUserInteractionEnabled = false
         return stackView
@@ -39,7 +41,10 @@ public final class ExploreAssetView: SoramitsuView {
         label.sora.font = FontType.textBoldXS
         label.sora.textColor = .fgSecondary
         label.sora.alignment = localizationManager.isRightToLeft ? .right : .left
-        label.widthAnchor.constraint(equalToConstant: 35).isActive = true
+        let width = label.widthAnchor.constraint(equalToConstant: 30)
+        // The stack gives a hidden view no width at all.
+        width.priority = .required - 1
+        width.isActive = true
         return label
     }()
     
@@ -69,6 +74,10 @@ public final class ExploreAssetView: SoramitsuView {
         let label = SoramitsuLabel()
         label.sora.font = FontType.textM
         label.sora.textColor = .fgPrimary
+        // A long name beside a price on a 375-point phone ("SORA Validator Token") gets a little smaller before
+        // it is cut; the row is too short for a second line.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
         label.sora.isUserInteractionEnabled = false
         label.sora.loadingPlaceholder.type = .shimmer
         label.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .small
@@ -85,6 +94,13 @@ public final class ExploreAssetView: SoramitsuView {
         return label
     }()
     
+    /// The price over the last 30 days; there only where the page knows it.
+    let sparkline: LitSparkline = {
+        let line = LitSparkline()
+        line.isHidden = true
+        return line
+    }()
+
     public let amountStackView: UIStackView = {
         let stackView = UIStackView()
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -137,9 +153,56 @@ public final class ExploreAssetView: SoramitsuView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    /// The place in the list. Without one its column goes too.
+    func setRank(_ rank: String) {
+        serialNumber.sora.text = rank
+        serialNumber.isHidden = rank.isEmpty
+    }
+}
+
+extension ExploreAssetView {
+    func configure(with viewModel: ExploreAssetViewModel, rank: String) {
+        setRank(rank)
+        let placeholder: SoramitsuLoadingPlaceholderType = viewModel.assetId == nil && LitMotion.allowed ? .shimmer : .none
+        assetImageView.sora.picture = viewModel.icon.map { .logo(image: $0) }
+        assetImageView.sora.loadingPlaceholder.type = placeholder
+        titleLabel.sora.text = viewModel.title
+        titleLabel.sora.loadingPlaceholder.type = placeholder
+        amountUpLabel.sora.text = viewModel.price
+        amountUpLabel.sora.loadingPlaceholder.type = placeholder
+        subtitleLabel.sora.text = viewModel.marketCap.value
+        subtitleLabel.sora.loadingPlaceholder.type = placeholder
+        amountDownLabel.sora.attributedText = viewModel.deltaPrice.value ?? nil
+        amountDownLabel.sora.loadingPlaceholder.type = placeholder
+    }
+}
+
+extension ExploreAssetView {
+    func showHistory(_ values: [Double]?) {
+        let isShown = values != nil && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if let values, isShown { sparkline.set(values, animated: window != nil) }
+        sparkline.isHidden = !isShown
+    }
+}
+
+extension ExploreAssetView: ExploreRowDescribing {
+    var spokenTexts: [String?] {
+        [serialNumber.sora.text, titleLabel.sora.text, subtitleLabel.sora.text, amountUpLabel.sora.text,
+         amountDownLabel.sora.attributedText?.attributedString.string]
+    }
 }
 
 private extension ExploreAssetView {
+    /// The name's column keeps 100 points while it can. A price that needs more (a few millionths of a
+    /// dollar, on a 375-point phone) takes it from the name, which is cut short: before, the price and the
+    /// name both insisted and Auto Layout broke one of them.
+    var infoMinimumWidth: NSLayoutConstraint {
+        let minimum = infoStackView.widthAnchor.constraint(greaterThanOrEqualToConstant: 100)
+        minimum.priority = .defaultHigh
+        return minimum
+    }
+
     func setup() {
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -157,7 +220,13 @@ private extension ExploreAssetView {
         stackView.setCustomSpacing(8, after: assetImageView)
         stackView.addArrangedSubview(infoStackView)
         stackView.setCustomSpacing(8, after: infoStackView)
+        stackView.addArrangedSubview(sparkline)
+        stackView.setCustomSpacing(12, after: sparkline)
         stackView.addArrangedSubview(amountStackView)
+        // The figures come first: where a row is short of room, the line gets narrower.
+        let lineWidth = sparkline.widthAnchor.constraint(equalToConstant: 48)
+        lineWidth.priority = .defaultHigh - 10
+        lineWidth.isActive = true
 
         NSLayoutConstraint.activate([
             tappableArea.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -168,8 +237,9 @@ private extension ExploreAssetView {
             amountStackView.widthAnchor.constraint(greaterThanOrEqualToConstant: 50),
             amountStackView.centerYAnchor.constraint(equalTo: stackView.centerYAnchor),
 
-            infoStackView.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
+            infoMinimumWidth,
             infoStackView.centerYAnchor.constraint(equalTo: stackView.centerYAnchor),
+            sparkline.heightAnchor.constraint(equalToConstant: 24),
             
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
             stackView.topAnchor.constraint(equalTo: topAnchor, constant: 8),

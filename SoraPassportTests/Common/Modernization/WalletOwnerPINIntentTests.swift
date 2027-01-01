@@ -64,7 +64,7 @@ final class WalletOwnerPINIntentTests: XCTestCase {
         WalletPendingPinSetup.begin(fixture.settings)
         XCTAssertFalse(try fixture.owner.requiresInitialSetup(accounts: [account]))
         XCTAssertThrowsError(try fixture.owner.setInitialPIN("333333", accounts: [account]))
-        XCTAssertEqual(try fixture.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("222222".utf8))
+        XCTAssertTrue(fixture.keys.storedPINOpens(with: "222222"))
         XCTAssertNoThrow(try fixture.owner.authenticateCurrent("222222", accounts: [account]))
         XCTAssertEqual(try fixture.owner.verifyRetained("222222", addresses: [account.address]), [account.address])
     }
@@ -81,7 +81,7 @@ final class WalletOwnerPINIntentTests: XCTestCase {
         XCTAssertNoThrow(try fixture.owner.prepareAuthentication(currentAccounts: { [current] }))
         XCTAssertThrowsError(try fixture.owner.setInitialPIN("444444", accounts: [current, abandoned]))
         XCTAssertThrowsError(try fixture.owner.verifyRetained("333333", addresses: [abandoned.address]))
-        XCTAssertEqual(try fixture.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("333333".utf8))
+        XCTAssertTrue(fixture.keys.storedPINOpens(with: "333333"))
     }
 
     func testImportAfterSetupConsumesAnOrphanClaimOnlyAfterRowCommit() throws {
@@ -156,6 +156,59 @@ final class WalletOwnerPINIntentTests: XCTestCase {
         }
     }
 
+    /// A PIN change whose journal was saved takes effect at the next unlock
+    /// whatever the screen said. A write that failed once after the journal
+    /// is finished at once, and the change is reported as done.
+    func testPINChangeFinishedAfterAFailedWriteIsReportedAsDone() throws {
+        let fixture = Fixture()
+        let account = try fixture.insert()
+        try fixture.owner.setInitialPIN("222222", accounts: [account])
+        let authorization = try fixture.owner.authenticateCurrent("222222", accounts: [account])
+        fixture.keys.failReadAfterWriteOnce = account.address + WalletOwnerPIN.bindingSuffix
+        XCTAssertNoThrow(try fixture.owner.rotate(to: "333333", authorization: authorization, accounts: [account]))
+        XCTAssertFalse(try fixture.keys.checkKey(for: WalletOwnerPIN.rotationTag))
+        XCTAssertTrue(fixture.keys.storedPINOpens(with: "333333"))
+        XCTAssertFalse(fixture.keys.storedPINOpens(with: "222222"))
+        XCTAssertEqual(try fixture.owner.verifyRetained("333333", addresses: [account.address]), [account.address])
+    }
+
+    /// When the journal cannot be finished now, the person is told the new
+    /// PIN is the one to use, never that the change failed: the next unlock
+    /// finishes it, and the old PIN no longer opens the wallet.
+    func testPINChangeLeftPendingSaysTheNewPINWillBeUsed() throws {
+        let fixture = Fixture()
+        let account = try fixture.insert()
+        try fixture.owner.setInitialPIN("222222", accounts: [account])
+        let authorization = try fixture.owner.authenticateCurrent("222222", accounts: [account])
+        fixture.keys.failEveryReadAfterWrite = account.address + WalletOwnerPIN.bindingSuffix
+        XCTAssertThrowsError(try fixture.owner.rotate(to: "333333", authorization: authorization,
+                                                      accounts: [account])) { error in
+            XCTAssertNotEqual(error as? WalletOwnerPIN.Failure, .persistenceFailed)
+            XCTAssertEqual(error.localizedDescription, WalletUX.text(
+                "Your new PIN was saved. Use it the next time you unlock the app. Your wallet keys are unchanged."))
+        }
+        XCTAssertTrue(try fixture.keys.checkKey(for: WalletOwnerPIN.rotationTag))
+        fixture.keys.failEveryReadAfterWrite = nil
+        XCTAssertThrowsError(try fixture.owner.authenticateCurrent("222222", accounts: [account]))
+        XCTAssertNoThrow(try fixture.owner.authenticateCurrent("333333", accounts: [account]))
+        XCTAssertFalse(try fixture.keys.checkKey(for: WalletOwnerPIN.rotationTag))
+    }
+
+    /// The reader refuses a record of 1 MiB or more, so the writer never
+    /// leaves one behind: that record would stop every later PIN check.
+    func testARecordItsReaderWouldRefuseIsNeverWritten() throws {
+        let fixture = Fixture()
+        let account = try fixture.prepared().account
+        let oversized = AccountItem(address: account.address, cryptoType: account.cryptoType,
+                                    networkType: account.networkType,
+                                    username: String(repeating: "a", count: 1024 * 1024),
+                                    publicKeyData: account.publicKeyData, settings: account.settings,
+                                    order: account.order, isSelected: account.isSelected)
+        XCTAssertThrowsError(try fixture.owner.prepareInitialSetup(account: oversized, operationID: UUID()))
+        XCTAssertFalse(try fixture.keys.checkKey(for: WalletOwnerPIN.setupPrefix + account.address))
+        XCTAssertFalse(try fixture.owner.requiresInitialSetup(accounts: [account]))
+    }
+
     func testRetainedDiscoveryWithoutOwnerGrantCannotMintAnInitialSetupIntent() throws {
         let fixture = Fixture()
         let account = try fixture.insert(claim: false)
@@ -215,7 +268,7 @@ final class WalletOwnerPINIntentTests: XCTestCase {
         XCTAssertEqual(committed, [account.address])
         try fixture.owner.setInitialPIN("111111", accounts: current)
         XCTAssertFalse(try fixture.owner.requiresInitialSetup(accounts: current))
-        XCTAssertEqual(try fixture.keys.fetchKey(for: KeystoreTag.pincode.rawValue), Data("111111".utf8))
+        XCTAssertTrue(fixture.keys.storedPINOpens(with: "111111"))
         XCTAssertNoThrow(try fixture.owner.prepareAuthentication(currentAccounts: { current }))
     }
 }
@@ -226,6 +279,8 @@ private final class IntentFaultKeychain: KeystoreProtocol {
     var mutations = 0
     var failWriteOnce: String?
     var failReadAfterWriteOnce: String?
+    /// Every read-back after a write to this tag fails until cleared.
+    var failEveryReadAfterWrite: String?
     private var pendingReadFailure: String?
 
     private func beforeWrite(_ tag: String) throws {
@@ -241,6 +296,7 @@ private final class IntentFaultKeychain: KeystoreProtocol {
             failReadAfterWriteOnce = nil
             pendingReadFailure = tag
         }
+        if failEveryReadAfterWrite == tag { pendingReadFailure = tag }
     }
     func addKey(_ key: Data, with identifier: String) throws {
         try beforeWrite(identifier); try base.addKey(key, with: identifier); afterWrite(identifier)

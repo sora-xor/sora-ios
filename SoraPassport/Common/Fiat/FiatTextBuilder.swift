@@ -16,16 +16,19 @@
 // limitations under the License.
 
 import Foundation
-import sorawallet
-
 
 struct FiatTextBuilder {
-    func build(fiatData: [PIExactFiatData], amount: Decimal, assetId: String) -> String {
-        var fiatText = ""
-        if let priceUsd = fiatData.first(where: { $0.id == assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = amount * priceUsd
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        return fiatText
+    private let prices: [String: PIExactFiatData]
+
+    init(fiatData: [PIExactFiatData]) {
+        prices = Dictionary(fiatData.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func build(amount: Decimal, assetId: String) -> String {
+        guard let price = prices[assetId]?.priceUsd?.decimalValue,
+              !price.isNaN, price >= 0, !amount.isNaN, amount >= 0 else { return "" }
+        let value = amount * price
+        guard !value.isNaN, value > 0 || amount == 0 || price == 0 else { return "" }
+        return value.priceText()
     }
 }

@@ -77,17 +77,6 @@ extension MultiAddress {
     }
 }
 
-struct getPools {
-    
-    var two: AssetId
-    var one: AssetId
-}
-
-struct GetPools: Codable {
-    var targetAsset: AssetId
-    var rewardAsset: AssetId
-}
-
 struct AssetId: Codable {
     @ArrayCodable var value: String
 
@@ -125,9 +114,7 @@ public struct ArrayCodable: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let byteArray = try container.decode([StringScaleMapper<UInt8>].self)
-        let value = byteArray.reduce("0x") { $0 + String(format: "%02x", $1.value) }
-
-        wrappedValue = value
+        wrappedValue = Data(byteArray.lazy.map { $0.value }).soraHexWithPrefix
     }
 
     public func encode(to encoder: Encoder) throws {

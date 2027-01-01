@@ -62,6 +62,7 @@ protocol FriendsWireframeProtocol: SharingPresentable, AlertPresentable,
 
     func showInputRewardAmountViewController(from controller: UIViewController,
                                              fee: Decimal,
+                                             invitationPrice: Decimal,
                                              bondedAmount: Decimal,
                                              type: InputRewardAmountType,
                                              delegate: InputRewardAmountPresenterOutput)

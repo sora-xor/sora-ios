@@ -15,9 +15,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import CryptoKit
 import Foundation
 import RobinHood
+import SSFUtils
 import sorawallet
 
 typealias PIHistoryBlockHashResolver =
@@ -34,13 +34,14 @@ enum PIHistoryCheckpointValidator {
         indexedCheckpointHash: String? = nil,
         canonicalBlockHash: @escaping PIHistoryBlockHashResolver
     ) async throws {
+        try Task.checkCancellation()
         guard
             !expectedAddress.isEmpty,
+            expectedAddress.utf8.count <= 512,
             expectedAddress ==
                 expectedAddress.trimmingCharacters(
                     in: .whitespacesAndNewlines
                 ),
-            expectedAddress.utf8.count <= 512,
             finalizedCheckpoint > 0,
             elements.count <= maximumRecords
         else {
@@ -92,29 +93,24 @@ enum PIHistoryCheckpointValidator {
         let checkpoints = expectedHashesByHeight.sorted {
             $0.key < $1.key
         }
-        for start in stride(
-            from: 0,
-            to: checkpoints.count,
-            by: maximumConcurrentRPCChecks
-        ) {
-            let end = min(
-                start + maximumConcurrentRPCChecks,
-                checkpoints.count
-            )
-            let batch = Array(checkpoints[start ..< end])
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                for (height, expectedHash) in batch {
-                    group.addTask {
-                        guard
-                            let actual = try await canonicalBlockHash(height),
-                            Self.normalizedBlockHash(actual) ==
-                                expectedHash
-                        else {
-                            throw PIIndexerError.invalidChainIdentity
-                        }
+        // A slow height occupies one slot. Refill each other slot as soon
+        // as its check succeeds, and stop scheduling on the first failure.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (index, checkpoint) in checkpoints.enumerated() {
+                if index >= maximumConcurrentRPCChecks {
+                    try await group.next()
+                }
+                try Task.checkCancellation()
+                group.addTask {
+                    try Task.checkCancellation()
+                    guard let actual = try await canonicalBlockHash(checkpoint.key),
+                          Self.normalizedBlockHash(actual) == checkpoint.value else {
+                        throw PIIndexerError.invalidChainIdentity
                     }
                 }
-                try await group.waitForAll()
+            }
+            while try await group.next() != nil {
+                try Task.checkCancellation()
             }
         }
     }
@@ -122,13 +118,13 @@ enum PIHistoryCheckpointValidator {
     static func normalizedTransactionHash(
         _ value: String
     ) -> String? {
-        normalizedHash(value, prefixRequired: false)
+        hashPayload(value, prefixRequired: false).flatMap(canonicalHash)
     }
 
     static func normalizedBlockHash(
         _ value: String
     ) -> String? {
-        normalizedHash(value, prefixRequired: true)
+        hashPayload(value, prefixRequired: true).flatMap(canonicalHash)
     }
 
     static func executionSucceeded(_ value: PIJSONValue?) -> Bool? {
@@ -144,13 +140,10 @@ enum PIHistoryCheckpointValidator {
     }
 
     static func isNonNegativeIntegerQuantity(_ value: PIQuantity?) -> Bool {
-        guard let value else {
-            return false
-        }
-        return value.rawValue.range(
-            of: #"^(?:0|[1-9][0-9]*)$"#,
-            options: .regularExpression
-        ) != nil
+        // PIQuantity already checked the entire number, including leading zeros.
+        // A fee may have neither a minus sign (even -0) nor a decimal point.
+        guard let value else { return false }
+        return value.rawValue.utf8.allSatisfy { (0x30 ... 0x39).contains($0) }
     }
 
     /// General PI history includes bounded synthetic identifiers for indexed
@@ -164,65 +157,47 @@ enum PIHistoryCheckpointValidator {
     /// Canonicalizes genuine transaction hashes for duplicate/repeated-page
     /// checks while preserving PI's bounded synthetic event identifiers.
     static func canonicalHistoryIdentifier(_ value: String) -> String? {
+        guard !value.isEmpty, value.utf8.count <= 512 else { return nil }
+        if let payload = hashPayload(value, prefixRequired: false) {
+            // A zero hash is invalid, never a synthetic event identifier.
+            return canonicalHash(payload)
+        }
         guard
-            !value.isEmpty,
             value == value.trimmingCharacters(
                 in: .whitespacesAndNewlines
             ),
-            value.utf8.count <= 512,
             !value.unicodeScalars.contains(where: {
                 CharacterSet.controlCharacters.contains($0)
             })
         else {
             return nil
         }
-        let hashPayload = value.hasPrefix("0x") || value.hasPrefix("0X")
-            ? value.dropFirst(2)
-            : value[...]
-        if
-            hashPayload.count == 64,
-            hashPayload.unicodeScalars.allSatisfy({
-                (48 ... 57).contains($0.value) ||
-                    (65 ... 70).contains($0.value) ||
-                    (97 ... 102).contains($0.value)
-            })
-        {
-            // Hash-shaped identifiers are never reinterpreted as synthetic
-            // IDs. In particular, the all-zero transaction sentinel remains
-            // invalid for both general history and pending reconciliation.
-            return normalizedTransactionHash(value)
-        }
         return value
     }
 
-    private static func normalizedHash(
+    private static func hashPayload(
         _ value: String,
         prefixRequired: Bool
-    ) -> String? {
-        guard value == value.trimmingCharacters(in: .whitespacesAndNewlines)
-        else {
-            return nil
-        }
+    ) -> Substring? {
+        let length = value.utf8.count
         let payload: Substring
-        if value.hasPrefix("0x") || value.hasPrefix("0X") {
+        if length == 66, value.hasPrefix("0x") || value.hasPrefix("0X") {
             payload = value.dropFirst(2)
-        } else {
-            guard !prefixRequired else {
-                return nil
-            }
+        } else if length == 64, !prefixRequired {
             payload = value[...]
-        }
-        guard
-            payload.count == 64,
-            payload.unicodeScalars.allSatisfy({
-                (48 ... 57).contains($0.value) ||
-                    (65 ... 70).contains($0.value) ||
-                    (97 ... 102).contains($0.value)
-            }),
-            payload.contains(where: { $0 != "0" })
-        else {
+        } else {
             return nil
         }
+        guard payload.utf8.allSatisfy({
+            (0x30 ... 0x39).contains($0) ||
+                (0x41 ... 0x46).contains($0) ||
+                (0x61 ... 0x66).contains($0)
+        }) else { return nil }
+        return payload
+    }
+
+    private static func canonicalHash(_ payload: Substring) -> String? {
+        guard payload.utf8.contains(where: { $0 != 0x30 }) else { return nil }
         return "0x\(payload.lowercased())"
     }
 }
@@ -233,27 +208,26 @@ enum PIHistoryPageValidator {
         hasPriorPage: Bool,
         pageSize: Int
     ) throws -> [PIHistoryElement] {
-        let values = response.values
+        let count = response.valueCount
         guard
             (1 ... 100).contains(pageSize),
-            response.totalCount >= 0,
-            values.count <= pageSize,
+            count <= response.totalCount,
+            count <= pageSize,
             (response.nodes != nil) != (response.edges != nil),
             response.pageInfo.hasPreviousPage == hasPriorPage,
             response.pageInfo.hasNextPage
-                ? (!values.isEmpty && values.count < response.totalCount)
-                : (hasPriorPage || values.count == response.totalCount)
+                ? (count > 0 && count < response.totalCount)
+                : (hasPriorPage || count == response.totalCount)
         else {
             throw PIIndexerError.invalidResponse
         }
-        let identifiers = values.compactMap {
-            PIHistoryCheckpointValidator.canonicalHistoryIdentifier($0.id)
-        }
-        guard
-            identifiers.count == values.count,
-            Set(identifiers).count == values.count
-        else {
-            throw PIIndexerError.invalidResponse
+        let values = response.values
+        var seen = Set<String>(minimumCapacity: count)
+        for row in values {
+            guard let id = PIHistoryCheckpointValidator.canonicalHistoryIdentifier(row.id),
+                  seen.insert(id).inserted else {
+                throw PIIndexerError.invalidResponse
+            }
         }
         return values
     }
@@ -281,15 +255,9 @@ actor PIValidatedHistoryCache {
         var coverage: PIHistoryCoverage? = nil
     }
 
-    private struct Envelope: Codable {
+    private struct Envelope: Decodable {
         let entry: Entry
         let digest: String
-    }
-
-    private struct CacheFile {
-        let url: URL
-        let size: Int
-        let modifiedAt: Date
     }
 
     private static let schemaVersion = 1
@@ -297,27 +265,33 @@ actor PIValidatedHistoryCache {
     private static let maximumEntryBytes = 4 * 1_024 * 1_024
     private static let maximumTotalBytes = 32 * 1_024 * 1_024
     private static let maximumEntries = 64
+    /// A read that was already running when its account was removed answers within this time.
+    private static let lateAnswer: TimeInterval = 120
+    private static let counts = 1 ... 100
+    private static let pages = 1 ... 20
 
-    private let fileManager: FileManager
-    private let directory: URL
+    private let files: PICacheFiles
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private var removedAt: [String: Date] = [:]
 
     init(
         baseURL: URL? = nil,
         fileManager: FileManager = .default
     ) {
-        self.fileManager = fileManager
         let base = baseURL ?? ((try? fileManager.url(
             for: .cachesDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         )) ?? fileManager.temporaryDirectory)
-        directory = base.appendingPathComponent(
+        let directory = base.appendingPathComponent(
             "PIValidatedHistoryV1",
             isDirectory: true
         )
+        files = PICacheFiles(directory: directory, fileManager: fileManager,
+                             maximumEntryBytes: Self.maximumEntryBytes, maximumTotalBytes: Self.maximumTotalBytes,
+                             maximumEntries: Self.maximumEntries, maximumAge: Self.maximumAge)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder
@@ -340,7 +314,7 @@ actor PIValidatedHistoryCache {
         coverage: PIHistoryCoverage = .allRoles,
         savedAt: Date = Date()
     ) {
-        guard isUsableDirectory() else {
+        if let removal = removedAt[address], savedAt.timeIntervalSince(removal) < Self.lateAnswer {
             return
         }
         let entry = Entry(
@@ -368,31 +342,14 @@ actor PIValidatedHistoryCache {
         else {
             return
         }
-        let envelope = Envelope(
-            entry: entry,
-            digest: Self.digest(entryData)
-        )
-        guard
-            let data = try? encoder.encode(envelope),
-            data.count <= Self.maximumEntryBytes,
-            isSafeDestination(
-                url(address: address, count: count, page: page)
-            )
-        else {
-            return
-        }
-        do {
-            try data.write(
-                to: url(address: address, count: count, page: page),
-                options: [
-                    .atomic,
-                    .completeFileProtectionUntilFirstUserAuthentication,
-                ]
-            )
-            prune()
-        } catch {
-            // Cache failure never changes the qualified live history result.
-        }
+        // Reuse the sorted JSON bytes used for the digest. Only a fixed-length
+        // hex string and the encoder's output go into this v1 envelope.
+        guard entryData.count <= Self.maximumEntryBytes else { return }
+        let digest = PICacheFiles.digest(entryData)
+        var data = Data(#"{"digest":"\#(digest)","entry":"#.utf8)
+        data.append(entryData)
+        data.append(contentsOf: "}".utf8)
+        files.write(data, as: Self.filename(address: address, count: count, page: page))
     }
 
     func load(
@@ -401,29 +358,16 @@ actor PIValidatedHistoryCache {
         page: Int,
         now: Date = Date()
     ) -> Entry? {
-        let fileURL = url(address: address, count: count, page: page)
-        guard isUsableDirectory() else {
-            return nil
-        }
+        guard Self.counts.contains(count), Self.pages.contains(page) else { return nil }
+        let name = Self.filename(address: address, count: count, page: page)
+        guard let data = files.read(name) else { return nil }
         guard
-            let values = try? fileURL.resourceValues(forKeys: [
-                .fileSizeKey,
-                .isRegularFileKey,
-                .isSymbolicLinkKey,
-            ]),
-            values.isRegularFile == true,
-            values.isSymbolicLink != true,
-            let fileSize = values.fileSize,
-            fileSize >= 0,
-            fileSize <= Self.maximumEntryBytes,
-            let data = try? Data(contentsOf: fileURL),
-            data.count <= Self.maximumEntryBytes,
             let envelope = try? decoder.decode(
                 Envelope.self,
                 from: data
             ),
             let entryData = try? encoder.encode(envelope.entry),
-            Self.digest(entryData) == envelope.digest,
+            PICacheFiles.digest(entryData) == envelope.digest,
             Self.isStructurallyValid(
                 envelope.entry,
                 address: address,
@@ -432,109 +376,34 @@ actor PIValidatedHistoryCache {
                 now: now
             )
         else {
-            try? fileManager.removeItem(at: fileURL)
+            files.remove(name)
             return nil
         }
         return envelope.entry
     }
 
-    private func url(
-        address: String,
-        count: Int,
-        page: Int
-    ) -> URL {
+    /// Deletes every page saved for a removed account. The names hide the address, so each name the
+    /// cache can have for it is made and looked up.
+    func remove(address: String, now: Date = Date()) {
+        removedAt[address] = now
+        files.removePages { names in
+            var matches = Set<String>()
+            for count in Self.counts {
+                for page in Self.pages {
+                    let name = Self.filename(address: address, count: count, page: page)
+                    if names.contains(name) {
+                        matches.insert(name)
+                        if matches.count == names.count { return matches }
+                    }
+                }
+            }
+            return matches
+        }
+    }
+
+    private static func filename(address: String, count: Int, page: Int) -> String {
         let key = "\(address.utf8.count):\(address)|\(count)|\(page)"
-        let filename = Self.digest(Data(key.utf8)) + ".json"
-        return directory.appendingPathComponent(filename)
-    }
-
-    private func isUsableDirectory() -> Bool {
-        guard
-            let values = try? directory.resourceValues(forKeys: [
-                .isDirectoryKey,
-                .isSymbolicLinkKey,
-            ])
-        else {
-            return false
-        }
-        return values.isDirectory == true && values.isSymbolicLink != true
-    }
-
-    private func isSafeDestination(_ destination: URL) -> Bool {
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [
-                .isRegularFileKey,
-                .isSymbolicLinkKey,
-            ],
-            options: []
-        ) else {
-            return false
-        }
-        guard let existing = entries.first(where: {
-            $0.lastPathComponent == destination.lastPathComponent
-        }) else {
-            return true
-        }
-        guard let values = try? existing.resourceValues(forKeys: [
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-        ]) else {
-            return false
-        }
-        return values.isRegularFile == true && values.isSymbolicLink != true
-    }
-
-    private func prune() {
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-        ]
-        let files = ((try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles]
-        )) ?? []).compactMap { url -> CacheFile? in
-            guard
-                let values = try? url.resourceValues(forKeys: keys),
-                values.isRegularFile == true,
-                values.isSymbolicLink != true,
-                let size = values.fileSize,
-                size >= 0
-            else {
-                return nil
-            }
-            return CacheFile(
-                url: url,
-                size: size,
-                modifiedAt: values.contentModificationDate ??
-                    .distantPast
-            )
-        }.sorted { $0.modifiedAt < $1.modifiedAt }
-
-        var remainingCount = files.count
-        var remainingBytes = files.reduce(0) { partial, file in
-            let (sum, overflow) =
-                partial.addingReportingOverflow(file.size)
-            return overflow ? Int.max : sum
-        }
-        for file in files where
-            remainingCount > Self.maximumEntries ||
-            remainingBytes > Self.maximumTotalBytes
-        {
-            do {
-                try fileManager.removeItem(at: file.url)
-                remainingCount -= 1
-                remainingBytes =
-                    remainingBytes == Int.max
-                    ? Int.max
-                    : max(0, remainingBytes - file.size)
-            } catch {
-                // Keep accounting unchanged when removal failed.
-            }
-        }
+        return PICacheFiles.digest(Data(key.utf8)) + ".json"
     }
 
     private static func isStructurallyValid(
@@ -550,8 +419,8 @@ actor PIValidatedHistoryCache {
             entry.address == address,
             entry.count == count,
             entry.page == page,
-            (1 ... 100).contains(count),
-            (1 ... 20).contains(page),
+            counts.contains(count),
+            pages.contains(page),
             entry.finalizedCheckpoint > 0,
             age >= 0,
             age <= maximumAge,
@@ -620,38 +489,35 @@ actor PIValidatedHistoryCache {
         }
         return true
     }
-
-    private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data)
-            .map { String(format: "%02x", $0) }
-            .joined()
-    }
 }
 
-private enum PISoraHistoryBlockResolver {
+enum PISoraHistoryBlockResolver {
     static func canonicalBlockHash(
-        at height: Int
+        at height: Int,
+        engine: JSONRPCEngine? = ChainRegistryFacade.sharedRegistry
+            .getConnection(for: Chain.sora.genesisHash())
     ) async throws -> String? {
-        guard
-            height >= 0,
-            let engine = ChainRegistryFacade.sharedRegistry
-                .getConnection(for: Chain.sora.genesisHash())
-        else {
+        guard height >= 0, let engine else {
             throw PIIndexerError.invalidChainIdentity
         }
-        return try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<String?, Swift.Error>) in
-            do {
-                _ = try engine.callMethod(
-                    RPCMethod.getBlockHash,
-                    params: [height]
-                ) { (result: Result<String?, Swift.Error>) in
-                    continuation.resume(with: result)
-                }
-            } catch {
-                continuation.resume(throwing: error)
-            }
+        try Task.checkCancellation()
+        // A cancelled iterator wakes even if the node never replies. The
+        // request ID is available before we wait, including for inline replies.
+        let (replies, reply) = AsyncStream<Result<String?, Swift.Error>>.makeStream(
+            bufferingPolicy: .bufferingOldest(1)
+        )
+        let requestID = try engine.callMethod(RPCMethod.getBlockHash, params: [height]) {
+            (result: Result<String?, Swift.Error>) in
+            reply.yield(result)
+            reply.finish()
         }
+        var iterator = replies.makeAsyncIterator()
+        guard let result = await iterator.next() else {
+            engine.cancelForIdentifier(requestID)
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
+        return try result.get()
     }
 }
 
@@ -663,8 +529,9 @@ public final class SubqueryHistoryOperation<ResultType>:
     private let count: Int
     private let page: Int
     private let client: PIIndexerClient
-    private let filter: ((TxHistoryItem) -> KotlinBoolean)?
+    private let filter: ((TxHistoryItem) -> Bool)?
     private let canonicalBlockHash: PIHistoryBlockHashResolver
+    private let validatedHistoryCache: PIValidatedHistoryCache
     private let coverageLock = NSLock()
     private var resultCoverage: PIHistoryCoverage = .allRoles
 
@@ -705,7 +572,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         address: String,
         count: Int,
         page: Int,
-        filter: ((TxHistoryItem) -> KotlinBoolean)? = nil
+        filter: ((TxHistoryItem) -> Bool)? = nil
     ) {
         self.init(
             address: address,
@@ -713,8 +580,9 @@ public final class SubqueryHistoryOperation<ResultType>:
             page: page,
             filter: filter,
             client: PIIndexerClient(),
-            canonicalBlockHash:
-                PISoraHistoryBlockResolver.canonicalBlockHash
+            canonicalBlockHash: { height in
+                try await PISoraHistoryBlockResolver.canonicalBlockHash(at: height)
+            }
         )
     }
 
@@ -722,9 +590,10 @@ public final class SubqueryHistoryOperation<ResultType>:
         address: String,
         count: Int,
         page: Int,
-        filter: ((TxHistoryItem) -> KotlinBoolean)?,
+        filter: ((TxHistoryItem) -> Bool)?,
         client: PIIndexerClient,
-        canonicalBlockHash: @escaping PIHistoryBlockHashResolver
+        canonicalBlockHash: @escaping PIHistoryBlockHashResolver,
+        validatedHistoryCache: PIValidatedHistoryCache = .shared
     ) {
         self.address = address
         self.count = count
@@ -732,6 +601,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         self.filter = filter
         self.client = client
         self.canonicalBlockHash = canonicalBlockHash
+        self.validatedHistoryCache = validatedHistoryCache
 
         super.init()
     }
@@ -777,7 +647,7 @@ public final class SubqueryHistoryOperation<ResultType>:
                 canonicalBlockHash: canonicalBlockHash
             )
             try Task.checkCancellation()
-            await PIValidatedHistoryCache.shared.save(
+            await validatedHistoryCache.save(
                 address: address,
                 count: count,
                 page: page,
@@ -799,7 +669,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         } catch {
             guard
                 Self.allowsValidatedOfflineFallback(error),
-                let cached = await PIValidatedHistoryCache.shared.load(
+                let cached = await validatedHistoryCache.load(
                     address: address,
                     count: count,
                     page: page
@@ -826,7 +696,7 @@ public final class SubqueryHistoryOperation<ResultType>:
         let mapped = try values
             .map(Self.makeLegacyItem)
             .filter { item in
-                filter?(item).boolValue ?? true
+                filter?(item) ?? true
             }
         let legacy = TxHistoryResult<TxHistoryItem>(
             endCursor: endCursor,
@@ -877,14 +747,13 @@ public final class SubqueryHistoryOperation<ResultType>:
             let networkFee = element.networkFee?.rawValue,
             let timestamp = element.timestamp,
             timestamp >= 0,
+            let canonicalID = PIHistoryCheckpointValidator.canonicalHistoryIdentifier(element.id),
             let blockHash = element.blockHash.flatMap(
                 PIHistoryCheckpointValidator.normalizedBlockHash
             )
         else {
             throw PIIndexerError.invalidResponse
         }
-        let canonicalID = PIHistoryCheckpointValidator
-            .normalizedTransactionHash(element.id) ?? element.id
         let data = parameters(from: element.data)
         let nested = element.calls?.nodes.map { call in
             TxHistoryItemNested(

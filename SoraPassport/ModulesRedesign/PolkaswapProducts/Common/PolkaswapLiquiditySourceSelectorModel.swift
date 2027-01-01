@@ -25,6 +25,8 @@ enum LiquiditySourceType: String, CaseIterable {
 }
 
 extension LiquiditySourceType: SourceType {
+    var displayTitle: String { titleForLocale(LocalizationManager.shared.selectedLocale) }
+
     func titleForLocale(_ locale: Locale) -> String {
         switch self {
         case .xyk:
@@ -98,10 +100,4 @@ extension LiquiditySourceType {
             return 2
         }
     }
-}
-
-
-class PolkaswapLiquiditySourceSelectorModel {
-    var sources: [LiquiditySourceType] = []
-    var selectedSource: LiquiditySourceType?
 }

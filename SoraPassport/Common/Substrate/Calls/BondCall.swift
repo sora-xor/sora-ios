@@ -15,65 +15,111 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import Foundation
-import SSFUtils
 import BigInt
+import Foundation
 
+// The SORA staking pallet takes a compact u128 and a reward destination.
+// Controller is one of the reward destinations.
 struct BondCall: Codable {
-    var controller: MultiAddress
-    @StringCodable var value: BigUInt
-    var payee: RewardDestinationArg
+    let value: BigUInt
+    let payee: RewardDestinationArg
+
+    private enum CodingKeys: String, CodingKey {
+        case value, payee, controller
+    }
+
+    init(value: BigUInt, payee: RewardDestinationArg) {
+        self.value = value
+        self.payee = payee
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard !fields.contains(.controller) else {
+            throw DecodingError.dataCorruptedError(forKey: .controller, in: fields,
+                                                    debugDescription: "Unsupported legacy staking controller")
+        }
+        let decimal = try fields.decode(String.self, forKey: .value)
+        guard decimal.utf8.count <= 39, let amount = BigUInt(decimal, radix: 10),
+              amount.bitWidth <= 128, String(amount) == decimal else {
+            throw DecodingError.dataCorruptedError(forKey: .value, in: fields,
+                                                    debugDescription: "Expected a decimal u128")
+        }
+        value = amount
+        payee = try fields.decode(RewardDestinationArg.self, forKey: .payee)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        guard value.bitWidth <= 128 else {
+            throw EncodingError.invalidValue(value, .init(codingPath: encoder.codingPath,
+                                                           debugDescription: "Bond exceeds u128"))
+        }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(String(value), forKey: .value)
+        try fields.encode(payee, forKey: .payee)
+    }
 }
 
-enum RewardDestinationArg {
-    static let stakedField = "Staked"
-    static let stashField = "Stash"
-    static let controllerField = "Controller"
-    static let accountField = "Account"
-
+enum RewardDestinationArg: Codable {
     case staked
     case stash
     case controller
-    case account(_ accountId: Data)
-}
+    case account(Data)
+    case none
 
-extension RewardDestinationArg: Codable {
-    public init(from decoder: Decoder) throws {
-        var container = try decoder.unkeyedContainer()
-        let type = try container.decode(String.self)
+    private enum Tag: String, Codable {
+        case staked = "Staked"
+        case stash = "Stash"
+        case controller = "Controller"
+        case account = "Account"
+        case none = "None"
+    }
 
-        switch type {
-        case Self.stakedField:
-            self = .staked
-        case Self.stashField:
-            self = .stash
-        case Self.controllerField:
-            self = .controller
-        case Self.accountField:
-            let data = try container.decode(Data.self)
-            self = .account(data)
-        default:
-            throw DecodingError.dataCorruptedError(in: container,
-                                                   debugDescription: "Unexpected type")
+    init(from decoder: Decoder) throws {
+        var fields = try decoder.unkeyedContainer()
+        let tag = try fields.decode(Tag.self)
+        switch tag {
+        case .staked: self = .staked
+        case .stash: self = .stash
+        case .controller: self = .controller
+        case .none: self = .none
+        case .account:
+            let address = try fields.decode(Data.self)
+            guard address.count == 32 else {
+                throw DecodingError.dataCorruptedError(in: fields, debugDescription: "Expected AccountId32")
+            }
+            self = .account(address)
+        }
+        if tag != .account {
+            // SSF may decode a fieldless variant as an empty struct.
+            if try !fields.decodeNil() {
+                let empty = try fields.decode([String: String].self)
+                guard empty.isEmpty else {
+                    throw DecodingError.dataCorruptedError(in: fields, debugDescription: "Unexpected reward payload")
+                }
+            }
+        }
+        guard fields.isAtEnd else {
+            throw DecodingError.dataCorruptedError(in: fields, debugDescription: "Unexpected reward fields")
         }
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.unkeyedContainer()
-
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.unkeyedContainer()
         switch self {
-        case .staked:
-            try container.encode(Self.stakedField)
-            try container.encodeNil()
-        case .stash:
-            try container.encode(Self.stashField)
-            try container.encodeNil()
-        case .controller:
-            try container.encode(Self.controllerField)
-            try container.encodeNil()
-        case .account(let data):
-            try container.encode(Self.accountField)
-            try container.encode(data)
+        case .staked: try fields.encode(Tag.staked)
+        case .stash: try fields.encode(Tag.stash)
+        case .controller: try fields.encode(Tag.controller)
+        case .none: try fields.encode(Tag.none)
+        case .account(let address):
+            guard address.count == 32 else {
+                throw EncodingError.invalidValue(address, .init(codingPath: fields.codingPath,
+                                                                 debugDescription: "Expected AccountId32"))
+            }
+            try fields.encode(Tag.account)
+            try fields.encode(address)
+            return
         }
+        try fields.encodeNil()
     }
 }

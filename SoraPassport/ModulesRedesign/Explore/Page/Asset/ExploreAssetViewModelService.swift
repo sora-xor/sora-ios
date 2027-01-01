@@ -61,14 +61,26 @@ final class ExploreAssetViewModelService {
     func setup() async -> [ExploreAssetViewModel] {
         
         let assetIds = assetInfos.map { $0.assetId }
-        let result = await priceInfoService.getPriceInfo(for: assetIds)
+        let read = await priceInfoService.getPriceInfo(for: assetIds)
+        guard !Task.isCancelled else { return viewModels }
+        // Prices saved on an earlier day would pass for today's here, where nothing says how old they are.
+        let result = read.pricesAsOf == nil ? read : PriceInfo(fiatData: [], marketCapInfo: [])
 
-        // An asset without a price has no known market cap. It sorts last
-        // and shows neither a price nor a market cap, never "$0".
-        let prices = Self.prices(from: result.fiatData)
-        let assetMarketCap = result.marketCapInfo.compactMap { asset in
-            let price = prices[asset.assetId]
-            return ExploreAssetLiquidity(tokenId: asset.assetId, marketCap: asset.liquidity * (price ?? 0), oldPrice: asset.hourDelta)
+        // Fiat covers the entire catalog. Parse prices just once, and only
+        // for tokens offered here, including those without market data.
+        var remaining = Set(assetIds)
+        var prices: [String: Decimal] = [:]
+        for item in result.fiatData where remaining.contains(item.id) {
+            if let price = item.priceUsd?.decimalValue, !price.isNaN {
+                prices[item.id] = price
+            }
+        }
+
+        let assetMarketCap = result.marketCapInfo.compactMap { asset -> ExploreAssetLiquidity? in
+            let value = asset.liquidity * (prices[asset.assetId] ?? 0)
+            // Overflow leaves the token in the fallback list with its price.
+            guard !value.isNaN, remaining.remove(asset.assetId) != nil else { return nil }
+            return ExploreAssetLiquidity(tokenId: asset.assetId, marketCap: value, oldPrice: asset.hourDelta)
         }.sorted { $0.marketCap > $1.marketCap }
         
         var fullListAssets = assetMarketCap.compactMap { marketCap in
@@ -78,52 +90,41 @@ final class ExploreAssetViewModelService {
                 ? .error
                 : .loaded("$" + marketCap.marketCap.formatNumber())
             
-            let deltaArributedText = LoadingState.loaded(marketCap.oldPrice.priceDeltaAttributedText())
+            let deltaArributedText: LoadingState<SoramitsuAttributedText?> = price == nil
+                ? .error
+                : .loaded(marketCap.oldPrice.priceDeltaAttributedText())
             
             return self.itemFactory.createExploreAssetViewModel(
                 with: marketCap.tokenId,
                 price: price,
                 deltaPrice: deltaArributedText,
-                marketCap: marketCapText
+                marketCap: marketCapText,
+                liquidityUSD: price == nil ? nil : marketCap.marketCap
             )
         }
         
-        let included = Set(fullListAssets.compactMap(\.assetId))
-        let missing = assetInfos.filter { !included.contains($0.assetId) }
-        fullListAssets.append(contentsOf: assetViewModels(from: missing, result: result))
+        if !remaining.isEmpty {
+            let missing = assetInfos.compactMap { asset -> (name: String, id: String)? in
+                guard remaining.remove(asset.assetId) != nil else { return nil }
+                return (asset.name.lowercased(), asset.assetId)
+            }.sorted { $0.name < $1.name }
+            for asset in missing {
+                if let row = itemFactory.createExploreAssetViewModel(
+                    with: asset.id,
+                    price: prices[asset.id],
+                    deltaPrice: .error,
+                    marketCap: .error
+                ) {
+                    fullListAssets.append(row)
+                }
+            }
+        }
         for index in fullListAssets.indices {
             fullListAssets[index].serialNumber = String(index + 1)
         }
+        // A newer read has taken over: this older one must not replace what it lists.
+        guard !Task.isCancelled else { return viewModels }
         viewModels = fullListAssets
-        return fullListAssets
-    }
-    
-    static func prices(from fiatData: [PIExactFiatData]) -> [String: Decimal] {
-        var prices: [String: Decimal] = [:]
-        for item in fiatData {
-            if let price = item.priceUsd?.decimalValue {
-                prices[item.id] = price
-            }
-        }
-        return prices
-    }
-
-    private func assetViewModels(from assetInfos: [AssetInfo], result: PriceInfo) -> [ExploreAssetViewModel] {
-
-        let prices = Self.prices(from: result.fiatData)
-        var fullListAssets = assetInfos.sorted { $0.name.lowercased() < $1.name.lowercased() }.compactMap { assetInfo in
-            // `nil` without a price: the row then shows no price at all.
-            let price = prices[assetInfo.assetId]
-
-            return self.itemFactory.createExploreAssetViewModel(
-                with: assetInfo.assetId,
-                price: price,
-                deltaPrice: .error,
-                marketCap: .error
-            )
-        }
-        
-        (0..<fullListAssets.count).forEach { fullListAssets[$0].serialNumber += "\($0 + 1)" }
         return fullListAssets
     }
 }

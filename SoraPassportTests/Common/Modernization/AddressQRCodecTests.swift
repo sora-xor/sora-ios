@@ -164,6 +164,17 @@ final class AddressQRCodecTests: XCTestCase {
         XCTAssertEqual(decoded, info)
     }
 
+    func testWalletReceiveEncoderRejectsAnAccountFromAnotherWallet() {
+        let encoder = WalletQREncoder(networkType: Chain.sora.addressType(), publicKey: publicKey, username: nil)
+        let other = Data(repeating: 0x39, count: 32).toHex(includePrefix: true)
+        let info = ReceiveInfo(accountId: other, assetId: xorAssetId, amount: nil, details: nil)
+        XCTAssertThrowsError(try encoder.encode(receiverInfo: info))
+    }
+    func testWalletReceiveEncoderRejectsAnAssetThatWouldAddAnotherField() {
+        let encoder = WalletQREncoder(networkType: Chain.sora.addressType(), publicKey: publicKey, username: nil)
+        let info = ReceiveInfo(accountId: publicKey.toHex(), assetId: xorAssetId + ":1", amount: nil, details: nil)
+        XCTAssertThrowsError(try encoder.encode(receiverInfo: info))
+    }
     func testWalletReceiveEncoderRejectsMissingAssetInsteadOfCrashing() {
         let encoder = WalletQREncoder(networkType: Chain.sora.addressType(), publicKey: publicKey, username: nil)
         for assetId in [String?.none, ""] {
@@ -182,6 +193,19 @@ final class AddressQRCodecTests: XCTestCase {
             XCTAssertEqual(decoded.assetId, xorAssetId)
             XCTAssertEqual(decoded.accountId, publicKey.toHex())
         }
+    }
+
+    func testWalletReceiveDecoderDoesNotPrefillARoundedAmount() throws {
+        let base = "substrate:\(try soraAddress()):\(publicKey.toHex(includePrefix: true))::\(xorAssetId):"
+        let precise = "1." + String(repeating: "0", count: 40) + "1"
+        for amount in [precise, precise + "e+1"] {
+            let decoded = try walletDecoder().decode(data: Data((base + amount).utf8))
+            XCTAssertNil(decoded.amount)
+            XCTAssertEqual(decoded.accountId, publicKey.toHex())
+            XCTAssertEqual(decoded.assetId, xorAssetId)
+        }
+        let exact = try walletDecoder().decode(data: Data((base + "125e-2").utf8))
+        XCTAssertEqual(exact.amount?.decimalValue, 1.25)
     }
 
     func testWalletReceiveDecoderRejectsUnknownAsset() throws {

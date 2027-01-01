@@ -41,7 +41,7 @@ final class PoolListCell: SoramitsuTableViewCell {
         view.subtitleLabel.sora.loadingPlaceholder.type = .none
         view.amountUpLabel.sora.loadingPlaceholder.type = .none
         view.amountDownLabel.sora.loadingPlaceholder.type = .none
-        view.favoriteButton.sora.associate(states: .pressed) { [weak self] g in
+        view.favoriteButton.sora.associate(states: .pressed) { [weak self] _ in
             guard let item = self?.assetItem else { return }
             view.sora.isFavorite.toggle()
             self?.assetItem?.favoriteHandle?(item)
@@ -64,11 +64,19 @@ final class PoolListCell: SoramitsuTableViewCell {
 
     private func setupConstraints() {
         NSLayoutConstraint.activate([
-            poolView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 24),
+            poolView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.sideInset),
             poolView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             poolView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             poolView.topAnchor.constraint(equalTo: contentView.topAnchor),
         ])
+    }
+
+    private static let sideInset: CGFloat = 24
+
+    /// The table measures the row for a width before it lays it out: the amounts are fitted to that
+    /// width first, so the height reported holds amounts that stand under the pair.
+    override func willMeasure(forWidth width: CGFloat) {
+        poolView.fitAmounts(toWidth: width - 2 * Self.sideInset)
     }
 }
 
@@ -83,12 +91,23 @@ extension PoolListCell: SoramitsuTableViewCellProtocol {
         poolView.sora.secondPoolImage = item.poolViewModel.targetAssetImage
         poolView.sora.rewardTokenImage = item.poolViewModel.rewardAssetImage
         poolView.sora.titleText = item.poolViewModel.title
-        poolView.sora.subtitleText = item.poolViewModel.subtitle
+        // The pooled amounts are the row's number; their dollar value and the change sit under them.
+        // Editing hides that column, so the amounts move under the pair, one per line, until it ends.
+        poolView.sora.subtitleText = item.poolViewModel.mode == .edit ? item.poolViewModel.amountLines : ""
         poolView.sora.mode = item.poolViewModel.mode
-        poolView.sora.upAmountText = item.poolViewModel.fiatText
+        poolView.sora.upAmountText = item.poolViewModel.amountLines
+        poolView.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(item.poolViewModel.subtitle)
+        poolView.subtitleLabel.accessibilityLabel = item.poolViewModel.mode == .edit
+            ? AmountThreshold.spoken(item.poolViewModel.subtitle) : nil
+        // Long amounts leave the pair ("XOR-VAL") at least the width of its widest piece.
+        poolView.keepNameWidth(atLeast: RowNameWidth.ofLongestPart(item.poolViewModel.title))
         poolView.sora.isFavorite = item.poolInfo.isFavorite
         poolView.isRightToLeft = localizationManager.isRightToLeft
-        poolView.amountDownLabel.sora.attributedText = item.poolViewModel.deltaArributedText
+        poolView.amountDownLabel.sora.attributedText = HoldingValueLine.make(
+            fiat: item.poolViewModel.fiatText, change: item.poolViewModel.deltaArributedText,
+            isRightToLeft: localizationManager.isRightToLeft)
+        // The value line is set last: beside the pair while everything fits, the amounts under it when not.
+        poolView.refitAmounts()
         assetItem = item
     }
 }

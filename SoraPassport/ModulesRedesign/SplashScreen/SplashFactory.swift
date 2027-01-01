@@ -19,7 +19,7 @@ import Foundation
 import SoraKeystore
 
 protocol SplashPresenterProtocol: AnyObject {
-    func setupComplete()
+    func setupComplete(hasSelectedAccount: Bool)
     func storageSpaceRequired()
 }
 
@@ -29,7 +29,7 @@ protocol SplashInteractorProtocol: AnyObject {
 }
 
 protocol SplashViewProtocol: AnyObject {
-    func animate(duration animationDurationBase: Double, completion: @escaping () -> Void)
+    func finishStartup(hasSelectedAccount: Bool, completion: @escaping () -> Void)
     func showStorageSpaceRetry(onRetry: @escaping () -> Void)
 }
 

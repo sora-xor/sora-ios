@@ -19,11 +19,10 @@ import Foundation
 
 import SoraUIKit
 import UIKit
-import sorawallet
 import SoraFoundation
 
 protocol ActivityViewModelFactoryProtocol {
-    var currentDate: Date? { get set } 
+    var currentDate: Date? { get set }
     func createActivityViewModels(with transactions: [Transaction],
                                   tapHandler: @escaping (Transaction) -> Void) -> [ActivitySection]
     func createActivityShimmerModels() -> [ActivitySection]
@@ -31,50 +30,125 @@ protocol ActivityViewModelFactoryProtocol {
 }
 
 final class ActivityViewModelFactory {
-    let walletAssets: [AssetInfo]
-    let assetManager: AssetManagerProtocol
+    private let symbols: [String: String]
+    private let feeAssetID: String?
+    private let assetManager: AssetManagerProtocol
     var currentDate: Date?
 
     init(walletAssets: [AssetInfo], assetManager: AssetManagerProtocol) {
-        self.walletAssets = walletAssets
+        // Preserve the first match even when a saved catalogue has duplicate IDs.
+        symbols = Dictionary(walletAssets.lazy.map { ($0.identifier, $0.symbol) },
+                             uniquingKeysWith: { first, _ in first })
+        feeAssetID = walletAssets.first(where: \.isFeeAsset)?.identifier
         self.assetManager = assetManager
+    }
+
+    private func makeRows() -> ActivityRows {
+        ActivityRows(symbols: symbols, feeAssetID: feeAssetID, assetManager: assetManager)
     }
 }
 
 extension ActivityViewModelFactory: ActivityViewModelFactoryProtocol {
     func createActivityViewModels(with transactions: [Transaction],
                                   tapHandler: @escaping (Transaction) -> Void) -> [ActivitySection] {
+        guard !transactions.isEmpty else { return [] }
+        let rows = makeRows()
+        let calendar = Calendar.current
+        let formatter = DateFormatter.activityDate
         var sections: [ActivitySection] = []
+        var day: Date?
         var items: [ActivitySectionItem] = []
 
-        transactions.forEach { transaction in
-            let transactionDate = Date(timeIntervalSince1970: Double(transaction.base.timestamp) ?? 0)
-
-            let dateOrder = Calendar.current.compare(transactionDate, to: currentDate ?? Date(), toGranularity: .day)
-
-            if let currentDate = currentDate, dateOrder != .orderedSame, !items.isEmpty {
-                sections.append(ActivitySection(date: DateFormatter.activityDate.string(from: currentDate),
-                                                items: items))
-                items = []
-            }
-
-            currentDate = transactionDate
-
-            if let transactionModel = createActivityViewModel(with: transaction) {
-                let activityItem = ActivityItem(model: transactionModel)
-                activityItem.handler = {
-                    tapHandler(transaction)
-                }
-                items.append(.activity(activityItem))
-            }
+        func finishDay() {
+            guard !items.isEmpty else { return }
+            sections.append(ActivitySection(date: day.map { formatter.string(from: $0) }, items: items))
+            items = []
         }
 
-        if let currentDate = currentDate, !items.isEmpty {
-            sections.append(ActivitySection(date: DateFormatter.activityDate.string(from: currentDate),
-                                            items: items))
+        for transaction in transactions {
+            guard let model = rows.createActivityViewModel(with: transaction) else { continue }
+            let date = transaction.base.activityDate
+            let nextDay = date.map { calendar.startOfDay(for: $0) }
+            if day != nextDay {
+                finishDay()
+                day = nextDay
+            }
+            currentDate = date
+            let item = ActivityItem(model: model)
+            item.handler = { tapHandler(transaction) }
+            items.append(.activity(item))
         }
 
+        finishDay()
         return sections
+    }
+
+    func createActivityViewModel(with transaction: Transaction) -> ActivityContentViewModel? {
+        makeRows().createActivityViewModel(with: transaction)
+    }
+
+    func createActivityShimmerModels() -> [ActivitySection] {
+        let shimmerItems: [ActivitySectionItem] = (1...20).map { index in
+            let model = ActivityContentViewModel(txHash: "\(index)")
+            let item = ActivityItem(model: model)
+            return .activity(item)
+        }
+
+        let spaceSection = ActivitySection(items: [.space(SoramitsuTableViewSpacerItem(space: 24,
+                                                                                 radius: .extraLarge,
+                                                                                 mask: .top))])
+
+        let shimmerSection = ActivitySection(date: DateFormatter.activityDate.string(from: Date()),
+                                             items: shimmerItems)
+
+        return [spaceSection, shimmerSection]
+    }
+}
+
+/// Scoped to a single page so new icons, metadata and language changes are picked up on the next read.
+private final class ActivityRows {
+    private struct Token {
+        let symbol: String
+        let image: UIImage?
+    }
+
+    private let symbols: [String: String]
+    private let feeAssetID: String?
+    private let assetManager: AssetManagerProtocol
+    private var tokens: [String: Token] = [:]
+    private let isRTL = LocalizationManager.shared.isRightToLeft
+    private lazy var amounts = NumberFormatter.cryptoAmounts
+    private lazy var swapImage = PortfolioGlyphs.polkaswapMark
+
+    init(symbols: [String: String], feeAssetID: String?, assetManager: AssetManagerProtocol) {
+        self.symbols = symbols
+        self.feeAssetID = feeAssetID
+        self.assetManager = assetManager
+    }
+
+    private func pairToken(_ id: String) -> Token? {
+        ActivityAssetLookup.pairToken(id) { self.token($0) }
+    }
+
+    private func token(_ id: String, requireListed: Bool = true) -> Token? {
+        guard !id.isEmpty else { return nil }
+        let symbol = symbols[id]
+        guard symbol != nil || !requireListed else { return nil }
+        if let cached = tokens[id] { return cached }
+        let info = assetManager.assetInfo(for: id)
+        let image = info?.icon.flatMap { $0.isEmpty ? nil : RemoteSerializer.shared.image(with: $0) }
+        let result = Token(symbol: info?.symbol ?? symbol ?? "", image: image)
+        tokens[id] = result
+        return result
+    }
+
+    private func balance(_ amount: Decimal, symbol: String, credit: Bool = false,
+                         color: SoramitsuColor = .fgPrimary) -> SoramitsuTextItem {
+        let value = amounts.holdingAmountString(amount)
+        let text = isRTL ? "\(symbol) \(value)" + (credit ? " +" : "")
+                         : (credit ? "+ " : "") + "\(value) \(symbol)"
+        return SoramitsuTextItem(text: text, fontData: FontType.textM, textColor: credit ? .statusSuccess : color,
+                                 alignment: isRTL ? .left : .right)
     }
 
     func createActivityViewModel(with transaction: Transaction) -> ActivityContentViewModel? {
@@ -101,7 +175,7 @@ extension ActivityViewModelFactory: ActivityViewModelFactoryProtocol {
         if let claimRewardTransaction = transaction as? ClaimReward {
             return claimRewardTransactionViewModel(from: claimRewardTransaction)
         }
-        
+
         if let farmLiquidity = transaction as? FarmLiquidity {
             return farmLiquidityTransactionViewModel(from: farmLiquidity)
         }
@@ -109,275 +183,152 @@ extension ActivityViewModelFactory: ActivityViewModelFactoryProtocol {
         if let submitted = transaction as? SubmittedTransaction {
             return submittedTransactionViewModel(from: submitted)
         }
-      
+
         return nil
     }
 
-    func createActivityShimmerModels() -> [ActivitySection] {
-        let shimmerItems: [ActivitySectionItem] = (1...20).map { index in
-            let model = ActivityContentViewModel(txHash: "\(index)")
-            let item = ActivityItem(model: model)
-            return .activity(item)
-        }
-
-        let spaceSection = ActivitySection(items: [.space(SoramitsuTableViewSpacerItem(space: 24,
-                                                                                 radius: .extraLarge,
-                                                                                 mask: .top))])
-
-        let shimmerSection = ActivitySection(date: DateFormatter.activityDate.string(from: Date()),
-                                             items: shimmerItems)
-
-        return [spaceSection, shimmerSection]
-    }
-}
-
-private extension ActivityViewModelFactory {
     /// A sent transaction known only from the app's own journal: what it
     /// is and what became of it. The journal does not keep amounts, so the
     /// row shows none; the network's fee token stands for the network.
     func submittedTransactionViewModel(from transaction: SubmittedTransaction) -> ActivityContentViewModel {
-        let feeAsset = walletAssets.first { $0.isFeeAsset }
-        let assetInfo = assetManager.assetInfo(for: feeAsset?.identifier ?? "")
+        let feeAsset = feeAssetID.flatMap { token($0) }
         return ActivityContentViewModel(txHash: transaction.base.txHash,
                                         title: SubmittedTransaction.title,
                                         subtitle: transaction.outcome.explanation,
                                         typeTransactionImage: R.image.wallet.send(),
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: assetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: feeAsset?.image,
                                         fiatText: "",
                                         status: transaction.base.status)
     }
 
     func transferTransactionViewModel(from transaction: TransferTransaction) -> ActivityContentViewModel {
-        let asset = walletAssets.first(where: { $0.identifier == transaction.tokenId })
-        let assetInfo = assetManager.assetInfo(for: asset?.identifier ?? "")
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let firstBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(transaction.amount.decimalValue) ?? ""
-        let text = transaction.transferType == .incoming ? "+ \(firstBalance) \(assetInfo?.symbol ?? "")" : "\(firstBalance) \(assetInfo?.symbol ?? "")"
-        let textReversed = transaction.transferType == .incoming ? "\(assetInfo?.symbol ?? "") \(firstBalance) +" : "\(assetInfo?.symbol ?? "") \(firstBalance)"
-        let textColor: SoramitsuColor = transaction.transferType == .incoming ? .statusSuccess : .fgPrimary
-        let firstBalanceText = SoramitsuTextItem(text: isRTL ? textReversed : text,
-                                                 fontData: FontType.textM,
-                                                 textColor: textColor,
-                                                 alignment: isRTL ? .left : .right)
-        
+        let asset = token(transaction.tokenId)
+        let firstBalanceText = balance(transaction.amount.decimalValue, symbol: asset?.symbol ?? "",
+                                       credit: transaction.transferType == .incoming)
         return ActivityContentViewModel(txHash: transaction.base.txHash,
                                         title: transaction.transferType.title,
                                         subtitle: transaction.peer,
                                         typeTransactionImage: transaction.transferType.image,
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: assetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: asset?.image,
                                         firstBalanceText: firstBalanceText,
                                         fiatText: "",
                                         status: transaction.base.status)
     }
-    
+
     func swapTransactionViewModel(from swap: Swap) -> ActivityContentViewModel {
-        var fromAsset = walletAssets.first(where: { $0.identifier == swap.fromTokenId  })
-        if fromAsset == nil {
-            let fromAssetId = swap.fromTokenId.replacingOccurrences(of: "{\"code\":\"", with: "").replacingOccurrences(of: "\"}", with: "")
-            fromAsset = walletAssets.first(where: { $0.identifier == fromAssetId  })
-        }
-        
-        var toAsset = walletAssets.first(where: { $0.identifier == swap.toTokenId  })
-        if toAsset == nil {
-            let toAssetId = swap.toTokenId.replacingOccurrences(of: "{\"code\":\"", with: "").replacingOccurrences(of: "\"}", with: "")
-            toAsset = walletAssets.first(where: { $0.identifier == toAssetId  })
-        }
-        
-        let fromAssetInfo = assetManager.assetInfo(for: fromAsset?.identifier ?? "")
-        let toAssetInfo = assetManager.assetInfo(for: toAsset?.identifier ?? "")
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let fromBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(swap.fromAmount.decimalValue) ?? ""
-        let fromBalanceText = SoramitsuTextItem(text: isRTL ? "\(fromAsset?.symbol ?? "") \(fromBalance)" : "\(fromBalance) \(fromAsset?.symbol ?? "")",
-                                                fontData: FontType.textM,
-                                                textColor: .fgPrimary,
-                                                alignment: isRTL ? .left : .right)
+        let fromAsset = pairToken(swap.fromTokenId)
+        let toAsset = pairToken(swap.toTokenId)
+        let fromBalanceText = balance(swap.fromAmount.decimalValue, symbol: fromAsset?.symbol ?? "")
         let arrowText = SoramitsuTextItem(text: isRTL ? " ← " : " → ",
                                                 fontData: FontType.textM,
                                                 textColor: .fgPrimary,
                                                 alignment: isRTL ? .left : .right)
-        
-        let toBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(swap.toAmount.decimalValue) ?? ""
-        let toBalanceText = SoramitsuTextItem(text: isRTL ? "\(toAssetInfo?.symbol ?? "") \(toBalance)" : "\(toBalance) \(toAssetInfo?.symbol ?? "")",
-                                              fontData: FontType.textM,
-                                              textColor: .statusSuccess,
-                                              alignment: isRTL ? .left : .right)
 
+        let toBalanceText = balance(swap.toAmount.decimalValue, symbol: toAsset?.symbol ?? "", color: .statusSuccess)
         let balanceText: SoramitsuAttributedText = isRTL ? [ toBalanceText, arrowText, fromBalanceText ] : [ fromBalanceText, arrowText, toBalanceText ]
-        
+
         let subtitle = isRTL ? "\(toAsset?.symbol ?? "") ← \(fromAsset?.symbol ?? "")" : "\(fromAsset?.symbol ?? "") → \(toAsset?.symbol ?? "")"
-        
+
         return ActivityContentViewModel(txHash: swap.base.txHash,
                                         title: R.string.localizable.polkaswapSwapped(preferredLanguages: .currentLocale),
                                         subtitle: subtitle,
-                                        typeTransactionImage: R.image.wallet.swap(),
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: fromAssetInfo?.icon ?? ""),
-                                        secondAssetImageViewModel: RemoteSerializer.shared.image(with: toAssetInfo?.icon ?? ""),
+                                        typeTransactionImage: swapImage,
+                                        firstAssetImageViewModel: fromAsset?.image,
+                                        secondAssetImageViewModel: toAsset?.image,
                                         firstBalanceText: balanceText,
                                         fiatText: "",
                                         status: swap.base.status,
                                         isNeedTwoImage: true)
     }
-    
+
     func liquidityTransactionViewModel(from liquidity: Liquidity) -> ActivityContentViewModel {
-        var fromAsset = walletAssets.first(where: { $0.identifier == liquidity.firstTokenId  })
-        if fromAsset == nil {
-            let fromAssetId = liquidity.firstTokenId.replacingOccurrences(of: "{\"code\":\"", with: "").replacingOccurrences(of: "\"}", with: "")
-            fromAsset = walletAssets.first(where: { $0.identifier == fromAssetId  })
-        }
-        
-        var toAsset = walletAssets.first(where: { $0.identifier == liquidity.secondTokenId })
-        if toAsset == nil {
-            let toAssetId = liquidity.secondTokenId.replacingOccurrences(of: "{\"code\":\"", with: "").replacingOccurrences(of: "\"}", with: "")
-            toAsset = walletAssets.first(where: { $0.identifier == toAssetId  })
-        }
-        
-        let fromAssetInfo = assetManager.assetInfo(for: fromAsset?.identifier ?? "")
-        let toAssetInfo = assetManager.assetInfo(for: toAsset?.identifier ?? "")
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let textColor: SoramitsuColor = liquidity.type == .add ? .fgPrimary : .statusSuccess
-        let fromBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(liquidity.firstAmount.decimalValue) ?? ""
-        let fromText = liquidity.type == .withdraw ? "+ \(fromBalance) \(fromAsset?.symbol ?? "")" : "\(fromBalance) \(fromAsset?.symbol ?? "")"
-        let fromTextReversed = liquidity.type == .withdraw ? "\(fromAsset?.symbol ?? "") \(fromBalance) +" : "\(fromAsset?.symbol ?? "") \(fromBalance)"
-        let fromBalanceText = SoramitsuTextItem(text: isRTL ? fromTextReversed : fromText,
-                                                fontData: FontType.textM,
-                                                textColor: textColor,
-                                                alignment: isRTL ? .left : .right)
-        
+        let fromAsset = pairToken(liquidity.firstTokenId)
+        let toAsset = pairToken(liquidity.secondTokenId)
+        let credit = liquidity.type == .withdraw
+        let textColor: SoramitsuColor = credit ? .statusSuccess : .fgPrimary
+        let fromBalanceText = balance(liquidity.firstAmount.decimalValue, symbol: fromAsset?.symbol ?? "", credit: credit)
         let slashText = SoramitsuTextItem(text: " / ",
                                                 fontData: FontType.textM,
                                                 textColor: textColor,
                                                 alignment: isRTL ? .left : .right)
-        
-        let toBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(liquidity.secondAmount.decimalValue) ?? ""
-        let toText = liquidity.type == .withdraw ? "+ \(toBalance) \(toAssetInfo?.symbol ?? "")" : "\(toBalance) \(toAssetInfo?.symbol ?? "")"
-        let toTextReversed = liquidity.type == .withdraw ? "\(toAssetInfo?.symbol ?? "") \(toBalance) +" : "\(toAssetInfo?.symbol ?? "") \(toBalance)"
-        let toBalanceText = SoramitsuTextItem(text: isRTL ? toTextReversed : toText,
-                                              fontData: FontType.textM,
-                                              textColor: textColor,
-                                              alignment: isRTL ? .left : .right)
-        
+
+        let toBalanceText = balance(liquidity.secondAmount.decimalValue, symbol: toAsset?.symbol ?? "", credit: credit)
         let balanceText: SoramitsuAttributedText = isRTL ? [ toBalanceText, slashText, fromBalanceText ] : [ fromBalanceText, slashText, toBalanceText ]
-        
+
         let title = R.string.localizable.activityPoolTitle(preferredLanguages: .currentLocale)
         let subtitle = isRTL ? "\(toAsset?.symbol ?? "") / \(fromAsset?.symbol ?? "")" : "\(fromAsset?.symbol ?? "") / \(toAsset?.symbol ?? "")"
-        
+
         return ActivityContentViewModel(txHash: liquidity.base.txHash,
                                         title: title,
                                         subtitle: subtitle,
                                         typeTransactionImage: liquidity.type.image,
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: fromAssetInfo?.icon ?? ""),
-                                        secondAssetImageViewModel: RemoteSerializer.shared.image(with: toAssetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: fromAsset?.image,
+                                        secondAssetImageViewModel: toAsset?.image,
                                         firstBalanceText: balanceText,
                                         fiatText: "",
                                         status: liquidity.base.status,
                                         isNeedTwoImage: true)
     }
-    
+
     func bondTransactionViewModel(from bond: ReferralBondTransaction) -> ActivityContentViewModel {
-        let assetInfo = assetManager.assetInfo(for: bond.tokenId)
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let textColor: SoramitsuColor = bond.type == .unbond ? .statusSuccess : .fgPrimary
-        let balance = NumberFormatter.cryptoAmounts.stringFromDecimal(bond.amount.decimalValue) ?? ""
-        let text = bond.type == .unbond ? "+ \(balance) \(assetInfo?.symbol ?? "")" : "\(balance) \(assetInfo?.symbol ?? "")"
-        let textReversed = bond.type == .unbond ? "\(assetInfo?.symbol ?? "") \(balance) +" : "\(assetInfo?.symbol ?? "") \(balance)"
-        let balanceText = SoramitsuTextItem(text: isRTL ? textReversed : text,
-                                                fontData: FontType.textM,
-                                                textColor: textColor,
-                                                alignment: isRTL ? .left : .right)
-        
+        let asset = token(bond.tokenId, requireListed: false)
+        let balanceText = balance(bond.amount.decimalValue, symbol: asset?.symbol ?? "", credit: bond.type == .unbond)
         return ActivityContentViewModel(txHash: bond.base.txHash,
                                         title: bond.type.detailsTitle,
                                         subtitle: SelectedWalletSettings.shared.currentAccount?.address ?? "",
                                         typeTransactionImage: bond.type.image,
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: assetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: asset?.image,
                                         firstBalanceText: balanceText,
                                         fiatText: "",
                                         status: bond.base.status,
                                         isNeedTwoImage: false)
     }
-    
+
     func setReferrerTransactionViewModel(from setReferrer: SetReferrerTransaction) -> ActivityContentViewModel {
-        let assetInfo = assetManager.assetInfo(for: setReferrer.tokenId)
-        
-        var symbolViewModel: WalletImageViewModelProtocol?
-        if let fromIconString = assetInfo?.icon {
-            symbolViewModel = WalletSvgImageViewModel(svgString: fromIconString)
-        }
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
+        let asset = token(setReferrer.tokenId, requireListed: false)
         let invitationText = R.string.localizable.activityInvitationCount("1", preferredLanguages: .currentLocale)
         let balanceText = SoramitsuTextItem(text: setReferrer.isMyReferrer ? "--" : invitationText,
                                             fontData: FontType.textM,
                                             textColor: .fgPrimary,
                                             alignment: isRTL ? .left : .right)
-        let title = setReferrer.isMyReferrer ? R.string.localizable.referrerSet(preferredLanguages: .currentLocale) : "Referral joined"
-        let subtitle = setReferrer.isMyReferrer ? SelectedWalletSettings.shared.currentAccount?.address ?? "" : setReferrer.who 
+        let title = setReferrer.isMyReferrer ? R.string.localizable.referrerSet(preferredLanguages: .currentLocale) : WalletUX.text("Referral joined")
+        let subtitle = setReferrer.isMyReferrer ? SelectedWalletSettings.shared.currentAccount?.address ?? "" : setReferrer.who
         return ActivityContentViewModel(txHash: setReferrer.base.txHash,
                                         title: title,
                                         subtitle: subtitle,
                                         typeTransactionImage: R.image.wallet.send(),
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: assetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: asset?.image,
                                         firstBalanceText: balanceText,
                                         fiatText: "",
                                         status: setReferrer.base.status,
                                         isNeedTwoImage: false)
     }
-    
+
     func claimRewardTransactionViewModel(from transaction: ClaimReward) -> ActivityContentViewModel {
-        let asset = walletAssets.first(where: { $0.identifier == transaction.rewardTokenId })
-        let assetInfo = assetManager.assetInfo(for: asset?.identifier ?? "")
-        
-        var symbolViewModel: WalletImageViewModelProtocol?
-        
-        if let iconString = assetInfo?.icon {
-            symbolViewModel = WalletSvgImageViewModel(svgString: iconString)
-        }
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let firstBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(transaction.amount.decimalValue) ?? ""
-        let text = "+ \(firstBalance) \(assetInfo?.symbol ?? "")"
-        let textReversed = "\(assetInfo?.symbol ?? "") \(firstBalance) +"
-        let firstBalanceText = SoramitsuTextItem(text: isRTL ? textReversed : text,
-                                                 fontData: FontType.textM,
-                                                 textColor: .statusSuccess,
-                                                 alignment: isRTL ? .left : .right)
-        
+        let asset = token(transaction.rewardTokenId)
+        let firstBalanceText = balance(transaction.amount.decimalValue, symbol: asset?.symbol ?? "", credit: true)
         return ActivityContentViewModel(txHash: transaction.base.txHash,
                                         title: R.string.localizable.demeterClaimedReward(preferredLanguages: .currentLocale),
                                         subtitle: R.string.localizable.exploreDemeterTitle(preferredLanguages: .currentLocale),
                                         typeTransactionImage: R.image.wallet.claimStar(),
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: assetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: asset?.image,
                                         firstBalanceText: firstBalanceText,
                                         fiatText: "",
                                         status: transaction.base.status)
     }
-    
+
     func farmLiquidityTransactionViewModel(from transaction: FarmLiquidity) -> ActivityContentViewModel {
-        let baseAsset = walletAssets.first(where: { $0.identifier == transaction.firstTokenId })
-        let baseAssetInfo = assetManager.assetInfo(for: baseAsset?.identifier ?? "")
-        
-        let poolAsset = walletAssets.first(where: { $0.identifier == transaction.secondTokenId })
-        let poolAssetInfo = assetManager.assetInfo(for: poolAsset?.identifier ?? "")
-        
-        let isRTL = LocalizationManager.shared.isRightToLeft
-        let firstBalance = NumberFormatter.cryptoAmounts.stringFromDecimal(transaction.amount.decimalValue) ?? ""
-        let text = "\(firstBalance) \(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")"
-        let textReversed = "\(poolAsset?.symbol ?? "")-\(baseAsset?.symbol ?? "") \(firstBalance)"
-        let firstBalanceText = SoramitsuTextItem(text: isRTL ? textReversed : text,
-                                                 fontData: FontType.textM,
-                                                 textColor: .fgPrimary,
-                                                 alignment: isRTL ? .left : .right)
-        
+        let baseAsset = token(transaction.firstTokenId)
+        let poolAsset = token(transaction.secondTokenId)
+        let pair = isRTL ? "\(poolAsset?.symbol ?? "")-\(baseAsset?.symbol ?? "")"
+                         : "\(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")"
+        let firstBalanceText = balance(transaction.amount.decimalValue, symbol: pair)
         return ActivityContentViewModel(txHash: transaction.base.txHash,
                                         title: transaction.type.subtitle,
                                         subtitle: R.string.localizable.exploreDemeterTitle(preferredLanguages: .currentLocale),
                                         typeTransactionImage: transaction.type.image,
-                                        firstAssetImageViewModel: RemoteSerializer.shared.image(with: baseAssetInfo?.icon ?? ""),
-                                        secondAssetImageViewModel: RemoteSerializer.shared.image(with: poolAssetInfo?.icon ?? ""),
+                                        firstAssetImageViewModel: baseAsset?.image,
+                                        secondAssetImageViewModel: poolAsset?.image,
                                         firstBalanceText: firstBalanceText,
                                         fiatText: "",
                                         status: transaction.base.status,

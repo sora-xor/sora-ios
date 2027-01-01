@@ -5,15 +5,12 @@ import Foundation
 
 /// "Where it lives": one token across wallets and networks.
 struct PortfolioDetailModel: Equatable {
-    struct Satellite: Equatable {
+    /// A network that holds the token.
+    struct Place: Equatable {
         let network: PortfolioNetwork
+        let slot: PortfolioSlot
         let amount: String
-        /// Relative size by amount, 0...1.
-        let weight: Double
-        /// Solid pink link to Polkaswap when the holding there is Swap-ready, dotted otherwise.
-        let isSwapReady: Bool
-        let isTestnet: Bool
-        /// The network's largest holding: tapping the satellite selects it.
+        /// The network's largest holding: picking the network selects it.
         let holdingId: String
     }
 
@@ -22,8 +19,11 @@ struct PortfolioDetailModel: Equatable {
         let network: PortfolioNetwork
         let walletName: String
         let walletSlot: PortfolioSlot?
+        /// The row's number: the token amount.
         let amount: String
+        /// The dollar value under it, empty without a price or on a testnet.
         let value: String
+        let availability: String
         let tag: PortfolioTag?
         let isSelected: Bool
         let accessibilityLabel: String
@@ -79,13 +79,16 @@ struct PortfolioDetailModel: Equatable {
     let symbol: String
     let name: String
     let icon: PortfolioIcon
+    /// The token's price; nil without one and for a token held on testnets only.
+    let priceUSD: Decimal?
     let amount: String
     let value: String
     let change: String?
     let direction: PortfolioChangeDirection
     let share: String
     let counts: String
-    let satellites: [Satellite]
+    let places: [Place]
+    let rings: PortfolioRings
     let holdings: [Holding]
     let panel: Panel?
     let polkaswap: PolkaswapCard
@@ -93,56 +96,74 @@ struct PortfolioDetailModel: Equatable {
 
 enum PortfolioDetailPresenter {
     static func model(tokenId: String, selectedHoldingId: String?, snapshot: PortfolioSnapshot,
-                      scope: PortfolioScope, walletSlots: [String: PortfolioSlot]) -> PortfolioDetailModel? {
+                      scope: PortfolioScope, walletSlots: [String: PortfolioSlot],
+                      scopeTotal: Decimal? = nil) -> PortfolioDetailModel? {
         let holdings = PortfolioAggregator.holdings(ofToken: tokenId, in: snapshot, scope: scope)
-        guard let first = holdings.first else { return nil }
-        let token = holdings.first { $0.network == .sora2 }?.token ?? first.token
-        let group = PortfolioAggregator.groups(snapshot, scope: scope, lens: .tokens).first { $0.key == tokenId }
-        let selectedId = holdings.contains { $0.id == selectedHoldingId } ? selectedHoldingId : first.id
-
-        let networks = PortfolioNetwork.ordered(Array(Set(holdings.map(\.network))), directory: snapshot.directory)
-        let maxAmount = networks.map { network in
-            holdings.filter { $0.network == network }.reduce(Decimal(0)) { $0 + $1.amount }
-        }.max() ?? 1
-        let satellites = networks.map { network -> PortfolioDetailModel.Satellite in
-            let members = holdings.filter { $0.network == network }
-            let amount = members.reduce(Decimal(0)) { $0 + $1.amount }
-            let ready = members.contains {
-                PortfolioReadiness.evaluate($0, swapsAvailable: snapshot.swapsAvailable) == .ready
-            }
-            let weight = maxAmount > 0 ? NSDecimalNumber(decimal: amount / maxAmount).doubleValue : 0
-            return .init(network: network, amount: PortfolioFormat.amount(amount), weight: weight,
-                         isSwapReady: ready, isTestnet: network.isTestnet, holdingId: members[0].id)
-        }
-
+        guard let first = holdings.first,
+              let group = PortfolioAggregator.tokenGroup(sortedHoldings: holdings,
+                  scopeTotal: scopeTotal ?? PortfolioAggregator.walletValues(snapshot, scope: scope).reduce(Decimal(0)) { $0 + $1.value }),
+              case let .token(token) = group.kind else { return nil }
+        let selected = selectedHoldingId.flatMap { id in holdings.first { $0.id == id } } ?? first
+        let selectedId = selected.id
+        let held = places(for: holdings, directory: snapshot.directory)
         let rows = holdings.map { holding -> PortfolioDetailModel.Holding in
             let wallet = snapshot.wallet(holding.walletId)?.name ?? ""
             let amount = PortfolioFormat.amount(holding.amount, symbol: holding.token.symbol)
             let value = PortfolioPresenter.holdingValueText(holding)
+            let numbers = PortfolioPresenter.rowNumbers(value: value, amount: amount)
             let network = PortfolioStrings.networkName(holding.network)
+            let availability = PortfolioStrings.transferable + " " + PortfolioFormat.amount(holding.transferable)
+                + (holding.locked > 0 ? " · " + PortfolioStrings.locked + " " + PortfolioFormat.amount(holding.locked) : "")
             return .init(id: holding.id, network: holding.network, walletName: wallet,
-                         walletSlot: walletSlots[holding.walletId], amount: amount, value: value,
-                         tag: PortfolioPresenter.tag(for: holding, snapshot: snapshot),
+                         walletSlot: walletSlots[holding.walletId], amount: numbers.value, value: numbers.detail,
+                         availability: availability, tag: PortfolioPresenter.tag(for: holding, snapshot: snapshot),
                          isSelected: holding.id == selectedId,
-                         accessibilityLabel: "\(network), \(wallet), \(amount), \(value)")
+                         accessibilityLabel: "\(network), \(wallet), "
+                             + PortfolioPresenter.spokenNumbers(value: value, amount: amount) + ", " + availability)
         }
 
-        let panel = holdings.first { $0.id == selectedId }.map { panel(for: $0, snapshot: snapshot) }
-        let amount = group?.tokenAmount ?? first.amount
-        let value = PortfolioPresenter.valueText(of: holdings)
-        let share = PortfolioStrings.shareOfScope(PortfolioFormat.share(group?.share ?? 0),
-                                                  allWallets: scope == .allWallets)
+        let panel = panel(for: selected, snapshot: snapshot)
+        let value = PortfolioPresenter.valueText(of: holdings, countedValue: group.value)
+        let share = group.value > 0 ? PortfolioStrings.shareOfScope(PortfolioFormat.share(group.share),
+                                                                    allWallets: scope == .allWallets) : ""
         let counts = PortfolioStrings.upper(PortfolioStrings.holdingsCount(holdings.count)) + " · " +
-            PortfolioStrings.upper(PortfolioStrings.networksCount(networks.count))
+            PortfolioStrings.upper(PortfolioStrings.networksCount(Set(holdings.map(\.network)).count))
 
         return PortfolioDetailModel(tokenId: tokenId, symbol: token.symbol, name: token.name,
                                     icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
-                                    amount: PortfolioFormat.amount(amount, symbol: token.symbol),
+                                    priceUSD: group.isTestnetOnly ? nil : token.priceUSD,
+                                    amount: PortfolioFormat.amount(group.tokenAmount, symbol: token.symbol),
                                     value: value, change: PortfolioPresenter.changeText(token.change24h),
                                     direction: PortfolioPresenter.direction(of: token.change24h),
-                                    share: share, counts: counts, satellites: satellites, holdings: rows,
+                                    share: share, counts: counts, places: held.places, rings: held.rings, holdings: rows,
                                     panel: panel,
                                     polkaswap: polkaswapCard(holdings: holdings, selectedId: selectedId, snapshot: snapshot))
+    }
+
+    /// The networks that hold it, the largest amount first, and the ring they make. Test money is no part of what is held:
+    /// it has its row in the list, and is on the ring only where there is nothing else.
+    private static func places(for holdings: [PortfolioHolding],
+                               directory: WalletNetworkDirectory) -> (places: [PortfolioDetailModel.Place], rings: PortfolioRings) {
+        let real = holdings.filter { !$0.network.isTestnet }
+        // Holdings are already largest first, so each network's first is its largest.
+        let byNetwork = Dictionary(grouping: real.isEmpty ? holdings : real, by: \.network)
+        let amounts = byNetwork.mapValues { $0.reduce(Decimal(0)) { $0 + $1.amount } }
+        let networks = byNetwork.keys.sorted {
+            let first = amounts[$0] ?? 0, second = amounts[$1] ?? 0
+            return first == second ? $0.rank(in: directory) < $1.rank(in: directory) : first > second
+        }
+        let places = networks.compactMap { network -> PortfolioDetailModel.Place? in
+            guard let amount = amounts[network], let largest = byNetwork[network]?.first else { return nil }
+            return .init(network: network, slot: PortfolioAllocation.shade(of: network), amount: PortfolioFormat.amount(amount),
+                         holdingId: largest.id)
+        }
+        let rings = PortfolioRings(places: places.map { place in
+            let title = PortfolioStrings.networkName(place.network)
+            return .init(network: place.network, slot: place.slot, title: title, entries: [
+                .init(key: place.network.rawValue, slot: place.slot, icon: nil, title: title, value: amounts[place.network] ?? 0)
+            ])
+        })
+        return (places, rings)
     }
 
     static func panel(for holding: PortfolioHolding, snapshot: PortfolioSnapshot) -> PortfolioDetailModel.Panel {
@@ -154,6 +175,9 @@ enum PortfolioDetailPresenter {
                                             networkIsLive: snapshot.liveNetworks.contains(holding.network))
         let route: PortfolioDetailModel.Route
         switch readiness {
+        case .ready where plan.primary.unavailableReason != nil:
+            route = .init(network: holding.network, style: .notListed,
+                          text: plan.primary.unavailableReason.map(reason(for:)) ?? PortfolioStrings.reasonNothingTransferable)
         case .ready:
             route = .init(network: holding.network, style: .ready, text: PortfolioStrings.readyOnSora2)
         case .notTradable:
@@ -205,7 +229,10 @@ enum PortfolioDetailPresenter {
 
     static func polkaswapCard(holdings: [PortfolioHolding], selectedId: String?,
                               snapshot: PortfolioSnapshot) -> PortfolioDetailModel.PolkaswapCard {
-        let sora2 = holdings.first { $0.id == selectedId && $0.network == .sora2 } ?? holdings.first { $0.network == .sora2 }
+        let sora2 = holdings.first { $0.id == selectedId && PortfolioReadiness.canSwap($0, in: snapshot) }
+            ?? holdings.first { PortfolioReadiness.canSwap($0, in: snapshot) }
+            ?? holdings.first { $0.id == selectedId && $0.network == .sora2 }
+            ?? holdings.first { $0.network == .sora2 }
         let walletName = sora2.flatMap { snapshot.wallet($0.walletId)?.name } ??
             snapshot.selectedWallet?.name ?? ""
         let checks: [PortfolioDetailModel.Check] = [
@@ -216,12 +243,20 @@ enum PortfolioDetailPresenter {
                     : PortfolioStrings.text("You see the Polkaswap disclaimer before your first swap"),
                   isMet: snapshot.swapDisclaimerAccepted)
         ]
-        let ready = sora2.map { PortfolioReadiness.evaluate($0, swapsAvailable: snapshot.swapsAvailable) == .ready } ?? false
+        let ready = sora2.map { PortfolioReadiness.canSwap($0, in: snapshot) } ?? false
+        let reason: String
+        if let sora2 {
+            if !snapshot.liveNetworks.contains(.sora2) {
+                reason = PortfolioStrings.reasonNotLive(PortfolioStrings.networkName(.sora2))
+            } else {
+                reason = sora2.transferable <= 0 ? PortfolioStrings.reasonNothingTransferable : PortfolioStrings.notListed
+            }
+        } else { reason = PortfolioStrings.polkaswapRunsOnSora2 }
         let action = PortfolioDetailModel.Action(
             kind: ready ? .swap : .receiveOnSora2,
             title: ready ? PortfolioStrings.openPolkaswap : PortfolioStrings.receiveOnSora2,
             isEnabled: true,
-            reason: ready ? nil : (sora2 == nil ? PortfolioStrings.polkaswapRunsOnSora2 : PortfolioStrings.notListed)
+            reason: ready ? nil : reason
         )
         return .init(holdingId: sora2?.id, checks: checks, action: action)
     }

@@ -57,7 +57,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testNativeValueDoesNotUseTheTokensAccountBalance() async throws {
     let f = try FacadeBalanceFixture()
-    f.engine.values[try f.key(f.xor)] = FacadeBalanceFixture.token(999, 0, 0)
+    f.engine.values[try f.key(f.xor)] = FacadeBalanceFixture.token(free: 999, reserved: 0, frozen: 0)
     let rows = try await read(f, [f.xor])
     equal((try XCTUnwrap(rows.first)).balance.decimalValue, Decimal(string: "0.8")!)
   }
@@ -95,6 +95,89 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     equal(rows.count, 1)
     XCTAssertTrue((try XCTUnwrap(rows.first)).isUnavailable)
     XCTAssertTrue((try XCTUnwrap(rows.first)).balanceWasNotRead)
+  }
+  func testEveryTokenIsReadWithOneRequest() async throws {
+    let f = try FacadeBalanceFixture()
+    let rows = try await read(f, [f.xor, f.val, f.pswap])
+    equal(rows.map(\.identifier), [f.xor, f.val, f.pswap])
+    // XOR is the account record: exactly one token request, with the two tokens' keys once each.
+    equal(f.engine.tokenRequests, [[try f.key(f.val), try f.key(f.pswap)].sorted()])
+    // No token is read with a request of its own any more.
+    let tokenKeys = Set([try f.key(f.xor), try f.key(f.val), try f.key(f.pswap)])
+    XCTAssertTrue(f.engine.storageReads.allSatisfy { !tokenKeys.contains($0) })
+  }
+  func testTokenOnlyReadDoesNotRequestTheNativeAccountOrStakingLedger() async throws {
+    let f = try FacadeBalanceFixture()
+    let rows = try await read(f, [f.val, f.pswap], mark: true)
+    equal(rows.map(\.identifier), [f.val, f.pswap])
+    equal(f.engine.requests, [SoraPassport.RPCMethod.queryStorageAt])
+    equal(f.engine.tokenRequests, [[try f.key(f.val), try f.key(f.pswap)].sorted()])
+    XCTAssertTrue(f.engine.storageReads.isEmpty)
+  }
+  func testPlaceholderAloneNeedsNoStorageRequests() async throws {
+    let f = try FacadeBalanceFixture()
+    let rows = try await run(f.facade.fetchBalanceInfoForAssets([WalletAsset.dummyAsset]))
+    equal(rows?.map(\.identifier), [WalletAsset.dummyAsset.identifier])
+    XCTAssertTrue(f.engine.requests.isEmpty)
+  }
+  func testThePlaceholderOfAVisibleListIsNotReadFromTheChainAndKeepsItsPlace() async throws {
+    let f = try FacadeBalanceFixture()
+    // What the real asset manager does for a visible fee asset.
+    f.assets.appendsPlaceholder = true
+    let rows = try await read(f, [f.xor])
+    equal(rows.map(\.identifier), [f.xor, WalletAsset.dummyAsset.identifier])
+    equal(rows.last?.balance.decimalValue, 0)
+    XCTAssertFalse(try XCTUnwrap(rows.last).isUnavailable)
+    XCTAssertTrue(f.engine.tokenRequests.isEmpty)
+    // It keeps its place when the tokens beside it cannot be read, too.
+    f.engine.tokenFailure = true
+    equal(try await read(f, [f.xor, f.val]).map(\.identifier), [f.xor, WalletAsset.dummyAsset.identifier])
+  }
+  func testOneValueOfTheWrongKindIsThatTokensProblemOnly() async throws {
+    let f = try FacadeBalanceFixture()
+    let val = try f.key(f.val), pswap = try f.key(f.pswap)
+    f.engine.tokenAnswer = { _ in
+      [["block": "0x" + String(repeating: "ab", count: 32),
+        "changes": [[val, 5], [pswap, FacadeBalanceFixture.token(free: 100, reserved: 30, frozen: 20)]]]]
+    }
+    let rows = try await read(f, [f.val, f.pswap], mark: true)
+    equal(rows.map(\.identifier), [f.val, f.pswap])
+    XCTAssertTrue(rows[0].isUnavailable)
+    XCTAssertFalse(rows[0].balanceWasNotRead)
+    XCTAssertFalse(rows[1].isUnavailable)
+    equal(rows[1].balance.decimalValue, Decimal(string: "0.8")!)
+  }
+  func testXorAloneSendsNoTokenRequest() async throws {
+    let f = try FacadeBalanceFixture()
+    _ = try await read(f, [f.xor])
+    XCTAssertTrue(f.engine.tokenRequests.isEmpty)
+  }
+  func testNoAnswerToTheTokenRequestMarksEveryTokenNotRead() async throws {
+    let f = try FacadeBalanceFixture()
+    f.engine.tokenFailure = true
+    let rows = try await read(f, [f.val, f.pswap], mark: true)
+    equal(rows.map(\.identifier), [f.val, f.pswap])
+    XCTAssertTrue(rows.allSatisfy { $0.isUnavailable && $0.balanceWasNotRead })
+    equal(try await read(f, [f.val, f.pswap]).count, 0)
+  }
+  func testATokenAnswerThatIsNotTheReadAskedForIsUnavailableAndNeverZero() async throws {
+    let block = "0x" + String(repeating: "ab", count: 32)
+    let answers: [([String]) -> Any] = [
+      // A key that was not asked for.
+      { keys in [["block": block, "changes": keys.map { [$0, NSNull()] } + [["0x00", NSNull()]]]] },
+      // A key twice.
+      { keys in [["block": block, "changes": (keys + keys).map { [$0, NSNull()] }]] },
+      // Two change sets, or none.
+      { keys in [["block": block, "changes": keys.map { [$0, NSNull()] }], ["block": block, "changes": []]] },
+      { _ in [] },
+    ]
+    for answer in answers {
+      let f = try FacadeBalanceFixture()
+      f.engine.tokenAnswer = answer
+      let rows = try await read(f, [f.val, f.pswap], mark: true)
+      equal(rows.map(\.identifier), [f.val, f.pswap])
+      XCTAssertTrue(rows.allSatisfy { $0.isUnavailable && !$0.balanceWasNotRead })
+    }
   }
   func testOneFailedTokenDoesNotEraseAnotherSuccessfulToken() async throws {
     let f = try FacadeBalanceFixture()
@@ -161,6 +244,61 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     _ = try await read(f, visible: false)
     equal(f.assets.visibilityArguments, [false])
   }
+  /// The wallet's own asset manager, with VAL and PSWAP not chosen for the list (no star).
+  private func managerHidingTokens() -> AssetManager {
+    let storage = SubstrateStorageTestFacade(), queue = OperationQueue()
+    let chains = ChainRepositoryFactory(storageFacade: storage).createRepository()
+    let provider = StreamableProvider(
+      source: AnyStreamableSource(SoraPassport.EmptyStreamableSource<ChainModel>()),
+      repository: AnyDataProviderRepository(chains),
+      observable: AnyDataProviderRepositoryObservable(
+        CoreDataContextObservable(
+          service: storage.databaseService, mapper: chains.dataMapper, predicate: { _ in true })),
+      operationManager: OperationManager(operationQueue: queue))
+    let stored: CoreDataRepository<AssetInfo, CDAssetInfo> = storage.createRepository()
+    let manager = AssetManager(
+      storage: AnyDataProviderRepository(stored), chainProvider: provider, chainId: "public-chain",
+      operationManager: OperationManager(operationQueue: queue), eventCenter: EventCenter())
+    manager.setup(
+      for: SelectedWalletSettings(
+        storageFacade: UserDataStorageTestFacade(), operationQueue: queue))
+    manager.saveAssetList(
+      [(WalletAssetId.xor, "XOR", true), (.val, "VAL", false), (.pswap, "PSWAP", false)].map {
+        AssetInfo(
+          id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
+          visible: $0.2)
+      })
+    return manager
+  }
+  func testTheReadBeforeSigningAnswersForATokenThatIsNotShownInTheList() async throws {
+    let f = try FacadeBalanceFixture(assetManager: managerHidingTokens())
+    // The send's own read: the token and the fee asset, in the wallet's default read.
+    let rows = try await run(f.facade.fetchBalanceOperation([f.val, f.xor])) ?? []
+    equal(rows.map(\.identifier).sorted(), [f.xor, f.val].sorted())
+    let token = try XCTUnwrap(rows.first { $0.identifier == f.val })
+    equal(token.balance.decimalValue, Decimal(string: "0.8")!)
+    XCTAssertFalse(token.isUnavailable)
+  }
+  func testTheSupplyCheckReadsTokensThatAreNotShownInTheList() async throws {
+    let f = try FacadeBalanceFixture(assetManager: managerHidingTokens())
+    let service = WalletService(operationFactory: f.facade)
+    let balances = try await service.liveLiquidityBalances(for: [f.xor, f.val, f.pswap])
+    equal(Set(balances.keys), [f.xor, f.val, f.pswap])
+    equal(balances[f.pswap], Decimal(string: "0.8")!)
+  }
+  func testABalanceReadAsksOnceForEachRequestedAssetOfTheAccount() {
+    let rule = WalletNetworkFacade.balanceReadAssets
+    let account = ["a", "b", "total", "b"].enumerated().map { index, id in
+      WalletAsset(identifier: id, name: LocalizableResource { _ in id }, symbol: id, precision: Int16(index))
+    }
+    let assets = rule(["b", "a", "b", "c", "total"], account, "total")
+    equal(assets.map(\.identifier), ["b", "a"])
+    equal(assets.map(\.precision), [1, 0])
+    equal(rule(["b"], account, nil).map(\.precision), [1])
+    equal(rule(["total"], account, "total"), [])
+    equal(rule(["a"], [], nil), [])
+    equal(rule([], account, nil), [])
+  }
   func testUnknownAssetRequestDoesNotReadUnrelatedBalances() async throws {
     let f = try FacadeBalanceFixture()
     equal(try await read(f, ["unknown"]).count, 0)
@@ -206,7 +344,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testTokenStorageWithTrailingBytesIsUnavailable() async throws {
     let f = try FacadeBalanceFixture()
-    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(100, 20, 30) + "00"
+    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(free: 100, reserved: 30, frozen: 20) + "00"
     let rows = try await read(f, mark: true)
     XCTAssertTrue(try XCTUnwrap(rows.first).isUnavailable)
   }
@@ -222,7 +360,7 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
   }
   func testZeroBalanceAtHighPrecisionRemainsExactlyZero() async throws {
     let f = try FacadeBalanceFixture(precision: 255)
-    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(0, 0, 0)
+    f.engine.values[try f.key(f.val)] = FacadeBalanceFixture.token(free: 0, reserved: 0, frozen: 0)
     let rows = try await read(f, mark: true)
     let row = try XCTUnwrap(rows.first)
     XCTAssertFalse(row.isUnavailable)
@@ -255,7 +393,10 @@ private final class FacadeBalanceFixture {
       catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131,
       metadata: snapshot.metadata)
   }
-  init(total: WalletAssetId? = nil, precision: Int16 = 2) throws {
+  init(
+    total: WalletAssetId? = nil, precision: Int16 = 2,
+    assetManager: AssetManagerProtocol? = nil
+  ) throws {
     runtime = FacadeBalanceRuntime(coder: try Self.coder.get())
     address = try SS58AddressFactory().addressFromAccountId(
       data: keyData, type: SoraPassport.Chain.sora.addressType())
@@ -283,14 +424,16 @@ private final class FacadeBalanceFixture {
         InMemoryDataProviderRepository<TransactionHistoryItem>()),
       contactsOperationFactory: FacadeBalanceContacts(),
       accountsRepository: AnyDataProviderRepository(InMemoryDataProviderRepository<AccountItem>()),
-      address: address, networkType: SoraPassport.Chain.sora.addressType(), assetManager: assets,
+      address: address, networkType: SoraPassport.Chain.sora.addressType(),
+      assetManager: assetManager ?? assets,
       totalPriceAssetId: total, runtimeService: runtime, requestFactory: request, engine: engine,
       demeterFarmingService: FacadeBalanceFarms())
-    for id in [xor, val, pswap] { engine.values[try key(id)] = Self.token(100, 20, 30) }
+    for id in [xor, val, pswap] { engine.values[try key(id)] = Self.token(free: 100, reserved: 30, frozen: 20) }
     engine.native =
       "0x" + String(repeating: "00", count: 16) + Self.u128(100) + Self.u128(30) + Self.u128(50)
       + Self.u128(0)
     engine.ledgerKey = try StorageKeyFactory().stakingInfoForControllerId(keyData).toHex()
+    engine.nativeKey = try StorageKeyFactory().accountInfoKeyForId(keyData).toHex(includePrefix: true)
   }
   func key(_ id: String) throws -> String {
     try StorageKeyFactory().accountsKey(account: keyData, asset: Data.sora(hex: id)).toHex(
@@ -300,8 +443,8 @@ private final class FacadeBalanceFixture {
     var little = value.littleEndian
     return withUnsafeBytes(of: &little) { Data($0) }.toHex() + String(repeating: "00", count: 8)
   }
-  static func token(_ free: UInt64, _ frozen: UInt64, _ reserved: UInt64) -> String {
-    "0x" + u128(free) + u128(frozen) + u128(reserved)
+  static func token(free: UInt64, reserved: UInt64, frozen: UInt64) -> String {
+    "0x" + u128(free) + u128(reserved) + u128(frozen)
   }
 }
 private final class FacadeBalanceRuntime: SoraPassport.RuntimeCodingServiceProtocol {
@@ -322,13 +465,28 @@ private final class FacadeBalanceEngine: JSONRPCEngine {
   var pendingEngineRequests: [JSONRPCRequest] { [] }
   var values = [String: String](), native: String?, failedKeys = Set<String>(),
     nativeFailure = false, omitNativeChange = false, emptyNativeUpdate = false, delayLedger = false,
-    ledgerKey = ""
+    ledgerKey = "", nativeKey = ""
+  /// The one request that reads every token: no answer at all, or an answer that is not that read.
+  var tokenFailure = false, tokenAnswer: (([String]) -> Any)?
   private let lock = NSLock()
-  private var records = [String](), ledgerCompletion: (() -> Void)?
+  private var records = [String](), tokenReads = [[String]](), singleReads = [String](),
+    ledgerCompletion: (() -> Void)?
+  /// The key of each `state_getStorage` request.
+  var storageReads: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return singleReads
+  }
   var requests: [String] {
     lock.lock()
     defer { lock.unlock() }
     return records
+  }
+  /// The keys of each token storage request.
+  var tokenRequests: [[String]] {
+    lock.lock()
+    defer { lock.unlock() }
+    return tokenReads
   }
   var ledgerPending: Bool {
     lock.lock()
@@ -353,7 +511,22 @@ private final class FacadeBalanceEngine: JSONRPCEngine {
     lock.unlock()
     let result = Result<T, Error> {
       let body: Any
-      if method == SoraPassport.RPCMethod.queryStorageAt {
+      if method == SoraPassport.RPCMethod.queryStorageAt,
+        let keys = params.first as? [String], !keys.contains(nativeKey)
+      {
+        // Every token of the account in one request. A key in `failedKeys` is left out of the
+        // answer, as a node that did not read it would.
+        lock.lock()
+        tokenReads.append(keys)
+        lock.unlock()
+        if tokenFailure { throw FacadeBalanceFailure.offline }
+        let changes: [[Any]] = keys.filter { !failedKeys.contains($0) }.map {
+          [$0, values[$0] as Any? ?? NSNull()]
+        }
+        body =
+          tokenAnswer?(keys)
+          ?? [["block": "0x" + String(repeating: "ab", count: 32), "changes": changes]]
+      } else if method == SoraPassport.RPCMethod.queryStorageAt {
         if nativeFailure { throw FacadeBalanceFailure.offline }
         let keys = try XCTUnwrap(params.first as? [String])
         let changes: [[Any]] =
@@ -364,6 +537,9 @@ private final class FacadeBalanceEngine: JSONRPCEngine {
       } else {
         XCTAssertEqual(method, SoraPassport.RPCMethod.getStorage)
         let key = try XCTUnwrap(params.first as? String)
+        lock.lock()
+        singleReads.append(key)
+        lock.unlock()
         if failedKeys.contains(key) { throw FacadeBalanceFailure.offline }
         body = values[key] as Any? ?? NSNull()
       }
@@ -416,7 +592,7 @@ private final class FacadeBalanceContacts: WalletContactOperationFactoryProtocol
   }
 }
 private final class FacadeBalanceAssets: AssetManagerProtocol {
-  var reverse = false, visibilityArguments = [Bool]()
+  var reverse = false, appendsPlaceholder = false, visibilityArguments = [Bool]()
   static var networkAssets = [AssetInfo]()
   var items = [(WalletAssetId.xor, "XOR"), (.val, "VAL")].map {
     AssetInfo(
@@ -431,7 +607,8 @@ private final class FacadeBalanceAssets: AssetManagerProtocol {
   func saveAssetList(_ list: [AssetInfo]) { items = list }
   func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset] {
     visibilityArguments.append(onlyVisible)
-    return reverse ? list.reversed() : list
+    let sorted = reverse ? Array(list.reversed()) : list
+    return appendsPlaceholder ? sorted + [WalletAsset.dummyAsset] : sorted
   }
   func visibleCount() -> UInt { UInt(items.count) }
   func setup(for accountSettings: SelectedWalletSettings) {}

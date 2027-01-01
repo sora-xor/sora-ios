@@ -22,6 +22,20 @@ import RobinHood
 import SoraFoundation
 import sorawallet
 
+extension PoolInfo {
+    /// Farms can overlap. Only the largest stake is locked, and every stake
+    /// must be known before the wallet can offer a withdrawal.
+    var withdrawablePoolTokens: Decimal? {
+        guard let accountPoolBalance, accountPoolBalance.isFinite, accountPoolBalance >= 0 else { return nil }
+        var locked: Decimal = 0
+        for farm in farms {
+            guard let tokens = farm.pooledTokens, tokens.isFinite, tokens >= 0 else { return nil }
+            locked = max(locked, tokens)
+        }
+        return max(.zero, accountPoolBalance - locked)
+    }
+}
+
 final class RemoveLiquidityViewModel {
     var detailsItem: PoolDetailsItem?
     var setupItems: (([SoramitsuTableViewItemProtocol]) -> Void)?
@@ -122,21 +136,22 @@ final class RemoveLiquidityViewModel {
         didSet {
             guard poolInfo != nil else { return }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
-            
             if availableBaseAssetPooledByAccount <= inputedFirstAmount {
+                let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: firstAssetId)?.precision ?? 0)
                 inputedFirstAmount = availableBaseAssetPooledByAccount
                 view?.set(firstAmountText: formatter.stringFromDecimal(inputedFirstAmount) ?? "")
             }
 
-            setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId) { [weak self] text in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    let state: InputFieldState = self.focusedField == .one ? .focused : .default
-                    self.view?.updateFirstAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
-                    self.view?.updateFirstAsset(fiatText: text)
-                }
-            }
+            showFirstAmount()
+        }
+    }
+
+    private func showFirstAmount() {
+        setupInputedFiatText(from: inputedFirstAmount, assetId: firstAssetId) { [weak self] text in
+            guard let self else { return }
+            let state: InputFieldState = focusedField == .one ? .focused : .default
+            view?.updateFirstAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
+            view?.updateFirstAsset(fiatText: text)
         }
     }
     
@@ -144,21 +159,22 @@ final class RemoveLiquidityViewModel {
         didSet {
             guard poolInfo != nil else { return }
 
-            let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
-            
             if availableTargetAssetPooledByAccount <= inputedSecondAmount {
+                let formatter: NumberFormatter = NumberFormatter.inputedAmoutFormatter(with: assetManager?.assetInfo(for: secondAssetId)?.precision ?? 0)
                 inputedSecondAmount = availableTargetAssetPooledByAccount
                 view?.set(secondAmountText: formatter.stringFromDecimal(inputedSecondAmount) ?? "")
             }
 
-            setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId) { [weak self] text in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    let state: InputFieldState = self.focusedField == .two ? .focused : .default
-                    self.view?.updateSecondAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
-                    self.view?.updateSecondAsset(fiatText: text)
-                }
-            }
+            showSecondAmount()
+        }
+    }
+
+    private func showSecondAmount() {
+        setupInputedFiatText(from: inputedSecondAmount, assetId: secondAssetId) { [weak self] text in
+            guard let self else { return }
+            let state: InputFieldState = focusedField == .two ? .focused : .default
+            view?.updateSecondAsset(state: state, amountColor: .fgPrimary, fiatColor: .fgSecondary)
+            view?.updateSecondAsset(fiatText: text)
         }
     }
     
@@ -183,11 +199,7 @@ final class RemoveLiquidityViewModel {
         }
     }
     
-    private var fiatData: [PIExactFiatData] = [] {
-        didSet {
-            updateBalanceData()
-        }
-    }
+    private var prices = FiatPriceLookup()
     private var apy: Decimal?
     private var fee: Decimal = 0 {
         didSet {
@@ -205,31 +217,22 @@ final class RemoveLiquidityViewModel {
     
     private weak var assetsProvider: AssetProviderProtocol?
     private let farmingService: DemeterFarmingServiceProtocol
-    private var farms: [UserFarm] = []
     private var warningViewModelFactory: WarningViewModelFactory
     private var marketCapService: MarketCapServiceProtocol
-    private var stackedPercentage: Decimal {
-        return farms.map {
-            let accountPoolBalance = poolInfo?.accountPoolBalance ?? .zero
-            let pooledTokens = $0.pooledTokens ?? .zero
-            return accountPoolBalance > 0 ? (pooledTokens / accountPoolBalance) : 0
-        }.max() ?? Decimal.zero
+    private let dexBaseAssetIds: () -> [String]
+    private func availableAmount(_ pooled: Decimal?) -> Decimal {
+        guard let pooled, pooled > 0,
+              let balance = poolInfo?.accountPoolBalance, balance > 0,
+              let available = poolInfo?.withdrawablePoolTokens, available > 0 else { return .zero }
+        return available == balance ? pooled : pooled * available / balance
     }
     
     private var availableBaseAssetPooledByAccount: Decimal {
-        guard let poolInfo = poolInfo, let baseAssetPooledByAccount = poolInfo.baseAssetPooledByAccount else { return .zero }
-        return max(
-            .zero,
-            baseAssetPooledByAccount - baseAssetPooledByAccount * stackedPercentage
-        )
+        availableAmount(poolInfo?.baseAssetPooledByAccount)
     }
     
     private var availableTargetAssetPooledByAccount: Decimal {
-        guard let poolInfo = poolInfo, let targetAssetPooledByAccount = poolInfo.targetAssetPooledByAccount else { return .zero }
-        return max(
-            .zero,
-            targetAssetPooledByAccount - targetAssetPooledByAccount * stackedPercentage
-        )
+        availableAmount(poolInfo?.targetAssetPooledByAccount)
     }
 
     private var isEnoughtFeeAssetLiquidity: Bool {
@@ -240,9 +243,7 @@ final class RemoveLiquidityViewModel {
         if secondAssetId == WalletAssetId.xor.rawValue {
             return secondAssetBalance.balance.decimalValue >= fee
         }
-        guard let xorBalance = assetsProvider?.getBalances(
-            with: [WalletAssetId.xor.rawValue]
-        ).first(where: { $0.identifier == WalletAssetId.xor.rawValue }) else {
+        guard let xorBalance = assetsProvider?.liquidityBalance(for: WalletAssetId.xor.rawValue) else {
             return false
         }
         return xorBalance.balance.decimalValue >= fee
@@ -262,9 +263,12 @@ final class RemoveLiquidityViewModel {
         assetsProvider: AssetProviderProtocol?,
         farmingService: DemeterFarmingServiceProtocol,
         warningViewModelFactory: WarningViewModelFactory = WarningViewModelFactory(),
-        marketCapService: MarketCapServiceProtocol
+        marketCapService: MarketCapServiceProtocol,
+        dexBaseAssetIds: @escaping () -> [String] = { DexInfoService.shared.knownDexes.map(\.baseAssetId) }
     ) {
-        self.poolInfo = poolInfo
+        var initialPool = poolInfo
+        if !farms.isEmpty { initialPool.farms = farms }
+        self.poolInfo = initialPool
         self.apyService = apyService
         self.fiatService = fiatService
         self.wireframe = wireframe
@@ -275,9 +279,9 @@ final class RemoveLiquidityViewModel {
         self.operationFactory = operationFactory
         self.assetsProvider = assetsProvider
         self.farmingService = farmingService
-        self.farms = farms
         self.warningViewModelFactory = warningViewModelFactory
         self.marketCapService = marketCapService
+        self.dexBaseAssetIds = dexBaseAssetIds
     }
 
     deinit {
@@ -342,11 +346,12 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
     
     func choiсeBaseAssetButtonTapped() {
         guard let assetManager = assetManager,
-              let fiatService = fiatService,
-              let xorAsset = assetManager.assetInfo(for: WalletAssetId.xor.rawValue),
-              let xstUsdAsset = assetManager.assetInfo(for: WalletAssetId.xstusd.rawValue) else { return }
+              let fiatService = fiatService else { return }
 
-        let assets = [xorAsset, xstUsdAsset].filter({ $0.identifier != secondAssetId })
+        // Every DEX has pools to withdraw from, so its base asset can be chosen.
+        let assets = dexBaseAssetIds().compactMap { assetManager.assetInfo(for: $0) }
+            .filter { $0.identifier != secondAssetId }
+        guard !assets.isEmpty else { return }
         
         let factory = AssetViewModelFactory(walletAssets: assetManager.getAssetList() ?? [],
                                             assetManager: assetManager,
@@ -395,16 +400,8 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
     
     func reviewButtonTapped() {
         updateBalanceData()
-        guard isPairStateValid,
-              isPairPresented,
-              isPairEnabled,
-              fee > 0,
-              isEnoughtFeeAssetLiquidity,
-              inputedFirstAmount > 0,
-              inputedSecondAmount > 0,
+        guard canReview,
               let poolInfo = poolInfo,
-              poolInfo.baseAssetId == firstAssetId,
-              poolInfo.targetAssetId == secondAssetId,
               let poolsService = poolsService,
               let assetManager = assetManager else { return }
         wireframe?.showRemoveLiquidityConfirmation(on: view?.controller.navigationController,
@@ -464,6 +461,10 @@ extension RemoveLiquidityViewModel: LiquidityViewModelProtocol {
 
 extension RemoveLiquidityViewModel: AssetProviderObserverProtocol {
     func processBalance(data: [BalanceData]) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.updateBalanceData() }
+            return
+        }
         updateBalanceData()
     }
 }
@@ -472,51 +473,30 @@ extension RemoveLiquidityViewModel {
     
     func updateBalanceData() {
         if !firstAssetId.isEmpty {
-            firstAssetBalance = assetsProvider?.getBalances(
-                with: [firstAssetId]
-            ).first(where: { $0.identifier == firstAssetId })
-                ?? BalanceData(
-                    identifier: firstAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            firstAssetBalance = assetsProvider?.liquidityBalance(for: firstAssetId)
+                ?? .unavailable(identifier: firstAssetId)
         }
         
         if !secondAssetId.isEmpty {
-            secondAssetBalance = assetsProvider?.getBalances(
-                with: [secondAssetId]
-            ).first(where: { $0.identifier == secondAssetId })
-                ?? BalanceData(
-                    identifier: secondAssetId,
-                    balance: AmountDecimal(value: .zero)
-                )
+            secondAssetBalance = assetsProvider?.liquidityBalance(for: secondAssetId)
+                ?? .unavailable(identifier: secondAssetId)
         }
         updateButtonState()
     }
     
     func setupFullBalanceText(from balanceData: BalanceData, complention: @escaping (String) -> Void) {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
+        if balanceData.isUnavailable {
+            complention(assetsProvider?.isAwaitingFirstRead == true ? "…" : WalletUX.text("Balance unavailable"))
+            return
         }
-        
-        let balanceText = fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
-        complention(balanceText)
+        let price = prices.price(for: balanceData.identifier)
+        complention(WalletUX.heldBalanceText(balanceData.balance.decimalValue, price: price))
     }
     
     func setupInputedFiatText(from inputedAmount: Decimal, assetId: String, complention: @escaping (String) -> Void) {
         guard let asset = assetManager?.assetInfo(for: assetId) else { return }
         
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = inputedAmount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        complention(fiatText)
+        complention(WalletUX.fiatText(amount: inputedAmount, price: prices.price(for: asset.assetId)))
     }
     
     func updatePairInfo() {
@@ -577,7 +557,6 @@ extension RemoveLiquidityViewModel {
                 self.isPairEnabled = true
                 self.isPairStateValid = true
                 self.poolInfo = livePool
-                self.farms = livePool.farms
                 if self.inputedFirstAmount > 0 || self.inputedSecondAmount > 0 {
                     self.recalculate(field: self.focusedField)
                 }
@@ -665,7 +644,6 @@ extension RemoveLiquidityViewModel {
                     self.secondAssetId == targetAssetId &&
                     self.inputedFirstAmount == firstAmount &&
                     self.inputedSecondAmount == secondAmount &&
-                    self.focusedField == focusedField &&
                     self.slippageTolerance == slippageTolerance &&
                     self.poolInfo?.baseAssetId == baseAssetId &&
                     self.poolInfo?.targetAssetId == targetAssetId &&
@@ -681,9 +659,8 @@ extension RemoveLiquidityViewModel {
                 }
 
                 self.fee = exactFee
-                self.farms = poolSnapshot.farms
                 self.warningViewModel = self.warningViewModelFactory
-                    .poolShareStackedViewModel(isHidden: self.farms.isEmpty)
+                    .poolShareStackedViewModel(isHidden: poolSnapshot.farms.isEmpty)
 
                 let makeDetails = { [unowned self] () -> [DetailViewModel] in
                     self.detailsFactory.createRemoveLiquidityViewModels(
@@ -691,7 +668,7 @@ extension RemoveLiquidityViewModel {
                         targetAssetAmount: secondAmount,
                         pool: poolSnapshot,
                         apy: self.apy,
-                        fiatData: self.fiatData,
+                        fiatData: self.prices.data,
                         focusedField: focusedField,
                         slippageTolerance: slippageTolerance,
                         isPresented: true,
@@ -703,8 +680,11 @@ extension RemoveLiquidityViewModel {
                 self.details = makeDetails()
 
                 let fiatData = await fiatRead.value
-                if isCurrent(), fiatData != self.fiatData {
-                    self.fiatData = fiatData
+                if isCurrent(), fiatData != self.prices.data {
+                    self.prices = FiatPriceLookup(fiatData)
+                    self.updateBalanceData()
+                    self.showFirstAmount()
+                    self.showSecondAmount()
                     self.details = makeDetails()
                 }
                 let apy = await apyRead.value
@@ -728,7 +708,7 @@ extension RemoveLiquidityViewModel {
         }
     }
     
-    private func updateButtonState() {
+    private var canReview: Bool {
         guard isPairStateValid,
               isPairPresented,
               isPairEnabled,
@@ -740,11 +720,11 @@ extension RemoveLiquidityViewModel {
               inputedFirstAmount > .zero,
               inputedSecondAmount > .zero,
               inputedFirstAmount <= availableBaseAssetPooledByAccount,
-              inputedSecondAmount <= availableTargetAssetPooledByAccount else {
-            view?.setupButton(isEnabled: false)
-            return
-        }
+              inputedSecondAmount <= availableTargetAssetPooledByAccount else { return false }
+        return true
+    }
 
-        view?.setupButton(isEnabled: true)
+    private func updateButtonState() {
+        view?.setupButton(isEnabled: canReview)
     }
 }

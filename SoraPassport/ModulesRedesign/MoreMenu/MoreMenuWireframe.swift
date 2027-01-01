@@ -86,7 +86,6 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
             nodesView.controller.hidesBottomBarWhenPushed = true
 
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
 
             let newNav = SoraNavigationController(rootViewController: nodesView.controller)
             newNav.navigationBar.backgroundColor = .clear
@@ -100,45 +99,23 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
     }
 
     @MainActor
-    func showNexusPortfolio(from view: MoreMenuViewProtocol?) {
-        guard
-            ProductSurfacePolicy.showsNexusPortfolio,
-            let navigationController = view?.controller.navigationController
-        else {
-            return
-        }
-        let controller = NexusPortfolioViewController(
-            assetsProvider: assetsProvider,
-            openSora2Experience: { [weak source = view?.controller] in
-                guard
-                    let tabBarController = source?.tabBarController,
-                    tabBarController.viewControllers?.isEmpty == false
-                else {
-                    return false
-                }
-                // Wallet is the first tab in the retained SORA navigation.
-                // Selecting it preserves the production SORA2 send/history
-                // flow and its existing signing behavior.
-                tabBarController.selectedIndex = 0
-                return true
-            }
-        )
-        controller.hidesBottomBarWhenPushed = true
-        navigationController.pushViewController(controller, animated: true)
-    }
-
-    @MainActor
     func showPolkamarkt(from view: MoreMenuViewProtocol?) {
-        guard
-            ProductSurfacePolicy.showsPolkamarkt,
-            let navigationController = view?.controller.navigationController
-        else {
+        guard let navigationController = view?.controller.navigationController else {
             return
         }
         let controller = PolkamarktViewController(walletContext: walletContext)
         controller.localizationManager = localizationManager
         controller.hidesBottomBarWhenPushed = true
         navigationController.pushViewController(controller, animated: true)
+    }
+
+    @MainActor
+    func showHashiBridge(from view: MoreMenuViewProtocol?) {
+        guard let navigationController = view?.controller.navigationController,
+              let bridge = HashiBridgeFactory.makeViewController(opensWithPicker: true, assetManager: assetManager) else {
+            return
+        }
+        navigationController.pushViewController(bridge, animated: true)
     }
 
     @MainActor
@@ -150,7 +127,6 @@ final class MoreMenuWireframe: MoreMenuWireframeProtocol, AuthorizationPresentab
         }
         if let navigationController = view?.controller.navigationController {
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
 
             let newNav = SoraNavigationController(rootViewController: friendsView.controller)
             newNav.navigationBar.backgroundColor = .clear

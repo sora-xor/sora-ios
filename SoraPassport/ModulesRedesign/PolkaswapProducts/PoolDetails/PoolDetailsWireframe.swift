@@ -102,7 +102,6 @@ final class PoolDetailsWireframe: PoolDetailsWireframeProtocol {
             
             
             let containerView = BlurViewController()
-            containerView.modalPresentationStyle = .overFullScreen
             
             let navigationController = UINavigationController(rootViewController: assetDetailsController)
             navigationController.navigationBar.backgroundColor = .clear
@@ -147,7 +146,6 @@ final class PoolDetailsWireframe: PoolDetailsWireframeProtocol {
         viewModel.view = view
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
 
         let navigationController = UINavigationController(rootViewController: view)
         navigationController.navigationBar.backgroundColor = .clear

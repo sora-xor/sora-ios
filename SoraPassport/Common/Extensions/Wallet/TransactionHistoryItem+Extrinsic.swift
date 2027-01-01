@@ -16,38 +16,30 @@
 // limitations under the License.
 
 import Foundation
-import IrohaCrypto
 import SSFUtils
 
 extension TransactionHistoryItem {
     static func createFromSubscriptionResult(
         _ result: TransactionSubscriptionResult,
-        fee: Decimal,
-        address: String,
-        addressFactory: SS58AddressFactoryProtocol
+        address: String
     ) -> TransactionHistoryItem? {
         do {
-            let typeRawValue = try addressFactory.type(fromAddress: address)
-            let addressType = SNAddressType(typeRawValue.uint8Value)
-            let extrinsic = result.processingResult.extrinsic
-            let timestamp = Int64(Date().timeIntervalSince1970)
+            let processing = result.processingResult
+            let extrinsic = processing.extrinsic
+            guard extrinsic.signature != nil else { return nil }
 
-            guard let author = try extrinsic.signature?.address.map(to: MultiAddress.self) else {
-                return nil
-            }
-            let sender: String = try addressFactory.address(
-                fromAccountId: author.data,
-                type: addressType
-            )
-            var receiver: String = ""
-
-            if let call = try? extrinsic.call.map(to: RuntimeCall<SoraTransferCall>.self) {
-                receiver = try addressFactory
-                    .address(
-                        fromAccountId: call.args
-                            .receiver,
-                        type: addressType
-                    )
+            // The processor already verified which side belongs to this wallet
+            // and formatted the other account using the same chain prefix.
+            let sender: String
+            let receiver: String
+            if processing.callPath.isTransfer {
+                guard let peer = processing.peerId else { return nil }
+                sender = processing.isSentByAccount ? address : peer
+                receiver = processing.isSentByAccount ? peer : address
+            } else {
+                guard processing.isSentByAccount else { return nil }
+                sender = address
+                receiver = ""
             }
 
             let encodedCall = try JSONEncoder.scaleCompatible().encode(extrinsic.call)
@@ -55,16 +47,16 @@ extension TransactionHistoryItem {
             return TransactionHistoryItem(
                 sender: sender,
                 receiver: receiver,
-                status: result.processingResult.isSuccess ? .success : .failed,
+                status: processing.isSuccess ? .success : .failed,
                 txHash: result.extrinsicHash.toHex(includePrefix: true),
-                timestamp: timestamp,
-                fee: String(result.processingResult.fee ?? 0),
+                timestamp: Int64(Date().timeIntervalSince1970),
+                fee: String(processing.fee ?? 0),
                 blockNumber: result.blockNumber,
                 txIndex: result.txIndex,
-                callPath: result.processingResult.callPath,
+                callPath: processing.callPath,
                 call: encodedCall
             )
-        } catch let error {
+        } catch {
             return nil
         }
     }

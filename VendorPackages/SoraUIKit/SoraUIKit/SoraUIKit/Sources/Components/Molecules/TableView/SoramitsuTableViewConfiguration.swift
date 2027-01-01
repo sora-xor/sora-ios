@@ -7,8 +7,13 @@ public class SoramitsuTableViewConfiguration<Type: SoramitsuTableView, SectionIt
 			registerCells()
 			updateContextInSections()
 
-			if !oldValue.isEmpty, let oldValue: [AnyHashable] = oldValue as? [AnyHashable], let sections = sections as? [AnyHashable] {
+			if !oldValue.isEmpty, owner?.window != nil, owner?.numberOfSections == oldValue.count,
+			   let oldValue: [AnyHashable] = oldValue as? [AnyHashable], let sections = sections as? [AnyHashable] {
 				let result = oldValue.getDifference(form: sections)
+				guard !result.hasDuplicates else {
+					owner?.reloadData()
+					return
+				}
 
 				let removedIndexes = IndexSet(result.removed.map { $0.offset })
 				let insertedIndexes = IndexSet(result.inserted.map { $0.offset })
@@ -204,7 +209,14 @@ public class SoramitsuTableViewConfiguration<Type: SoramitsuTableView, SectionIt
 	}
 
 	func register(_ items: [SoramitsuTableViewItemProtocol]) {
-		items.forEach { self.owner?.register($0.cellType, forCellReuseIdentifier: $0.reuseId()) }
+		guard let owner else { return }
+		var registered = Set<ObjectIdentifier>()
+		for item in items {
+			let type = item.cellType
+			if registered.insert(ObjectIdentifier(type)).inserted {
+				owner.register(type, forCellReuseIdentifier: String(describing: type))
+			}
+		}
 	}
 
 	func register(_ section: SoramitsuTableViewSectionProtocol) {
@@ -215,7 +227,7 @@ public class SoramitsuTableViewConfiguration<Type: SoramitsuTableView, SectionIt
 	}
 
 	public func doesHaveAnyRows() -> Bool {
-		return sections.reduce(into: 0) { totalCount, section in totalCount += section.rows.count } > 0
+		sections.contains { !$0.rows.isEmpty }
 	}
 }
 

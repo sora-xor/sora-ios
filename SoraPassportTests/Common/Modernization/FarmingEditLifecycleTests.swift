@@ -30,6 +30,22 @@ final class FarmingEditLifecycleTests: XCTestCase {
     private func select(_ f: Fixture, _ percent: Decimal) { f.input.send(FarmShareSelection(percent: percent)!) }
     private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants(type, in: $0) } }
     private func item(_ service: EditFarmItemService?, percent: Decimal = 20, fee: Decimal = 5) -> EditFarmItem { EditFarmItem(sharePercentage: percent, stakedSelection: FarmShareSelection(percent: percent)!, stakeFeeAmount: fee, service: service) }
+    func testTheEditorOpensWithAShareThatIsNeitherNoneNorAllUnlessTheStakeIs() {
+        func opening(_ stake: String, _ balance: Decimal = 100) -> UInt16 { FarmShareSelection.opening(stake: Decimal(string: stake)!, balance: balance).basisPoints }
+        XCTAssertEqual(["0", "0.000000000000000001", "0.004", "0.005", "20", "33.335", "99.996", "99.999999999999999999", "100"].map { opening($0) }, [0, 1, 1, 1, 2000, 3334, 9999, 9999, 10000])
+        XCTAssertEqual(opening("5", 0), 0)
+    }
+    func testTheTargetOfAShareIsExactAtBothEndsAndTheStakeAtTheOpeningShare() {
+        let stake = Decimal(string: "33.334999999999999999")!, balance = Decimal(string: "100.000000000000000003")!
+        let opening = FarmShareSelection.opening(stake: stake, balance: balance)
+        func target(_ selection: FarmShareSelection) -> Decimal { selection.target(opening: opening, stake: stake, balance: balance) }
+        XCTAssertEqual(target(opening), stake); XCTAssertEqual(target(.zero), 0); XCTAssertEqual(target(.maximum), balance)
+        XCTAssertEqual(target(FarmShareSelection(percent: 50)!), Decimal(string: "50.000000000000000001"))
+    }
+    func testAFarmChangeFollowsTheTargetAndAnEndedFarmNeverGrows() {
+        XCTAssertEqual(FarmTransaction.change(isRemoved: false, stake: 2, target: 3), .deposit); XCTAssertEqual(FarmTransaction.change(isRemoved: false, stake: 3, target: 2), .withdraw); XCTAssertNil(FarmTransaction.change(isRemoved: false, stake: 2, target: 2))
+        XCTAssertNil(FarmTransaction.change(isRemoved: true, stake: 2, target: 3)); XCTAssertNil(FarmTransaction.change(isRemoved: true, stake: 0, target: 3)); XCTAssertEqual(FarmTransaction.change(isRemoved: true, stake: 3, target: 0), .withdraw); XCTAssertNil(FarmTransaction.change(isRemoved: true, stake: 2, target: 2))
+    }
     func testFarmSelectionCannotConfirmBeforeBothFeesAreKnown() { let f = make(); select(f, 50); XCTAssertFalse(f.service.confirmButtonEnabled); XCTAssertEqual(f.service.amount, 30) }
     func testDepositUsesTheExactDeltaAndDepositFee() async { let f = make(); select(f, 50); await ready(f); XCTAssertEqual(f.service.amount, 30); XCTAssertEqual(f.service.farmTransaction.transactionType, .demeterDeposit); XCTAssertEqual(f.service.networkFeeAmount, 1); XCTAssertEqual(f.service.feeText, "5%"); XCTAssertTrue(f.service.confirmButtonEnabled) }
     func testWithdrawalUsesItsOwnNetworkFeeAndNoDepositCharge() async { let f = make(); select(f, 10); await ready(f); XCTAssertEqual(f.service.amount, 10); XCTAssertEqual(f.service.farmTransaction.transactionType, .demeterWithdraw); XCTAssertEqual(f.service.networkFeeAmount, 2); XCTAssertEqual(f.service.feeText, "0%"); XCTAssertEqual(f.service.willBePercentageText, "10%"); XCTAssertTrue(f.service.confirmButtonEnabled) }

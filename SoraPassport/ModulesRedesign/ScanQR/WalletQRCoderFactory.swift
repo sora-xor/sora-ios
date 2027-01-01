@@ -35,10 +35,14 @@ final class WalletQREncoder: WalletQREncoderProtocol {
     }
 
     func encode(receiverInfo: ReceiveInfo) throws -> Data {
-        guard let assetId = receiverInfo.assetId, !assetId.isEmpty else {
+        guard let assetId = receiverInfo.assetId, !assetId.isEmpty,
+              !assetId.contains(substrateEncoder.separator) else {
             throw QREncoderError.brokenData
         }
         let accountId = try Data(hexStringSSF: receiverInfo.accountId)
+        guard publicKey.matchPublicKeyToAccountId(accountId) else {
+            throw QREncoderError.brokenData
+        }
 
         let address = try addressFactory.address(fromAccountId: accountId, type: networkType)
 

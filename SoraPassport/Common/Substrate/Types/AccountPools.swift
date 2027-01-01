@@ -103,7 +103,7 @@ struct OrmlAccountData: ScaleDecodable {
 
     init(scaleDecoder: ScaleDecoding) throws {
         free = try Balance(scaleDecoder: scaleDecoder)
-        frozen = try Balance(scaleDecoder: scaleDecoder)
         reserved = try Balance(scaleDecoder: scaleDecoder)
+        frozen = try Balance(scaleDecoder: scaleDecoder)
     }
 }

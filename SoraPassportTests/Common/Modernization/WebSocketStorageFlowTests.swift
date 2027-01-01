@@ -71,7 +71,41 @@ final class WebSocketStorageFlowTests: XCTestCase {
     func testContainerFansOutAKeyToEachInterestedChild() throws {
         let engine = StorageFlowEngine(), first = StorageFlowChild(key), second = StorageFlowChild(key)
         let container = StorageSubscriptionContainer(engine: engine, children: [first, second], logger: Logger.shared)
+        XCTAssertEqual(engine.keys, [["0x0102"]])
         try engine.update(changes: [["0x0102", "0x03"]]); XCTAssertEqual(first.values, [Data([3])]); XCTAssertEqual(second.values, first.values); withExtendedLifetime(container) {}
+    }
+    func testInvalidOrEmptyKeysNeverRequestAnUnfilteredSubscription() {
+        let engine = StorageFlowEngine()
+        let container = StorageSubscriptionContainer(engine: engine, children: [StorageFlowChild(Data())], logger: Logger.shared)
+        XCTAssertTrue(engine.methods.isEmpty)
+        withExtendedLifetime(container) {}
+    }
+    func testDuplicateKeysAreIsolatedBeforeDeliveringAnyChanges() throws {
+        let engine = StorageFlowEngine(), first = StorageFlowChild(Data([0xab])), second = StorageFlowChild(key)
+        let container = StorageSubscriptionContainer(engine: engine, children: [first, second], logger: Logger.shared)
+        try engine.update(changes: [["0xAB", "0x03"], ["0x0102", "0x04"], ["ab", NSNull()]])
+        XCTAssertTrue(first.values.isEmpty)
+        XCTAssertEqual(second.values, [Data([4])])
+        try engine.update(changes: [["0xab", "0x05"]])
+        XCTAssertEqual(first.values, [Data([5])])
+        withExtendedLifetime(container) {}
+    }
+    func testMalformedBlockCannotPublishDataOrDeletion() throws {
+        let engine = StorageFlowEngine(), child = StorageFlowChild(key)
+        let container = StorageSubscriptionContainer(engine: engine, children: [child], logger: Logger.shared)
+        try engine.update(changes: [["0x0102", NSNull()]], block: "0x01")
+        try engine.update(changes: [["0x0102", "0x03"]], block: "invalid")
+        XCTAssertTrue(child.values.isEmpty)
+        withExtendedLifetime(container) {}
+    }
+    func testOnlyAsciiHexCanProduceAValueAndEmptyBytesAreDistinctFromDeletion() throws {
+        let engine = StorageFlowEngine(), child = StorageFlowChild(key)
+        let container = StorageSubscriptionContainer(engine: engine, children: [child], logger: Logger.shared)
+        for value in ["", "0x１２", "0x2", "0x"] {
+            try engine.update(changes: [["0x0102", value]])
+        }
+        XCTAssertEqual(child.values, [Data()])
+        withExtendedLifetime(container) {}
     }
     func testMalformedHexValueCannotBeConvertedIntoADeletion() throws {
         let engine = StorageFlowEngine(), child = StorageFlowChild(key)
@@ -96,7 +130,7 @@ final class WebSocketStorageFlowTests: XCTestCase {
     }
     func testFailedSubscriptionDoesNotCancelAnUnissuedIdentifier() {
         let engine = StorageFlowEngine(); engine.failSubscribe = true
-        var container: StorageSubscriptionContainer? = StorageSubscriptionContainer(engine: engine, children: [], logger: Logger.shared)
+        var container: StorageSubscriptionContainer? = StorageSubscriptionContainer(engine: engine, children: [StorageFlowChild(key)], logger: Logger.shared)
         XCTAssertNotNil(container); container = nil; XCTAssertTrue(engine.cancelled.isEmpty)
     }
     func testStartFactoryInstallsOnlyRuntimeSubscription() throws {

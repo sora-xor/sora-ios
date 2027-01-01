@@ -16,22 +16,22 @@
 // limitations under the License.
 
 import SoraUIKit
-import SnapKit
 import Combine
 
-enum ExploreItemType: Int, CaseIterable {
-    case assets = 0
-    case pools
-    case farms
-    
-    var title: String {
+private extension ExplorePageSectionItem {
+    var sectionTitle: String {
         switch self {
-        case .assets:
-            return R.string.localizable.commonAssets(preferredLanguages: .currentLocale)
-        case .pools:
-            return R.string.localizable.commonPools(preferredLanguages: .currentLocale)
-        case .farms:
-            return R.string.localizable.commonFarms(preferredLanguages: .currentLocale)
+        case .asset: return R.string.localizable.commonAssets(preferredLanguages: .currentLocale)
+        case .pool: return R.string.localizable.commonPools(preferredLanguages: .currentLocale)
+        case .farm: return R.string.localizable.commonFarms(preferredLanguages: .currentLocale)
+        }
+    }
+
+    var isLoading: Bool {
+        switch self {
+        case .asset(let row): return row.assetViewModel.assetId == nil
+        case .pool(let row): return row.poolViewModel.poolId == nil
+        case .farm(let row): return row.farmViewModel.farmId == nil
         }
     }
 }
@@ -40,7 +40,9 @@ final class ExplorePageView: SoramitsuView {
 
     public var viewModel: ExplorePageViewModelProtocol? {
         didSet {
-            setupSubscriptions()
+            subscription = viewModel?.snapshotPublisher
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] snapshot in self?.apply(snapshot) }
             viewModel?.setup()
             
             let needsHeaders = viewModel?.isNeedHeaders == true
@@ -49,31 +51,15 @@ final class ExplorePageView: SoramitsuView {
         }
     }
     
-    private var cancellables: Set<AnyCancellable> = []
+    private var loadingDeadline: DispatchWorkItem?
+    private var subscription: AnyCancellable?
     
     private lazy var dataSource: ExplorePageDataSource = {
         ExplorePageDataSource(tableView: tableView) { tableView, indexPath, item in
             switch item {
-            case .header(let item):
-                let cell: HeaderCell? = tableView.dequeueReusableCell(withIdentifier: "HeaderCell",
-                                                                            for: indexPath) as? HeaderCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
-            case .asset(let item):
-                let cell: ExploreAssetCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreAssetCell",
-                                                                            for: indexPath) as? ExploreAssetCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
-            case .pool(let item):
-                let cell: ExplorePoolCell? = tableView.dequeueReusableCell(withIdentifier: "ExplorePoolCell",
-                                                                            for: indexPath) as? ExplorePoolCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
-            case .farm(let item):
-                let cell: ExploreFarmCell? = tableView.dequeueReusableCell(withIdentifier: "ExploreFarmCell",
-                                                                            for: indexPath) as? ExploreFarmCell
-                cell?.set(item: item)
-                return cell ?? UITableViewCell()
+            case .asset(let item): return ExploreAssetCell.dequeue(in: tableView, at: indexPath, item: item)
+            case .pool(let item): return ExplorePoolCell.dequeue(in: tableView, at: indexPath, item: item)
+            case .farm(let item): return ExploreFarmCell.dequeue(in: tableView, at: indexPath, item: item)
             }
         }
     }()
@@ -86,11 +72,10 @@ final class ExplorePageView: SoramitsuView {
         tableView.keyboardDismissMode = .onDrag
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.sora.estimatedRowHeight = UITableView.automaticDimension
-        tableView.register(HeaderCell.self, forCellReuseIdentifier: "HeaderCell")
-        tableView.register(ExploreAssetCell.self, forCellReuseIdentifier: "ExploreAssetCell")
-        tableView.register(ExplorePoolCell.self, forCellReuseIdentifier: "ExplorePoolCell")
-        tableView.register(ExploreFarmCell.self, forCellReuseIdentifier: "ExploreFarmCell")
-        tableView.register(ExploreSectionHeader.self, forHeaderFooterViewReuseIdentifier: "ExploreSectionHeader")
+        ExploreAssetCell.register(in: tableView)
+        ExplorePoolCell.register(in: tableView)
+        ExploreFarmCell.register(in: tableView)
+        tableView.register(ExploreSectionHeader.self, forHeaderFooterViewReuseIdentifier: ExploreSectionHeader.reuseIdentifier)
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.tableFooterView = nil
         tableView.sora.cornerMask = .top
@@ -102,6 +87,15 @@ final class ExplorePageView: SoramitsuView {
         return tableView
     }()
     
+    private let emptyIcon: UIImageView = {
+        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .light)))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.tintColor = Lit.lacquerText
+        icon.isHidden = true
+        icon.isAccessibilityElement = false
+        return icon
+    }()
+
     let emptyListLabel: SoramitsuLabel = {
         let label = SoramitsuLabel()
         label.sora.numberOfLines = 0
@@ -120,32 +114,55 @@ final class ExplorePageView: SoramitsuView {
 
     private func setupSubviews() {
         addSubview(tableView)
+        addSubview(emptyIcon)
         addSubview(emptyListLabel)
         
         NSLayoutConstraint.activate([
-            tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            // The list is a card in the content column: 16 points from the sides on a phone, the readable
+            // width in a wider window (on an iPad it ran from edge to edge, its rows in the middle of it).
+            // A page is as wide as its screen, so its own column guide is the screen's.
+            tableView.leadingAnchor.constraint(equalTo: litColumnGuide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: litColumnGuide.trailingAnchor),
             tableView.topAnchor.constraint(equalTo: topAnchor),
             tableView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            tableView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            tableView.heightAnchor.constraint(equalTo: heightAnchor),
             
-            emptyListLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            emptyIcon.centerXAnchor.constraint(equalTo: emptyListLabel.centerXAnchor),
+            emptyIcon.bottomAnchor.constraint(equalTo: emptyListLabel.topAnchor, constant: -12),
+            emptyListLabel.leadingAnchor.constraint(equalTo: litColumnGuide.leadingAnchor),
             emptyListLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             emptyListLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     
-    private func setupSubscriptions() {
-        cancellables.removeAll()
-        viewModel?.snapshotPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] snapshot in
-                UIView.performWithoutAnimation {
-                    self?.emptyListLabel.isHidden = snapshot.numberOfSections != 0
-                    self?.dataSource.apply(snapshot, animatingDifferences: false)
-                }
-            }
-            .store(in: &cancellables)
+    private func apply(_ snapshot: ExplorePageSnapshot) {
+        loadingDeadline?.cancel()
+        let empty = snapshot.numberOfItems == 0
+        emptyIcon.isHidden = !empty
+        emptyListLabel.isHidden = !empty
+        emptyListLabel.sora.text = R.string.localizable.commonNothingFound(preferredLanguages: .currentLocale)
+
+        guard !empty, snapshot.itemIdentifiers.allSatisfy(\.isLoading) else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+            return
+        }
+
+        if LitMotion.allowed {
+            var preview = snapshot
+            preview.deleteItems(Array(snapshot.itemIdentifiers.dropFirst(3)))
+            dataSource.apply(preview, animatingDifferences: false)
+        } else {
+            dataSource.apply(ExplorePageSnapshot(), animatingDifferences: false)
+            emptyListLabel.sora.text = R.string.localizable.loading(preferredLanguages: .currentLocale)
+            emptyListLabel.isHidden = false
+        }
+
+        let deadline = DispatchWorkItem { [weak self] in
+            self?.dataSource.apply(ExplorePageSnapshot(), animatingDifferences: false)
+            self?.emptyListLabel.sora.text = R.string.localizable.commonErrorNotFoundTitle(preferredLanguages: .currentLocale)
+            self?.emptyListLabel.isHidden = false
+        }
+        loadingDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
     }
 }
 
@@ -160,16 +177,8 @@ extension ExplorePageView: UITableViewDelegate {
         guard viewModel?.isNeedHeaders == true,
               snapshot.sectionIdentifiers.indices.contains(section),
               let first = snapshot.itemIdentifiers(inSection: snapshot.sectionIdentifiers[section]).first else { return nil }
-        let type: ExploreItemType
-        switch first {
-        case .asset: type = .assets
-        case .pool: type = .pools
-        case .farm: type = .farms
-        case .header: return nil
-        }
-        let title = type.title
         let cell = tableView.dequeueReusableHeaderFooterView(withIdentifier: ExploreSectionHeader.reuseIdentifier) as? ExploreSectionHeader
-        cell?.configure(with: title)
+        cell?.configure(with: first.sectionTitle)
         return cell
     }
 }

@@ -61,6 +61,57 @@ enum PortfolioSampleData {
     static let meme = Asset(id: "0x00e7fa3a1e6d8c1f5e9b3c8f3b6a3a3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f70",
                             symbol: "MEME", name: "Airdropped token", price: nil, change: nil, swappable: false)
 
+    /// The sample's price history: a made-up walk that ends at each token's made-up price, the same on every run.
+    static let statsStore = StatsStore(readSnapshots: { windows in
+        var answer: [PIAssetSnapshotWindow: [PIAssetSnapshot]] = [:]
+        for window in windows { answer[window] = history(window, now: Int(Date().timeIntervalSince1970)) }
+        return answer
+    }, readNetwork: { networkStatistics(now: Int(Date().timeIntervalSince1970)) }, file: nil)
+
+    private static func history(_ window: PIAssetSnapshotWindow, now: Int) -> [PIAssetSnapshot] {
+        guard let asset = [xor, val, pswap, xstusd, eth, dai, kusd, ceres].first(where: { $0.id == window.assetId }),
+              let price = asset.price else { return [] }
+        let last = NSDecimalNumber(decimal: price).doubleValue
+        let isStable = [xstusd.id, dai.id, kusd.id].contains(asset.id)
+        let phase = Double(asset.symbol.unicodeScalars.reduce(0) { $0 + Int($1.value) })
+        func walk(_ days: Double) -> Double {
+            let swell = isStable ? 0.004 : 0.16
+            let wave = sin(days / 9 + phase) + 0.5 * sin(days / 2.3 + phase * 2) + 0.22 * sin(days * 2.6 + phase * 3)
+            let still = sin(phase) + 0.5 * sin(phase * 2) + 0.22 * sin(phase * 3)
+            return last * (1 + swell * (wave - still) * min(days / 6 + 0.25, 1) - (isStable ? 0 : 0.0011 * days))
+        }
+        // Keep the synthetic history consistent with the quoted 24-hour move on the sample rows.
+        let previous = last / (1 + NSDecimalNumber(decimal: asset.change ?? 0).doubleValue / 100)
+        let offset = previous - walk(1)
+        func close(_ time: Int) -> Double {
+            let days = Double(now - time) / 86_400
+            return walk(days) + offset * max(0, 1 - abs(days - 1))
+        }
+        let step = window.bucket.seconds
+        return stride(from: window.from / step * step, to: min(window.to, now), by: step).compactMap { start in
+            let time = min(start + step - 1, now)
+            let end = close(time), begin = close(start)
+            func quantity(_ value: Double) -> PIQuantity? { try? PIQuantity(String(format: "%.12f", value)) }
+            return PIAssetSnapshot(id: "sample-\(asset.symbol)-\(start)", timestamp: time,
+                                   priceUSD: .init(open: quantity(begin), high: quantity(max(begin, end) * 1.006),
+                                                   low: quantity(min(begin, end) * 0.994), close: quantity(end)),
+                                   volume: .init(amountUSD: quantity(40 + 35 * abs(sin(Double(start) / 30_000 + phase)))))
+        }
+    }
+
+    private static func networkStatistics(now: Int) -> PINetworkStatistics {
+        func rows(_ step: Int, _ count: Int, _ size: Double) -> [PINetworkSnapshot] {
+            (0 ..< count).reversed().map { back in
+                let time = back == 0 ? now : (now / step - back + 1) * step - 1
+                let wave = 1 + 0.55 * sin(Double(back) / 2.1) + 0.3 * sin(Double(back) / 0.9)
+                return PINetworkSnapshot(id: "sample-\(step)-\(back)", timestamp: time, transactions: Int(size * wave / 9) + 3,
+                                         liquidityUSD: try? PIQuantity("412000"),
+                                         volumeUSD: try? PIQuantity(String(format: "%.2f", size * wave)))
+            }
+        }
+        return PINetworkStatistics(hours: rows(3_600, 24, 260), days: rows(86_400, 30, 6_200))
+    }
+
     /// - Parameter icon: the asset list icon for an asset id (the bundled whitelist in the app).
     static func snapshot(_ variant: Variant = .full, now: Date = Date(),
                          icon: (String) -> String? = { _ in nil }) -> PortfolioSnapshot {
@@ -93,7 +144,7 @@ enum PortfolioSampleData {
             switch network {
             case .sora2: return wallet
             case .minamoto: return "sorau" + String(wallet.suffix(20)).lowercased()
-            case .taira: return "testu" + String(wallet.suffix(20)).lowercased()
+            case .taira: return "testQ" + String(wallet.suffix(20)).lowercased()
             }
         }
         func addresses(_ wallet: String, _ list: [PortfolioNetwork]) -> [PortfolioNetwork: String] {

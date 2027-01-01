@@ -29,6 +29,20 @@ extension Struct {
         comments: [],
         accessModifier: .filePrivate,
         isStatic: true,
+        name: "languageBundles",
+        typeDefinition: .inferred(Type(module: "os", name: "OSAllocatedUnfairLock")),
+        value: "OSAllocatedUnfairLock(initialState: [String: Bundle]())"),
+      Let(
+        comments: [],
+        accessModifier: .filePrivate,
+        isStatic: true,
+        name: "missingTranslation",
+        typeDefinition: .inferred(Type._String),
+        value: "UUID().uuidString"),
+      Let(
+        comments: [],
+        accessModifier: .filePrivate,
+        isStatic: true,
         name: "applicationLocale",
         typeDefinition: .inferred(Type._Locale),
         value: "hostingBundle.preferredLocalizations.first.flatMap { Locale(identifier: $0) } ?? Locale.current")
@@ -39,6 +53,34 @@ extension Struct {
     ]
 
     let internalFunctions = [
+      Function(
+        availables: [],
+        comments: ["Resolve an in-app language without advertising it as an Apple localization"],
+        accessModifier: .internalLevel,
+        isStatic: true,
+        name: "languageBundle",
+        generics: nil,
+        parameters: [
+          .init(name: "_", localName: "language", type: Type._String),
+          .init(name: "in", localName: "resourceBundle", type: Type._Bundle, defaultValue: "hostingBundle")
+        ],
+        doesThrow: false,
+        returnType: Type._Bundle.asOptional(),
+        body: """
+          // Only cache immutable app resources. Custom bundles resolve independently.
+          let cache = resourceBundle === hostingBundle ? languageBundles : nil
+          if let cached = cache?.withLock({ $0[language] }) { return cached }
+
+          let url = resourceBundle.url(forResource: language, withExtension: nil, subdirectory: "AppLanguages")
+            ?? resourceBundle.url(forResource: language, withExtension: "lproj")
+          guard let bundle = url.flatMap(Bundle.init(url:)) else { return nil }
+          cache?.withLock { bundles in
+            if bundles.count < 64 { bundles[language] = bundle }
+          }
+          return bundle
+          """,
+        os: []
+      ),
       Function(
         availables: [],
         comments: ["Load string from Info.plist file"],
@@ -78,80 +120,47 @@ extension Struct {
         doesThrow: false,
         returnType: Type._Tuple.withGenericArgs([Type._Locale, Type._Bundle]).asOptional(),
         body: """
-          // Filter preferredLanguages to localizations, use first locale
-          var languages = preferredLanguages
-            .map { Locale(identifier: $0) }
-            .prefix(1)
-            .flatMap { locale -> [String] in
-              if resourceBundle.localizations.contains(locale.identifier) {
-                if let language = locale.languageCode, resourceBundle.localizations.contains(language) {
-                  return [locale.identifier, language]
-                } else {
-                  return [locale.identifier]
-                }
-              } else if let language = locale.languageCode, resourceBundle.localizations.contains(language) {
-                return [language]
-              } else {
-                return []
+          func hasTranslation(in bundle: Bundle) -> Bool {
+            // A missing table also returns the sentinel. Only empty values need
+            // a file check, since a plural format may deliberately be empty.
+            let value = bundle.localizedString(forKey: key, value: missingTranslation, table: tableName)
+            guard value != missingTranslation else { return false }
+            if !value.isEmpty { return true }
+            guard let url = bundle.url(forResource: tableName, withExtension: "stringsdict") else { return false }
+            return NSDictionary(contentsOf: url)?[key] != nil
+          }
+
+          // Try the first available locale immediately. Base comes second,
+          // before the language code only when the exact locale exists.
+          var fallbacks: [String] = []
+          if let preferred = preferredLanguages.first {
+            let locale = Locale(identifier: preferred)
+            if let exact = languageBundle(locale.identifier, in: resourceBundle) {
+              if hasTranslation(in: exact) { return (locale, exact) }
+              fallbacks.append("Base")
+              if let code = locale.languageCode, code != locale.identifier {
+                fallbacks.append(code)
               }
+            } else if let code = locale.languageCode, let language = languageBundle(code, in: resourceBundle) {
+              if hasTranslation(in: language) { return (Locale(identifier: code), language) }
+              fallbacks.append("Base")
             }
-
-          // If there's no languages, use development language as backstop
-          if languages.isEmpty {
-            if let developmentLocalization = resourceBundle.developmentLocalization {
-              languages = [developmentLocalization]
-            }
-          } else {
-            // Insert Base as second item (between locale identifier and languageCode)
-            languages.insert("Base", at: 1)
-
-            // Add development language as backstop
-            if let developmentLocalization = resourceBundle.developmentLocalization {
-              languages.append(developmentLocalization)
+          }
+          if let development = resourceBundle.developmentLocalization, !fallbacks.contains(development) {
+            fallbacks.append(development)
+          }
+          for language in fallbacks {
+            if let bundle = languageBundle(language, in: resourceBundle), hasTranslation(in: bundle) {
+              return (Locale(identifier: language), bundle)
             }
           }
 
-          // A locale can have the table but lack this key. Try the next locale,
-          // including the development language, before returning a raw key.
-          let missingValue = UUID().uuidString
-          for language in languages {
-            if let lproj = resourceBundle.url(forResource: language, withExtension: "lproj"),
-               let lbundle = Bundle(url: lproj)
-            {
-              let strings = lbundle.url(forResource: tableName, withExtension: "strings")
-              let stringsdict = lbundle.url(forResource: tableName, withExtension: "stringsdict")
-
-              if strings != nil || stringsdict != nil {
-                let value = lbundle.localizedString(forKey: key, value: missingValue, table: tableName)
-                // An empty plural format may be deliberate; an empty .strings
-                // value is not a usable translation.
-                if value != missingValue {
-                  let hasPlural = value.isEmpty &&
-                    stringsdict.flatMap { NSDictionary(contentsOf: $0)?[key] } != nil
-                  if !value.isEmpty || hasPlural {
-                    return (Locale(identifier: language), lbundle)
-                  }
-                }
-              }
-            }
-          }
-
-          // If the table is directly in the bundle, check the key there too.
+          // Check a table directly in the resource bundle last.
           let strings = resourceBundle.url(forResource: tableName, withExtension: "strings", subdirectory: nil, localization: nil)
           let stringsdict = resourceBundle.url(forResource: tableName, withExtension: "stringsdict", subdirectory: nil, localization: nil)
-
-          if strings != nil || stringsdict != nil {
-            let value = resourceBundle.localizedString(forKey: key, value: missingValue, table: tableName)
-            if value != missingValue {
-              let hasPlural = value.isEmpty &&
-                stringsdict.flatMap { NSDictionary(contentsOf: $0)?[key] } != nil
-              if !value.isEmpty || hasPlural {
-                return (applicationLocale, resourceBundle)
-              }
-            }
+          if (strings != nil || stringsdict != nil) && hasTranslation(in: resourceBundle) {
+            return (applicationLocale, resourceBundle)
           }
-
-          // If table is not found for requested languages, key will be shown
           return nil
           """,
         os: []

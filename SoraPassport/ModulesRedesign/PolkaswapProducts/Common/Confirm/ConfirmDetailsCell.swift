@@ -19,17 +19,15 @@ import SoraUIKit
 
 final class ConfirmDetailsCell: SoramitsuTableViewCell {
     
-    private var poolDetailsItem: ConfirmDetailsItem?
     
     private let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
-        view.sora.backgroundColor = .bgSurface
         view.sora.axis = .vertical
         view.sora.cornerRadius = .max
         view.sora.distribution = .fill
-        view.sora.shadow = .small
-        view.spacing = 14
-        view.layoutMargins = UIEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        view.sora.material = .glass
+        view.spacing = 9
+        view.layoutMargins = UIEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         view.isLayoutMarginsRelativeArrangement = true
         return view
     }()
@@ -47,13 +45,26 @@ final class ConfirmDetailsCell: SoramitsuTableViewCell {
         contentView.addSubview(stackView)
     }
 
+    private let inset: CGFloat = 16
+
     private func setupConstraints() {
+        // The previous row height stays fixed until the table has measured an expansion.
+        let bottom = stackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+        bottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            stackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            stackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            stackView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            stackView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            stackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: inset),
+            stackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
+            stackView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            bottom
         ])
+    }
+
+    override func willMeasure(forWidth width: CGFloat) {
+        let rowWidth = width - 2 * inset - stackView.layoutMargins.left - stackView.layoutMargins.right
+        for view in stackView.arrangedSubviews {
+            (view as? DetailView)?.prepareTransactionRow(forWidth: rowWidth)
+            (view as? SwapQuoteDetailsView)?.prepareRows(forWidth: rowWidth)
+        }
     }
 }
 
@@ -69,40 +80,24 @@ extension ConfirmDetailsCell: SoramitsuTableViewCellProtocol {
             subview.removeFromSuperview()
         }
         
-        let detailsViews = item.detailViewModels.map { detailModel -> DetailView in
-            let view = DetailView()
-
-            view.assetImageView.isHidden = detailModel.rewardAssetImage == nil
-            if let image = detailModel.rewardAssetImage {
-                view.assetImageView.sora.picture = .logo(image: image)
+        let primary = item.detailViewModels.filter { !$0.isSecondaryQuoteDetail }
+        let secondary = item.detailViewModels.filter(\.isSecondaryQuoteDetail)
+        for (index, model) in primary.enumerated() {
+            if index > 0 {
+                let separator = SoramitsuView()
+                separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+                separator.sora.backgroundColor = .bgPage
+                stackView.addArrangedSubview(separator)
             }
-
-            view.titleLabel.sora.text = detailModel.title
-            view.valueLabel.sora.attributedText = detailModel.assetAmountText
-            view.fiatValueLabel.sora.attributedText = detailModel.fiatAmountText
-            view.fiatValueLabel.sora.isHidden = detailModel.fiatAmountText == nil
-            view.infoButton.sora.isHidden = detailModel.infoHandler == nil
-            view.infoButton.sora.addHandler(for: .touchUpInside) { [weak detailModel] in
-                detailModel?.infoHandler?()
-            }
-            
-            return view
+            stackView.addArrangedSubview(DetailView(transaction: model))
         }
-
-        if let detailsView = detailsViews.first {
-            stackView.setCustomSpacing(14, after: detailsView)
-        }
-        
-        detailsViews.enumerated().forEach { index, view in
-            stackView.addArrangedSubview(view)
-            
-            if index != detailsViews.count - 1 {
-                let separatorView = SoramitsuView()
-                separatorView.heightAnchor.constraint(equalToConstant: 1).isActive = true
-                separatorView.sora.backgroundColor = .bgPage
-                stackView.addArrangedSubview(separatorView)
+        if !secondary.isEmpty {
+            let disclosure = SwapQuoteDetailsView(expansion: item.quoteExpansion)
+            disclosure.set(secondary)
+            disclosure.onResize = { [weak table = context?.scrollView] in
+                table?.performBatchUpdates(nil)
             }
+            stackView.addArrangedSubview(disclosure)
         }
     }
 }
-

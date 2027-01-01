@@ -31,12 +31,16 @@ final class OperationCombiningService<T>: Longrunable {
 
     typealias ResultType = [T]
 
-    let operationsClosure: () throws -> [CompoundOperationWrapper<T>]
-    let operationManager: OperationManagerProtocol
+    private typealias Builder = () throws -> [CompoundOperationWrapper<T>]
+    private var operationsClosure: Builder?
+    private let operationManager: OperationManagerProtocol
 
-    private(set) var state: State = .waiting
+    private let lock = NSLock()
+    private var phase = State.waiting
+    private var completion: ((Result<ResultType, Error>) -> Void)?
+    private var operations: [Operation] = []
 
-    private var wrappers: [CompoundOperationWrapper<T>]?
+    var state: State { lock.withLock { phase } }
 
     init(
         operationManager: OperationManagerProtocol,
@@ -47,49 +51,90 @@ final class OperationCombiningService<T>: Longrunable {
     }
 
     func start(with completionClosure: @escaping (Result<ResultType, Error>) -> Void) {
-        guard state == .waiting else {
+        let build: Builder? = lock.withLock {
+            guard phase == .waiting else { return nil }
+            phase = .running
+            completion = completionClosure
+            defer { operationsClosure = nil }
+            return operationsClosure
+        }
+        guard let build else {
             completionClosure(.failure(OperationCombiningServiceError.alreadyRunningOrFinished))
             return
         }
 
-        state = .waiting
-
         do {
-            let wrappers = try operationsClosure()
-
-            let mapOperation = ClosureOperation<ResultType> {
-                try wrappers.map { try $0.targetOperation.extractNoCancellableResultData() }
+            let wrappers = try build()
+            guard !wrappers.isEmpty else {
+                finish(.success([]))
+                return
             }
+            var children = wrappers.flatMap(\.allOperations)
 
-            mapOperation.completionBlock = { [weak self] in
-                self?.state = .finished
-                self?.wrappers = nil
-
-                do {
-                    let result = try mapOperation.extractNoCancellableResultData()
-                    completionClosure(.success(result))
-                } catch {
-                    completionClosure(.failure(error))
+            // Most storage reads are a single RPC. Leave an existing completion
+            // handler intact and use a separate join when there are dependencies.
+            if children.count == 1, let target = wrappers.first?.targetOperation, target.completionBlock == nil {
+                observe(target) { [$0] }
+            } else {
+                let join = ClosureOperation<ResultType> {
+                    try wrappers.map { try $0.targetOperation.extractNoCancellableResultData() }
                 }
+                children.forEach { join.addDependency($0) }
+                observe(join) { $0 }
+                children.append(join)
             }
 
-            let dependencies = wrappers.flatMap(\.allOperations)
-            dependencies.forEach { mapOperation.addDependency($0) }
-
-            operationManager.enqueue(operations: dependencies + [mapOperation], in: .transient)
-
+            // Cancellation can arrive while the caller is constructing the batch.
+            let submit = lock.withLock {
+                guard phase == .running else { return false }
+                operations = children
+                return true
+            }
+            guard submit else {
+                // The completion installed above would never run on an unqueued target.
+                children.last?.completionBlock = nil
+                children.forEach { $0.cancel() }
+                return
+            }
+            operationManager.enqueue(operations: children, in: .transient)
         } catch {
-            completionClosure(.failure(error))
+            finish(.failure(error))
+        }
+    }
+
+    private func observe<Value>(_ target: BaseOperation<Value>, transform: @escaping (Value) -> ResultType) {
+        target.completionBlock = { [self, weak target] in
+            finish(Result {
+                guard let target, !target.isCancelled else { throw BaseOperationError.parentOperationCancelled }
+                return try transform(target.extractNoCancellableResultData())
+            })
         }
     }
 
     func cancel() {
-        if state == .running {
-            wrappers?.forEach { $0.cancel() }
-            wrappers = nil
-        }
+        finish(.failure(CancellationError()), cancelling: true)
+    }
 
-        state = .finished
+    private func finish(_ result: Result<ResultType, Error>, cancelling: Bool = false) {
+        lock.lock()
+        guard phase != .finished else {
+            lock.unlock()
+            return
+        }
+        phase = .finished
+        let callback = completion
+        completion = nil
+        let children = operations
+        operations = []
+        lock.unlock()
+
+        // Cancellation and callbacks may synchronously re-enter this service.
+        if cancelling {
+            for operation in children where !operation.isFinished {
+                operation.cancel()
+            }
+        }
+        callback?(result)
     }
 }
 

@@ -25,7 +25,6 @@ extension CustomPresentable {
     @MainActor
     func present(blurred viewController: UIViewController, on presentingViewController: UIViewController) {
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let nc = UINavigationController(rootViewController: viewController)
         nc.navigationBar.backgroundColor = .clear

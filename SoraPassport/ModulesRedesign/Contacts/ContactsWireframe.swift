@@ -48,7 +48,6 @@ final class ContactsWireframe: ContactsWireframeProtocol {
         guard let currentUser = SelectedWalletSettings.shared.currentAccount else { return }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
 
         let scanView = ScanQRViewFactory.createView(assetManager: assetManager,
                                                     currentUser: currentUser,

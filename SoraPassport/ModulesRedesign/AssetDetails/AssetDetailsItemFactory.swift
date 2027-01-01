@@ -124,7 +124,15 @@ final class AssetDetailsItemFactory {
                 self?.wireframe.showReceive()
             case .swap:
                 self?.wireframe.showSwap()
+            case .bridge:
+                self?.wireframe.showBridge()
             }
+        }
+        // HASHI-registered SORA assets get the Bridge action (one registry read per session).
+        let assetId = assetInfo.assetId
+        Task { [weak transferableItem] in
+            let registered = await HashiBridgeFactory.isRegistered(assetId: assetId)
+            await MainActor.run { transferableItem?.bridgeable.send(registered) }
         }
     
         return transferableItem
@@ -135,8 +143,9 @@ final class AssetDetailsItemFactory {
             return nil
         }
 
-        let viewModels = pools.compactMap { pool in
-            poolViewModelsFactory.createPoolViewModel(with: pool, fiatData: fiatData, mode: .view)
+        let valuation = PoolValuation(pools: pools, fiatData: fiatData)
+        let viewModels = valuation.positions.compactMap {
+            poolViewModelsFactory.createPoolViewModel(for: $0, mode: .view)
         }
         
         let poolsItem = PooledItem(assetSymbol: assetInfo.symbol, poolViewModels: viewModels)

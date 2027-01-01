@@ -43,7 +43,7 @@ final class AppSettingsView: SoramitsuViewController & AppSettingsViewProtocol {
     }
 
     private func setupView() {
-        soramitsuView.sora.backgroundColor = .bgPage
+        soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
         view.addSubview(tableView)
     }
 

@@ -25,8 +25,25 @@ import SoraKeystore
 
 extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
 
+    /// The read behind every check made before signing. It answers for each asset asked for, also one
+    /// the owner has not chosen to show in the wallet's list: a token left out would be taken for one
+    /// whose balance cannot be read, and could never be sent or supplied.
     func fetchBalanceOperation(_ assets: [String]) -> CompoundOperationWrapper<[BalanceData]?> {
-        return fetchBalanceOperation(assets, onlyVisible: true)
+        return fetchBalanceOperation(assets, onlyVisible: false)
+    }
+
+    /// The assets a balance read asks for: each requested one the account has, once, in the order asked.
+    static func balanceReadAssets(requested: [String], account: [WalletAsset], excluding: String?) -> [WalletAsset] {
+        guard !requested.isEmpty else { return [] }
+        if requested.count == 1 {
+            guard let id = requested.first, id != excluding,
+                  let asset = account.first(where: { $0.identifier == id }) else { return [] }
+            return [asset]
+        }
+        var assets = Dictionary(account.lazy.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+        return requested.compactMap { id in
+            id == excluding ? nil : assets.removeValue(forKey: id)
+        }
     }
 
     func fetchBalanceOperation(
@@ -34,16 +51,11 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         onlyVisible: Bool,
         markingUnavailable: Bool = false
     ) -> CompoundOperationWrapper<[BalanceData]?> {
-        var seen = Set<String>()
-        let userAssets: [WalletAsset] = assets.compactMap { identifier in
-            guard seen.insert(identifier).inserted, identifier != totalPriceAssetId?.rawValue else {
-                return nil
-            }
-
-            return accountSettings.assets.first { $0.identifier == identifier }
-        }
-        // hack while Capital can't change order
-
+        let userAssets = Self.balanceReadAssets(
+            requested: assets,
+            account: accountSettings.assets,
+            excluding: totalPriceAssetId?.rawValue
+        )
         let sortedAssets = assetManager.sortedAssets(userAssets, onlyVisible: onlyVisible)
 
         let balanceOperation = fetchBalanceInfoForAssets(
@@ -162,6 +174,11 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
                 .createWithResult(())
 
             let transferWrapper: CompoundOperationWrapper = nodeOperationFactory.transferOperation(info)
+            // The saved swap call is scaled as the signed one was: by the
+            // decimals of each asset in the account's settings.
+            let swapPrecisions = info.type == .swap
+                ? SwapAssetPrecisions(info: info, assets: accountSettings.assets)
+                : nil
 
             let txSaveOperation = txStorage.saveOperation({
                 let txHash = try Sora2LegacySubmissionProjection
@@ -173,7 +190,8 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
                     transactionHash: txHash,
                     senderAddress: self.address,
                     networkType: currentNetworkType,
-                    addressFactory: addressFactory
+                    addressFactory: addressFactory,
+                    swapPrecisions: swapPrecisions
                 )
                 return [item]
             }, { [] })
@@ -223,27 +241,34 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
         info: TransferInfo,
         preTransportValidation: @escaping () throws -> Void
     ) async throws -> Data {
-        guard let transactionHash = try? Data(
-            hexStringSSF: submission.transactionHash
-        ) else {
+        let pending: TransactionHistoryItem
+        do {
+            guard let call = submission.preparedExtrinsic.call,
+                  let hash = try? Data(hexStringSSF: submission.transactionHash),
+                  hash.count == 32 else {
+                throw WalletNetworkOperationFactoryError.invalidContext
+            }
+            guard info.fees.count == 1, let fee = info.fees.first,
+                  fee.feeDescription.type == "fee",
+                  fee.feeDescription.assetId == WalletAssetId.xor.rawValue,
+                  fee.value.decimalValue == submission.fee,
+                  try Decimal.exactTransferFee(submission.rawFee) == submission.fee else {
+                throw WalletNetworkOperationFactoryError.invalidFee
+            }
+            pending = try TransactionHistoryItem.createFromPreparedTransfer(
+                info,
+                transactionHash: hash,
+                senderAddress: address,
+                rawFee: submission.rawFee,
+                exactCall: call,
+                assets: accountSettings.assets
+            )
+            // Persist the checked call and exact fee before starting transport.
+            try await performLocalHistorySave(updates: [pending], deletes: [])
+        } catch {
             submission.discard()
-            throw WalletNetworkOperationFactoryError.invalidContext
+            throw error
         }
-        let pending = try TransactionHistoryItem.createFromTransferInfo(
-            info,
-            transactionHash: transactionHash,
-            senderAddress: address,
-            networkType: networkType,
-            addressFactory: SS58AddressFactory()
-        )
-
-        // Persist the exact local hash and reviewed exact fee before any RPC
-        // transport. Restart reconciliation therefore never needs to rebuild or
-        // infer a different ordinary transfer.
-        try await performLocalHistorySave(
-            updates: [pending],
-            deletes: []
-        )
 
         do {
             return try await nodeOperationFactory.submitPreparedTransfer(
@@ -372,59 +397,49 @@ extension WalletNetworkFacade: WalletNetworkOperationFactoryProtocol {
     }
 
     func searchOperation(_ searchString: String) -> CompoundOperationWrapper<[SearchData]?> {
-        let fetchOperation = contactsOperation()
-
-        let normalizedSearch = searchString.lowercased()
-
-        let filterOperation: BaseOperation<[SearchData]?> = ClosureOperation {
-            let result = try fetchOperation.targetOperation
-                .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
-
-            guard !normalizedSearch.isEmpty else { return result }
-            return result?.filter {
-                ($0.firstName.lowercased().range(of: normalizedSearch) != nil) ||
-                    ($0.lastName.lowercased().range(of: normalizedSearch) != nil)
-            }
-        }
-
-        let dependencies = fetchOperation.allOperations
-        dependencies.forEach { filterOperation.addDependency($0) }
-
-        return CompoundOperationWrapper(targetOperation: filterOperation,
-                                        dependencies: dependencies)
+        contactsOperation(matching: searchString.lowercased())
     }
 
     func contactsOperation() -> CompoundOperationWrapper<[SearchData]?> {
-        let currentNetworkType = networkType
+        contactsOperation(matching: "")
+    }
 
+    private func contactsOperation(matching query: String) -> CompoundOperationWrapper<[SearchData]?> {
+        let currentNetworkType = networkType
+        let targetAddress = address
         let accountsOperation = accountsRepository.fetchAllOperation(with: RepositoryFetchOptions())
         let contactsOperation = contactsOperationFactory.fetchContactsOperation()
         let mapOperation: BaseOperation<[SearchData]?> = ClosureOperation {
             let accounts = try accountsOperation
                 .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
-
-            let existingAddresses = Set<String>(
-                accounts.map { $0.address }
-            )
-
-            let addressFactory = SS58AddressFactory()
-
-            let accountsResult = try accounts.map {
-                try SearchData.createFromAccountItem($0,
-                                                     addressFactory: addressFactory)
-            }
-
             let contacts = try contactsOperation.targetOperation
                 .extractResultData(throwing: BaseOperationError.parentOperationCancelled)
-                .filter({ !existingAddresses.contains($0.peerAddress) })
 
-            let contactsResult = try contacts.map { contact in
-                try SearchData.createFromContactItem(contact,
-                                                     networkType: currentNetworkType,
-                                                     addressFactory: addressFactory)
+            // Only decode addresses that will be returned. Every match still goes
+            // through the normal address and network checks in SearchData.
+            func matches(_ address: String, _ name: String?) -> Bool {
+                query.isEmpty || address.lowercased().contains(query) || name?.lowercased().contains(query) == true
             }
 
-            return accountsResult + contactsResult
+            let addressFactory = SS58AddressFactory()
+            var results: [SearchData] = []
+            if query.isEmpty { results.reserveCapacity(accounts.count + contacts.count) }
+            var localAddresses = Set<String>()
+            for account in accounts where account.networkType == currentNetworkType {
+                // A remote alias must not shadow a local wallet, even on a name-only search.
+                guard localAddresses.insert(account.address).inserted,
+                      matches(account.address, account.username) else { continue }
+                results.append(try SearchData.createFromAccountItem(account, addressFactory: addressFactory))
+            }
+
+            for contact in contacts where contact.targetAddress == targetAddress {
+                guard !localAddresses.contains(contact.peerAddress),
+                      matches(contact.peerAddress, contact.peerName) else { continue }
+                results.append(try SearchData.createFromContactItem(contact,
+                                                                   networkType: currentNetworkType,
+                                                                   addressFactory: addressFactory))
+            }
+            return results
         }
 
         mapOperation.addDependency(contactsOperation.targetOperation)

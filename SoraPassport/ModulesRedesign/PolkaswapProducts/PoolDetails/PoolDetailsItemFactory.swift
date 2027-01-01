@@ -172,7 +172,9 @@ final class PoolDetailsItemFactory {
         var stackingState: FarmDetailsBottomButtonState = .stackingUnavailable
 
         if let pooledByAccount = poolInfo?.baseAssetPooledByAccount, !pooledByAccount.isNaN, pooledByAccount > 0 {
-            if pooledTokens.isZero {
+            if pooledTokens.isZero, farm.isRemoved {
+                stackingState = .stackingUnavailable
+            } else if pooledTokens.isZero {
                 stackingState = rewardsAmount.isZero ? .startStacking : .startStackingWithRewards
             } else {
                 stackingState = .editFarm

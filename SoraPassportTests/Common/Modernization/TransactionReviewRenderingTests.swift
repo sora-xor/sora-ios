@@ -181,12 +181,14 @@ import XCTest
     view.loadViewIfNeeded()
     XCTAssertEqual(view.navigationItem.title, "Review transaction")
   }
-  func testReviewControllerDisplaysTheModelsLogo() {
+  func testSwapReviewUsesTheSameAccessibleTitleAsTheQuote() {
     let model = ReviewRenderingModel()
     model.imageName = "Wallet/polkaswapLogo"
     let view = ConfirmViewController(viewModel: model)
     view.loadViewIfNeeded()
-    XCTAssertTrue(view.navigationItem.titleView is UIImageView)
+    XCTAssertTrue(view.navigationItem.titleView is PolkaswapTitleView)
+    XCTAssertEqual(view.navigationItem.titleView?.accessibilityLabel, "Polkaswap")
+    XCTAssertTrue(view.navigationItem.titleView?.accessibilityTraits.contains(.header) == true)
   }
   func testReviewControllerCallsDisappearanceForCancellation() {
     let model = ReviewRenderingModel()

@@ -65,6 +65,15 @@ final class RecentActivityCell: SoramitsuTableViewCell {
         return view
     }()
 
+    /// In place of the rows when the activity could not be read.
+    private let unavailableLabel: SoramitsuLabel = {
+        let label = SoramitsuLabel()
+        label.sora.font = FontType.paragraphM
+        label.sora.textColor = .fgSecondary
+        label.sora.numberOfLines = 0
+        return label
+    }()
+
     private lazy var openFullActivityButton: SoramitsuButton = {
         let button = SoramitsuButton(size: .small, type: .text(.primary))
         button.sora.horizontalOffset = 0
@@ -105,12 +114,18 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             containerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             
             fullStackView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 24),
-            fullStackView.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
             fullStackView.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
-            fullStackView.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 24),
 
             openFullActivityButton.heightAnchor.constraint(equalToConstant: 32)
         ])
+        // The card is as tall as its content, unless there is no history: then it has no height at all
+        // and is not shown. Required, these fought the empty card's zero height, and what was left of the
+        // card showed "Show more" alone.
+        let top = fullStackView.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 24)
+        let middle = fullStackView.centerYAnchor.constraint(equalTo: containerView.centerYAnchor)
+        top.priority = UILayoutPriority(999)
+        middle.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([top, middle])
     }
     
     private func updateSemantics() {
@@ -119,6 +134,7 @@ final class RecentActivityCell: SoramitsuTableViewCell {
         
         fullStackView.semanticContentAttribute = semanticContentAttribute
         titleLabel.sora.alignment = alignment
+        unavailableLabel.sora.alignment = alignment
         openFullActivityButton.sora.attributedText = SoramitsuTextItem(text: R.string.localizable.showMore(preferredLanguages: .currentLocale),
                                                        fontData: FontType.buttonM,
                                                        textColor: .accentPrimary,
@@ -126,14 +142,14 @@ final class RecentActivityCell: SoramitsuTableViewCell {
     }
     
     private func updateContent(with viewModels: [ActivityContentViewModel]) {
-        fullStackView.arrangedSubviews.filter { $0 is ActivityView || $0 is SoramitsuButton }.forEach { subview in
+        fullStackView.arrangedSubviews.filter { $0 !== titleLabel }.forEach { subview in
             fullStackView.removeArrangedSubview(subview)
             subview.removeFromSuperview()
         }
         
         let activityViews = viewModels.map { model -> ActivityView in
             let view = ActivityView()
-            view.isUserInteractionEnabled = true
+            view.isUserInteractionEnabled = !model.txHash.isEmpty
             
             if let image = model.firstAssetImageViewModel {
                 view.firstCurrencyImageView.sora.picture = .logo(image: image)
@@ -157,8 +173,9 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             view.transactionTypeImageView.sora.loadingPlaceholder.type = model.typeTransactionImage == nil ? .shimmer : .none
 
             view.amountUpLabel.sora.attributedText = model.firstBalanceText
-            view.amountUpLabel.sora.loadingPlaceholder.type = model.firstBalanceText.attributedString.string.isEmpty ? .shimmer : .none
-            view.amountView.sora.loadingPlaceholder.type = model.firstBalanceText.attributedString.string.isEmpty ? .shimmer : .none
+            view.amountUpLabel.accessibilityLabel = AmountThreshold.spoken(model.balanceText)
+            view.amountUpLabel.sora.loadingPlaceholder.type = model.balanceText.isEmpty ? .shimmer : .none
+            view.amountView.sora.loadingPlaceholder.type = model.balanceText.isEmpty ? .shimmer : .none
             
             view.secondCurrencyImageView.isHidden = !model.isNeedTwoImage
             view.oneCurrencyImageView.isHidden = model.isNeedTwoImage
@@ -170,8 +187,9 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             view.statusImageView.sora.isHidden = model.status.image == nil
             
 
-            view.sora.addHandler(for: .touchUpInside) { [weak self] in
-                self?.activityItem?.openActivityDetailsHandler?(model.txHash)
+            view.sora.addHandler(for: .touchUpInside) { [weak self, weak view] in
+                guard let self, !model.txHash.isEmpty, view?.superview === self.fullStackView else { return }
+                self.activityItem?.openActivityDetailsHandler?(model.txHash)
             }
             view.isRightToLeft = localizationManager.isRightToLeft
             return view
@@ -182,9 +200,20 @@ final class RecentActivityCell: SoramitsuTableViewCell {
             fullStackView.setCustomSpacing(8, after: assetView)
         }
 
+        // With no row to show, the card goes only when there is no activity. When that is not known it stays,
+        // with the way to the full list.
+        let gap = activityItem?.service?.gap
+        if viewModels.isEmpty, gap == .unavailable {
+            unavailableLabel.sora.text = R.string.localizable.activityErrorTitle(preferredLanguages: .currentLocale)
+            fullStackView.addArrangedSubviews(unavailableLabel)
+            fullStackView.setCustomSpacing(8, after: unavailableLabel)
+        }
+
         fullStackView.addArrangedSubviews(openFullActivityButton)
-        heightConstraint?.isActive = viewModels.isEmpty
-        offsetConstraint?.constant = viewModels.isEmpty ? 1 : 16
+        let isEmpty = viewModels.isEmpty && gap == nil
+        heightConstraint?.isActive = isEmpty
+        offsetConstraint?.constant = isEmpty ? 1 : 16
+        containerView.isHidden = isEmpty
         setNeedsLayout()
     }
 }

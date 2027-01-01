@@ -46,6 +46,9 @@ final class AssetDetailsViewModel {
     private let itemsFactory: AssetDetailsItemFactory
     private var task: Task<Void, Swift.Error>?
     private var activityItem: SoramitsuTableViewItemProtocol?
+    /// Kept while the screen is drawn again, so its line stays where it is.
+    @MainActor private lazy var statsFeed = stats.map { TokenStatsFeed(assetId: assetInfo.assetId, store: $0) }
+    private let stats: StatsStore?
     private var pricesObserver: NSObjectProtocol?
 
     deinit {
@@ -60,8 +63,10 @@ final class AssetDetailsViewModel {
         assetInfo: AssetInfo,
         referralFactory: ReferralsOperationFactoryProtocol,
         priceInfoService: PriceInfoServiceProtocol,
-        itemsFactory: AssetDetailsItemFactory
+        itemsFactory: AssetDetailsItemFactory,
+        stats: StatsStore? = nil
     ) {
+        self.stats = stats
         self.assetInfo = assetInfo
         self.wireframe = wireframe
         self.referralFactory = referralFactory
@@ -83,6 +88,14 @@ final class AssetDetailsViewModel {
                                                      usdPrice: usdPrice,
                                                      priceInfo: priceInfo,
                                                      pricesLoaded: pricesLoaded)
+        MainActor.assumeIsolated {
+            // Before the price is read nothing is known of it, which is not the same as having none.
+            if pricesLoaded {
+                let liquidity = priceInfo.marketCapInfo.first { $0.assetId == assetInfo.identifier }?.liquidity
+                statsFeed?.update(price: usdPrice, liquidityUSD: liquidity)
+            }
+            (priceItem as? PriceItem)?.stats = statsFeed
+        }
         items.append(priceItem)
         items.append(SoramitsuTableViewSpacerItem(space: 16, color: .custom(uiColor: .clear)))
         

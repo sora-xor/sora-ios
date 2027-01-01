@@ -37,7 +37,7 @@ extension KeystoreBuilder: KeystoreBuilding {
     ) throws -> KeystoreDefinition {
         let scryptParameters = try ScryptParameters()
 
-        let scryptData: Data
+        var scryptData: Data
 
         if let password = password {
             guard let passwordData = password.data(using: .utf8) else {
@@ -48,8 +48,10 @@ extension KeystoreBuilder: KeystoreBuilding {
         } else {
             scryptData = Data()
         }
+        // The password's bytes are zeroed once the key is derived.
+        defer { scryptData.resetBytes(in: scryptData.startIndex ..< scryptData.endIndex) }
 
-        let encryptionKey = try IRScryptKeyDeriviation()
+        var encryptionKey = try IRScryptKeyDeriviation()
             .deriveKey(
                 from: scryptData,
                 salt: scryptParameters.salt,
@@ -59,9 +61,10 @@ extension KeystoreBuilder: KeystoreBuilding {
                 length: UInt(KeystoreConstants.encryptionKeyLength)
             )
 
+        defer { encryptionKey.resetBytes(in: encryptionKey.startIndex ..< encryptionKey.endIndex) }
         let nonce = try Data.generateRandomBytes(of: KeystoreConstants.nonceLength)
 
-        let secretKeyData: Data
+        var secretKeyData: Data
         switch data.cryptoType {
         case .sr25519:
             secretKeyData = try SNPrivateKey(rawData: data.secretKeyData).toEd25519Data()
@@ -70,14 +73,27 @@ extension KeystoreBuilder: KeystoreBuilding {
         case .ecdsa:
             secretKeyData = data.secretKeyData
         }
+        // The sr25519 conversion is this function's own; for the others this
+        // zeroes a copy and leaves the caller's key as it is.
+        defer { secretKeyData.resetBytes(in: secretKeyData.startIndex ..< secretKeyData.endIndex) }
 
-        let pcksData = KeystoreConstants.pkcs8Header + secretKeyData +
-            KeystoreConstants.pkcs8Divider + data.publicKeyData
-        let encrypted = try NaclSecretBox.secretBox(
-            message: pcksData,
-            nonce: nonce,
-            key: encryptionKey
-        )
+        // The plain PKCS#8 (the secret key) is built in one buffer of this
+        // function's own, so no intermediate copy is left behind, and zeroed
+        // once sealed, after the box's own objects are released.
+        let header = KeystoreConstants.pkcs8Header, divider = KeystoreConstants.pkcs8Divider
+        var pcksData = Data(capacity: header.count + secretKeyData.count + divider.count + data.publicKeyData.count)
+        defer { pcksData.resetBytes(in: pcksData.startIndex ..< pcksData.endIndex) }
+        pcksData.append(header)
+        pcksData.append(secretKeyData)
+        pcksData.append(divider)
+        pcksData.append(data.publicKeyData)
+        let encrypted = try autoreleasepool {
+            try NaclSecretBox.secretBox(
+                message: pcksData,
+                nonce: nonce,
+                key: encryptionKey
+            )
+        }
 
         let encoded = scryptParameters.encode() + nonce + encrypted
 

@@ -18,219 +18,227 @@
 import Foundation
 import sorawallet
 
+extension TxHistoryItem {
+    /// The history row presents one pool operation per batch, preferring a deposit.
+    var liquidityCall: TxHistoryItemNested? {
+        nestedData?.first { $0.module == "poolXYK" && $0.method == "depositLiquidity" }
+            ?? nestedData?.first { $0.module == "poolXYK" && $0.method == "withdrawLiquidity" }
+    }
+}
+
 enum HistoryTransactionMapperError: Swift.Error {
     case unexpectedError
 }
 
 protocol HistoryTransactionMapperProtocol {
-    func map(items: [TxHistoryItem]) throws -> [Transaction?]
+    func map(items: [TxHistoryItem]) throws -> [Transaction]
 }
 
 final class HistoryTransactionMapper {
     
     private let myAddress: String
-    private let assets: [AssetInfo]
+    private let feeAssetId: String
     
     init(myAddress: String, assets: [AssetInfo]) {
         self.myAddress = myAddress
-        self.assets = assets
+        feeAssetId = assets.first(where: \.isFeeAsset)?.identifier ?? WalletAssetId.xor.rawValue
     }
 }
 
 extension HistoryTransactionMapper: HistoryTransactionMapperProtocol {
-    func map(items: [TxHistoryItem]) throws -> [Transaction?] {
-        return try items.compactMap { item in
-            let networkFee = try Self.validatedFee(item.networkFee)
-            let transactionBase = TransactionBase(txHash: item.id,
-                                                  blockHash: item.blockHash,
-                                                  fee: networkFee,
-                                                  status: item.success ? TransactionBase.Status.success : TransactionBase.Status.failed,
-                                                  timestamp: item.timestamp)
-            let callPath = KmmCallCodingPath(moduleName: item.module, callName: item.method)
-            
-            if callPath.isTransfer {
-                guard let transferData = item.data?.toTransferData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
-                
-                return TransferTransaction(base: transactionBase,
-                                           amount: try Self.validatedAmount(transferData.amount),
-                                           peer: transferData.to == myAddress ? transferData.from : transferData.to,
-                                           transferType: transferData.to == myAddress ? .incoming : .outcoming,
-                                           tokenId: transferData.assetId)
-            }
-            
-            if callPath == KmmCallCodingPath.bondReferralBalance {
-                guard let referralBondData = item.data?.toReferralData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
-                
-                return ReferralBondTransaction(base: transactionBase,
-                                               amount: try Self.validatedAmount(referralBondData.amount),
-                                               tokenId: assets.first { $0.isFeeAsset }?.identifier ?? "",
-                                               type: .bond)
-            }
-            
-            if callPath == KmmCallCodingPath.unbondReferralBalance {
-                guard let referralBondData = item.data?.toReferralData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
-                
-                return ReferralBondTransaction(base: transactionBase,
-                                               amount: try Self.validatedAmount(referralBondData.amount),
-                                               tokenId: assets.first { $0.isFeeAsset }?.identifier ?? "",
-                                               type: .unbond)
-            }
-            
-            if callPath == KmmCallCodingPath.setReferral {
-                guard let setReferrerData = item.data?.toSetReferrerData(with: myAddress) else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
-                
-                return SetReferrerTransaction(base: transactionBase,
-                                              who: setReferrerData.address,
-                                              isMyReferrer: setReferrerData.my,
-                                              tokenId: assets.first { $0.isFeeAsset }?.identifier ?? "")
-            }
-            
-            if callPath.isSwap {
-                guard let swapData = item.data?.toSwapData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
+    func map(items: [TxHistoryItem]) throws -> [Transaction] {
+        try items.compactMap { try transaction(for: $0) }
+    }
 
-                let market = LiquiditySourceType.allCases.first(where: { $0.rawValue == swapData.selectedMarket }) ?? LiquiditySourceType.smart
-                return Swap(base: transactionBase,
-                            fromTokenId: swapData.baseTokenId,
-                            toTokenId: swapData.targetTokenId,
-                            fromAmount: try Self.validatedAmount(swapData.baseTokenAmount),
-                            toAmount: try Self.validatedAmount(swapData.targetTokenAmount),
-                            market: market)
-            }
-            
-            if callPath.isDepositLiquidity || callPath.isWithdrawLiquidity {
-                guard let liquidityData = item.data?.toLiquidityData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
+    private func transaction(for item: TxHistoryItem) throws -> Transaction? {
+        let networkFee = try Self.validatedFee(item.networkFee)
+        let transactionBase = TransactionBase(txHash: item.id,
+                                              blockHash: item.blockHash,
+                                              fee: networkFee,
+                                              status: item.success ? TransactionBase.Status.success : TransactionBase.Status.failed,
+                                              timestamp: item.timestamp)
+        let callPath = KmmCallCodingPath(moduleName: item.module, callName: item.method)
 
-                return Liquidity(base: transactionBase,
-                                 firstTokenId: liquidityData.baseTokenId,
-                                 secondTokenId: liquidityData.targetTokenId,
-                                 firstAmount: try Self.validatedAmount(liquidityData.baseTokenAmount),
-                                 secondAmount: try Self.validatedAmount(liquidityData.targetTokenAmount),
-                                 type: item.method == "depositLiquidity" ? .add : .withdraw)
-            }
-            
-            if callPath.isClaimReward {
-                guard let claimData = item.data?.toClaimRewardData() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
+        if callPath.isTransfer {
+            return try transferTransaction(item, base: transactionBase)
+        }
+        if callPath == KmmCallCodingPath.bondReferralBalance {
+            return try referralBondTransaction(item, base: transactionBase, type: .bond)
+        }
+        if callPath == KmmCallCodingPath.unbondReferralBalance {
+            return try referralBondTransaction(item, base: transactionBase, type: .unbond)
+        }
+        if callPath == KmmCallCodingPath.setReferral {
+            return try setReferrerTransaction(item, base: transactionBase)
+        }
+        if callPath.isSwap {
+            return try swapTransaction(item, base: transactionBase)
+        }
+        if callPath.isDepositLiquidity || callPath.isWithdrawLiquidity {
+            return try liquidityTransaction(item, base: transactionBase)
+        }
+        if callPath.isClaimReward {
+            return try claimRewardTransaction(item, base: transactionBase)
+        }
+        if callPath.isDepositFarmLiquidity || callPath.isWithdrawFarmLiquidity {
+            return try farmLiquidityTransaction(item, base: transactionBase)
+        }
+        if callPath == KmmCallCodingPath.batchUtility || callPath == KmmCallCodingPath.batchAllUtility {
+            return try batchLiquidityTransaction(item, base: transactionBase)
+        }
+        return nil
+    }
 
-                let amount = try Self.validatedAmount(claimData.amount)
-                return ClaimReward(base: transactionBase,
-                                   amount: amount,
-                                   peer: myAddress,
-                                   rewardTokenId: claimData.rewardAssetId)
-            }
-            
-            if callPath.isDepositFarmLiquidity || callPath.isWithdrawFarmLiquidity {
-                guard let data = item.data?.toFarmLiquidity() else {
-                    throw HistoryTransactionMapperError.unexpectedError
-                }
+    private func transferTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> TransferTransaction? {
+        guard let transferData = item.data?.toTransferData() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
 
-                let amount = try Self.validatedAmount(data.amount)
-                return FarmLiquidity(base: transactionBase,
-                                     firstTokenId: data.baseTokenAmount,
-                                     secondTokenId: data.poolTokenAmount,
-                                     rewardTokenId: data.rewardAssetId,
-                                     amount: amount,
-                                     sender: myAddress,
-                                     type: item.method == "deposit" ? .add : .withdraw)
-            }
-            
-            if callPath == KmmCallCodingPath.batchUtility || callPath == KmmCallCodingPath.batchAllUtility {
-                let depositLiquidityData = item.nestedData?.first { $0.module == "poolXYK" && $0.method == "depositLiquidity" }
-                
-                if depositLiquidityData != nil {
-                    guard let liquidityBatchData = depositLiquidityData?.data.toLiquidityBatchData() else {
-                        throw HistoryTransactionMapperError.unexpectedError
-                    }
-                    
-                    return Liquidity(base: transactionBase,
-                                     firstTokenId: liquidityBatchData.baseTokenId,
-                                     secondTokenId: liquidityBatchData.targetTokenId,
-                                     firstAmount: try Self.validatedAmount(liquidityBatchData.baseTokenAmount),
-                                     secondAmount: try Self.validatedAmount(liquidityBatchData.targetTokenAmount),
-                                     type: .add)
-                }
-                
-                
-                let withdrawLiquidityData = item.nestedData?.first { $0.module == "poolXYK" && $0.method == "withdrawLiquidity" }
-                if withdrawLiquidityData != nil {
-                    guard let liquidityBatchData = withdrawLiquidityData?.data.toLiquidityBatchData()  else {
-                        throw HistoryTransactionMapperError.unexpectedError
-                    }
-                    
-                    return Liquidity(base: transactionBase,
-                                     firstTokenId: liquidityBatchData.baseTokenId,
-                                     secondTokenId: liquidityBatchData.targetTokenId,
-                                     firstAmount: try Self.validatedAmount(liquidityBatchData.baseTokenAmount),
-                                     secondAmount: try Self.validatedAmount(liquidityBatchData.targetTokenAmount),
-                                     type: .withdraw)
-                }
-            }
-
+        // Preserve errors for missing data and malformed amounts or fees. A decoded
+        // transfer must name this account, even on an account-scoped indexer page.
+        let amount = try Self.validatedAmount(transferData.amount)
+        guard !transferData.from.isEmpty, !transferData.to.isEmpty, !transferData.assetId.isEmpty,
+              transferData.from == myAddress || transferData.to == myAddress else {
             return nil
         }
+        return TransferTransaction(base: transactionBase,
+                                   amount: amount,
+                                   peer: transferData.to == myAddress ? transferData.from : transferData.to,
+                                   transferType: transferData.to == myAddress ? .incoming : .outcoming,
+                                   tokenId: transferData.assetId)
+    }
+
+    private func referralBondTransaction(
+        _ item: TxHistoryItem,
+        base transactionBase: TransactionBase,
+        type: ReferralBondTransaction.ReferralTransactionType
+    ) throws -> ReferralBondTransaction {
+        guard let referralBondData = item.data?.toReferralData() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        return ReferralBondTransaction(base: transactionBase,
+                                       amount: try Self.validatedAmount(referralBondData.amount),
+                                       tokenId: feeAssetId,
+                                       type: type)
+    }
+
+    private func setReferrerTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> SetReferrerTransaction {
+        guard let setReferrerData = item.data?.toSetReferrerData(with: myAddress) else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        return SetReferrerTransaction(base: transactionBase,
+                                      who: setReferrerData.address,
+                                      isMyReferrer: setReferrerData.my,
+                                      tokenId: feeAssetId)
+    }
+
+    private func swapTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Swap {
+        guard let swapData = item.data?.toSwapData() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        let market = LiquiditySourceType(rawValue: swapData.selectedMarket) ?? .smart
+        return Swap(base: transactionBase,
+                    fromTokenId: swapData.baseTokenId,
+                    toTokenId: swapData.targetTokenId,
+                    fromAmount: try Self.validatedAmount(swapData.baseTokenAmount),
+                    toAmount: try Self.validatedAmount(swapData.targetTokenAmount),
+                    market: market)
+    }
+
+    private func liquidityTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Liquidity {
+        guard let liquidityData = item.data?.toLiquidityData() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        return Liquidity(base: transactionBase,
+                         firstTokenId: liquidityData.baseTokenId,
+                         secondTokenId: liquidityData.targetTokenId,
+                         firstAmount: try Self.validatedAmount(liquidityData.baseTokenAmount),
+                         secondAmount: try Self.validatedAmount(liquidityData.targetTokenAmount),
+                         type: item.method == "depositLiquidity" ? .add : .withdraw)
+    }
+
+    private func claimRewardTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> ClaimReward {
+        guard let claimData = item.data?.toClaimRewardData() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        let amount = try Self.validatedAmount(claimData.amount)
+        return ClaimReward(base: transactionBase,
+                           amount: amount,
+                           peer: myAddress,
+                           rewardTokenId: claimData.rewardAssetId)
+    }
+
+    private func farmLiquidityTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> FarmLiquidity {
+        guard let data = item.data?.toFarmLiquidity() else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+
+        let amount = try Self.validatedAmount(data.amount)
+        return FarmLiquidity(base: transactionBase,
+                             firstTokenId: data.baseTokenAmount,
+                             secondTokenId: data.poolTokenAmount,
+                             rewardTokenId: data.rewardAssetId,
+                             amount: amount,
+                             sender: myAddress,
+                             type: item.method == "deposit" ? .add : .withdraw)
+    }
+
+    /// A batch that deposits or withdraws pool liquidity; nil for any other batch.
+    private func batchLiquidityTransaction(_ item: TxHistoryItem, base transactionBase: TransactionBase) throws -> Transaction? {
+        guard let call = item.liquidityCall else { return nil }
+        let data = call.data.toLiquidityBatchData()
+        return Liquidity(base: transactionBase,
+                         firstTokenId: data.baseTokenId,
+                         secondTokenId: data.targetTokenId,
+                         firstAmount: try Self.validatedAmount(data.baseTokenAmount),
+                         secondAmount: try Self.validatedAmount(data.targetTokenAmount),
+                         type: call.method == "depositLiquidity" ? .add : .withdraw)
     }
 
     static func validatedAmount(_ rawValue: String) throws -> Amount {
-        guard
-            !rawValue.hasPrefix("-"),
-            rawValue.utf8.count <= PIQuantity.maximumWireBytes,
-            rawValue.range(
-                of: #"^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$"#,
-                options: .regularExpression
-            ) != nil,
-            let parsed = Decimal(
-                string: rawValue,
-                locale: Locale(identifier: "en_US_POSIX")
-            )
-        else {
+        guard let quantity = try? PIQuantity(rawValue), !quantity.rawValue.hasPrefix("-") else {
             throw HistoryTransactionMapperError.unexpectedError
         }
-        var decimalValue = parsed
-        let roundTrip = NSDecimalString(
-            &decimalValue,
-            Locale(identifier: "en_US_POSIX")
-        )
-        guard canonicalDecimal(roundTrip) == canonicalDecimal(rawValue) else {
+        return try exactAmount(quantity)
+    }
+
+    static func validatedFee(_ rawValue: String) throws -> Amount {
+        guard let quantity = try? PIQuantity(rawValue),
+              PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(quantity) else {
+            throw HistoryTransactionMapperError.unexpectedError
+        }
+        return try exactAmount(quantity)
+    }
+
+    private static let amountLocale = Locale(identifier: "en_US_POSIX")
+
+    private static func exactAmount(_ quantity: PIQuantity) throws -> Amount {
+        // Every UInt64 fits exactly in Decimal. Larger integers and fractions
+        // still need a round trip because Decimal(string:) can silently round.
+        let rawValue = quantity.rawValue
+        if let integer = UInt64(rawValue) {
+            return Amount(value: Decimal(integer))
+        }
+        guard var parsed = Decimal(string: rawValue, locale: amountLocale), parsed.isFinite,
+              canonicalDecimal(NSDecimalString(&parsed, amountLocale)) == canonicalDecimal(rawValue) else {
             throw HistoryTransactionMapperError.unexpectedError
         }
         return Amount(value: parsed)
     }
 
-    static func validatedFee(_ rawValue: String) throws -> Amount {
-        guard
-            rawValue.utf8.count <= PIQuantity.maximumWireBytes,
-            rawValue.range(
-                of: #"^(?:0|[1-9][0-9]*)$"#,
-                options: .regularExpression
-            ) != nil
-        else {
-            throw HistoryTransactionMapperError.unexpectedError
+    private static func canonicalDecimal(_ value: String) -> Substring {
+        let bytes = value.utf8
+        guard bytes.last == 0x30, let point = bytes.firstIndex(of: 0x2E) else {
+            return value[...]
         }
-        return try validatedAmount(rawValue)
-    }
-
-    private static func canonicalDecimal(_ rawValue: String) -> String {
-        guard let separator = rawValue.firstIndex(of: ".") else {
-            return rawValue
+        if let last = bytes.lastIndex(where: { $0 != 0x30 }), last > point {
+            return value[...last]
         }
-        let integer = rawValue[..<separator]
-        var fraction = String(rawValue[rawValue.index(after: separator)...])
-        while fraction.last == "0" {
-            fraction.removeLast()
-        }
-        return fraction.isEmpty ? String(integer) : "\(integer).\(fraction)"
+        return value[..<point]
     }
 }

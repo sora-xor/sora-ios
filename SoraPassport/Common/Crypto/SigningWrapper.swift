@@ -63,6 +63,19 @@ enum LegacySoraSecretResolver {
         keystore: KeystoreProtocol,
         recoveryGate: WalletRecoveryCapabilityGate = .shared
     ) throws -> Data? {
+        // IrohaCrypto objects made while proving the key hold its bytes until
+        // their autorelease pool drains. Draining it here leaves the returned
+        // value their only holder, so the caller's wipe zeroes them in place.
+        try autoreleasepool {
+            try resolveInPool(account: account, keystore: keystore, recoveryGate: recoveryGate)
+        }
+    }
+
+    private static func resolveInPool(
+        account: AccountItem,
+        keystore: KeystoreProtocol,
+        recoveryGate: WalletRecoveryCapabilityGate
+    ) throws -> Data? {
         try recoveryGate.requireAuthorizedLifecycleContinuation()
         var directSecret = try keystore.fetchSecretKeyForAddress(
             account.address
@@ -73,16 +86,31 @@ enum LegacySoraSecretResolver {
                 address: account.address, publicKey: account.publicKeyData,
                 cryptoType: account.cryptoType, networkType: account.networkType,
                 secret: secret, recoveryGate: recoveryGate)
+            // The caller owns it now and wipes it; zeroing it here would only
+            // zero a copy (`WalletSecretWipe`).
+            directSecret = nil
             return secret
         }
 
         var backup = try WalletBackupMaterial.load(for: account, keystore: keystore, recoveryGate: recoveryGate)
         defer { backup.wipe() }
+        var sourceSeed = backup.seed
+        defer { wipeSensitive(&sourceSeed) }
+        // The derivation's Objective-C objects hold these bytes until their
+        // pool drains; it drains before the owner wipes above.
+        return try autoreleasepool {
+            try derive(account: account, backup: backup, sourceSeed: &sourceSeed)
+        }
+    }
+
+    private static func derive(
+        account: AccountItem,
+        backup: WalletBackupMaterial,
+        sourceSeed: inout Data?
+    ) throws -> Data? {
         let path = backup.derivationPath ?? ""
         let junction = path.isEmpty ? nil : try SubstrateJunctionFactory().parse(path: path)
         let chaincodes = junction?.chaincodes ?? []
-        var sourceSeed = backup.seed
-        defer { wipeSensitive(&sourceSeed) }
         if sourceSeed == nil, let entropy = backup.entropy {
             var phrase = try IRMnemonicCreator(language: .english).mnemonic(fromEntropy: entropy).toString()
             defer { phrase.removeAll(keepingCapacity: false) }
@@ -268,7 +296,7 @@ final class SigningWrapper: LifecycleSigningWrapperProtocol {
         try recoveryGate
             .requireMutableWalletAccess()
         try validateSelectedSora2Identity()
-        let resolved: Data?
+        var resolved: Data?
         do {
             resolved = try LegacySoraSecretResolver.resolve(
                 account: account,
@@ -280,38 +308,41 @@ final class SigningWrapper: LifecycleSigningWrapperProtocol {
         guard var secretKey = resolved else {
             throw SigningWrapperError.keysNotOnThisDevice
         }
-        defer {
-            secretKey.resetBytes(
-                in: secretKey.startIndex ..< secretKey.endIndex
-            )
-        }
+        // `secretKey` is now the only holder, so its wipe below zeroes the
+        // read bytes rather than a copy (`WalletSecretWipe`).
+        resolved = nil
+        defer { WalletSecretWipe.wipe(&secretKey) }
 
-        let signature: IRSignatureProtocol
-        switch account.cryptoType {
-        case .sr25519:
-            signature = try signSr25519(
-                originalData,
-                secretKeyData: secretKey,
-                publicKeyData: account.publicKeyData
+        // The signing objects hold the key's bytes until their autorelease
+        // pool drains; it drains here, before the wipe above runs.
+        return try autoreleasepool {
+            let signature: IRSignatureProtocol
+            switch account.cryptoType {
+            case .sr25519:
+                signature = try signSr25519(
+                    originalData,
+                    secretKeyData: secretKey,
+                    publicKeyData: account.publicKeyData
+                )
+            case .ed25519:
+                signature = try signEd25519(
+                    originalData,
+                    secretKey: secretKey
+                )
+            case .ecdsa:
+                signature = try signEcdsa(
+                    originalData,
+                    secretKey: secretKey
+                )
+            }
+            try Sora2SignatureVerifier.verify(
+                signature: signature,
+                originalData: originalData,
+                secretKey: secretKey,
+                account: account
             )
-        case .ed25519:
-            signature = try signEd25519(
-                originalData,
-                secretKey: secretKey
-            )
-        case .ecdsa:
-            signature = try signEcdsa(
-                originalData,
-                secretKey: secretKey
-            )
+            return signature
         }
-        try Sora2SignatureVerifier.verify(
-            signature: signature,
-            originalData: originalData,
-            secretKey: secretKey,
-            account: account
-        )
-        return signature
     }
 
     private func validateSelectedSora2Identity() throws {
@@ -362,11 +393,15 @@ final class SigningWrapper: LifecycleSigningWrapperProtocol {
             guard var secret = try LegacySoraSecretResolver.resolve(account: account, keystore: keystore, recoveryGate: recoveryGate) else {
                 throw SigningWrapperError.keysNotOnThisDevice
             }
-            defer { secret.resetBytes(in: secret.startIndex ..< secret.endIndex) }
-            try LegacySoraIdentityValidator.validateSigningSecret(
-                address: account.address, publicKey: account.publicKeyData,
-                cryptoType: account.cryptoType, networkType: account.networkType,
-                secret: secret, recoveryGate: recoveryGate)
+            defer { WalletSecretWipe.wipe(&secret) }
+            // The proof's IrohaCrypto objects hold the key until their
+            // autorelease pool drains; it drains before the wipe above.
+            try autoreleasepool {
+                try LegacySoraIdentityValidator.validateSigningSecret(
+                    address: account.address, publicKey: account.publicKeyData,
+                    cryptoType: account.cryptoType, networkType: account.networkType,
+                    secret: secret, recoveryGate: recoveryGate)
+            }
         } catch SigningWrapperError.keysNotOnThisDevice {
             throw SigningWrapperError.keysNotOnThisDevice
         } catch where LegacySoraIdentityValidator.isAccountIdentityFailure(error) {

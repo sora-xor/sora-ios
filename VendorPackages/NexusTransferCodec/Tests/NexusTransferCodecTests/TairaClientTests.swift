@@ -4,10 +4,11 @@ import XCTest
 @testable import NexusTransferCodec
 
 final class TairaClientTests: XCTestCase {
-    private let authority = "testuﾛ1PﾀR2LBﾃﾋQ8ﾅﾚHｱﾍmtX5Aﾉｽ2ｽヱﾙVｳﾁoJXWpﾄﾖFｸｼ8RC99U"
+    private let authority = "testQﾌﾆﾋｽﾊｼNｴmﾓｲbRDﾇﾜｲﾖｦimﾅMｸﾒRﾚVﾚCsQﾇｳobe614mﾈEｶCxﾘqVｳfﾄｱｴｲﾘﾓﾘYEQ51U"
+    private func recipient() throws -> NexusAccountID { NexusAccountID(NexusPublicKey(Data(repeating: 2, count: 32), .ed25519)!) }
     private func draft(time: UInt64 = TairaClient.now()) throws -> TairaClient.Draft {
-        try .init(authority: authority, authorityHeader: "0x00", authorityKey: Data(repeating: 1, count: 32),
-                  recipientKey: Data(repeating: 2, count: 32), amount: "1.25", createdAt: time, nonce: 1)
+        try .init(authority: authority, authorityKey: NexusPublicKey(Data(repeating: 1, count: 32), .ed25519)!,
+                  recipient: recipient(), amount: "1.25", createdAt: time, nonce: 1)
     }
     private func response(maximum: String? = "0.000000001") -> [String: Any] {
         let components: [[String: Any]] = maximum.map { [["kind": ["kind": "nexus", "value": NSNull()],
@@ -48,8 +49,8 @@ final class TairaClientTests: XCTestCase {
     }
     func testSlowQuoteCannotPublishAnExpiredDraft() async throws {
         let key = Curve25519.Signing.PrivateKey()
-        let draft = try TairaClient.Draft(authority: authority, authorityHeader: "0x00",
-            authorityKey: key.publicKey.rawRepresentation, recipientKey: Data(repeating: 2, count: 32),
+        let draft = try TairaClient.Draft(authority: authority,
+            authorityKey: NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!, recipient: recipient(),
             amount: "1", createdAt: TairaClient.now() - 79_000, nonce: 1)
         let client = TairaClient(transport: { _, _ in
             try await Task.sleep(nanoseconds: 1_100_000_000)
@@ -147,6 +148,37 @@ final class TairaClientTests: XCTestCase {
         let payload = root["payload"] as! [String: Any]
         XCTAssertNil(payload["chain"])
         XCTAssertEqual((payload["domain"] as? [String: String])?["value"], TairaClient.networkLiteral)
+        XCTAssertEqual(Set(root.keys), ["payload", "authority_witness"])
+        XCTAssertEqual(root["authority_witness"] as? [String: String],
+                       ["kind": "Single", "payload": "ed0120" + String(repeating: "01", count: 32)])
+    }
+
+    /// The account header no longer holds the key, so the key has a header of its own.
+    func testQuoteNamesTheAccountIDAndItsKey() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let draft = try TairaClient.Draft(authority: authority, authorityKey: NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!,
+                                          recipient: recipient(), amount: "1", nonce: 1)
+        let headers = LockedPaths()
+        let client = TairaClient(transport: { request, _ in
+            for name in ["X-Iroha-Account", "X-Iroha-Public-Key", "X-Iroha-Signature"] {
+                headers.append(request.value(forHTTPHeaderField: name) ?? "")
+            }
+            throw TairaClient.Failure.rejected(400)
+        })
+        do { _ = try await client.quote(draft) { try key.signature(for: $0) }; XCTFail("a refused quote was returned") } catch { }
+        XCTAssertEqual(headers.values.count, 3)
+        XCTAssertEqual(headers.values[0], "0x" + NexusAccountID(NexusPublicKey(key.publicKey.rawRepresentation, .ed25519)!).bytes.hexadecimal)
+        XCTAssertEqual(headers.values[1], key.publicKey.rawRepresentation.base64EncodedString())
+        XCTAssertEqual(Data(base64Encoded: headers.values[2])?.count, 64)
+    }
+
+    func testDraftRefusesARecipientNoAdmittedKeyCanOwn() throws {
+        let key = NexusPublicKey(Data(repeating: 1, count: 32), .ed25519)!, digest = Data(repeating: 5, count: 48)
+        // Multisig, protocol-owned, a curve the wallet does not know, and two it does but Taira was not seen to admit.
+        for prefix in [Data([0x0C, 0]), Data([0x14, 0]), Data([0x04, 6]), Data([0x04, 3]), Data([0x04, 2])] {
+            let recipient = try NexusAccountID(bytes: prefix + digest)
+            XCTAssertThrowsError(try TairaClient.Draft(authority: authority, authorityKey: key, recipient: recipient, amount: "1"))
+        }
     }
     func testCheckpointUsesFreshChallengeNetworkAndAppliedHeight() async throws {
         let client = TairaClient(transport: { request, _ in
@@ -165,4 +197,62 @@ final class TairaClientTests: XCTestCase {
         let wrong = TairaClient(transport: { _, _ in Data("{\"body\":{\"network_id\":\"wrong\"}}".utf8) })
         do { _ = try await wrong.checkpoint(); XCTFail("wrong network accepted") } catch { }
     }
+
+    private func latestBlockBody(height: Int = 12471, count: Int = 1,
+                                 hash: String = "hash:09FCDDC1EB8103B2CB29779CDD466E0E098124CB180EA02A1EF30726191F2B71#D98F") throws -> Data {
+        let item: [String: Any] = ["height": height, "hash": hash]
+        return try JSONSerialization.data(withJSONObject: [
+            "items": Array(repeating: item, count: count), "next_cursor": "older"
+        ])
+    }
+
+    func testCheckpointAnswersFromLatestBlockWhileTheNodeCannotAttestItsTip() async throws {
+        for status in [409, 503] {
+            let paths = LockedPaths()
+            let body = try latestBlockBody()
+            let client = TairaClient(transport: { request, _ in
+                paths.append(request.url!.absoluteString)
+                if request.url!.path.contains("finality") { throw TairaClient.Failure.rejected(status) }
+                return body
+            })
+            let checkpoint = try await client.checkpoint()
+            XCTAssertEqual(checkpoint.height, 12471)
+            XCTAssertEqual(paths.values, [
+                "https://taira.sora.org/v1/bridge/finality/attestation/latest",
+                "https://taira.sora.org/v1/explorer/blocks?limit=1",
+            ])
+        }
+    }
+
+    func testOtherAttestationFailuresAreNotAnsweredFromTheBlockList() async {
+        let paths = LockedPaths()
+        let client = TairaClient(transport: { request, _ in
+            paths.append(request.url!.absoluteString)
+            throw TairaClient.Failure.rejected(500)
+        })
+        do { _ = try await client.checkpoint(); XCTFail("a server failure was answered") } catch { }
+        XCTAssertEqual(paths.values.count, 1)
+    }
+
+    func testLatestBlockAnswerMustHoldExactlyOneValidBlock() async throws {
+        for body in [
+            try latestBlockBody(count: 0),
+            try latestBlockBody(count: 2),
+            try latestBlockBody(height: 0),
+            try latestBlockBody(hash: "not-a-hash"),
+        ] {
+            let client = TairaClient(transport: { request, _ in
+                if request.url!.path.contains("finality") { throw TairaClient.Failure.rejected(409) }
+                return body
+            })
+            do { _ = try await client.checkpoint(); XCTFail("an invalid block list was accepted") } catch { }
+        }
+    }
+}
+
+private final class LockedPaths: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var values: [String] { lock.lock(); defer { lock.unlock() }; return stored }
+    func append(_ value: String) { lock.lock(); stored.append(value); lock.unlock() }
 }

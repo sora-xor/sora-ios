@@ -27,31 +27,34 @@ enum PoolError: Swift.Error {
 }
 
 extension WalletNetworkFacade {
-    func getAccountPoolsDetails() throws -> CompoundOperationWrapper<[PoolDetails]> {
+    func getAccountPoolsDetails(baseAssetIds: [String]) throws -> CompoundOperationWrapper<[PoolDetails]> {
         let processingOperation = AwaitOperation<[PoolDetails]> { [weak self] in
             guard let self else { throw CancellationError() }
-            let accountPools = try await self.loadAccountPools()
-            let details = try await self.loadPoolsDetails(accountPools: accountPools)
-            return details.sorted { $0.baseAsset < $1.baseAsset }
+            let accountPools = try await baseAssetIds.concurrentMap { baseAssetId in
+                try await self.poolList(baseAssetId: baseAssetId)
+            }
+            return try await self.loadPoolsDetails(accountPools: accountPools)
         }
         return CompoundOperationWrapper(targetOperation: processingOperation)
     }
 
-    private func loadAccountPools() async throws -> [String: [String]] {
-        let baseAssetIds = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
-        let pools = try await baseAssetIds.concurrentMap { baseAssetId in
-            try await self.poolList(baseAssetId: baseAssetId)
-        }
-        return Dictionary(uniqueKeysWithValues: pools.map { ($0.assetId, $0.pools) })
-    }
-
-    private func loadPoolsDetails(accountPools: [String: [String]]) async throws -> [PoolDetails] {
-        let pairs = accountPools.flatMap { base, targets in
-            targets.map { (baseAsset: base, targetAsset: $0) }
+    /// In the order of `accountPools`: one base asset after the other.
+    private func loadPoolsDetails(accountPools: [(assetId: String, pools: [String])]) async throws -> [PoolDetails] {
+        let pairs = accountPools.flatMap { base in
+            base.pools.map { (baseAsset: base.assetId, targetAsset: $0) }
         }
         return try await pairs.concurrentMap { pair in
-            try await self.getPoolDetails(baseAsset: pair.baseAsset, targetAsset: pair.targetAsset)
+            guard self.canShowPool(baseAsset: pair.baseAsset, targetAsset: pair.targetAsset) else { return nil }
+            return try await self.getPoolDetails(baseAsset: pair.baseAsset, targetAsset: pair.targetAsset)
         }
+    }
+
+    /// A pool with a token the wallet does not list cannot be shown. It is left out, so that it
+    /// never takes the account's other pools off the list. While the asset list has not arrived
+    /// no pool is left out: the read fails and the saved pools stay.
+    private func canShowPool(baseAsset: String, targetAsset: String) -> Bool {
+        assetManager.getAssetList()?.isEmpty != false
+            || (assetManager.assetInfo(for: baseAsset) != nil && assetManager.assetInfo(for: targetAsset) != nil)
     }
 
     private func poolList(baseAssetId: String) async throws -> (assetId: String, pools: [String]) {

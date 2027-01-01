@@ -41,6 +41,19 @@ public extension UIStackView {
 		views.forEach { addArrangedSubview($0) }
 	}
 
+	/// Runs `change`, such as a switch of axis, while the stack holds no arranged views, then puts them
+	/// back in order. A laid-out stack that changes axis (seen on iOS 26.5) adds the new axis's spacing
+	/// while the old axis's alignment still holds, so UIKit breaks one of the stack's constraints and
+	/// lays the views out wrongly. `updateConstraintsIfNeeded` rebuilds the stack with no views in it;
+	/// `layoutIfNeeded` alone is not enough.
+	func rearranging(_ change: () -> Void) {
+		let views = arrangedSubviews
+		views.forEach { removeArrangedSubview($0) }
+		change()
+		updateConstraintsIfNeeded()
+		views.forEach { addArrangedSubview($0) }
+	}
+
 	func removeArrangedSubviews() {
 		for subview in self.arrangedSubviews {
 			subview.removeFromSuperview()

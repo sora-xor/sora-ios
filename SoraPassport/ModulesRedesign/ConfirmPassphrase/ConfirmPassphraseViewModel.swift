@@ -16,6 +16,7 @@
 // limitations under the License.
 
 import UIKit
+import SoraFoundation
 import SoraUIKit
 
 import RobinHood
@@ -92,8 +93,28 @@ extension ConfirmPassphraseViewModel: AccountConfirmInteractorOutputProtocol {
         wireframe?.proceed(on: view?.controller)
     }
 
+    /// Saving the confirmed wallet failed: the Keychain or the database
+    /// refused a write, and nothing of it was kept. Offer to save it again,
+    /// or to go through the check once more.
     func didReceive(error: Error) {
-        
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let languages = LocalizationManager.shared.selectedLocale.rLanguages
+            let retry = AlertPresentableAction(title: WalletUX.text("Try again")) { [weak self] in
+                self?.interactor.skipConfirmation()
+            }
+            let restart = AlertPresentableAction(
+                title: R.string.localizable.commonCancel(preferredLanguages: languages)
+            ) { [weak self] in
+                self?.setup()
+            }
+            let message = (error as? LocalizedError)?.errorDescription ?? WalletUX.text(
+                "The wallet could not be saved on this iPhone. Your recovery phrase is unchanged. Try again.")
+            let viewModel = AlertPresentableViewModel(
+                title: R.string.localizable.operationErrorTitle(preferredLanguages: languages),
+                message: message, actions: [retry, restart], closeAction: nil)
+            self.wireframe?.present(viewModel: viewModel, style: .alert, from: self.view)
+        }
     }
 }
 

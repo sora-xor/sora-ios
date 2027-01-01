@@ -31,12 +31,36 @@ protocol AssetProviderProtocol: AnyObject {
     /// The assets among `assetIds` whose balance the last read could not
     /// give. They are shown as "Balance unavailable".
     func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String>
+    func availableBalance(for assetId: String, missingAsZero: Bool) -> BalanceData?
+    /// No read from the node has ended yet. Until one has, an asset with
+    /// no balance here is still loading rather than missing.
+    var isAwaitingFirstRead: Bool { get }
     func add(observer: AssetProviderObserverProtocol)
     func remove(observer: AssetProviderObserverProtocol)
 }
 
 extension AssetProviderProtocol {
     func unavailableBalanceAssetIds(among _: [String]) -> Set<String> { [] }
+    var isAwaitingFirstRead: Bool { false }
+
+    func availableBalance(for assetId: String) -> BalanceData? {
+        availableBalance(for: assetId, missingAsZero: false)
+    }
+
+    /// A cached row can outlive a failed read. Both the provider and the row
+    /// must agree that there is one usable balance for this asset.
+    func availableBalance(for assetId: String, missingAsZero: Bool) -> BalanceData? {
+        guard !assetId.isEmpty, !unavailableBalanceAssetIds(among: [assetId]).contains(assetId) else { return nil }
+        let matches = getBalances(with: [assetId]).filter { $0.identifier == assetId }
+        // Swap can receive a token the wallet has never held. Only a completed read
+        // with no matching entry may stand for zero, never a failed or unread row.
+        if missingAsZero, matches.isEmpty, !isAwaitingFirstRead {
+            return BalanceData(identifier: assetId, balance: AmountDecimal(value: 0))
+        }
+        guard matches.count == 1, let balance = matches.first, !balance.isUnavailable,
+              !balance.balance.decimalValue.isNaN, balance.balance.decimalValue >= 0 else { return nil }
+        return balance
+    }
 }
 
 struct AssetProviderObserver {
@@ -49,14 +73,15 @@ final class AssetProvider {
     /// or screen asks again.
     static let retryDelays: [TimeInterval] = [5, 15, 45, 120, 300]
 
-    private var balanceData: [BalanceData] = []
-    private var unavailableAssetIds: Set<String> = []
+    // Only the main queue writes. Build the next snapshot outside the lock,
+    // then publish the balances and first-read state together for all readers.
+    private enum FirstRead { case inactive, waiting, failed, received }
+    private var firstRead: FirstRead
+    private var snapshot = Snapshot(balances: [], byId: [:], unavailable: [], incomplete: false)
+    private let stateLock = NSLock()
     private let balanceProvider: SingleValueProvider<[BalanceData]>?
     private var observers: [AssetProviderObserver] = []
     private let syncQueue = DispatchQueue(label: "co.jp.soramitsu.sora.balance.provider")
-    /// `balanceData` and `unavailableAssetIds` are written on the main
-    /// queue (where the provider delivers) and read from any.
-    private let stateLock = NSLock()
     private let refresh: () -> Void
     private let retryDelays: [TimeInterval]
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
@@ -67,7 +92,7 @@ final class AssetProvider {
     /// does nothing.
     private var retryChain = 0
     private var retryScheduled = false
-    
+
     convenience init(assetInfos: [AssetInfo], providerFactory: BalanceProviderFactory) {
         self.init(assetInfos: assetInfos) { assets in
             try? providerFactory.createBalanceDataProvider(for: assets, onlyVisible: false)
@@ -88,6 +113,7 @@ final class AssetProvider {
     /// asset rows keep their loading state.
     init(assetInfos: [AssetInfo], makeBalanceProvider: ([AssetInfo]) -> SingleValueProvider<[BalanceData]>?) {
         balanceProvider = assetInfos.isEmpty ? nil : makeBalanceProvider(assetInfos)
+        firstRead = balanceProvider == nil ? .inactive : .waiting
         let provider = balanceProvider
         refresh = { provider?.refresh() }
         retryDelays = Self.retryDelays
@@ -95,25 +121,36 @@ final class AssetProvider {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
         setupBalanceDataProvider()
+        loadSavedBalances()
         EventCenter.shared.add(observer: self)
     }
 
     /// For tests: what the balance provider delivers is passed to
-    /// `receive(_:)` and `receiveReadFailure()` directly.
+    /// `receive(_:)` and `receiveReadFailure()` directly. `readsBalances`
+    /// stands for a balance provider whose first read has not ended.
     init(
         refresh: @escaping () -> Void,
         retryDelays: [TimeInterval] = AssetProvider.retryDelays,
-        schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void
+        schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+        readsBalances: Bool = false
     ) {
         balanceProvider = nil
         self.refresh = refresh
         self.retryDelays = retryDelays
         self.schedule = schedule
+        firstRead = readsBalances ? .waiting : .inactive
     }
     
     func setupBalanceDataProvider() {
         let changesBlock = { [weak self] (changes: [DataProviderChange<[BalanceData]>]) -> Void in
-            guard let change = changes.first else { return }
+            guard let change = changes.first else {
+                // The observer's first answer comes after the provider's
+                // first read. Nothing at all means that read failed and no
+                // earlier read was saved: ask again instead of waiting for
+                // the next balance event.
+                self?.receiveEmptyFirstAnswer()
+                return
+            }
             switch change {
             case .insert(let items), .update(let items):
                 self?.receive(items)
@@ -134,26 +171,85 @@ final class AssetProvider {
 
     /// One read of the balances arrived (main queue).
     func receive(_ items: [BalanceData]) {
-        stateLock.lock()
-        let merged = AssetProvider.merge(previous: balanceData, items: items)
-        balanceData = merged.balances
-        unavailableAssetIds = merged.unavailable
-        stateLock.unlock()
+        let previous = stateLock.withLock { snapshot.byId }
+        let merged = Self.merge(previous: previous, items: items)
+        stateLock.withLock {
+            snapshot = merged
+            firstRead = .received
+        }
         notify()
         readEnded(incomplete: merged.incomplete)
     }
 
     /// A read failed as a whole (main queue). The balances shown stay.
     func receiveReadFailure() {
+        let changed = stateLock.withLock {
+            guard firstRead == .waiting else { return false }
+            firstRead = .failed
+            return true
+        }
+        if changed {
+            notify()
+        }
         readEnded(incomplete: true)
+    }
+
+    /// The balances the last read of an earlier run saved (main queue).
+    /// They are shown at once, while the first read of this run waits for
+    /// the node; that read replaces them. They never replace a read of
+    /// this run, and they ask for no further read.
+    func receiveSaved(_ items: [BalanceData]) {
+        let canUseSaved = stateLock.withLock {
+            (firstRead == .waiting || firstRead == .failed) && snapshot.byId.isEmpty && snapshot.unavailable.isEmpty
+        }
+        guard canUseSaved else { return }
+        let merged = Self.merge(previous: [:], items: items)
+        stateLock.withLock { snapshot = merged }
+        notify()
+    }
+
+    /// The first read failed and nothing was saved before (main queue).
+    func receiveEmptyFirstAnswer() {
+        let isFirst = stateLock.withLock { firstRead == .waiting || firstRead == .failed }
+        guard isFirst else { return }
+        receiveReadFailure()
+    }
+
+    /// Reads what the provider saved for this account without waiting for
+    /// its first read, which needs the node. The provider's own observer
+    /// waits for that read before it answers.
+    private func loadSavedBalances() {
+        guard let provider = balanceProvider else { return }
+        let operation = provider.repository.fetchOperation(by: provider.targetIdentifier,
+                                                           options: RepositoryFetchOptions())
+        operation.completionBlock = { [weak self] in
+            guard
+                let saved = try? operation.extractNoCancellableResultData(),
+                let items = try? JSONDecoder().decode([BalanceData].self, from: saved.payload),
+                !items.isEmpty
+            else {
+                return
+            }
+            DispatchQueue.main.async {
+                self?.receiveSaved(items)
+            }
+        }
+        provider.executionQueue.addOperation(operation)
     }
 }
 
 extension AssetProvider {
+    struct Snapshot {
+        let balances: [BalanceData]
+        let byId: [String: BalanceData]
+        let unavailable: Set<String>
+        let incomplete: Bool
+    }
+
     /// Separates the balances that were read from the assets whose balance
     /// could not be read, so no consumer can take the latter for a number.
     static func split(_ items: [BalanceData]) -> (balances: [BalanceData], unavailable: Set<String>) {
-        let merged = merge(previous: [], items: items)
+        let merged = merge(previous: [:], items: items)
         return (merged.balances, merged.unavailable)
     }
 
@@ -171,26 +267,33 @@ extension AssetProvider {
     /// `incomplete` is true when either happened, so the read is asked for
     /// again.
     static func merge(
-        previous: [BalanceData],
+        previous: [String: BalanceData],
         items: [BalanceData]
-    ) -> (balances: [BalanceData], unavailable: Set<String>, incomplete: Bool) {
-        var balances: [BalanceData] = []
+    ) -> Snapshot {
+        var byId = Dictionary<String, BalanceData>(minimumCapacity: items.count)
         var unavailable = Set<String>()
         var incomplete = false
         for item in items {
-            guard item.isUnavailable else {
-                balances.append(item)
-                continue
-            }
-            incomplete = true
-            if item.balanceWasNotRead,
-               let kept = previous.first(where: { $0.identifier == item.identifier }) {
-                balances.append(kept)
+            let id = item.identifier
+            // A repeated id invalidates every row for it, including a cached
+            // fallback. Never choose an amount by response order.
+            if unavailable.contains(id) || byId[id] != nil {
+                byId[id] = nil
+                unavailable.insert(id)
+                incomplete = true
+            } else if item.balanceWasNotRead, let kept = previous[id] {
+                byId[id] = kept
+                incomplete = true
+            } else if id.isEmpty || item.isUnavailable || item.balance.decimalValue.isNaN || item.balance.decimalValue < 0 {
+                unavailable.insert(id)
+                incomplete = true
             } else {
-                unavailable.insert(item.identifier)
+                byId[id] = item
             }
         }
-        return (balances, unavailable, incomplete)
+        // Share the input array for complete reads. Observers expect the original order.
+        let balances = incomplete ? items.compactMap { byId[$0.identifier] } : items
+        return Snapshot(balances: balances, byId: byId, unavailable: unavailable, incomplete: incomplete)
     }
 
     /// Follows a read that left something out with further reads, a
@@ -229,24 +332,35 @@ extension AssetProvider {
 }
 
 extension AssetProvider: AssetProviderProtocol {
+    /// Without a balance provider (no asset list yet) nothing is read, and
+    /// nothing is awaited.
+    var isAwaitingFirstRead: Bool {
+        stateLock.withLock { firstRead == .waiting }
+    }
+
+    func availableBalance(for assetId: String, missingAsZero: Bool) -> BalanceData? {
+        guard !assetId.isEmpty else { return nil }
+        return stateLock.withLock {
+            if let balance = snapshot.byId[assetId] { return balance }
+            guard missingAsZero, firstRead == .received, !snapshot.unavailable.contains(assetId) else { return nil }
+            return BalanceData(identifier: assetId, balance: AmountDecimal(value: 0))
+        }
+    }
+
     func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return unavailableAssetIds.intersection(assetIds)
+        let (current, failed) = stateLock.withLock { (snapshot, firstRead == .failed) }
+        if failed {
+            // The account request failed before giving any balances. A
+            // cached amount remains useful; every other requested asset is
+            // unavailable, rather than loading forever or appearing as zero.
+            return Set(assetIds.lazy.filter { current.byId[$0] == nil })
+        }
+        return current.unavailable.intersection(assetIds)
     }
 
     func getBalances(with assetIds: [String]) -> [BalanceData] {
-        stateLock.lock()
-        let balanceData = self.balanceData
-        stateLock.unlock()
-        var balances: [BalanceData] = []
-        
-        for id in assetIds {
-            guard let assetBalance = balanceData.first(where: { $0.identifier == id }) else { continue }
-            balances.append(assetBalance)
-        }
-
-        return balances
+        let byId = stateLock.withLock { snapshot.byId }
+        return assetIds.compactMap { byId[$0] }
     }
     
     func add(observer: AssetProviderObserverProtocol) {
@@ -273,14 +387,12 @@ extension AssetProvider: AssetProviderProtocol {
         syncQueue.async {
             self.observers = self.observers.filter { $0.observer != nil }
 
+            let balanceData = self.stateLock.withLock { self.snapshot.balances }
             for wrapper in self.observers {
                 guard let observer = wrapper.observer else {
                     continue
                 }
 
-                self.stateLock.lock()
-                let balanceData = self.balanceData
-                self.stateLock.unlock()
                 observer.processBalance(data: balanceData)
             }
         }

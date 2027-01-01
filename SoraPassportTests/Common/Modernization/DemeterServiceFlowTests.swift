@@ -1,9 +1,11 @@
 // This file is part of the SORA network and Polkaswap app.
 // SPDX-License-Identifier: Apache-2.0
+import Combine
 import Foundation
 import IrohaCrypto
 import RobinHood
 import SSFUtils
+import UIKit
 import XCTest
 
 @testable import SoraPassport
@@ -60,11 +62,71 @@ final class DemeterServiceFlowTests: XCTestCase {
     let rows = try await f.service.getPools(poolAssetId: val, rewardAssetId: pswap)
     XCTAssertEqual(rows.first?.multiplier, 2)
   }
-  func testRemovedAndSingleSidedPoolsAreNotOfferedAsFarms() async throws {
+  func testAFarmOpenedAgainIsReadOnceAndSingleSidedPoolsAreNotFarms() async throws {
     let f = try fixture()
-    try f.setPools([f.pool(), f.pool(isFarm: false), f.pool(removed: true)])
+    try f.setPools([f.pool(removed: true), f.pool(), f.pool(isFarm: false)])
     let rows = try await f.service.getPools(poolAssetId: val, rewardAssetId: pswap)
-    XCTAssertEqual(rows.count, 1)
+    XCTAssertEqual(rows.map(\.isRemoved), [false])
+  }
+  func testAnEndedFarmStaysInTheCatalogMarkedAndPaysNothing() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    try f.setPools([f.pool(removed: true)])
+    let farms = try await f.service.getAllFarms()
+    let farm = try XCTUnwrap(farms.first)
+    XCTAssertEqual(farm.id, "\(xor)-\(val)-\(pswap)")
+    XCTAssertTrue(farm.isRemoved)
+    XCTAssertEqual(farm.apr, 0)
+    XCTAssertGreaterThan(farm.tvl, 0)
+  }
+  /// The account's own stake, the chain's farm list and the pool screen, without a double between them.
+  private func poolScreen(
+    _ f: DemeterFlowFixture, catalogFails: Bool = false
+  ) async throws -> (PoolDetailsViewModel, DemeterFlowRoute) {
+    try f.setUsers([f.user()])
+    let stakes = try await f.service.loadUserFarmInfos(
+      baseAssetId: xor, targetAssetId: val, accountId: f.account)
+    if catalogFails { f.engine.failure = DemeterFlowFailure.offline }
+    let route = DemeterFlowRoute(), assets = DemeterFlowAssets()
+    let model = PoolDetailsViewModel(
+      wireframe: route,
+      poolInfo: PoolInfo(
+        baseAssetId: xor, targetAssetId: val, poolId: "pool", accountId: "fixture",
+        accountPoolBalance: 100, farms: stakes),
+      fiatService: DemeterFlowFiat(), poolsService: f.pools, assetManager: assets,
+      detailsFactory: DetailViewModelFactory(assetManager: assets), farmingService: f.service,
+      poolDetailsService: DemeterFlowDetails(), userFarmService: DemeterFlowStakes())
+    model.viewDidLoad()
+    for _ in 0..<40 { try? await Task.sleep(nanoseconds: 10_000_000) }
+    return (model, route)
+  }
+  private func farmLists(_ model: PoolDetailsViewModel) -> [FarmListItem] {
+    model.snapshot.itemIdentifiers.compactMap {
+      if case .staked(let value) = $0 { return value }
+      return nil
+    }
+  }
+  func testAStakeInAnEndedFarmOpensFromThePoolAndIsOfferedNowhereElse() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    try f.setPools([f.pool(removed: true)])
+    let (model, route) = try await poolScreen(f)
+    let lists = farmLists(model)
+    XCTAssertEqual(lists.count, 1)
+    let staked = try XCTUnwrap(lists.first)
+    let id = try XCTUnwrap(staked.farmViewModels.first).identifier
+    staked.tapHandler?(id)
+    XCTAssertEqual(route.shownFarms.map(\.id), ["\(xor)-\(val)-\(pswap)"])
+  }
+  func testAStakeOpensWhenTheFarmListCannotBeRead() async throws {
+    let f = try fixture()
+    let (model, route) = try await poolScreen(f, catalogFails: true)
+    let staked = try XCTUnwrap(farmLists(model).first)
+    staked.tapHandler?(try XCTUnwrap(staked.farmViewModels.first).identifier)
+    let farm = try XCTUnwrap(route.shownFarms.first)
+    XCTAssertEqual(farm.rewardAsset?.assetId, pswap)
+    // Nothing says that it still takes stakes.
+    XCTAssertTrue(farm.isRemoved)
   }
   func testPoolStorageFailureDoesNotLookLikeAnEmptyFarmList() async throws {
     let f = try fixture()
@@ -266,6 +328,119 @@ final class DemeterServiceFlowTests: XCTestCase {
     XCTAssertNotNil(f.service.getFarm(with: "\(xor)-\(val)-\(pswap)"))
     XCTAssertNil(f.service.getFarm(with: "missing"))
   }
+  func testFullPageSharesThreeStorageReadsAndOnePoolStateAcrossSimultaneousScreens() async throws {
+    let f = try fixture(prices: [val: "3"])
+    let service = f.service
+    let rewards = (1...100).map { String(format: "%064x", 256 + $0) }
+    let keys = rewards.map { f.poolPrefix + val.dropFirst(2) + $0 }
+    let tokens = rewards.map { f.tokenPrefix + $0 }
+    let value = try f.encode([f.pool()], at: .demeterFarmingPools)
+    try f.setToken()
+    for key in keys { f.engine.storage[key] = value }
+    for token in tokens { f.engine.storage[token] = f.engine.storage[f.tokenKey] }
+    f.engine.pages[f.poolPrefix] = keys
+    f.engine.pages[f.tokenPrefix] = tokens
+    f.engine.returnedKeys = { Array($0.reversed()) }
+
+    async let first = service.getAllFarms()
+    async let second = service.getAllFarms()
+    let (rows, same) = try await (first, second)
+    XCTAssertEqual(rows.map(\.id), rewards.map { "\(xor)-\(val)-0x\($0)" })
+    XCTAssertEqual(rows.map(\.id), same.map(\.id))
+    XCTAssertTrue(rows.allSatisfy { $0.tvl == 600 && !$0.aprIsKnown })
+    XCTAssertEqual(f.pools.reads, 1)
+    XCTAssertEqual(f.engine.queries.count, 3)
+    let batches = f.engine.queries.compactMap { $0.first as? [String] }
+    XCTAssertEqual(batches, [keys, tokens])
+  }
+  func testMultiplePoolsUseOnlyTheirDistinctRewardsInFirstAppearanceOrder() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    let second = f.poolPrefix + pswap.dropFirst(2) + pswap.dropFirst(2)
+    f.engine.storage[second] = try f.encode([f.pool(removed: true)], at: .demeterFarmingPools)
+    f.engine.pages[f.poolPrefix] = [second, f.poolKey, second.uppercased()]
+    f.engine.pages[f.tokenPrefix] = []
+    f.engine.returnedKeys = { Array($0.reversed()) }
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.map(\.id), ["\(xor)-\(pswap)-\(pswap)", "\(xor)-\(val)-\(pswap)"])
+    XCTAssertEqual(rows.map(\.isRemoved), [true, false])
+    // The fixture has reserves only for XOR-VAL. They must never price XOR-PSWAP.
+    XCTAssertEqual(rows.map(\.tvlIsKnown), [false, true])
+    XCTAssertEqual(rows.map(\.aprIsKnown), [false, true])
+    XCTAssertEqual(f.engine.queries.compactMap { $0.first as? [String] }, [[second, f.poolKey], [f.tokenKey]])
+  }
+  func testUnrelatedTruncatedOrMalformedCatalogKeysNeverReachStorage() async throws {
+    let f = try fixture()
+    let suffix = f.poolKey.suffix(128)
+    let malformed = [f.tokenPrefix + suffix, String(f.poolKey.dropLast()), f.poolKey + "00",
+                     String(f.poolKey.dropLast()) + "g"]
+    for key in malformed {
+      f.engine.pages[f.poolPrefix] = [f.poolKey, key]
+      await fails { try await f.service.getAllFarms() }
+    }
+    XCTAssertEqual(f.engine.queries.count, malformed.count)
+    XCTAssertEqual(f.pools.reads, 0)
+    try f.populate()
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.count, 1)
+  }
+  func testIncompleteOrUnexpectedBatchesCannotBeCachedAsValidFarms() async throws {
+    let f = try fixture(prices: [val: "3", pswap: "4"])
+    try f.populate()
+    let id = "\(xor)-\(val)-\(pswap)"
+    for invalid in [[], [f.poolKey, f.poolKey], [f.tokenKey]] {
+      f.engine.returnedKeys = { _ in invalid }
+      await fails { try await f.service.getAllFarms() }
+      XCTAssertNil(f.service.getFarm(with: id))
+    }
+    let token = f.tokenKey
+    f.engine.returnedKeys = { $0 == [token] ? [] : $0 }
+    await fails { try await f.service.getAllFarms() }
+    XCTAssertNil(f.service.getFarm(with: id))
+    f.engine.returnedKeys = { $0 }
+    let rows = try await f.service.getAllFarms()
+    XCTAssertEqual(rows.first?.id, id)
+    XCTAssertTrue(try XCTUnwrap(rows.first).aprIsKnown)
+  }
+  func testEmptyCatalogSkipsDownstreamReadsAndRemainsRetryable() async throws {
+    let f = try fixture()
+    let empty = try await f.service.getAllFarms()
+    XCTAssertTrue(empty.isEmpty)
+    XCTAssertEqual(f.engine.queries.count, 1)
+    try f.populate()
+    try f.setPools([f.pool(isFarm: false)])
+    let noFarms = try await f.service.getAllFarms()
+    XCTAssertTrue(noFarms.isEmpty)
+    XCTAssertEqual(f.engine.queries.count, 3)
+    XCTAssertEqual(f.pools.reads, 0)
+    try f.setPools([f.pool()])
+    let refreshed = try await f.service.getAllFarms()
+    XCTAssertEqual(refreshed.count, 1)
+  }
+  func testCancelledCatalogCannotPublishWhileStorageIsInFlight() async throws {
+    let f = try fixture()
+    try f.populate()
+    let service = f.service
+    let started = expectation(description: "pool key read started")
+    let release = DispatchSemaphore(value: 0)
+    f.engine.beforeReply = {
+      started.fulfill()
+      _ = release.wait(timeout: .now() + 5)
+    }
+    let task = Task { try await service.getAllFarms() }
+    await fulfillment(of: [started], timeout: 5)
+    task.cancel()
+    release.signal()
+    do {
+      _ = try await task.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    XCTAssertEqual(f.engine.queries.count, 1)
+    XCTAssertNil(service.getFarm(with: "\(xor)-\(val)-\(pswap)"))
+    f.engine.beforeReply = nil
+    let rows = try await service.getAllFarms()
+    XCTAssertEqual(rows.count, 1)
+  }
   func testCatalogFailureDoesNotCacheAnInventedEmptySuccess() async throws {
     let f = try fixture()
     f.engine.failure = DemeterFlowFailure.offline
@@ -316,11 +491,43 @@ final class DemeterServiceFlowTests: XCTestCase {
       baseAssetId: xor, poolAssetId: val, rewardAssetId: pswap)
     XCTAssertFalse(try XCTUnwrap(rows.first).tvlIsKnown)
     XCTAssertFalse(try XCTUnwrap(rows.first).aprIsKnown)
+    XCTAssertEqual(rows.first?.tvl, 0)
+    XCTAssertEqual(rows.first?.apr, 0)
   }
 
 }
 
 private enum DemeterFlowFailure: Error { case offline }
+private actor DemeterFlowFiat: FiatServiceProtocol {
+  func getFiat() async -> [PIExactFiatData] { [] }
+}
+private final class DemeterFlowDetails: PoolDetailsItemServiceProtocol {
+  @Published var tvl = ""
+  @Published var unavailable = false
+  @Published var details: [DetailViewModel] = []
+  var tvlTextPublisher: Published<String>.Publisher { $tvl }
+  var tvlUnavailablePublisher: Published<Bool>.Publisher { $unavailable }
+  var detailsPublisher: Published<[DetailViewModel]>.Publisher { $details }
+  func setup(with poolInfo: PoolInfo) {}
+}
+private actor DemeterFlowStakes: UserFarmsServiceProtocol {
+  var userFarms: AnyPublisher<[UserFarm], Never> { Empty(completeImmediately: false).eraseToAnyPublisher() }
+  func subscribeUserFarms(to baseAssetId: String, targetAssetId: String) async throws {}
+}
+private final class DemeterFlowRoute: PoolDetailsWireframeProtocol {
+  var shownFarms: [Farm] = []
+  func showLiquidity(
+    on controller: UIViewController?, poolInfo: PoolInfo, farms: [UserFarm],
+    type: Liquidity.TransactionLiquidityType, assetManager: AssetManagerProtocol,
+    poolsService: PoolsServiceInputProtocol?, fiatService: FiatServiceProtocol?,
+    farmingService: DemeterFarmingServiceProtocol, completionHandler: (() -> Void)?
+  ) { XCTFail("Unexpected liquidity screen") }
+  func showFarmDetails(
+    on viewController: UIViewController?, poolsService: PoolsServiceInputProtocol?,
+    fiatService: FiatServiceProtocol?, assetManager: AssetManagerProtocol,
+    farmingService: DemeterFarmingServiceProtocol, poolInfo: PoolInfo?, farm: Farm
+  ) { shownFarms.append(farm) }
+}
 @MainActor
 private final class DemeterFlowFixture {
   let coder: RuntimeCoderFactory
@@ -434,6 +641,8 @@ private final class DemeterFlowEngine: JSONRPCEngine {
   var pendingEngineRequests: [JSONRPCRequest] { [] }
   var storage: [String: String] = [:], pages: [String: [String]] = [:]
   var failure: Error?
+  var returnedKeys: ([String]) -> [String] = { $0 }
+  var beforeReply: (() -> Void)?
   private let lock = NSLock()
   private var records: [[Any]] = []
   var queries: [[Any]] {
@@ -462,13 +671,17 @@ private final class DemeterFlowEngine: JSONRPCEngine {
       value = [
         [
           "block": "0x" + String(repeating: "01", count: 32),
-          "changes": keys.map { [$0, storage[$0] as Any? ?? NSNull()] },
+          "changes": returnedKeys(keys).map { [$0, storage[$0] as Any? ?? NSNull()] },
         ]
       ]
     }
     let data = try JSONSerialization.data(withJSONObject: value)
     let decoded = try JSONDecoder().decode(T.self, from: data)
-    DispatchQueue.global().async { closure?(.success(decoded)) }
+    let beforeReply = self.beforeReply
+    DispatchQueue.global().async {
+      beforeReply?()
+      closure?(.success(decoded))
+    }
     return 1
   }
   func subscribe<P: Codable, T: Decodable>(
@@ -486,6 +699,9 @@ private final class DemeterFlowEngine: JSONRPCEngine {
   func unsubsribe(_ identifier: UInt16) throws {}
 }
 private final class DemeterFlowPools: PoolsServiceInputProtocol {
+  private let lock = NSLock()
+  private var count = 0
+  var reads: Int { lock.withLock { count } }
   var pool: PoolInfo? = PoolInfo(
     baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue,
     poolId: "pool", accountId: "fixture", totalIssuances: 10, baseAssetReserves: 100,
@@ -494,7 +710,10 @@ private final class DemeterFlowPools: PoolsServiceInputProtocol {
     .init(isPresented: true, isEnabled: true)
   }
   func loadPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? { pool }
-  func getPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? { pool }
+  func getPool(by baseAssetId: String, targetAssetId: String) async -> PoolInfo? {
+    lock.withLock { count += 1 }
+    return pool
+  }
   func getPool(by id: String) -> PoolInfo? { pool }
   func getAccountPools() -> [PoolInfo] { pool.map { [$0] } ?? [] }
   func loadAccountPools() {}
@@ -519,4 +738,245 @@ private final class DemeterFlowAssets: AssetManagerProtocol {
   func sortedAssets(_ list: [WalletAsset], onlyVisible: Bool) -> [WalletAsset] { list }
   func visibleCount() -> UInt { UInt(assets.count) }
   func setup(for accountSettings: SelectedWalletSettings) {}
+}
+
+@MainActor
+final class UserFarmsSubscriptionCoverageTests: XCTestCase {
+    private static let coder: Result<RuntimeCoderFactory, Error> = Result {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let snapshot = try RuntimeSnapshotFactory.makeOwnTypesSnapshot(chainId: PIIndexerClient.soraMainnetGenesis,
+            runtimeMetadataItem: SoraPassport.RuntimeMetadataItem(chain: PIIndexerClient.soraMainnetGenesis, version: 133, txVersion: 131,
+                metadata: Data(contentsOf: root.appendingPathComponent("Fixtures/Modernization/sora2-metadata-spec133.scale")), resolver: nil),
+            ownTypes: Data(contentsOf: root.appendingPathComponent("SoraPassport/Resources/runtime-sora.json")), dataHasher: .twox256)
+        return RuntimeCoderFactory(catalog: snapshot.typeRegistryCatalog, specVersion: 133, txVersion: 131, metadata: snapshot.metadata)
+    }
+    private var fixtures = [UserFarmSubscriptionFixture]()
+    override func tearDown() { fixtures.forEach { $0.close() }; fixtures = []; super.tearDown() }
+    private func make() throws -> UserFarmSubscriptionFixture {
+        let f = try UserFarmSubscriptionFixture(coder: Self.coder.get()); fixtures.append(f); return f
+    }
+    private func wait(_ predicate: () -> Bool) async {
+        for _ in 0..<200 { if predicate() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }; XCTAssertTrue(predicate())
+    }
+    private func listen(_ f: UserFarmSubscriptionFixture) async {
+        let stream = await f.subject!.userFarms
+        f.token = stream.receive(on: DispatchQueue.main).sink { [weak f] in f?.snapshots.append($0) }
+    }
+    func testNoSelectedAccountDoesNotOpenAStorageSubscription() async throws {
+        let f = try make(); f.account = nil
+        try await f.subscribe(); XCTAssertTrue(f.engine.params.isEmpty); XCTAssertEqual(f.connectionReads, 0)
+    }
+    func testMalformedSelectedAddressDoesNotOpenAStorageSubscription() async throws {
+        let f = try make(); let account = try XCTUnwrap(f.account)
+        f.account = AccountItem(address: "invalid address", cryptoType: account.cryptoType, networkType: account.networkType,
+                               username: account.username, publicKeyData: account.publicKeyData, settings: account.settings,
+                               order: account.order, isSelected: account.isSelected)
+        try await f.subscribe(); XCTAssertTrue(f.engine.params.isEmpty); XCTAssertEqual(f.connectionReads, 0)
+    }
+    func testSubscriptionUsesTheExactSelectedAccountStorageKey() async throws {
+        let f = try make(); try await f.subscribe()
+        let expected = try StorageKeyFactory().demeterFarmingUserInfo(identifier: f.storage.account).toHex(includePrefix: true)
+        XCTAssertEqual(f.engine.methods, [SoraPassport.RPCMethod.storageSubscribe]); XCTAssertEqual(f.engine.params, [[[expected]]])
+    }
+    func testUnavailableConnectionReturnsAnErrorInsteadOfAFakeSubscription() async throws {
+        let f = try make(); f.connectionAvailable = false
+        do { try await f.subscribe(); XCTFail("Expected unavailable connection") }
+        catch { guard case ChainRegistryError.connectionUnavailable = error else { return XCTFail("Unexpected error: \(error)") } }
+        f.subject = nil; XCTAssertTrue(f.engine.cancelled.isEmpty)
+    }
+    func testFailedSubscribePreservesTheTransportErrorWithoutRecordingAnId() async throws {
+        let f = try make(); f.engine.failure = DemeterFlowFailure.offline
+        do { try await f.subscribe(); XCTFail("Expected transport failure") }
+        catch { XCTAssertTrue(error is DemeterFlowFailure) }
+        f.subject = nil; XCTAssertTrue(f.engine.cancelled.isEmpty)
+    }
+    func testReleaseCancelsOnTheConnectionThatCreatedTheSubscription() async throws {
+        let f = try make(); try await f.subscribe(); let original = f.engine
+        let replacement = UserFarmSubscriptionEngine(); f.engine = replacement; f.subject = nil
+        await wait { original.cancelled == [1] }
+        XCTAssertTrue(replacement.cancelled.isEmpty)
+    }
+    func testSubscriptionsOnDifferentConnectionsAreEachCancelledOnce() async throws {
+        let f = try make(); try await f.subscribe(); let first = f.engine
+        let second = UserFarmSubscriptionEngine(); f.engine = second; try await f.subscribe()
+        XCTAssertEqual(first.cancelled, [1])
+        f.subject = nil; await wait { first.cancelled == [1] && second.cancelled == [1] }
+    }
+    func testRetiredConnectionCannotPublishIntoTheReplacementFeed() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let old = f.engine
+        f.engine = UserFarmSubscriptionEngine()
+        try await f.subscribe()
+        try old.emit(value: nil)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.first?.count == 1 }
+        XCTAssertEqual(f.runtimeReads, 1)
+        XCTAssertEqual(f.snapshots.count, 1)
+    }
+    func testCancelledRequestCannotReplaceTheActiveFarmFeed() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await f.subscribe()
+        }
+        do {
+            try await cancelled.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(f.engine.methods.count, 1)
+        XCTAssertTrue(f.engine.cancelled.isEmpty)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.first?.count == 1 }
+    }
+    func testRuntimeDecodingPreservesExactPooledAndRewardAmounts() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        try f.emit([f.storage.user()]); await wait { f.snapshots.count == 1 }
+        let farm = try XCTUnwrap(f.snapshots.first?.first)
+        XCTAssertEqual(farm.baseAssetId, WalletAssetId.xor.rawValue); XCTAssertEqual(farm.poolAssetId, WalletAssetId.val.rawValue)
+        XCTAssertEqual(farm.rewardAssetId, WalletAssetId.pswap.rawValue); XCTAssertTrue(farm.isFarm)
+        XCTAssertEqual(farm.pooledTokens, Decimal(string: "1.000000000000000001")); XCTAssertEqual(farm.rewards, 2)
+        XCTAssertEqual(farm.id, "\(WalletAssetId.xor.rawValue)-\(WalletAssetId.val.rawValue)-\(WalletAssetId.pswap.rawValue)")
+    }
+    func testOnlyTheRequestedBasePoolPairAndFarmRowsArePublished() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        try f.emit([f.storage.user(), f.storage.user(base: WalletAssetId.val.rawValue), f.storage.user(pool: WalletAssetId.pswap.rawValue), f.storage.user(isFarm: false)])
+        await wait { f.snapshots.count == 1 }; XCTAssertEqual(f.snapshots[0].count, 1)
+        XCTAssertEqual(f.snapshots[0][0].poolAssetId, WalletAssetId.val.rawValue)
+    }
+    func testAnEmptyOnChainFarmListPublishesAnEmptySnapshot() async throws {
+        let f = try make(); await listen(f); try await f.subscribe(); try f.emit([])
+        await wait { f.snapshots.count == 1 }; XCTAssertTrue(f.snapshots[0].isEmpty)
+    }
+    func testAbsentStorageValueDecodesTheRuntimeFallback() async throws {
+        let f = try make(); await listen(f); try await f.subscribe(); try f.engine.emit(value: nil)
+        await wait { f.snapshots.count == 1 }; XCTAssertTrue(f.snapshots[0].isEmpty)
+    }
+    func testMissingMalformedOrRepeatedRowsCannotClearAnExistingFarm() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let key = try XCTUnwrap(f.engine.params.first?.first?.first)
+        try f.emit([f.storage.user()])
+        await wait { f.snapshots.count == 1 }
+        try f.engine.emit(changes: [])
+        try f.engine.emit(changes: [["0x00", NSNull()]])
+        try f.engine.emit(changes: [[key, "not-hex"]])
+        try f.engine.emit(changes: [[key, NSNull()], [key, "0x00"]])
+        let valid = try f.storage.encode([f.storage.user()], at: .demeterFarmingUserInfo)
+        try f.engine.emit(changes: [["0x00", NSNull()], [key, valid]])
+        await wait { f.snapshots.count == 2 }
+        XCTAssertEqual(f.snapshots.map(\.count), [1, 1])
+        XCTAssertEqual(f.runtimeReads, 2)
+    }
+    func testBurstsKeepOneWaitingAccountSnapshotWhileRuntimeIsBusy() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let gate = BlockOperation {}
+        f.runtimeGate = gate
+        defer { if !gate.isFinished { gate.start() } }
+        try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }
+        for _ in 0..<12 { try f.engine.emit(value: nil) }
+        try f.emit([f.storage.user(), f.storage.user()])
+        gate.start()
+        await wait { f.snapshots.last?.count == 2 }
+        XCTAssertEqual(f.snapshots.map(\.count), [1, 2])
+        XCTAssertEqual(f.runtimeReads, 2)
+    }
+    func testAccountChangeDuringDecodeCannotPublishThePreviousAccountsFarms() async throws {
+        let f = try make(); await listen(f); try await f.subscribe()
+        let gate = BlockOperation {}
+        f.runtimeGate = gate
+        try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }
+        let rechecked = expectation(description: "selection rechecked after decoding")
+        f.onNoAccount = { rechecked.fulfill() }
+        f.account = nil
+        gate.start()
+        await fulfillment(of: [rechecked], timeout: 3)
+        XCTAssertTrue(f.snapshots.isEmpty)
+    }
+    func testMissingRuntimeCannotCrashOrPublishAnInventedSnapshot() async throws {
+        let f = try make(); f.runtimeAvailable = false; await listen(f); try await f.subscribe(); try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }; try? await Task.sleep(nanoseconds: 50_000_000); XCTAssertTrue(f.snapshots.isEmpty)
+        f.runtimeAvailable = true; try f.emit([f.storage.user()]); await wait { f.snapshots.count == 1 }
+    }
+    func testRuntimeFactoryFailureCanRecoverOnTheNextValidUpdate() async throws {
+        let f = try make(); f.runtimeFailure = DemeterFlowFailure.offline; await listen(f); try await f.subscribe(); try f.emit([f.storage.user()])
+        await wait { f.runtimeReads == 1 }; try? await Task.sleep(nanoseconds: 50_000_000); XCTAssertTrue(f.snapshots.isEmpty)
+        f.runtimeFailure = nil; try f.emit([f.storage.user()]); await wait { f.snapshots.count == 1 }
+    }
+    func testMalformedScaleCannotReplaceTheLastValidFarmSnapshot() async throws {
+        let f = try make(); await listen(f); try await f.subscribe(); try f.emit([f.storage.user()]); await wait { f.snapshots.count == 1 }
+        try f.engine.emit(value: "0xffff"); await wait { f.runtimeReads == 2 }; try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(f.snapshots.count, 1); XCTAssertEqual(f.snapshots[0].count, 1)
+        try f.emit([]); await wait { f.snapshots.count == 2 }; XCTAssertTrue(f.snapshots[1].isEmpty)
+    }
+    func testTransportFailureDoesNotInventAnEmptyPortfolioAndNextUpdateStillWorks() async throws {
+        let f = try make(); await listen(f); try await f.subscribe(); f.engine.failures[1]?(DemeterFlowFailure.offline, false)
+        XCTAssertTrue(f.snapshots.isEmpty); try f.emit([f.storage.user()]); await wait { f.snapshots.count == 1 }
+    }
+}
+
+@MainActor
+private final class UserFarmSubscriptionFixture {
+    let storage: DemeterFlowFixture
+    var engine = UserFarmSubscriptionEngine()
+    var account: AccountItem?
+    var subject: UserFarmsService?
+    var token: AnyCancellable?
+    var snapshots = [[UserFarm]]()
+    var runtimeAvailable = true, connectionAvailable = true
+    var runtimeGate: Operation?
+    var onNoAccount: (() -> Void)?
+    var runtimeFailure: Error?
+    var runtimeReads = 0, connectionReads = 0
+    init(coder: RuntimeCoderFactory) throws {
+        storage = try DemeterFlowFixture(coder: coder, prices: [:])
+        let address = try SS58AddressFactory().address(fromAccountId: storage.account, type: 69)
+        account = AccountItem(address: address, cryptoType: .sr25519, networkType: 69, username: "Public farm fixture", publicKeyData: storage.account,
+                              settings: AccountSettings(visibleAssetIds: [], orderedAssetIds: []), order: 0, isSelected: true)
+        subject = UserFarmsService(selectedAccount: { [weak self] in
+            guard let account = self?.account else { self?.onNoAccount?(); return nil }
+            return account
+        }, connection: { [weak self] in
+            guard let self else { return nil }; self.connectionReads += 1
+            return self.connectionAvailable ? self.engine : nil
+        }, runtimeOperation: { [weak self] in
+            guard let self else { return nil }; self.runtimeReads += 1; guard self.runtimeAvailable else { return nil }
+            let op = BaseOperation<RuntimeCoderFactoryProtocol>()
+            if let gate = self.runtimeGate { op.addDependency(gate) }
+            if let failure = self.runtimeFailure { op.result = .failure(failure) } else { op.result = .success(self.storage.coder) }
+            return op
+        })
+    }
+    func subscribe() async throws { try await subject!.subscribeUserFarms(to: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue) }
+    func emit(_ rows: [[String: Any]]) throws { try engine.emit(value: storage.encode(rows, at: .demeterFarmingUserInfo)) }
+    func close() { token = nil; subject = nil }
+}
+private final class UserFarmSubscriptionEngine: JSONRPCEngine {
+    var url: URL?
+    var pendingEngineRequests: [JSONRPCRequest] { [] }
+    var methods = [String](), params = [[[String]]](), cancelled = [UInt16]()
+    var callbacks = [UInt16: (Data) throws -> Void](), failures = [UInt16: (Error, Bool) -> Void]()
+    var failure: Error?
+    func callMethod<P: Codable, T: Decodable>(_ method: String, params: P?, options: JSONRPCOptions, completion closure: ((Result<T, Error>) -> Void)?) throws -> UInt16 {
+        XCTFail("Unexpected RPC instead of storage subscription"); throw DemeterFlowFailure.offline
+    }
+    func subscribe<P: Codable, T: Decodable>(_ method: String, params: P?, updateClosure: @escaping (T) -> Void, failureClosure: @escaping (Error, Bool) -> Void) throws -> UInt16 {
+        if let failure { throw failure }; methods.append(method)
+        self.params.append(try JSONDecoder().decode([[String]].self, from: JSONEncoder().encode(params)))
+        let id = UInt16(methods.count); callbacks[id] = { try updateClosure(JSONDecoder().decode(T.self, from: $0)) }; failures[id] = failureClosure
+        return id
+    }
+    func emit(value: String?) throws { try emit(changes: [[params[0][0][0], value ?? NSNull()]]) }
+    func emit(changes: [[Any]]) throws {
+        let hash = "0x" + String(repeating: "01", count: 32)
+        let data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "state_storage", "params": ["subscription": "1", "result": ["block": hash, "changes": changes]]])
+        try callbacks[1]?(data)
+    }
+    func cancelForIdentifier(_ identifier: UInt16) { cancelled.append(identifier) }
+    func generateRequestId() -> UInt16 { 1 }
+    func addSubscription(_ subscription: JSONRPCSubscribing) {}
+    func reconnect(url: URL) {}
+    func connectIfNeeded() {}
+    func disconnectIfNeeded() {}
+    func unsubsribe(_ subscriptionId: UInt16) throws { cancelForIdentifier(subscriptionId) }
 }

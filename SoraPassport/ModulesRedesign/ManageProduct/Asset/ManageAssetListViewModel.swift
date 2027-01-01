@@ -32,9 +32,11 @@ final class ManageAssetListViewModel {
     var dismiss: ((Bool) -> Void)?
     var updateHandler: ((UpdatedSection) -> Void)?
 
+    private var search = AssetListSearch()
     var assetItems: [AssetListItem] = [] {
         didSet {
-            filterAssetList(with: normalizedQuery)
+            search = AssetListSearch(assetItems)
+            filterAssetList()
         }
     }
 
@@ -50,31 +52,32 @@ final class ManageAssetListViewModel {
         }
     }
 
-    var priceInfo: PriceInfo? {
-        didSet {
-            let fiatData = priceInfo?.fiatData ?? []
-            let marketCapInfo = priceInfo?.marketCapInfo ?? []
-            
-            assetItems.forEach { item in
-                // No value is worked out from a balance that was not read.
-                guard !item.balanceUnavailable else { return }
-                
-                let fiatText = FiatTextBuilder().build(fiatData: fiatData, amount: item.balance, assetId: item.assetInfo.assetId)
-                
-                let priceDelta = marketCapInfo.first(where: { $0.assetId == item.assetInfo.assetId })?.hourDelta
-                
-                item.assetViewModel.fiatText = fiatText
-                item.assetViewModel.deltaPriceText = priceDelta.priceDeltaAttributedText()
-            }
-            
-            DispatchQueue.main.async {
-                self.reloadItems?(self.isActiveSearch ? self.filteredAssetItems : self.assetItems)
-            }
+    private var fiatText = FiatTextBuilder(fiatData: [])
+    private var deltas: [String: Decimal] = [:]
+    private var priceTask: Task<Void, Never>?
+
+    @MainActor
+    func updatePrices(_ prices: PriceInfo) {
+        guard !isClosed else { return }
+        // These rows have no place to show the age of a saved quote.
+        let current = prices.pricesAsOf == nil ? prices : nil
+        fiatText = FiatTextBuilder(fiatData: current?.fiatData ?? [])
+        deltas = current?.marketCapInfo.reduce(into: [:]) { $0[$1.assetId] = $1.hourDelta } ?? [:]
+        applyPrices(to: assetItems)
+        reloadItems?(isActiveSearch ? filteredAssetItems : assetItems)
+    }
+
+    private func applyPrices(to items: [AssetListItem]) {
+        for item in items where !item.balanceUnavailable {
+            let id = item.assetInfo.identifier
+            item.assetViewModel.fiatText = fiatText.build(amount: item.balance, assetId: id)
+            item.assetViewModel.deltaPriceText = deltas[id].priceDeltaAttributedText()
         }
     }
 
     var mode: WalletViewMode = .view {
         didSet {
+            guard !isClosed else { return }
             if mode == .view {
                 saveUpdates()
             }
@@ -91,16 +94,20 @@ final class ManageAssetListViewModel {
 
     var isActiveSearch: Bool = false {
         didSet {
+            guard oldValue != isActiveSearch else { return }
             setupTableViewItems(with: isActiveSearch ? filteredAssetItems : assetItems)
         }
     }
 
-    private var normalizedQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    var searchText: String = "" {
-        didSet { filterAssetList(with: normalizedQuery) }
+    private var normalizedQuery = ""
+    var searchText = "" {
+        didSet {
+            guard !isClosed else { return }
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard query != normalizedQuery else { return }
+            normalizedQuery = query
+            filterAssetList()
+        }
     }
 
     weak var assetManager: AssetManagerProtocol?
@@ -121,6 +128,23 @@ final class ManageAssetListViewModel {
     private let farmingService: DemeterFarmingServiceProtocol
     private var marketCapService: MarketCapServiceProtocol
     private let priceInfoService: PriceInfoServiceProtocol
+    /// The Polkaswap token blacklist this list follows, also when it changes while the list is open.
+    var assetBlacklist: AssetBlacklistStoring = AssetBlacklistStore.shared
+    private var blacklistObserver: NSObjectProtocol?
+    private var isClosed = false
+
+    deinit { stopObserving() }
+
+    private func stopObserving() {
+        isClosed = true
+        priceTask?.cancel()
+        priceTask = nil
+        if let blacklistObserver {
+            assetsProvider?.remove(observer: self)
+            NotificationCenter.default.removeObserver(blacklistObserver)
+            self.blacklistObserver = nil
+        }
+    }
 
     init(assetViewModelFactory: AssetViewModelFactory,
          fiatService: FiatServiceProtocol,
@@ -168,19 +192,28 @@ extension ManageAssetListViewModel: ManageAssetListViewModelProtocol {
     }
 
     func viewDidLoad() {
+        guard !isClosed, blacklistObserver == nil else { return }
         setupNavigationBar?(mode)
-        
-        let ids = (assetManager?.getAssetList() ?? []).map { $0.identifier }
-        let balanceData = assetsProvider?.getBalances(with: ids) ?? []
-
-        Task { @MainActor [weak self] in
-            await self?.items(with: balanceData)
-        }
-
         assetsProvider?.add(observer: self)
+        blacklistObserver = NotificationCenter.default.addObserver(
+            forName: AssetBlacklistStore.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.loadRows()
+        }
+        loadRows()
+    }
+
+    private func loadRows() {
+        Task { @MainActor [weak self] in
+            self?.updateRows()
+        }
     }
     
     func viewdismissed() {
+        guard !isClosed else { return }
+        stopObserving()
         updateHandler?(.assets)
     }
 }
@@ -188,105 +221,150 @@ extension ManageAssetListViewModel: ManageAssetListViewModelProtocol {
 extension ManageAssetListViewModel: AssetProviderObserverProtocol {
     func processBalance(data: [BalanceData]) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            let ids = (self.assetManager?.getAssetList() ?? []).map { $0.identifier }
-            await self.items(with: data.filter { ids.contains($0.identifier) })
+            self?.updateRows(with: data)
         }
     }
 }
 
 extension ManageAssetListViewModel {
-    /// The list that is saved after editing: the rows as edited, then every
-    /// asset of the wallet that had no row (its balance had not arrived
-    /// when the list was built). Saving only the rows would take such an
-    /// asset out of the wallet until the next start.
+    /// Only favorites and order come from the editor. Keep the latest catalog's
+    /// membership and metadata, including assets whose balances have not arrived.
     static func listToSave(edited: [AssetInfo], current: [AssetInfo]) -> [AssetInfo] {
-        let editedIds = Set(edited.map(\.identifier))
-        return edited + current.filter { !editedIds.contains($0.identifier) }
+        guard !edited.isEmpty else { return current }
+        let selection = AssetManager.savedSelection(for: edited, keeping: nil)
+        let settings = AccountSettings(visibleAssetIds: selection.visible, orderedAssetIds: selection.ordered)
+        return AssetManager.arrangedAssets(current, settings: settings)
+    }
+
+    /// The rows of the full asset list under the Polkaswap token blacklist. A blacklisted
+    /// asset the wallet holds (free plus reserved, even if none of it can be spent now), or
+    /// whose balance could not be read, keeps its row, marked hidden: this list is where such
+    /// funds stay in view, can be opened and sent away. One with a known zero balance is not
+    /// listed. Other rows are left as they are.
+    static func applyingBlacklist(_ items: [AssetListItem], blacklist: AssetBlacklist) -> [AssetListItem] {
+        items.compactMap { item in
+            let assetId = item.assetInfo.assetId
+            guard blacklist.hides(assetId: assetId) else {
+                return item
+            }
+            guard blacklist.keepsRow(assetId: assetId, balance: item.owned,
+                                     balanceUnavailable: item.balanceUnavailable) else {
+                return nil
+            }
+            item.markHiddenByBlacklist()
+            return item
+        }
     }
 }
 
 private extension ManageAssetListViewModel {
     @MainActor
-    func items(with balanceItems: [BalanceData]) async {
-        let fiatData = priceInfo?.fiatData ?? []
-        let marketCapInfo = priceInfo?.marketCapInfo ?? []
-        
+    func updateRows(with delivered: [BalanceData]? = nil) {
+        guard !isClosed else { return }
+        priceTask?.cancel()
+        priceTask = nil
+        let ids = (assetManager?.getAssetList() ?? []).map(\.identifier)
+        let balanceItems: [BalanceData]
+        if let delivered {
+            let listed = Set(ids)
+            balanceItems = delivered.filter { listed.contains($0.identifier) }
+        } else {
+            balanceItems = assetsProvider?.getBalances(with: ids) ?? []
+        }
         let mode = self.mode
         let factory = assetViewModelFactory
-        let ids = (assetManager?.getAssetList() ?? []).map { $0.identifier }
         // An asset whose balance could not be read keeps its row. Leaving
         // it out would also drop it from the list that is saved after
         // editing.
-        let items = factory.assetListItems(
+        let rows = factory.assetListItems(
             assetIds: ids,
             balances: balanceItems,
             unavailable: assetsProvider?.unavailableBalanceAssetIds(among: ids) ?? [],
             mode: mode
         ) { balance, assetInfo in
-            factory.createAssetViewModel(with: balance,
-                                         assetInfo: assetInfo,
-                                         fiatData: fiatData,
-                                         mode: mode,
-                                         priceDelta: marketCapInfo.first(where: { $0.assetId == balance.identifier })?.hourDelta)
+            factory.createAssetViewModel(with: balance, assetInfo: assetInfo, fiatData: [], mode: mode)
         }
-        items.forEach { item in
-            let assetInfo = item.assetInfo
-            item.assetHandler = { [weak self] identifier in
-                self?.showAssetDetails(with: assetInfo)
+        let items = Self.applyingBlacklist(rows, blacklist: assetBlacklist.current())
+        applyPrices(to: items)
+        var favorites: [AssetListItem] = []
+        var others: [AssetListItem] = []
+        var assetIds: [String] = []
+        for item in items {
+            let id = item.assetInfo.identifier
+            item.assetHandler = { [weak self, weak item] identifier in
+                guard let self, !self.isClosed, let item, identifier == id,
+                      item.assetInfo.identifier == id else { return }
+                guard self.isDisplayed(item) else { return }
+                self.showAssetDetails(with: item.assetInfo)
             }
-            
-            item.favoriteHandle = { item in
-                item.assetInfo.visible = !item.assetInfo.visible
-            }
-        }
-        assetItems = items.sorted { $0.assetViewModel.isFavorite && !$1.assetViewModel.isFavorite }
 
-        let assetIds = balanceItems.map { $0.identifier }
-        priceInfo = await priceInfoService.getPriceInfo(for: assetIds)
+            item.favoriteHandle = { item in
+                guard item.canFavorite else { return }
+                item.assetInfo.visible.toggle()
+            }
+            if !item.balanceUnavailable { assetIds.append(id) }
+            if item.assetViewModel.isFavorite { favorites.append(item) } else { others.append(item) }
+        }
+        favorites.append(contentsOf: others)
+        assetItems = favorites
+
+        guard !isClosed, !assetIds.isEmpty else { return }
+        priceTask = Task { @MainActor [weak self, priceInfoService, assetIds] in
+            guard !Task.isCancelled else { return }
+            let prices = await priceInfoService.getPriceInfo(for: assetIds)
+            guard !Task.isCancelled else { return }
+            self?.updatePrices(prices)
+        }
     }
 
-    func filterAssetList(with query: String) {
-        filteredAssetItems = query.isEmpty ? assetItems : assetItems.filter { item in
-            return item.assetInfo.assetId.lowercased().contains(query) ||
-            item.assetInfo.symbol.lowercased().contains(query) ||
-            item.assetViewModel.title.lowercased().contains(query)
-        }
+    func filterAssetList() {
+        filteredAssetItems = search.results(for: normalizedQuery, picker: false)
     }
 
     func saveUpdates() {
-        let assetInfos = self.assetItems.map({ $0.assetInfo })
-        assetManager?.saveAssetList(
-            Self.listToSave(edited: assetInfos, current: assetManager?.getAssetList() ?? [])
-        )
+        guard let assetManager, let current = assetManager.getAssetList() else { return }
+        assetManager.saveAssetList(Self.listToSave(edited: assetItems.map { $0.assetInfo }, current: current))
     }
     
+    // Reserved funds and unread balances must remain visible even with zeros collapsed.
+    func isZeroBalanceRow(_ item: AssetListItem) -> Bool {
+        !item.assetInfo.visible && item.owned.isZero && !item.balanceUnavailable &&
+            WalletAssetId(rawValue: item.assetInfo.assetId) == nil
+    }
+
+    func isDisplayed(_ item: AssetListItem) -> Bool {
+        if isActiveSearch { return filteredAssetItems.contains { $0 === item } }
+        if mode != .edit && !isNeedZeroBalance && isZeroBalanceRow(item) { return false }
+        return assetItems.contains { $0 === item }
+    }
+
     func setupTableViewItems(with items: [AssetListItem]) {
+        guard !isClosed else { return }
         if mode == .edit || isActiveSearch {
             setupItems?(items)
             return
         }
 
-        // An asset whose balance could not be read is not a zero balance:
-        // it is never put behind "show zero balances".
-        let aboveZero = items.filter { WalletAssetId(rawValue: $0.assetInfo.assetId) != nil || $0.assetInfo.visible || !$0.balance.isZero || $0.balanceUnavailable }
-        let underZero = items.filter { WalletAssetId(rawValue: $0.assetInfo.assetId) == nil && !$0.assetInfo.visible && $0.balance.isZero && !$0.balanceUnavailable }
-        var resultItems: [SoramitsuTableViewItemProtocol] = aboveZero
-        
-        if aboveZero.count < items.count, underZero.count > 0 {
+        var resultItems: [SoramitsuTableViewItemProtocol] = []
+        var zeroBalances: [AssetListItem] = []
+        for item in items {
+            if !isZeroBalanceRow(item) {
+                resultItems.append(item)
+            } else if isNeedZeroBalance {
+                zeroBalances.append(item)
+            }
+        }
+
+        if resultItems.count < items.count {
             let zeroItem = ZeroBalanceItem(isShown: isNeedZeroBalance)
 
             zeroItem.buttonHandler = { [weak self] in
-                guard let self = self else { return }
-                self.isNeedZeroBalance = !self.isNeedZeroBalance
-                self.reloadItems?([zeroItem])
+                guard let self, !self.isClosed else { return }
+                self.isNeedZeroBalance.toggle()
             }
 
             resultItems.append(zeroItem)
-        }
-        
-        if isNeedZeroBalance {
-            resultItems.append(contentsOf: underZero)
+            resultItems.append(contentsOf: zeroBalances)
         }
 
         setupItems?(resultItems)

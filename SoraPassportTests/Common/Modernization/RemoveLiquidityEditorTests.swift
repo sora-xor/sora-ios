@@ -47,6 +47,37 @@ import XCTest
     f.model.reviewButtonTapped()
     XCTAssertTrue(f.routes.removalReviews.isEmpty)
   }
+  func testMovingFocusWithoutEditingKeepsThePendingFee() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    f.model.updateDetails()
+    f.model.focusedField = .two
+    await wait { f.view.enabled }
+    f.model.reviewButtonTapped()
+    XCTAssertEqual(f.routes.removalReviews.first?.4, 1)
+  }
+  func testUnavailableFeeBalanceBlocksReviewUntilReadAgain() async {
+    let f = make()
+    await ready(f)
+    f.balances.unavailable = [f.xor]
+    f.model.reviewButtonTapped()
+    XCTAssertFalse(f.view.enabled)
+    XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    f.balances.unavailable = []
+    f.model.processBalance(data: [])
+    XCTAssertTrue(f.view.enabled)
+  }
+  func testProviderNotificationUpdatesReviewOnMainThread() async {
+    let f = make()
+    await ready(f)
+    f.model.debouncer.cancel()
+    let model = f.model
+    f.balances.values[f.xor] = 0
+    await Task.detached { model.processBalance(data: []) }.value
+    await wait { !f.view.enabled }
+    XCTAssertTrue(f.view.buttonUpdatedOnMain)
+  }
   func testReviewCarriesExactRemovalAmountsAndFee() async {
     let f = make()
     await ready(f)
@@ -196,6 +227,27 @@ import XCTest
     XCTAssertEqual(f.model.inputedSecondAmount, 0)
     XCTAssertFalse(f.view.enabled)
   }
+  func testUnknownOrNegativeStakeCannotBeOfferedForWithdrawal() async {
+    for stake: Decimal? in [nil, -1] {
+      let f = make()
+      f.pools.pool = RemovalEditorFixture.pool(staked: 1)
+      f.pools.pool?.farms[0].pooledTokens = stake
+      f.model.viewDidLoad()
+      await wait { f.model.poolInfo != nil }
+      f.model.didSelect(variant: 1)
+      XCTAssertEqual(f.model.inputedFirstAmount, 0)
+      XCTAssertEqual(f.model.inputedSecondAmount, 0)
+      XCTAssertFalse(f.view.enabled)
+    }
+  }
+  func testMaxUsesTheRefreshedStakeImmediately() async {
+    let f = make()
+    await ready(f)
+    f.model.poolInfo = RemovalEditorFixture.pool(staked: 4)
+    f.model.didSelect(variant: 1)
+    XCTAssertEqual(f.model.inputedFirstAmount, 10)
+    XCTAssertEqual(f.model.inputedSecondAmount, 20)
+  }
   func testPoolReadFailureLeavesReviewDisabled() async {
     let f = make()
     f.pools.error = NSError(domain: "fixture", code: 1)
@@ -232,6 +284,27 @@ import XCTest
     f.model.choiсeBaseAssetButtonTapped()
     XCTAssertEqual(f.routes.assetLists.first, [f.xor, WalletAssetId.xstusd.rawValue])
   }
+  func testBasePickerOffersTheBaseOfEveryDEX() {
+    let f = make()
+    f.dexBases = [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor, "0xunlisted"]
+    f.model.choiсeBaseAssetButtonTapped()
+    XCTAssertEqual(f.routes.assetLists.last, [f.xor, WalletAssetId.xstusd.rawValue, WalletAssetId.kusd.rawValue, f.vxor])
+    f.model.secondAssetId = WalletAssetId.kusd.rawValue
+    f.model.choiсeBaseAssetButtonTapped()
+    XCTAssertEqual(f.routes.assetLists.last, [f.xor, WalletAssetId.xstusd.rawValue, f.vxor])
+  }
+  func testKusdPoolOpensWithItsOwnPairAndShare() async {
+    let f = make()
+    f.initialPool = RemovalEditorFixture.pool(base: WalletAssetId.kusd.rawValue)
+    f.pools.pool = f.initialPool
+    f.model.viewDidLoad()
+    await wait { f.model.poolInfo != nil }
+    XCTAssertEqual(f.model.firstAssetId, WalletAssetId.kusd.rawValue)
+    XCTAssertEqual(f.model.secondAssetId, f.val)
+    f.model.didSelect(variant: 1)
+    XCTAssertEqual(f.model.inputedFirstAmount, 50)
+    XCTAssertEqual(f.model.inputedSecondAmount, 100)
+  }
   func testBasePickerAppliesTheChosenIdentifier() {
     let f = make()
     f.model.choiсeBaseAssetButtonTapped()
@@ -267,21 +340,24 @@ import XCTest
   }
 }
 @MainActor private final class RemovalEditorFixture {
+  var initialPool = RemovalEditorFixture.pool()
   let xor = WalletAssetId.xor.rawValue, val = WalletAssetId.val.rawValue
+  let vxor = "0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361"
+  var dexBases = [WalletAssetId.xor.rawValue, WalletAssetId.xstusd.rawValue]
   let assets = RemovalEditorAssets(), balances = RemovalEditorBalances(),
     routes = RemovalEditorRoutes(), view = RemovalEditorView(), fiat = RemovalEditorFiat(),
     market = RemovalEditorMarket(), pools = RemovalEditorPools(),
     network = WalletNetworkOperationFactoryProtocolMock(), farms = RemovalEditorFarms()
   lazy var model: RemoveLiquidityViewModel = {
     let m = RemoveLiquidityViewModel(
-      wireframe: routes, poolInfo: Self.pool(), farms: [], apyService: nil, fiatService: fiat,
+      wireframe: routes, poolInfo: initialPool, farms: [], apyService: nil, fiatService: fiat,
       poolsService: pools, assetManager: assets,
       detailsFactory: DetailViewModelFactory(assetManager: assets),
       providerFactory: BalanceProviderFactory(
         accountId: "fixture", cacheFacade: CoreDataCacheFacade.shared,
         networkOperationFactory: network, identifierFactory: SingleProviderIdentifierFactory()),
       operationFactory: network, assetsProvider: balances, farmingService: farms,
-      marketCapService: market)
+      marketCapService: market, dexBaseAssetIds: { [unowned self] in dexBases })
     m.view = view
     return m
   }()
@@ -305,6 +381,10 @@ import XCTest
   }
 }
 private final class RemovalEditorBalances: AssetProviderProtocol {
+  var unavailable: Set<String> = []
+  func unavailableBalanceAssetIds(among assetIds: [String]) -> Set<String> {
+    unavailable.intersection(assetIds)
+  }
   var values: [String: Decimal] = [
     WalletAssetId.xor.rawValue: 10, WalletAssetId.val.rawValue: 20,
     WalletAssetId.pswap.rawValue: 30,
@@ -320,7 +400,9 @@ private final class RemovalEditorBalances: AssetProviderProtocol {
 }
 
 private actor RemovalEditorFiat: FiatServiceProtocol {
-  func getFiat() async -> [PIExactFiatData] { [] }
+  var values = [PIExactFiatData]()
+  func set(_ values: [PIExactFiatData]) { self.values = values }
+  func getFiat() async -> [PIExactFiatData] { values }
 }
 private final class RemovalEditorMarket: MarketCapServiceProtocol {
   func getMarketCap(for assets: [String]) async -> Set<MarketCapInfo> { [] }
@@ -334,8 +416,9 @@ private final class RemovalEditorView: UIViewController, LiquidityViewProtocol {
   func updateSecondAsset(balance: String) {}
   func updateFirstAsset(symbol: String, image: UIImage?) {}
   func updateSecondAsset(symbol: String, image: UIImage?) {}
-  func updateFirstAsset(fiatText: String) {}
-  func updateSecondAsset(fiatText: String) {}
+  var firstFiat = "", secondFiat = ""
+  func updateFirstAsset(fiatText: String) { firstFiat = fiatText }
+  func updateSecondAsset(fiatText: String) { secondFiat = fiatText }
   func updateFirstAsset(
     state: InputFieldState, amountColor: SoramitsuColor, fiatColor: SoramitsuColor
   ) {}
@@ -347,7 +430,11 @@ private final class RemovalEditorView: UIViewController, LiquidityViewProtocol {
   func updateMiddleButton(isEnabled: Bool) {}
   func set(firstAmountText: String) { firstText = firstAmountText }
   func set(secondAmountText: String) { secondText = secondAmountText }
-  func setupButton(isEnabled: Bool) { enabled = isEnabled }
+  var buttonUpdatedOnMain = true
+  func setupButton(isEnabled: Bool) {
+    buttonUpdatedOnMain = buttonUpdatedOnMain && Thread.isMainThread
+    enabled = isEnabled
+  }
   func setAccessoryView(isHidden: Bool) {}
   func setupMarketButton(isLoadingState: Bool) { marketLoading = isLoadingState }
   func focus(field: FocusedField) { focused = field }
@@ -358,6 +445,14 @@ private final class RemovalEditorView: UIViewController, LiquidityViewProtocol {
 }
 
 private final class RemovalEditorRoutes: LiquidityWireframeProtocol {
+  var alerts = [(String?, String?, String?, ControllerBackedProtocol?)]()
+  var slippage: PolkaswapSlippage?, slippageNavigation: UINavigationController?
+  var slippageCompletion: ((PolkaswapSlippage) -> Void)?
+  var feeChanged: (() -> Void)?, submittedType: TransactionType?
+  func present(message: String?, title: String?, closeAction: String?, from view: ControllerBackedProtocol?) {
+    alerts.append((message, title, closeAction, view))
+  }
+
   var assetLists = [[String]](), assetCompletion: ((String) -> Void)?,
     reviews = [(String, String, Decimal, Decimal, Decimal)](),
     supplyReviews = [(String, String, Decimal, Decimal, Decimal)](),
@@ -380,7 +475,7 @@ private final class RemovalEditorRoutes: LiquidityWireframeProtocol {
     on controller: UINavigationController?,
     currentLocale: PolkaswapSlippage,
     completion: @escaping (PolkaswapSlippage) -> Void
-  ) {}
+  ) { slippage = currentLocale; slippageNavigation = controller; slippageCompletion = completion }
 
   func showChoiсeMarket(
     on controller: UINavigationController?,
@@ -404,7 +499,7 @@ private final class RemovalEditorRoutes: LiquidityWireframeProtocol {
     fee: Decimal,
     operationFactory: WalletNetworkOperationFactoryProtocol,
     feeChangeHandler: @escaping () -> Void
-  ) { supplyReviews.append((baseAssetId, targetAssetId, firstAssetAmount, secondAssetAmount, fee)) }
+  ) { supplyReviews.append((baseAssetId, targetAssetId, firstAssetAmount, secondAssetAmount, fee)); feeChanged = feeChangeHandler; submittedType = transactionType }
 
   func showRemoveLiquidityConfirmation(
     on controller: UINavigationController?,
@@ -420,6 +515,7 @@ private final class RemovalEditorRoutes: LiquidityWireframeProtocol {
     feeChangeHandler: @escaping () -> Void,
     completionHandler: (() -> Void)?
   ) {
+    feeChanged = feeChangeHandler
     removalReviews.append(
       (poolInfo.baseAssetId, poolInfo.targetAssetId, firstAssetAmount, secondAssetAmount, fee))
   }
@@ -477,7 +573,8 @@ private final class RemovalEditorAssets: AssetManagerProtocol {
   let assets = [
     (WalletAssetId.xor.rawValue, "XOR"), (WalletAssetId.val.rawValue, "VAL"),
     (WalletAssetId.kxor, "KXOR"),
-    (WalletAssetId.xstusd.rawValue, "XSTUSD"),
+    (WalletAssetId.xstusd.rawValue, "XSTUSD"), (WalletAssetId.kusd.rawValue, "KUSD"),
+    ("0x006a271832f44c93bd8692584d85415f0f3dccef9748fecd129442c8edcb4361", "VXOR"),
   ].map {
     AssetInfo(
       id: $0.0, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
@@ -512,4 +609,109 @@ private final class RemovalEditorFarms: DemeterFarmingServiceProtocol {
   func getSingleSidedXorFarmedPools(completion: @escaping ([UserFarmInfo]) -> Void) {
     completion([])
   }
+}
+
+@MainActor final class RemoveLiquidityBoundaryCoverageTests: XCTestCase {
+    private func wait(_ condition: () -> Bool) async {
+        for _ in 0..<200 { if condition() { return }; try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(condition())
+    }
+    private func make(base: String = WalletAssetId.xor.rawValue, target: String = WalletAssetId.val.rawValue) -> RemovalEditorFixture {
+        let f = RemovalEditorFixture()
+        f.initialPool = PoolInfo(baseAssetId: base, targetAssetId: target, poolId: "public-pool", accountId: "public-account",
+            baseAssetPooledByAccount: 50, targetAssetPooledByAccount: 100, baseAssetPooledTotal: 100, targetAssetPooledTotal: 200,
+            totalIssuances: 10, baseAssetReserves: 100, targetAssetReserves: 200, accountPoolBalance: 5)
+        f.pools.pool = f.initialPool
+        f.balances.values[WalletAssetId.xstusd.rawValue] = 20
+        return f
+    }
+    private func ready(_ f: RemovalEditorFixture) async {
+        f.model.viewDidLoad(); await wait { f.model.poolInfo != nil }
+        f.model.inputedFirstAmount = 2; f.model.inputedSecondAmount = 4
+        f.model.updateDetails(); await wait { f.view.enabled }
+    }
+    func testInformationActionPresentsRemovalExplanation() {
+        let f = make(); f.model.infoButtonTapped()
+        XCTAssertEqual(f.routes.alerts.first?.0, R.string.localizable.removeLiquidityInfoText())
+        XCTAssertEqual(f.routes.alerts.first?.1, R.string.localizable.removeLiquidityTitle())
+        XCTAssertTrue(f.routes.alerts.first?.3?.controller === f.view)
+    }
+    func testAPYInformationExplainsTheEstimate() {
+        let f = make(); f.model.apyInfoButtonTapped()
+        XCTAssertEqual(f.routes.alerts.first?.0, R.string.localizable.polkaswapSbApyInfo())
+        XCTAssertEqual(f.routes.alerts.first?.2, R.string.localizable.commonOk())
+    }
+    func testSlippagePickerAppliesSelectionAndInvalidatesFee() async {
+        let f = make(); await ready(f)
+        let nav = UINavigationController(rootViewController: f.view)
+        f.model.changeSlippageTolerance()
+        XCTAssertTrue(f.routes.slippageNavigation === nav)
+        XCTAssertEqual(f.routes.slippage, .defaultValue)
+        f.routes.slippageCompletion?(PolkaswapSlippage(basisPoints: 125)!)
+        XCTAssertEqual(f.model.slippageTolerance.basisPoints, 125)
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    }
+    func testNonXORPairUsesSeparateFeeBalanceAtExactBoundary() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values[f.xor] = 1
+        f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.removalReviews.count, 1)
+    }
+    func testNonXORPairCannotUseUnavailableCachedFeeBalance() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue)
+        await ready(f)
+        f.balances.unavailable = [f.xor]
+        f.model.reviewButtonTapped()
+        XCTAssertTrue(f.routes.removalReviews.isEmpty)
+        XCTAssertFalse(f.view.enabled)
+    }
+    func testNonXORPairMissingFeeBalanceCannotReview() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values.removeValue(forKey: f.xor)
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    }
+    func testNonXORPairInsufficientFeeBalanceCannotReview() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue); await ready(f)
+        f.balances.values[f.xor] = Decimal(string: "0.99")!
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    }
+    func testXORAsTargetRequiresOnlyTheFeeBeforeWithdrawal() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue, target: WalletAssetId.xor.rawValue); await ready(f)
+        f.balances.values[f.xor] = 1
+        f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.removalReviews.count, 1)
+        XCTAssertEqual(f.routes.removalReviews.first?.3, 4)
+    }
+    func testXORAsTargetCannotUseFutureWithdrawalToPayTheFee() async {
+        let f = make(base: WalletAssetId.xstusd.rawValue, target: WalletAssetId.xor.rawValue); await ready(f)
+        f.balances.values[f.xor] = 0
+        f.model.reviewButtonTapped(); XCTAssertTrue(f.routes.removalReviews.isEmpty)
+    }
+    func testConfirmationFeeChangeRebuildsTheReview() async {
+        let f = make(); await ready(f)
+        f.model.reviewButtonTapped(); XCTAssertNotNil(f.routes.feeChanged)
+        f.network.liquidityFeeClosure = { _ in 2 }
+        f.routes.feeChanged?(); await wait { f.view.enabled }
+        f.model.reviewButtonTapped(); XCTAssertEqual(f.routes.removalReviews.last?.4, 2)
+    }
+    func testPricesArrivingAfterEditingFillBothAmounts() async throws {
+        let f = make()
+        let prices = HeldEditorPrices()
+        f.model.fiatService = prices
+        await ready(f)
+        await prices.waitForStart()
+        await prices.complete([
+            PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("3")),
+            PIExactFiatData(id: f.val, priceUsd: try PIQuantity("2"))
+        ])
+        await wait { f.view.firstFiat == "$6" && f.view.secondFiat == "$8" }
+        XCTAssertEqual(f.model.inputedFirstAmount, 2)
+        XCTAssertEqual(f.model.inputedSecondAmount, 4)
+    }
+    func testQuotedFiatKeepsExactMultiplicationForInput() async throws {
+        let f = make()
+        await f.fiat.set([PIExactFiatData(id: f.xor, priceUsd: try PIQuantity("2.5"))])
+        await ready(f)
+        var shown = ""
+        await wait { f.model.setupInputedFiatText(from: 3, assetId: f.xor) { shown = $0 }; return !shown.isEmpty }
+        XCTAssertEqual(shown, "$" + (NumberFormatter.fiat.stringFromDecimal(Decimal(string: "7.5")!) ?? ""))
+    }
 }

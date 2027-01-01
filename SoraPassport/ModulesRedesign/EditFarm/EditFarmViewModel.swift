@@ -106,12 +106,14 @@ extension EditFarmViewModel: EditFarmViewModelProtocol, AlertPresentable {
                                               feeProvider: feeProvider,
                                               currentSelection: stakedSelection,
                                               feePercentage: farm.depositFee,
+                                              isRemoved: farm.isRemoved,
                                               userBalance: balance.balance.decimalValue)
             service?.setup()
             
             let editFarmItem = itemFactory.createEditFarmItem(stakeFeeAmount: farm.depositFee,
                                                               sharePercentage: sharePercentage,
                                                               stakedSelection: stakedSelection,
+                                                              isRemoved: farm.isRemoved,
                                                               viewModel: self,
                                                               service: service)
             items.append(.stake(editFarmItem))
@@ -125,13 +127,24 @@ extension EditFarmViewModel: EditFarmViewModelProtocol, AlertPresentable {
            $0.baseAssetId == farm.baseAsset?.assetId &&
            $0.poolAssetId == farm.poolAsset?.assetId &&
            $0.rewardAssetId == farm.rewardAsset?.assetId
-       }
+       } ?? emptyStake()
         
         let pooledTokens = userFarmInfo?.pooledTokens  ?? .zero
         let accountPoolBalance = poolInfo.accountPoolBalance ?? .zero
         let sharePercentage = accountPoolBalance > 0 ? pooledTokens / accountPoolBalance * 100 : 0
         self.sharePercentage = sharePercentage
-        self.stakedSelection = FarmShareSelection(percent: sharePercentage) ?? .zero
+        self.stakedSelection = .opening(stake: pooledTokens, balance: accountPoolBalance)
+    }
+
+    /// The chain keeps no row for an account that has not staked in this farm yet. That is a stake of
+    /// nothing, and the first deposit starts from it; an ended farm takes no first deposit.
+    private func emptyStake() -> UserFarm? {
+        guard !farm.isRemoved,
+              let base = farm.baseAsset?.assetId,
+              let pool = farm.poolAsset?.assetId,
+              let reward = farm.rewardAsset?.assetId else { return nil }
+        return UserFarm(id: "\(base)-\(pool)-\(reward)", baseAssetId: base, poolAssetId: pool,
+                        rewardAssetId: reward, isFarm: true, pooledTokens: 0, rewards: 0)
     }
     
     func feeInfoButtonTapped() {
@@ -194,13 +207,26 @@ extension EditFarmViewModel: EditFarmViewModelProtocol, AlertPresentable {
                 guard let self else { return }
                 isSubmitting = false
                 wireframe.hideActivityIndicator()
-                if let result = optionalResult {
+                if case let .failure(error) = optionalResult,
+                   case let .refusedByDryRun(reason) = error as? WalletNetworkOperationFactoryError {
+                    showRefusal(reason)
+                } else if let result = optionalResult {
                     handleTransfer(result: result, submission: submission)
                 }
             }
         }
     }
     
+    /// Nothing was sent, so there is no transaction to show and the editor stays open.
+    private func showRefusal(_ reason: String) {
+        present(
+            message: WalletUX.format("The SORA network would refuse this transfer: %@", reason),
+            title: nil,
+            closeAction: R.string.localizable.commonOk(preferredLanguages: .currentLocale),
+            from: view
+        )
+    }
+
     private func handleTransfer(result: Result<Data, Swift.Error>, submission: Submission) {
         let userFarmInfo = submission.farm
         

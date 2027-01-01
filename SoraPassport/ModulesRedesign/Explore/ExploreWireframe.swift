@@ -16,6 +16,7 @@
 // limitations under the License.
 
 import Foundation
+import IrohaCrypto
 import SoraUIKit
 
 
@@ -24,6 +25,29 @@ protocol ExploreWireframeProtocol {
     func showAccountPoolDetails(on viewController: UIViewController?, poolInfo: PoolInfo)
     func showLiquidity(on controller: UIViewController?)
     func showFarmDetails(on viewController: UIViewController?, farm: Farm)
+}
+
+extension ExploreWireframeProtocol {
+    /// Opens a pool: with the account's own position when it has one.
+    func showPool(_ pool: ExplorePoolViewModel, accountPools: PoolsServiceInputProtocol?, on controller: UIViewController?) {
+        guard let poolId = pool.poolId, !poolId.isEmpty,
+              let baseAssetId = pool.baseAssetId, !baseAssetId.isEmpty,
+              let targetAssetId = pool.targetAssetId, !targetAssetId.isEmpty,
+              baseAssetId != targetAssetId else { return }
+        if let own = accountPools?.loadTargetPools(for: baseAssetId).first(where: { $0.targetAssetId == targetAssetId }) {
+            showAccountPoolDetails(on: controller, poolInfo: own)
+            return
+        }
+        let account = SelectedWalletSettings.shared.currentAccount
+        let accountId = (try? SS58AddressFactory().accountId(
+            fromAddress: account?.address ?? "",
+            type: account?.networkType ?? 0
+        ).toHex(includePrefix: true)) ?? ""
+        showAccountPoolDetails(on: controller, poolInfo: PoolInfo(baseAssetId: baseAssetId,
+                                                                  targetAssetId: targetAssetId,
+                                                                  poolId: poolId,
+                                                                  accountId: accountId))
+    }
 }
 
 final class ExploreWireframe: ExploreWireframeProtocol {
@@ -127,8 +151,11 @@ final class ExploreWireframe: ExploreWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
-        containerView.add(assetDetailsController)
+        // In a navigation bar of its own, as the wallet opens it: the screen's Close lives in that bar, and
+        // without one there was no way out of the page but to quit the app.
+        let navigationController = SoraNavigationController(rootViewController: assetDetailsController)
+        navigationController.navigationBar.backgroundColor = .clear
+        containerView.add(navigationController)
         
         viewController?.present(containerView, animated: true)
     }
@@ -152,7 +179,6 @@ final class ExploreWireframe: ExploreWireframeProtocol {
         }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let assetDetailNavigationController = UINavigationController(rootViewController: assetDetailsController)
         assetDetailNavigationController.navigationBar.backgroundColor = .clear
@@ -177,7 +203,6 @@ final class ExploreWireframe: ExploreWireframeProtocol {
                                                                            marketCapService: marketCapService) else { return }
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: assetDetailsController)
         navigationController.navigationBar.backgroundColor = .clear
@@ -209,7 +234,6 @@ final class ExploreWireframe: ExploreWireframeProtocol {
         viewModel.view = view
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
 
         let navigationController = UINavigationController(rootViewController: view)
         navigationController.navigationBar.backgroundColor = .clear

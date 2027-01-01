@@ -28,9 +28,9 @@ final class SplashPresenter: SplashPresenterProtocol {
         self.window = window
     }
 
-    func setupComplete() {
+    func setupComplete(hasSelectedAccount: Bool) {
         DispatchQueue.main.async {
-            self.view?.animate(duration: 2, completion: {
+            self.view?.finishStartup(hasSelectedAccount: hasSelectedAccount, completion: {
                 self.wireframe?.showRoot(on: self.window)
             })
         }

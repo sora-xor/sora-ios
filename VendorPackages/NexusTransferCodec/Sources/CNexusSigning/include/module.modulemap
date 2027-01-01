@@ -1,0 +1,5 @@
+module CNexusSigning {
+    header "nexus_signing.h"
+    header "nexus_signing_functions.h"
+    export *
+}

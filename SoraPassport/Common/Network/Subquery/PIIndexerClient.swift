@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import CryptoKit
+import Darwin
 import Foundation
 import UIKit
 
@@ -16,6 +17,86 @@ final class PIRedirectRejectingDelegate: NSObject, URLSessionTaskDelegate {
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+/// Streams responses into Data in blocks. A known identity-encoded length
+/// must match exactly, even if a shorter body would also decode as JSON.
+struct BoundedHTTPBody {
+    private let limit: Int
+    private let hasLength: Bool
+    private let overflow: Error
+    private let invalidResponse: Error
+
+    /// Bridge reads require a direct 200 response from the requested endpoint.
+    static func load(
+        _ request: URLRequest, using session: URLSession, maximumBytes: Int, failure: Error
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request, delegate: PIRedirectRejectingDelegate.shared)
+        do {
+            guard let http = response as? HTTPURLResponse, http.url == request.url, http.statusCode == 200 else {
+                throw failure
+            }
+            let reader = try Self(response: http, maximumBytes: maximumBytes, tooLarge: failure, invalidResponse: failure)
+            return try await reader.read(bytes)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
+    }
+
+    init(response: HTTPURLResponse, maximumBytes: Int, tooLarge: Error, invalidResponse: Error) throws {
+        // URLSession delivers decompressed bytes. Cap both the advertised wire
+        // size and the decoded stream, but only compare lengths for identity.
+        let length = response.expectedContentLength
+        guard length <= Int64(maximumBytes) else { throw tooLarge }
+        let encoding = response.value(forHTTPHeaderField: "Content-Encoding")?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        let decodedLength: Int64
+        switch encoding {
+        case nil, "identity": decodedLength = length
+        case "gzip", "x-gzip", "br", "deflate", "zstd": decodedLength = -1
+        default: throw invalidResponse
+        }
+        try self.init(expectedLength: decodedLength, maximumBytes: maximumBytes,
+                      tooLarge: tooLarge, invalidResponse: invalidResponse)
+    }
+
+    init(expectedLength: Int64, maximumBytes: Int, tooLarge: Error, invalidResponse: Error) throws {
+        guard maximumBytes >= 0, expectedLength <= Int64(maximumBytes) else {
+            throw tooLarge
+        }
+        hasLength = expectedLength >= 0
+        limit = hasLength ? Int(expectedLength) : maximumBytes
+        overflow = limit == maximumBytes ? tooLarge : invalidResponse
+        self.invalidResponse = invalidResponse
+    }
+
+    func read(_ bytes: URLSession.AsyncBytes) async throws -> Data {
+        try Task.checkCancellation()
+        let blockSize = 16 * 1_024
+        var block = [UInt8]()
+        // Unknown-length responses include many small health checks.
+        block.reserveCapacity(min(limit, hasLength ? blockSize : 1_024))
+        var data = Data()
+        var remaining = limit
+        for try await byte in bytes {
+            guard remaining > 0 else { throw overflow }
+            remaining -= 1
+            block.append(byte)
+            if block.count == blockSize {
+                try Task.checkCancellation()
+                // Wait for a full block before reserving the advertised size.
+                if data.isEmpty && hasLength { data.reserveCapacity(limit) }
+                data.append(contentsOf: block)
+                block.removeAll(keepingCapacity: true)
+            }
+        }
+        try Task.checkCancellation()
+        guard !hasLength || remaining == 0 else { throw invalidResponse }
+        data.append(contentsOf: block)
+        return data
     }
 }
 
@@ -50,77 +131,77 @@ enum PIStrictJSONAdmission {
         maximumDepth: Int,
         maximumTokens: Int
     ) throws {
-        guard
-            maximumBytes > 0,
-            maximumDepth > 0,
-            maximumTokens > 0,
-            data.count <= maximumBytes
-        else {
-            throw PIIndexerError.invalidResponse
-        }
-        var parser = Parser(
-            bytes: Array(data),
+        _ = try parse(
+            data,
+            maximumBytes: maximumBytes,
             maximumDepth: maximumDepth,
-            maximumTokens: maximumTokens
+            maximumTokens: maximumTokens,
+            numberLimit: 0
         )
-        try parser.parseDocument()
-    }
-
-    /// One step of the path to a JSON value: an object member or an array
-    /// element.
-    enum PathStep: Hashable {
-        case key(String)
-        case index(Int)
     }
 
     static let maximumCollectedNumberLexemes = 100_000
 
-    /// The exact text of every JSON number that is an object member's value
-    /// or an array element, by path. `JSONDecoder` only exposes numbers after
-    /// converting them to `Double` or `Decimal`; a quantity PI sends as a
-    /// JSON number is decoded from this text instead, so no digit is lost.
-    static func numberLexemesByPath(
-        in data: Data
-    ) throws -> [[PathStep]: String] {
-        guard data.count <= maximumBytes else {
+    /// Validate once, retaining the original text only for JSON numbers.
+    /// A value beyond the collection limit cannot be used as a quantity.
+    static func numberLexemesByPath(in data: Data) throws -> PINumberLexemes? {
+        try parse(
+            data,
+            maximumBytes: maximumBytes,
+            maximumDepth: maximumDepth,
+            maximumTokens: maximumTokens,
+            numberLimit: maximumCollectedNumberLexemes
+        )
+    }
+
+    private static func parse(
+        _ data: Data,
+        maximumBytes: Int,
+        maximumDepth: Int,
+        maximumTokens: Int,
+        numberLimit: Int
+    ) throws -> PINumberLexemes? {
+        guard maximumBytes > 0, maximumDepth > 0, maximumTokens > 0, data.count <= maximumBytes else {
             throw PIIndexerError.invalidResponse
         }
-        var parser = Parser(
-            bytes: Array(data),
-            maximumDepth: maximumDepth,
-            maximumTokens: maximumTokens
-        )
-        parser.numberLexemes = [:]
-        try parser.parseDocument()
-        return parser.numberLexemes ?? [:]
+        // The parser borrows the response only during this call. Keys and
+        // number text in the returned tree are owned Swift strings.
+        return try data.withUnsafeBytes { bytes in
+            var parser = Parser(
+                bytes: bytes,
+                maximumDepth: maximumDepth,
+                maximumTokens: maximumTokens,
+                numbersRemaining: numberLimit
+            )
+            return try parser.parseDocument()
+        }
     }
 
     private struct Parser {
-        let bytes: [UInt8]
+        let bytes: UnsafeRawBufferPointer
         let maximumDepth: Int
         let maximumTokens: Int
+        var numbersRemaining: Int
         var index = 0
         var tokenCount = 0
-        /// Non-nil only while collecting number lexemes.
-        var numberLexemes: [[PathStep]: String]?
-        var path: [PathStep] = []
 
-        mutating func parseDocument() throws {
+        mutating func parseDocument() throws -> PINumberLexemes? {
             skipWhitespace()
-            try parseValue(
+            let numbers = try parseValue(
                 depth: 1,
                 memberName: nil,
                 enforceCanonicalHealthIntegers: false
             )
             skipWhitespace()
             guard index == bytes.count else { try invalid() }
+            return numbers
         }
 
         private mutating func parseValue(
             depth: Int,
             memberName: String?,
             enforceCanonicalHealthIntegers: Bool
-        ) throws {
+        ) throws -> PINumberLexemes? {
             guard depth <= maximumDepth else { try invalid() }
             try admitToken()
             guard let byte = peek() else { try invalid() }
@@ -135,12 +216,12 @@ enum PIStrictJSONAdmission {
                 guard !requiresCanonicalHealthInteger else {
                     try invalidHealthInteger()
                 }
-                try parseObject(depth: depth, objectName: memberName)
+                return try parseObject(depth: depth, objectName: memberName)
             case 0x5B: // [
                 guard !requiresCanonicalHealthInteger else {
                     try invalidHealthInteger()
                 }
-                try parseArray(depth: depth)
+                return try parseArray(depth: depth)
             case 0x22: // "
                 let value = try parseString(
                     capturingValue: requiresCanonicalHealthInteger
@@ -168,31 +249,24 @@ enum PIStrictJSONAdmission {
                         bytes[start ..< index]
                     )
                 }
-                if
-                    !path.isEmpty,
-                    let collectedCount = numberLexemes?.count,
-                    collectedCount <
-                        PIStrictJSONAdmission.maximumCollectedNumberLexemes
-                {
-                    // Number tokens are ASCII by construction.
-                    numberLexemes?[path] = String(
-                        decoding: bytes[start ..< index],
-                        as: UTF8.self
-                    )
-                }
+                guard numbersRemaining > 0 else { return nil }
+                numbersRemaining -= 1
+                return .number(String(decoding: bytes[start ..< index], as: UTF8.self))
             default:
                 try invalid()
             }
+            return nil
         }
 
         private mutating func parseObject(
             depth: Int,
             objectName: String?
-        ) throws {
+        ) throws -> PINumberLexemes? {
             try consume(0x7B)
             skipWhitespace()
-            if consumeIfPresent(0x7D) { return }
+            if consumeIfPresent(0x7D) { return nil }
             var names = Set<String>()
+            var numbers: [String: PINumberLexemes] = [:]
             let membersAreHealthIntegers =
                 objectName == "_health" || objectName == "health"
             while true {
@@ -203,103 +277,116 @@ enum PIStrictJSONAdmission {
                 skipWhitespace()
                 try consume(0x3A) // :
                 skipWhitespace()
-                let tracksPath = numberLexemes != nil
-                if tracksPath { path.append(.key(name)) }
-                try parseValue(
+                if let child = try parseValue(
                     depth: depth + 1,
                     memberName: name,
                     enforceCanonicalHealthIntegers: membersAreHealthIntegers
-                )
-                if tracksPath { path.removeLast() }
+                ) {
+                    numbers[name] = child
+                }
                 skipWhitespace()
-                if consumeIfPresent(0x7D) { return }
+                if consumeIfPresent(0x7D) { break }
                 try consume(0x2C) // ,
                 skipWhitespace()
             }
+            return numbers.isEmpty ? nil : .object(numbers)
         }
 
-        private mutating func parseArray(depth: Int) throws {
+        private mutating func parseArray(depth: Int) throws -> PINumberLexemes? {
             try consume(0x5B)
             skipWhitespace()
-            if consumeIfPresent(0x5D) { return }
-            let tracksPath = numberLexemes != nil
+            if consumeIfPresent(0x5D) { return nil }
+            var numbers: [Int: PINumberLexemes] = [:]
             var element = 0
             while true {
-                if tracksPath { path.append(.index(element)) }
-                try parseValue(
+                if let child = try parseValue(
                     depth: depth + 1,
                     memberName: nil,
                     enforceCanonicalHealthIntegers: false
-                )
-                if tracksPath { path.removeLast() }
+                ) {
+                    numbers[element] = child
+                }
                 element += 1
                 skipWhitespace()
-                if consumeIfPresent(0x5D) { return }
+                if consumeIfPresent(0x5D) { break }
                 try consume(0x2C)
                 skipWhitespace()
             }
+            return numbers.isEmpty ? nil : .array(numbers)
         }
 
         private mutating func parseString(capturingValue: Bool) throws -> String {
             try consume(0x22)
             var decoded = ""
             var chunkStart = index
+            var hasNonASCII = false
             while index < bytes.count {
                 let byte = bytes[index]
-                if byte == 0x22 {
-                    try appendUTF8Chunk(
-                        from: chunkStart,
-                        to: index,
-                        capturingValue: capturingValue,
-                        decoded: &decoded
-                    )
+                if byte == 0x22, capturingValue, !hasNonASCII, decoded.isEmpty {
+                    // Nearly all keys are unescaped ASCII. Already validated
+                    // by this loop, they need no UTF-8 check or append.
+                    let chunk = bytes[chunkStart ..< index]
                     index += 1
-                    return decoded
+                    return String(decoding: chunk, as: UTF8.self)
                 }
-                if byte == 0x5C { // backslash
-                    try appendUTF8Chunk(
-                        from: chunkStart,
-                        to: index,
-                        capturingValue: capturingValue,
-                        decoded: &decoded
-                    )
+                if byte == 0x22 || byte == 0x5C { // quote or backslash
+                    // Ordinary string values only need validation. An ASCII
+                    // run is already valid UTF-8, so avoid a temporary String.
+                    if capturingValue || hasNonASCII {
+                        try appendUTF8Chunk(
+                            from: chunkStart,
+                            to: index,
+                            capturingValue: capturingValue,
+                            decoded: &decoded
+                        )
+                    }
                     index += 1
+                    if byte == 0x22 { return decoded }
                     guard index < bytes.count else { try invalid() }
                     let escaped = bytes[index]
                     index += 1
-                    switch escaped {
-                    case 0x22, 0x5C, 0x2F:
-                        if capturingValue {
-                            guard let scalar = UnicodeScalar(UInt32(escaped)) else {
-                                try invalid()
-                            }
-                            decoded.append(contentsOf: String(scalar))
-                        }
-                    case 0x62:
-                        if capturingValue { decoded.append("\u{08}") }
-                    case 0x66:
-                        if capturingValue { decoded.append("\u{0C}") }
-                    case 0x6E:
-                        if capturingValue { decoded.append("\n") }
-                    case 0x72:
-                        if capturingValue { decoded.append("\r") }
-                    case 0x74:
-                        if capturingValue { decoded.append("\t") }
-                    case 0x75:
-                        let scalar = try parseEscapedUnicodeScalar()
-                        if capturingValue {
-                            decoded.append(contentsOf: String(scalar))
-                        }
-                    default:
-                        try invalid()
-                    }
+                    try appendEscape(escaped, capturingValue: capturingValue, decoded: &decoded)
                     chunkStart = index
+                    hasNonASCII = false
                     continue
                 }
                 guard byte >= 0x20 else { try invalid() }
+                if byte >= 0x80 { hasNonASCII = true }
                 index += 1
             }
             try invalid()
+        }
+
+        /// Decodes one escape; `escaped` is the byte after the backslash and
+        /// `index` points just past it.
+        private mutating func appendEscape(_ escaped: UInt8, capturingValue: Bool, decoded: inout String) throws {
+            switch escaped {
+            case 0x22, 0x5C, 0x2F:
+                if capturingValue {
+                    guard let scalar = UnicodeScalar(UInt32(escaped)) else { try invalid() }
+                    decoded.append(contentsOf: String(scalar))
+                }
+            case 0x75:
+                let scalar = try parseEscapedUnicodeScalar()
+                if capturingValue { decoded.append(contentsOf: String(scalar)) }
+            default:
+                try appendControlEscape(escaped, capturingValue: capturingValue, decoded: &decoded)
+            }
+        }
+
+        /// \b, \f, \n, \r and \t. Any other escape is invalid, whether or not
+        /// the value is captured.
+        private func appendControlEscape(_ escaped: UInt8, capturingValue: Bool, decoded: inout String) throws {
+            let control: String
+            switch escaped {
+            case 0x62: control = "\u{08}"
+            case 0x66: control = "\u{0C}"
+            case 0x6E: control = "\n"
+            case 0x72: control = "\r"
+            case 0x74: control = "\t"
+            default: try invalid()
+            }
+            if capturingValue { decoded.append(control) }
         }
 
         private mutating func appendUTF8Chunk(
@@ -462,18 +549,7 @@ struct PIQuantity: Codable, Equatable, Hashable, CustomStringConvertible, Sendab
     var description: String { rawValue }
 
     init(_ rawValue: String) throws {
-        guard rawValue.utf8.count <= Self.maximumWireBytes else {
-            throw PIIndexerError.invalidQuantity
-        }
-        let decimalPattern = #"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$"#
-        let decimalMatch = rawValue.range(
-            of: decimalPattern,
-            options: .regularExpression
-        )
-        guard decimalMatch == (rawValue.startIndex ..< rawValue.endIndex) else {
-            throw PIIndexerError.invalidQuantity
-        }
-        self.rawValue = rawValue
+        self.rawValue = try Self.parseDecimal(rawValue, allowingExponent: false)
     }
 
     init(from decoder: Decoder) throws {
@@ -496,90 +572,101 @@ struct PIQuantity: Codable, Equatable, Hashable, CustomStringConvertible, Sendab
             else {
                 throw stringError
             }
-            try self.init(Self.plainDecimal(fromJSONNumber: lexeme))
+            rawValue = try Self.plainDecimal(fromJSONNumber: lexeme)
             return
         }
-        try self.init(string)
+        rawValue = try Self.parseDecimal(string, allowingExponent: false)
     }
 
     /// Rewrites a JSON number (`-?int[.frac][e[+-]exp]`) as the plain decimal
     /// this type stores, digit for digit: `1.5e3` is `1500`, `1e-7` is
     /// `0.0000001`. Only the position of the decimal point changes.
     static func plainDecimal(fromJSONNumber lexeme: String) throws -> String {
-        guard lexeme.utf8.count <= maximumWireBytes else {
+        try parseDecimal(lexeme, allowingExponent: true)
+    }
+
+    /// Quoted quantities and JSON numbers share the same ASCII mantissa.
+    /// Preserve its spelling unless an unquoted number needs a point shift.
+    private static func parseDecimal(_ text: String, allowingExponent: Bool) throws -> String {
+        guard text.utf8.count <= maximumWireBytes else { throw PIIndexerError.invalidQuantity }
+        var input = text
+        return try input.withUTF8 { bytes in
+            try validateAndExpand(bytes, allowingExponent: allowingExponent) ?? text
+        }
+    }
+
+    /// Return a replacement only when the exponent moves the decimal point.
+    private static func validateAndExpand(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        allowingExponent: Bool
+    ) throws -> String? {
+        var cursor = bytes.startIndex
+
+        func take(_ byte: UInt8) -> Bool {
+            guard cursor != bytes.endIndex, bytes[cursor] == byte else { return false }
+            bytes.formIndex(after: &cursor)
+            return true
+        }
+
+        func digits() throws -> Range<Int> {
+            let start = cursor
+            while cursor != bytes.endIndex, (0x30 ... 0x39).contains(bytes[cursor]) {
+                bytes.formIndex(after: &cursor)
+            }
+            guard start != cursor else { throw PIIndexerError.invalidQuantity }
+            return start ..< cursor
+        }
+
+        let negative = take(0x2D) // -
+        let integer = try digits()
+        guard bytes[integer.lowerBound] != 0x30 || bytes[integer].count == 1 else {
             throw PIIndexerError.invalidQuantity
         }
-        let pattern =
-            #"^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$"#
-        guard
-            let expression = try? NSRegularExpression(pattern: pattern),
-            let match = expression.firstMatch(
-                in: lexeme,
-                range: NSRange(lexeme.startIndex..., in: lexeme)
-            )
-        else {
-            throw PIIndexerError.invalidQuantity
+        let fraction = take(0x2E) ? try digits() : cursor ..< cursor
+        if cursor == bytes.endIndex { return nil }
+
+        guard allowingExponent, take(0x65) || take(0x45) else { throw PIIndexerError.invalidQuantity }
+        let shiftLeft = take(0x2D)
+        if !shiftLeft { _ = take(0x2B) }
+        // Bound each step before the next multiplication, even for long,
+        // zero-padded exponents that would overflow a direct Int conversion.
+        guard cursor != bytes.endIndex else { throw PIIndexerError.invalidQuantity }
+        var magnitude = 0
+        for digit in bytes[cursor...] {
+            guard (0x30 ... 0x39).contains(digit) else { throw PIIndexerError.invalidQuantity }
+            magnitude = magnitude * 10 + Int(digit - 0x30)
+            guard magnitude <= maximumWireBytes else { throw PIIndexerError.invalidQuantity }
         }
-        func group(_ index: Int) -> String {
-            Range(match.range(at: index), in: lexeme).map {
-                String(lexeme[$0])
-            } ?? ""
+
+        var mantissa = Array(bytes[integer])
+        let point = mantissa.count + (shiftLeft ? -magnitude : magnitude)
+        mantissa.append(contentsOf: bytes[fraction])
+        return try shifted(mantissa, point: point, negative: negative)
+    }
+
+    private static func shifted(_ digits: [UInt8], point: Int, negative: Bool) throws -> String {
+        let sign = negative ? "-" : ""
+        guard let first = digits.firstIndex(where: { $0 != 0x30 }),
+              let last = digits.lastIndex(where: { $0 != 0x30 }) else { return sign + "0" }
+
+        // Strip insignificant zeros before sizing the result. Integer zeros
+        // required by the new point position are restored below.
+        let significant = digits[first ... last]
+        let split = point - first
+        let fractionCount = max(0, significant.count - split)
+        let size = sign.utf8.count + max(1, split) + (fractionCount > 0 ? 1 + fractionCount : 0)
+        guard size <= maximumWireBytes else { throw PIIndexerError.invalidQuantity }
+
+        if split <= 0 {
+            return sign + "0." + String(repeating: "0", count: -split)
+                + String(decoding: significant, as: UTF8.self)
         }
-        let sign = group(1)
-        let integer = group(2)
-        let fraction = group(3)
-        let exponentText = group(4)
-        guard !exponentText.isEmpty else {
-            return lexeme
+        if split >= significant.count {
+            return sign + String(decoding: significant, as: UTF8.self)
+                + String(repeating: "0", count: split - significant.count)
         }
-        // The JSON grammar puts no limit on the digits of an exponent, and
-        // `Int("-9223372036854775808")` is `Int.min`, which has no absolute
-        // value. So the size is bounded on the digits, before any
-        // arithmetic: at most four significant ones.
-        let exponentDigits = exponentText
-            .drop { $0 == "+" || $0 == "-" }
-            .drop { $0 == "0" }
-        guard
-            exponentDigits.count <= 4,
-            let exponentSize = exponentDigits.isEmpty
-                ? 0
-                : Int(exponentDigits),
-            exponentSize <= maximumWireBytes
-        else {
-            throw PIIndexerError.invalidQuantity
-        }
-        let exponent = exponentText.hasPrefix("-")
-            ? -exponentSize
-            : exponentSize
-        let digits = integer + fraction
-        let point = integer.count + exponent
-        var whole: String
-        var decimals: String
-        if point <= 0 {
-            whole = "0"
-            decimals = String(repeating: "0", count: -point) + digits
-        } else if point >= digits.count {
-            whole = digits + String(
-                repeating: "0",
-                count: point - digits.count
-            )
-            decimals = ""
-        } else {
-            whole = String(digits.prefix(point))
-            decimals = String(digits.dropFirst(point))
-        }
-        // `0.5e1` shifts to `05`; a plain decimal has no leading zeros.
-        let significant = whole.drop { $0 == "0" }
-        whole = significant.isEmpty ? "0" : String(significant)
-        // Zeros the shift left at the end of the fraction carry no value.
-        while decimals.last == "0" {
-            decimals.removeLast()
-        }
-        let plain = sign + whole + (decimals.isEmpty ? "" : "." + decimals)
-        guard plain.utf8.count <= maximumWireBytes else {
-            throw PIIndexerError.invalidQuantity
-        }
-        return plain
+        return sign + String(decoding: significant.prefix(split), as: UTF8.self) + "."
+            + String(decoding: significant.dropFirst(split), as: UTF8.self)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -639,47 +726,34 @@ struct PIQuantity: Codable, Equatable, Hashable, CustomStringConvertible, Sendab
     }
 }
 
-/// The exact number lexemes of one PI response, read on first use. A
-/// response whose quantities are all strings (the usual case) never pays for
-/// the extra pass.
-final class PINumberLexemes {
+/// Sparse mirror of the response. Only numbers and their ancestors are
+/// retained. Numeric member names and array indices remain distinct even
+/// when a dictionary CodingKey reports both a string and an integer.
+enum PINumberLexemes: Sendable {
+    case number(String)
+    case object([String: PINumberLexemes])
+    case array([Int: PINumberLexemes])
+
     static let userInfoKey = CodingUserInfoKey(
         rawValue: "jp.co.soramitsu.sora.pi.number-lexemes"
     )!
 
-    private let data: Data
-    private let lock = NSLock()
-    private var lexemes: [[PIStrictJSONAdmission.PathStep]: String]?
-
-    init(data: Data) {
-        self.data = data
-    }
-
     func lexeme(at codingPath: [CodingKey]) -> String? {
-        let path = codingPath.map { key -> PIStrictJSONAdmission.PathStep in
-            key.intValue.map { .index($0) } ?? .key(key.stringValue)
-        }
-        lock.lock()
-        defer { lock.unlock() }
-        if lexemes == nil {
-            lexemes = (try? PIStrictJSONAdmission.numberLexemesByPath(
-                in: data
-            )) ?? [:]
-        }
-        if let lexeme = lexemes?[path] {
-            return lexeme
-        }
-        // The key of a decoded dictionary reports an integer value when
-        // its text is a number (`{"0": 1.5}`), which looks like an array
-        // index. Look the path up again with such keys as member names.
-        let memberPath = codingPath.map {
-            key -> PIStrictJSONAdmission.PathStep in
-            if let index = key.intValue, key.stringValue != String(index) {
-                return .index(index)
+        var node = self
+        for key in codingPath {
+            switch node {
+            case let .object(members):
+                guard let child = members[key.stringValue] else { return nil }
+                node = child
+            case let .array(elements):
+                guard let index = key.intValue, let child = elements[index] else { return nil }
+                node = child
+            case .number:
+                return nil
             }
-            return .key(key.stringValue)
         }
-        return memberPath == path ? nil : lexemes?[memberPath]
+        guard case let .number(token) = node else { return nil }
+        return token
     }
 }
 
@@ -695,41 +769,32 @@ enum PIJSONValue: Codable, Equatable {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
             self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(String.self) {
+            return
+        }
+        if let value = try? container.decode(String.self) {
             self = .string(value)
-        } else if let value = try? container.decode(Int64.self) {
-            // Generic history metadata legitimately contains bounded integer
-            // identifiers (for example a Polkamarkt market id). Int64/UInt64
-            // decoding is exact; arbitrary-precision quantities remain
-            // string-only through PIQuantity.
+            return
+        }
+        if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+            return
+        }
+        let numbers = decoder.userInfo[PINumberLexemes.userInfoKey] as? PINumberLexemes
+        if let token = numbers?.lexeme(at: decoder.codingPath) {
+            // Even an integer decode can round a nearby fractional token.
+            self = .number(try PIQuantity.plainDecimal(fromJSONNumber: token))
+        } else if numbers == nil, let value = try? container.decode(Int64.self) {
+            // Plain decoders (including the history cache) have no response
+            // index. Keep their existing bounded integer representation.
             self = .number(String(value))
-        } else if let value = try? container.decode(UInt64.self) {
+        } else if numbers == nil, let value = try? container.decode(UInt64.self) {
             self = .number(String(value))
+        } else if let value = try? container.decode([String: PIJSONValue].self) {
+            self = .object(value)
         } else if let value = try? container.decode([PIJSONValue].self) {
             self = .array(value)
-        } else if let value = try? container.decode(
-            [String: PIJSONValue].self
-        ) {
-            self = .object(value)
-        } else if
-            let lexemes = decoder.userInfo[PINumberLexemes.userInfoKey]
-                as? PINumberLexemes,
-            let lexeme = lexemes.lexeme(at: decoder.codingPath),
-            let plain = try? PIQuantity.plainDecimal(fromJSONNumber: lexeme)
-        {
-            // A fractional number, or an integer beyond 64 bits. PI sends
-            // computed values (USD amounts) as strings in some fields and as
-            // JSON numbers in others, and may change one into the other.
-            // JSONDecoder would round such a number through Double, so it
-            // is taken from the exact text of the response instead, as
-            // `PIQuantity` does.
-            self = .number(plain)
         } else {
-            // Without the text of the response (a plain JSONDecoder) a
-            // fractional or unbounded number cannot be read exactly, and is
-            // refused rather than rounded.
+            // Never fall back to a rounded value for an unindexed token.
             throw DecodingError.dataCorruptedError(
                 in: container,
                 debugDescription:
@@ -795,6 +860,18 @@ struct PIGraphQLError: Equatable {
         ].contains(code) ||
             code.contains("TIMEOUT") ||
             code.contains("TIMED_OUT")
+    }
+
+    /// PI is between two blocks: its asset and pool views are rebuilt for
+    /// each one, and for about half a second they belong to neither. It says
+    /// so with a code of its own (`STATS_CORE_NOT_READY`), and the same query
+    /// succeeds a moment later.
+    var isBetweenCheckpoints: Bool {
+        guard let code = code?.uppercased() else {
+            return false
+        }
+        return code == "STATS_CORE_NOT_READY" ||
+            code == "CHECKPOINT_VIEW_UNAVAILABLE"
     }
 }
 
@@ -1004,6 +1081,56 @@ private struct PICanonicalHealthInteger: Decodable {
     }
 }
 
+/// What PI says it can vouch for (`indexerCapabilities`). While it rebuilds
+/// its account views, PI reports `ok: false` on purpose and certifies its
+/// price statistics and history here instead.
+struct PIIndexerCapabilities: Codable, Equatable {
+    let schemaVersion: Int
+    let genesisHash: String?
+    let mode: String
+    let policyHash: String?
+    let statsReady: Bool
+    let historyReady: Bool
+    let coreViewsReady: Bool
+
+    /// The one partial mode this build knows, and the policy it was
+    /// reviewed with. Another mode or policy may mean something else by
+    /// "ready", so it opens nothing.
+    static let certifiedMode = "canonical-stats-history"
+    static let certifiedPolicyHash =
+        "0x1f4e11427a9c0a61a4868af40c9e0bdf263bb44a9ee59886a537c52164f3cdbb"
+
+    private var isReviewedPartialMode: Bool {
+        schemaVersion == 1 &&
+            genesisHash == PIIndexerClient.soraMainnetGenesis &&
+            mode == Self.certifiedMode &&
+            policyHash == Self.certifiedPolicyHash
+    }
+
+    /// Whether PI vouches for these reads although it is not `ok` as a whole.
+    func certifies(_ access: PIReadAccess) -> Bool {
+        guard isReviewedPartialMode else { return false }
+        switch access {
+        case .everything: return false
+        case .core: return statsReady && coreViewsReady
+        case .statistics: return statsReady
+        case .history: return historyReady
+        }
+    }
+}
+
+/// What a read needs PI to be ready for.
+enum PIReadAccess {
+    /// Rewards, configuration, Polkamarkt: only an indexer that is `ok`.
+    case everything
+    /// Token prices and pools.
+    case core
+    /// Price and network snapshots.
+    case statistics
+    /// An account's transfers and swaps.
+    case history
+}
+
 struct PIHealth: Equatable {
     let ok: Bool
     let repositoryReady: Bool
@@ -1030,6 +1157,8 @@ struct PIHealth: Equatable {
     let workerLastSuccessfulIndexTimestamp: Int?
     let workerLastError: String?
     let workerLastErrorTimestamp: Int?
+    /// `nil` when the server does not know the field.
+    var capabilities: PIIndexerCapabilities?
 
     var finalizedCheckpoint: Int? {
         latestIndexedBlock ?? workerLatestIndexedBlock
@@ -1063,6 +1192,7 @@ extension PIHealth: Codable {
         case workerLastSuccessfulIndexTimestamp
         case workerLastError
         case workerLastErrorTimestamp
+        case capabilities
     }
 
     init(from decoder: Decoder) throws {
@@ -1143,6 +1273,11 @@ extension PIHealth: Codable {
             from: container,
             forKey: .workerLastErrorTimestamp
         )
+        // Only in a record this app saved; PI sends it beside `_health`.
+        capabilities = try container.decodeIfPresent(
+            PIIndexerCapabilities.self,
+            forKey: .capabilities
+        )
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1202,6 +1337,7 @@ extension PIHealth: Codable {
             workerLastErrorTimestamp,
             forKey: .workerLastErrorTimestamp
         )
+        try container.encodeIfPresent(capabilities, forKey: .capabilities)
     }
 
     private static func decodeInteger(
@@ -1544,6 +1680,11 @@ struct PIConnection<Node: Decodable & Equatable>: Decodable, Equatable {
     let pageInfo: PIPageInfo
     let totalCount: Int
 
+    /// Check the page limit before copying an edge list into a node array.
+    var valueCount: Int {
+        nodes?.count ?? edges?.count ?? 0
+    }
+
     var values: [Node] {
         nodes ?? edges?.map(\.node) ?? []
     }
@@ -1554,12 +1695,34 @@ private struct PIGraphQLResponse<DataType: Decodable>: Decodable {
     let errors: [PIGraphQLError]?
 }
 
+/// The wire bytes and their validated number text travel together. The
+/// cache still stores only the original base64 payload. Reading it rebuilds
+/// the index from the bytes on disk, never from cached validation state.
+private struct PIResponseDocument: Codable, Sendable {
+    let data: Data
+    let numbers: PINumberLexemes?
+
+    init(_ data: Data) throws {
+        numbers = try PIResponseCacheAdmission.validatePayload(data)
+        self.data = data
+    }
+
+    init(from decoder: Decoder) throws {
+        try self.init(decoder.singleValueContainer().decode(Data.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(data)
+    }
+}
+
 enum PIResponseCacheAdmission {
-    static let maximumPayloadBytes = PIStrictJSONAdmission.maximumBytes
     static let maximumEnvelopeBytes = 8 * 1_024 * 1_024
 
-    static func validatePayload(_ data: Data) throws {
-        try PIStrictJSONAdmission.validate(data)
+    @discardableResult
+    static func validatePayload(_ data: Data) throws -> PINumberLexemes? {
+        try PIStrictJSONAdmission.numberLexemesByPath(in: data)
     }
 
     static func validateEnvelope(_ data: Data) throws {
@@ -1572,6 +1735,154 @@ enum PIResponseCacheAdmission {
     }
 }
 
+/// Disk operations shared by the two PI caches. Each actor owns a separate
+/// directory and retains its own admission rules and eviction limits.
+struct PICacheFiles {
+    let directory: URL
+    let fileManager: FileManager
+    let maximumEntryBytes: Int
+    let maximumTotalBytes: Int
+    let maximumEntries: Int
+    let maximumAge: TimeInterval?
+
+    private struct Candidate {
+        let name: String
+        let bytes: Int
+        let modified: TimeInterval
+    }
+
+    /// Keep the existing file names and envelope digests byte-for-byte.
+    private static let hex = Array("0123456789abcdef".utf8)
+    static func digest(_ data: Data) -> String {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in SHA256.hash(data: data) {
+            bytes.append(hex[Int(byte >> 4)])
+            bytes.append(hex[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    // A cache folder can be replaced after initialization. Open it afresh
+    // and resolve reads and removals relative to that directory only.
+    private func openDirectory() -> Int32 {
+        Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    }
+
+    private func isEntry(_ name: String) -> Bool {
+        name.hasSuffix(".json") && !name.hasPrefix(".") &&
+            !name.utf8.contains(UInt8(ascii: "/")) && !name.utf8.contains(0)
+    }
+
+    func read(_ name: String) -> Data? {
+        guard isEntry(name) else { return nil }
+        let folder = openDirectory()
+        guard folder >= 0 else { return nil }
+        defer { Darwin.close(folder) }
+        let fd = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        guard info.st_size > 0, info.st_size <= maximumEntryBytes else {
+            unlinkat(folder, name, 0)
+            return nil
+        }
+        // Preserve a protected or temporarily unreadable file. A short read
+        // must not be mistaken for malformed JSON and trigger eviction.
+        guard let data = try? file.read(upToCount: Int(info.st_size) + 1),
+              data.count == info.st_size else { return nil }
+        return data
+    }
+
+    func write(_ data: Data, as name: String) {
+        guard isEntry(name), !data.isEmpty, data.count <= maximumEntryBytes else { return }
+        let folder = openDirectory()
+        guard folder >= 0 else { return }
+        defer { Darwin.close(folder) }
+        var info = stat()
+        if fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG else { return }
+        } else if errno != ENOENT {
+            return
+        }
+        // Stage protected bytes in the app's temporary directory. Publish
+        // atomically relative to the open folder even if its path changes.
+        let temporary = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try data.write(
+                to: temporary,
+                options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication]
+            )
+        } catch {
+            return
+        }
+        guard renameat(AT_FDCWD, temporary.path, folder, name) == 0 else {
+            unlink(temporary.path)
+            return
+        }
+        prune(in: folder)
+    }
+
+    func remove(_ name: String) {
+        guard isEntry(name) else { return }
+        let folder = openDirectory()
+        guard folder >= 0 else { return }
+        defer { Darwin.close(folder) }
+        var info = stat()
+        guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG else { return }
+        unlinkat(folder, name, 0)
+    }
+
+    func removePages(matching select: (Set<String>) -> Set<String>) {
+        let folder = openDirectory()
+        guard folder >= 0 else { return }
+        defer { Darwin.close(folder) }
+        prune(in: folder) { select(Set($0.map(\.name))) }
+    }
+
+    private func prune(in folder: Int32, matching select: ([Candidate]) -> Set<String> = { _ in [] }) {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
+        let expiry = maximumAge.map { Date().timeIntervalSince1970 - $0 } ?? -.infinity
+        var candidates: [Candidate] = []
+        var bytes = 0
+        for name in names where isEntry(name) {
+            var info = stat()
+            guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_mode & S_IFMT == S_IFREG else { continue }
+            let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
+            guard info.st_size > 0, info.st_size <= maximumEntryBytes, modified >= expiry else {
+                unlinkat(folder, name, 0)
+                continue
+            }
+            let size = Int(info.st_size)
+            candidates.append(Candidate(name: name, bytes: size, modified: modified))
+            bytes += size
+        }
+        guard !candidates.isEmpty else { return }
+        let removed = select(candidates)
+        if !removed.isEmpty {
+            candidates.removeAll { file in
+                guard removed.contains(file.name), unlinkat(folder, file.name, 0) == 0 else { return false }
+                bytes -= file.bytes
+                return true
+            }
+        }
+        guard candidates.count > maximumEntries || bytes > maximumTotalBytes else { return }
+        candidates.sort { $0.modified < $1.modified }
+        var count = candidates.count
+        for file in candidates {
+            guard count > maximumEntries || bytes > maximumTotalBytes else { break }
+            if unlinkat(folder, file.name, 0) == 0 {
+                count -= 1
+                bytes -= file.bytes
+            }
+        }
+    }
+}
+
 private actor PIResponseCache {
     private static let maximumEntryBytes =
         PIResponseCacheAdmission.maximumEnvelopeBytes
@@ -1580,7 +1891,7 @@ private actor PIResponseCache {
 
     struct Entry: Codable {
         let savedAt: Date
-        let payload: Data
+        let payload: PIResponseDocument
         let health: PIHealth?
         /// Seconds the PI server's clock was ahead of this device's clock
         /// when the entry was saved (negative when behind). `health` carries
@@ -1589,15 +1900,14 @@ private actor PIResponseCache {
         let clockSkewSeconds: Int?
     }
 
-    private let fileManager: FileManager
-    private let directory: URL
+    private let files: PICacheFiles
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     init(fileManager: FileManager = .default, directory: URL? = nil) {
-        self.fileManager = fileManager
+        let folder: URL
         if let directory {
-            self.directory = directory
+            folder = directory
         } else {
             let base = (try? fileManager.url(
                 for: .cachesDirectory,
@@ -1605,33 +1915,25 @@ private actor PIResponseCache {
                 appropriateFor: nil,
                 create: true
             )) ?? fileManager.temporaryDirectory
-            self.directory = base.appendingPathComponent(
-                "PIIndexer",
-                isDirectory: true
-            )
+            folder = base.appendingPathComponent("PIIndexer", isDirectory: true)
         }
-        try? fileManager.createDirectory(
-            at: self.directory,
-            withIntermediateDirectories: true
-        )
+        files = PICacheFiles(directory: folder, fileManager: fileManager,
+                             maximumEntryBytes: Self.maximumEntryBytes, maximumTotalBytes: Self.maximumTotalBytes,
+                             maximumEntries: Self.maximumEntries, maximumAge: nil)
+        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
     func save(
-        _ data: Data,
+        _ document: PIResponseDocument,
         health: PIHealth?,
         key: String,
         clockSkewSeconds: Int? = nil
     ) {
-        let destination = url(for: key)
         guard
-            isUsableDirectory(),
-            isSafeDestination(destination),
-            data.count <= PIResponseCacheAdmission.maximumPayloadBytes,
-            (try? PIResponseCacheAdmission.validatePayload(data)) != nil,
             let encoded = try? encoder.encode(
                 Entry(
                     savedAt: Date(),
-                    payload: data,
+                    payload: document,
                     health: health,
                     clockSkewSeconds: clockSkewSeconds
                 )
@@ -1641,160 +1943,37 @@ private actor PIResponseCache {
         else {
             return
         }
-        do {
-            try encoded.write(
-                to: destination,
-                options: [
-                    .atomic,
-                    .completeFileProtectionUntilFirstUserAuthentication,
-                ]
-            )
-            prune()
-        } catch {
-            // A cache write must never change the qualified live response.
-        }
+        files.write(encoded, as: filename(for: key))
     }
 
     func load(key: String, maximumAge: TimeInterval) -> Entry? {
-        let fileURL = url(for: key)
-        guard
-            maximumAge >= 0,
-            isUsableDirectory(),
-            let values = try? fileURL.resourceValues(forKeys: [
-                .fileSizeKey,
-                .isRegularFileKey,
-                .isSymbolicLinkKey,
-            ]),
-            values.isRegularFile == true,
-            values.isSymbolicLink != true,
-            let fileSize = values.fileSize
-        else {
-            return nil
-        }
-        guard fileSize >= 0, fileSize <= Self.maximumEntryBytes else {
-            try? fileManager.removeItem(at: fileURL)
-            return nil
-        }
-        // File protection can make an otherwise valid cache temporarily
-        // unreadable while the device is locked. Preserve it in that case.
-        guard let data = try? Data(contentsOf: fileURL) else {
-            return nil
-        }
+        let name = filename(for: key)
+        guard maximumAge >= 0, let data = files.read(name) else { return nil }
         guard
             data.count <= Self.maximumEntryBytes,
             (try? PIResponseCacheAdmission.validateEnvelope(data)) != nil,
-            let entry = try? decoder.decode(Entry.self, from: data),
-            entry.payload.count <=
-                PIResponseCacheAdmission.maximumPayloadBytes,
-            (try? PIResponseCacheAdmission.validatePayload(entry.payload)) != nil
+            let entry = try? decoder.decode(Entry.self, from: data)
         else {
-            try? fileManager.removeItem(at: fileURL)
+            files.remove(name)
             return nil
         }
         let age = Date().timeIntervalSince(entry.savedAt)
         guard age >= 0, age <= maximumAge else {
-            try? fileManager.removeItem(at: fileURL)
+            files.remove(name)
             return nil
         }
         return entry
     }
 
     func remove(key: String) {
-        try? fileManager.removeItem(at: url(for: key))
+        files.remove(filename(for: key))
     }
 
-    private func url(for key: String) -> URL {
-        let safeKey = key.unicodeScalars.map { scalar -> Character in
+    private func filename(for key: String) -> String {
+        let safeKey = key.unicodeScalars.prefix(180).map { scalar -> Character in
             CharacterSet.alphanumerics.contains(scalar) ? Character(String(scalar)) : "_"
         }
-        return directory.appendingPathComponent(String(String(safeKey).prefix(180)) + ".json")
-    }
-
-    private func isUsableDirectory() -> Bool {
-        guard
-            let values = try? directory.resourceValues(forKeys: [
-                .isDirectoryKey,
-                .isSymbolicLinkKey,
-            ])
-        else {
-            return false
-        }
-        return values.isDirectory == true && values.isSymbolicLink != true
-    }
-
-    private func isSafeDestination(_ destination: URL) -> Bool {
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [
-                .isRegularFileKey,
-                .isSymbolicLinkKey,
-            ],
-            options: []
-        ) else {
-            return false
-        }
-        guard let existing = entries.first(where: {
-            $0.lastPathComponent == destination.lastPathComponent
-        }) else {
-            return true
-        }
-        guard let values = try? existing.resourceValues(forKeys: [
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-        ]) else {
-            return false
-        }
-        return values.isRegularFile == true && values.isSymbolicLink != true
-    }
-
-    private func prune() {
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-        ]
-        let files = ((try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles]
-        )) ?? []).compactMap { url -> (URL, Int, Date)? in
-            guard
-                let values = try? url.resourceValues(forKeys: keys),
-                values.isRegularFile == true,
-                values.isSymbolicLink != true,
-                let size = values.fileSize,
-                size >= 0
-            else {
-                return nil
-            }
-            return (
-                url,
-                size,
-                values.contentModificationDate ?? .distantPast
-            )
-        }.sorted { $0.2 < $1.2 }
-
-        var remainingCount = files.count
-        var remainingBytes = files.reduce(0) { partial, file in
-            let (sum, overflow) = partial.addingReportingOverflow(file.1)
-            return overflow ? Int.max : sum
-        }
-        for file in files where
-            remainingCount > Self.maximumEntries ||
-            remainingBytes > Self.maximumTotalBytes
-        {
-            do {
-                try fileManager.removeItem(at: file.0)
-                remainingCount -= 1
-                remainingBytes =
-                    remainingBytes == Int.max
-                    ? Int.max
-                    : max(0, remainingBytes - file.1)
-            } catch {
-                // Keep accounting unchanged when removal failed.
-            }
-        }
+        return String(safeKey) + ".json"
     }
 }
 
@@ -1850,6 +2029,52 @@ final class PIHistoryShapeMemory {
 struct PIHistoryPageRead {
     let read: PIQualifiedRead<PIConnection<PIHistoryElement>>
     let coverage: PIHistoryCoverage
+}
+
+/// The `MobileHealth` query's data: `_health` and, from the same moment,
+/// what PI certifies.
+private struct PIHealthPayload: Decodable {
+    let health: PIHealth
+
+    private enum CodingKeys: String, CodingKey {
+        case health = "_health"
+        case indexerCapabilities
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var health = try container.decode(PIHealth.self, forKey: .health)
+        // Capabilities can only open a read, so a record that does not
+        // decode counts as none.
+        health.capabilities = try? container.decodeIfPresent(
+            PIIndexerCapabilities.self,
+            forKey: .indexerCapabilities
+        )
+        self.health = health
+    }
+}
+
+/// Remembers for a while that the server does not know
+/// `indexerCapabilities`, so an older server costs one refused query and not
+/// one before every read.
+final class PICapabilityMemory {
+    static let shared = PICapabilityMemory()
+    static let duration = TimeInterval(10 * 60)
+
+    private let lock = NSLock()
+    private var refusedAt: TimeInterval?
+
+    func isRefused(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return refusedAt.map { now - $0 < Self.duration } ?? false
+    }
+
+    func recordRefusal(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        lock.lock()
+        refusedAt = now
+        lock.unlock()
+    }
 }
 
 final class PIIndexerClient {
@@ -1927,12 +2152,14 @@ final class PIIndexerClient {
     private let endpoint: URL
     private let session: URLSession
     private let historyShapeMemory: PIHistoryShapeMemory
+    private let capabilityMemory: PICapabilityMemory
     private let cache: PIResponseCache
     private let lastClockSkew = ClockSkew()
     private let retryPause: (TimeInterval) async throws -> Void
     private static let maximumRequestBytes = 256 * 1024
     static let maximumResponseBytes = 4 * 1024 * 1024
     static let maximumCursorBytes = 4_096
+    private static let maximumItemIdentityBytes = 4_096
     static let maximumHistoryPages = 20
     private let maximumPageSize = 100
 
@@ -1940,6 +2167,7 @@ final class PIIndexerClient {
         endpoint: URL = PIIndexerClient.endpoint,
         session: URLSession? = nil,
         historyShapeMemory: PIHistoryShapeMemory = .shared,
+        capabilityMemory: PICapabilityMemory = .shared,
         cacheDirectory: URL? = nil,
         retryPause: @escaping (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -1947,6 +2175,7 @@ final class PIIndexerClient {
     ) {
         self.endpoint = endpoint
         self.historyShapeMemory = historyShapeMemory
+        self.capabilityMemory = capabilityMemory
         self.session = session ?? Self.productionSession
         self.retryPause = retryPause
         cache = PIResponseCache(directory: cacheDirectory)
@@ -1967,12 +2196,14 @@ final class PIIndexerClient {
         }
     }
 
-    static func validateExpectedResponseLength(_ length: Int64) throws {
-        guard
-            length < 0 || length <= Int64(maximumResponseBytes)
-        else {
-            throw PIIndexerError.responseTooLarge
-        }
+    @discardableResult
+    static func validateExpectedResponseLength(_ length: Int64) throws -> BoundedHTTPBody {
+        try BoundedHTTPBody(
+            expectedLength: length,
+            maximumBytes: maximumResponseBytes,
+            tooLarge: PIIndexerError.responseTooLarge,
+            invalidResponse: PIIndexerError.invalidResponse
+        )
     }
 
     static func validateCursor(_ cursor: String?) throws {
@@ -1997,12 +2228,51 @@ final class PIIndexerClient {
         }
     }
 
-    func health(requireLive: Bool = false) async throws -> PIHealth {
-        struct Payload: Decodable { let _health: PIHealth }
-        let result: Payload = try await execute(
+    /// PI's health now, checked for what the caller is about to read.
+    /// Use a current answer by default. An older status cannot attest to
+    /// the capabilities advertised for a new checkpoint.
+    func health(
+        requireLive: Bool = true,
+        access: PIReadAccess = .everything
+    ) async throws -> PIHealth {
+        if !capabilityMemory.isRefused() {
+            do {
+                return try await healthRead(
+                    requireLive: requireLive,
+                    access: access,
+                    asksForCapabilities: true
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                // An older server. It is asked the older question, and then
+                // has to be `ok`.
+                capabilityMemory.recordRefusal()
+            }
+        }
+        return try await healthRead(
+            requireLive: requireLive,
+            access: access,
+            asksForCapabilities: false
+        )
+    }
+
+    private func healthRead(
+        requireLive: Bool,
+        access: PIReadAccess,
+        asksForCapabilities: Bool
+    ) async throws -> PIHealth {
+        let capabilities = asksForCapabilities ? """
+        indexerCapabilities {
+                schemaVersion genesisHash mode policyHash
+                statsReady historyReady coreViewsReady
+              }
+        """ : ""
+        let result: PIHealthPayload = try await execute(
             operationName: "MobileHealth",
             query: """
             query MobileHealth {
+              \(capabilities)
               _health {
                 ok repositoryReady service serviceId schemaVersion ecosystem
                 chainId network publicBaseUrl readOnly
@@ -2013,7 +2283,7 @@ final class PIIndexerClient {
               }
             }
             """,
-            cachePolicy: requireLive
+            cachePolicy: requireLive || access != .everything
                 ? .none
                 : .offline(maximumAge: TimeInterval(24 * 60 * 60)),
             validateAtResponseTime: { payload, nowEpochSeconds in
@@ -2021,12 +2291,13 @@ final class PIIndexerClient {
                 // header reports, so a device clock that is somewhat wrong
                 // does not make a healthy indexer look stale.
                 try Self.validateHealth(
-                    payload._health,
-                    nowEpochSeconds: nowEpochSeconds
+                    payload.health,
+                    nowEpochSeconds: nowEpochSeconds,
+                    access: access
                 )
             }
         )
-        return result._health
+        return result.health
     }
 
     /// The time to judge one response's freshness against, and how far the
@@ -2089,7 +2360,8 @@ final class PIIndexerClient {
 
     static func validateHealth(
         _ health: PIHealth,
-        nowEpochSeconds: Int = Int(Date().timeIntervalSince1970)
+        nowEpochSeconds: Int = Int(Date().timeIntervalSince1970),
+        access: PIReadAccess = .everything
     ) throws {
         // Who answered: these never change for the reviewed production
         // service, so a mismatch is another service and is never papered
@@ -2111,8 +2383,9 @@ final class PIIndexerClient {
         // restarting or reporting a problem has no usable checkpoint for
         // now. That is temporary, so it takes the bounded retry and the
         // last good value like any other missing checkpoint.
+        // PI is `ok`, or it certifies the very kind of data this read is for.
         guard
-            health.ok,
+            health.ok || health.capabilities?.certifies(access) == true,
             health.repositoryReady,
             health.workerAvailable,
             health.workerReady == true,
@@ -2332,39 +2605,40 @@ final class PIIndexerClient {
         }
     }
 
+    @discardableResult
     static func validateConnectionPage<Node: Decodable & Equatable>(
         _ page: PIConnection<Node>,
         requestedSize: Int,
         hasPriorPage: Bool,
         itemIdentity: (Node) -> String
-    ) throws {
-        let values = page.values
-        let identities = values.map(itemIdentity)
+    ) throws -> [Node] {
+        let count = page.valueCount
         guard
             (1 ... 100).contains(requestedSize),
             page.totalCount >= 0,
-            values.count <= requestedSize,
-            values.count <= page.totalCount,
+            count <= requestedSize,
+            count <= page.totalCount,
             (page.nodes != nil) != (page.edges != nil),
             page.pageInfo.hasPreviousPage == hasPriorPage,
-            !page.pageInfo.hasNextPage || !values.isEmpty,
+            !page.pageInfo.hasNextPage || count > 0,
             !page.pageInfo.hasNextPage ||
                 !(page.pageInfo.endCursor?.isEmpty ?? true),
             Self.isBoundedCursor(page.pageInfo.startCursor),
             Self.isBoundedCursor(page.pageInfo.endCursor),
-            hasPriorPage || page.pageInfo.hasNextPage ||
-                values.count == page.totalCount,
-            identities.allSatisfy({
-                !$0.isEmpty &&
-                    $0 == $0.trimmingCharacters(
-                        in: .whitespacesAndNewlines
-                    ) &&
-                    $0.utf8.count <= 4_096
-            }),
-            Set(identities).count == identities.count
+            hasPriorPage || page.pageInfo.hasNextPage || count == page.totalCount
         else {
             throw PIIndexerError.invalidResponse
         }
+        let values = page.values
+        var seen = Set<String>(minimumCapacity: count)
+        for value in values {
+            let id = itemIdentity(value)
+            guard isBoundedIdentifier(id, maximumBytes: maximumItemIdentityBytes),
+                  seen.insert(id).inserted else {
+                throw PIIndexerError.invalidResponse
+            }
+        }
+        return values
     }
 
     static func validateMarketSnapshots(
@@ -2476,45 +2750,33 @@ final class PIIndexerClient {
         account: String,
         expectedTransactionHashes: Set<String>? = nil
     ) throws {
-        let identifiers = values.compactMap {
-            PIHistoryCheckpointValidator.canonicalHistoryIdentifier($0.id)
-        }
-        let canonicalHashes = values.compactMap {
-            PIHistoryCheckpointValidator.normalizedTransactionHash($0.id)
-        }
-        let matchesExpectedHashes = expectedTransactionHashes.map {
-            canonicalHashes.count == values.count &&
-                Set(canonicalHashes).count == canonicalHashes.count &&
-                Set(canonicalHashes).isSubset(of: $0)
-        } ?? true
-        guard
-            !account.isEmpty,
-            account == account.trimmingCharacters(in: .whitespacesAndNewlines),
-            account.utf8.count <= 512,
-            identifiers.count == values.count,
-            Set(identifiers).count == identifiers.count,
-            values.allSatisfy({
-                (
-                    $0.address == account ||
-                        $0.dataFrom == account ||
-                        $0.dataTo == account
-                ) &&
-                    ($0.timestamp ?? -1) >= 0 &&
-                    $0.blockHeight != nil &&
-                    ($0.blockHeight ?? -1) >= 0 &&
-                    $0.blockHash.flatMap(
-                        PIHistoryCheckpointValidator.normalizedBlockHash
-                    ) != nil &&
-                    PIHistoryCheckpointValidator.executionSucceeded(
-                        $0.execution
-                    ) != nil &&
-                    PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(
-                        $0.networkFee
-                    )
-            }),
-            matchesExpectedHashes
-        else {
+        guard isBoundedIdentifier(account) else {
             throw PIIndexerError.invalidChainIdentity
+        }
+        var seen = Set<String>()
+        for row in values {
+            guard
+                row.address == account || row.dataFrom == account || row.dataTo == account,
+                let timestamp = row.timestamp, timestamp >= 0,
+                let height = row.blockHeight, height >= 0,
+                PIHistoryCheckpointValidator.executionSucceeded(row.execution) != nil,
+                PIHistoryCheckpointValidator.isNonNegativeIntegerQuantity(row.networkFee),
+                let blockHash = row.blockHash,
+                PIHistoryCheckpointValidator.normalizedBlockHash(blockHash) != nil
+            else {
+                throw PIIndexerError.invalidChainIdentity
+            }
+
+            // Pending lookups require a real, requested transaction hash. Only
+            // general history admits synthetic identifiers such as bridge events.
+            let identifier = expectedTransactionHashes == nil
+                ? PIHistoryCheckpointValidator.canonicalHistoryIdentifier(row.id)
+                : PIHistoryCheckpointValidator.normalizedTransactionHash(row.id)
+            guard let identifier,
+                  expectedTransactionHashes?.contains(identifier) ?? true,
+                  seen.insert(identifier).inserted else {
+                throw PIIndexerError.invalidChainIdentity
+            }
         }
     }
 
@@ -2822,10 +3084,17 @@ final class PIIndexerClient {
         return isBoundedOptionalLabel(value)
     }
 
-    private static func isBoundedIdentifier(_ value: String) -> Bool {
-        !value.isEmpty &&
-            value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
-            value.utf8.count <= 512
+    private static func isBoundedIdentifier(_ value: String, maximumBytes: Int = 512) -> Bool {
+        let bytes = value.utf8
+        guard bytes.count <= maximumBytes, let first = bytes.first, let last = bytes.last else {
+            return false
+        }
+        // Most IDs have printable, non-space ASCII at both ends. Only other
+        // boundaries need Foundation's Unicode whitespace rules.
+        if (0x21 ... 0x7E).contains(first), (0x21 ... 0x7E).contains(last) {
+            return true
+        }
+        return value == value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func isBoundedCursor(_ value: String?) -> Bool {
@@ -2943,17 +3212,6 @@ final class PIIndexerClient {
         return result.map(\.mobileConfig)
     }
 
-    /// Explicit fail-closed gate for callers that require a PI account-balance query. Never
-    /// interpret the schema-v1 untyped `account` JSON object as a balance response.
-    func requireTypedAccountBalancesCapability(
-        requireLive: Bool = true
-    ) async throws {
-        let config = try await mobileConfig(requireLive: requireLive)
-        guard config.typedAccountBalancesAvailable else {
-            throw PIIndexerError.typedAccountBalancesUnavailable
-        }
-    }
-
     func assets(first: Int = 100, after: String? = nil) async throws -> PIConnection<PIAsset> {
         try await assetsRead(first: first, after: after).value
     }
@@ -2961,11 +3219,15 @@ final class PIIndexerClient {
     private func assetsRead(
         first: Int,
         after: String?,
+        pricedOnly: Bool = false,
         walkStep: WalkStep? = nil
     ) async throws -> PIQualifiedRead<PIConnection<PIAsset>> {
         try validate(pageSize: first)
         try Self.validateCursor(after)
         struct Payload: Decodable { let assets: PIConnection<PIAsset> }
+        let filter = pricedOnly
+            ? #", filter: {priceUSD: {greaterThan: "0"}}"#
+            : ""
         // Only the fields the wallet shows. PI serves `volumeDayUSD` and
         // `volumeWeekUSD` as JSON numbers while its other quantities are
         // strings; nothing reads them, so they are not requested.
@@ -2973,7 +3235,7 @@ final class PIIndexerClient {
             operationName: "MobileAssets",
             query: """
             query MobileAssets($first: Int!, $after: Cursor) {
-              assets(first: $first, after: $after, orderBy: [ID_ASC]) {
+              assets(first: $first, after: $after, orderBy: [ID_ASC]\(filter)) {
                 nodes { id priceUSD liquidity priceChangeDay }
                 pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
                 totalCount
@@ -2984,15 +3246,16 @@ final class PIIndexerClient {
             cachePolicy: walkStep == nil
                 ? .offline(maximumAge: TimeInterval(24 * 60 * 60))
                 : .none,
+            access: .core,
             walkStep: walkStep,
             validateResponse: { payload, _ in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.assets,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                try Self.validateAssets(payload.assets.values)
+                try Self.validateAssets(values)
             }
         )
         return result.map(\.assets)
@@ -3015,32 +3278,63 @@ final class PIIndexerClient {
         ).value
     }
 
-    /// Every asset PI knows. A `.live` qualification is the checkpoint of
-    /// the last page; `.cache` means the live read failed and this is the
-    /// last good catalog.
+    /// Every asset PI has a price for. An asset that is not in it has no
+    /// price: that is what callers show, never a value of zero.
+    ///
+    /// PI's page cursors end with every block, so a walk over the whole
+    /// catalog (957 assets, ten pages) rarely gets to its end on a phone.
+    /// The assets with a price (18 of them on 25 December 2026) fit in one
+    /// answer. A server that refuses the filter is walked as before.
+    ///
+    /// A `.live` qualification is the checkpoint of the last page; `.cache`
+    /// means the live read failed and this is the last good catalog.
     func qualifiedAllAssets(
         pageSize: Int = 100,
         maximumPages: Int = maximumCatalogPages
     ) async throws -> PIQualifiedRead<[PIAsset]> {
         try await lastGoodCatalog(
             name: Self.assetsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validateAssets(values) }
         ) {
-            try await self.retryingStaleCheckpoint {
-                try await self.collectCheckpointedPages(
+            do {
+                return try await self.walkAssets(
+                    pricedOnly: true,
                     pageSize: pageSize,
-                    maximumPages: maximumPages,
-                    itemIdentity: { $0.id }
-                ) { after, previousCheckpoint in
-                    try await self.assetsRead(
-                        first: pageSize,
-                        after: after,
-                        walkStep: WalkStep(
-                            previousCheckpoint: previousCheckpoint
-                        )
+                    maximumPages: maximumPages
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                return try await self.walkAssets(
+                    pricedOnly: false,
+                    pageSize: pageSize,
+                    maximumPages: maximumPages
+                )
+            }
+        }
+    }
+
+    private func walkAssets(
+        pricedOnly: Bool,
+        pageSize: Int,
+        maximumPages: Int
+    ) async throws -> PIQualifiedRead<[PIAsset]> {
+        try await retryingStaleCheckpoint {
+            try await self.collectCheckpointedPages(
+                pageSize: pageSize,
+                maximumPages: maximumPages,
+                itemIdentity: { $0.id }
+            ) { after, previousCheckpoint in
+                try await self.assetsRead(
+                    first: pageSize,
+                    after: after,
+                    pricedOnly: pricedOnly,
+                    walkStep: WalkStep(
+                        previousCheckpoint: previousCheckpoint
                     )
-                }
+                )
             }
         }
     }
@@ -3055,16 +3349,20 @@ final class PIIndexerClient {
     private func poolXYKsRead(
         first: Int,
         after: String?,
+        rewardedOnly: Bool = false,
         walkStep: WalkStep? = nil
     ) async throws -> PIQualifiedRead<PIConnection<PIPoolXYK>> {
         try validate(pageSize: first)
         try Self.validateCursor(after)
         struct Payload: Decodable { let poolXYKs: PIConnection<PIPoolXYK> }
+        let filter = rewardedOnly
+            ? #", filter: {strategicBonusApy: {greaterThan: "0"}}"#
+            : ""
         let result: PIQualifiedRead<Payload> = try await executeQualified(
             operationName: "MobilePoolXYKs",
             query: """
             query MobilePoolXYKs($first: Int!, $after: Cursor) {
-              poolXYKs(first: $first, after: $after, orderBy: [ID_ASC]) {
+              poolXYKs(first: $first, after: $after, orderBy: [ID_ASC]\(filter)) {
                 nodes {
                   id baseAssetId targetAssetId baseAssetReserves targetAssetReserves
                   priceUSD strategicBonusApy poolTokenSupply poolTokenPriceUSD liquidityUSD
@@ -3078,15 +3376,16 @@ final class PIIndexerClient {
             cachePolicy: walkStep == nil
                 ? .offline(maximumAge: TimeInterval(24 * 60 * 60))
                 : .none,
+            access: .core,
             walkStep: walkStep,
             validateResponse: { payload, _ in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.poolXYKs,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                try Self.validatePools(payload.poolXYKs.values)
+                try Self.validatePools(values)
             }
         )
         return result.map(\.poolXYKs)
@@ -3102,30 +3401,57 @@ final class PIIndexerClient {
         ).value
     }
 
-    /// Every XYK pool PI knows; qualified like `qualifiedAllAssets`.
+    /// Every XYK pool that pays a bonus, which is all the app shows of a pool
+    /// from PI (its reserves and share come from the chain); qualified like
+    /// `qualifiedAllAssets`, and read in one request for the same reason. A
+    /// pool that is not in it has no yield to show.
     func qualifiedAllPoolXYKs(
         pageSize: Int = 100,
         maximumPages: Int = maximumCatalogPages
     ) async throws -> PIQualifiedRead<[PIPoolXYK]> {
         try await lastGoodCatalog(
             name: Self.poolsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validatePools(values) }
         ) {
-            try await self.retryingStaleCheckpoint {
-                try await self.collectCheckpointedPages(
+            do {
+                return try await self.walkPools(
+                    rewardedOnly: true,
                     pageSize: pageSize,
-                    maximumPages: maximumPages,
-                    itemIdentity: { $0.id }
-                ) { after, previousCheckpoint in
-                    try await self.poolXYKsRead(
-                        first: pageSize,
-                        after: after,
-                        walkStep: WalkStep(
-                            previousCheckpoint: previousCheckpoint
-                        )
+                    maximumPages: maximumPages
+                )
+            } catch let error as PIIndexerError where
+                Self.indicatesUnsupportedSchema(error)
+            {
+                return try await self.walkPools(
+                    rewardedOnly: false,
+                    pageSize: pageSize,
+                    maximumPages: maximumPages
+                )
+            }
+        }
+    }
+
+    private func walkPools(
+        rewardedOnly: Bool,
+        pageSize: Int,
+        maximumPages: Int
+    ) async throws -> PIQualifiedRead<[PIPoolXYK]> {
+        try await retryingStaleCheckpoint {
+            try await self.collectCheckpointedPages(
+                pageSize: pageSize,
+                maximumPages: maximumPages,
+                itemIdentity: { $0.id }
+            ) { after, previousCheckpoint in
+                try await self.poolXYKsRead(
+                    first: pageSize,
+                    after: after,
+                    rewardedOnly: rewardedOnly,
+                    walkStep: WalkStep(
+                        previousCheckpoint: previousCheckpoint
                     )
-                }
+                )
             }
         }
     }
@@ -3193,14 +3519,14 @@ final class PIIndexerClient {
                 : .none,
             walkStep: walkStep,
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.referrerRewards,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
                 try Self.validateReferrerRewards(
-                    payload.referrerRewards.values,
+                    values,
                     account: address,
                     qualification: qualification
                 )
@@ -3431,21 +3757,16 @@ final class PIIndexerClient {
             }
             expectedTotalCount = connection.totalCount
 
-            let identities = connection.values.compactMap {
-                PIHistoryCheckpointValidator.canonicalHistoryIdentifier($0.id)
-            }
-            guard identities.count == connection.values.count else {
-                throw PIIndexerError.repeatedPage
-            }
-            guard
-                identities.allSatisfy({
-                    seenItemIdentities.insert($0).inserted
-                })
-            else {
-                throw inconsistent(.repeatedPage)
+            for row in connection.values {
+                guard let id = PIHistoryCheckpointValidator.canonicalHistoryIdentifier(row.id) else {
+                    throw PIIndexerError.repeatedPage
+                }
+                guard seenItemIdentities.insert(id).inserted else {
+                    throw inconsistent(.repeatedPage)
+                }
             }
             let (nextConsumedCount, countOverflow) = consumedCount
-                .addingReportingOverflow(connection.values.count)
+                .addingReportingOverflow(connection.valueCount)
             guard
                 !countOverflow,
                 nextConsumedCount <= connection.totalCount,
@@ -3563,9 +3884,13 @@ final class PIIndexerClient {
             // raw GraphQL page here would lose that proof and could bind it to
             // a different concurrent health checkpoint.
             cachePolicy: .none,
+            // Looking up this app's own pending transactions settles what
+            // the owner is told about them, so it needs an indexer that is
+            // `ok`. Reading history to show it needs certified history.
+            access: transactionHashes == nil ? .history : .everything,
             walkStep: walkStep,
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let rows = try Self.validateConnectionPage(
                     payload.historyElements,
                     requestedSize: first,
                     hasPriorPage: after != nil,
@@ -3575,7 +3900,7 @@ final class PIIndexerClient {
                     }
                 )
                 try Self.validateAccountHistory(
-                    payload.historyElements.values,
+                    rows,
                     account: address,
                     expectedTransactionHashes: transactionHashes.map {
                         Set($0)
@@ -3584,14 +3909,14 @@ final class PIIndexerClient {
                 if coverage == .signedByAccount {
                     // The signer-only filter returns only rows this account
                     // signed.
-                    guard payload.historyElements.values.allSatisfy({
+                    guard rows.allSatisfy({
                         $0.address == address
                     }) else {
                         throw PIIndexerError.invalidChainIdentity
                     }
                 }
                 try Self.validateResponseHeights(
-                    payload.historyElements.values.map(\.blockHeight),
+                    rows.map(\.blockHeight),
                     qualification: qualification
                 )
             }
@@ -3618,7 +3943,6 @@ final class PIIndexerClient {
         }
         let canonicalHashes =
             try Self.validatedPendingTransactionHashes(transactionHashes)
-        let expectedHashes = Set(canonicalHashes)
         let read = try await historyRead(
             address: address,
             first: canonicalHashes.count,
@@ -3626,34 +3950,17 @@ final class PIIndexerClient {
             transactionHashes: canonicalHashes
         )
         let page = read.value
-        let values = page.values
-        let returnedHashes = values.compactMap {
-            PIHistoryCheckpointValidator.normalizedTransactionHash($0.id)
-        }
-        let allValuesBelongToRequestedAccount = values.allSatisfy { element in
-            guard
-                let hash = PIHistoryCheckpointValidator
-                    .normalizedTransactionHash(element.id),
-                expectedHashes.contains(hash)
-            else {
-                return false
-            }
-            return
-                element.address == address ||
-                element.dataFrom == address ||
-                element.dataTo == address
-        }
         guard
-            page.totalCount == values.count,
+            page.totalCount == page.valueCount,
             !page.pageInfo.hasNextPage,
-            !page.pageInfo.hasPreviousPage,
-            returnedHashes.count == values.count,
-            Set(returnedHashes).count == returnedHashes.count,
-            Set(returnedHashes).isSubset(of: expectedHashes),
-            allValuesBelongToRequestedAccount
+            !page.pageInfo.hasPreviousPage
         else {
             throw PIIndexerError.invalidChainIdentity
         }
+        let values = page.values
+        try Self.validateAccountHistory(
+            values, account: address, expectedTransactionHashes: Set(canonicalHashes)
+        )
         return PIQualifiedRead(
             value: values,
             qualification: read.qualification
@@ -3752,21 +4059,16 @@ final class PIIndexerClient {
             ]),
             cachePolicy: .offline(maximumAge: TimeInterval(6 * 60 * 60)),
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.markets,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                try Self.validateMarkets(
-                    payload.markets.values,
-                    expectedStatus: status
-                )
-                try Self.validateUniqueRuntimeMarketIds(
-                    payload.markets.values
-                )
+                try Self.validateMarkets(values, expectedStatus: status)
+                try Self.validateUniqueRuntimeMarketIds(values)
                 try Self.validateResponseHeights(
-                    payload.markets.values.map(\.updatedAtBlock),
+                    values.map(\.updatedAtBlock),
                     qualification: qualification
                 )
             }
@@ -3864,13 +4166,12 @@ final class PIIndexerClient {
             ]),
             cachePolicy: .offline(maximumAge: TimeInterval(6 * 60 * 60)),
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.marketSnapshots,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                let values = payload.marketSnapshots.values
                 try Self.validateMarketSnapshots(values, marketId: marketId)
                 try Self.validateResponseHeights(
                     values.map(\.blockHeight),
@@ -3944,13 +4245,12 @@ final class PIIndexerClient {
             ]),
             cachePolicy: .offline(maximumAge: TimeInterval(24 * 60 * 60)),
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.accountPositions,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                let values = payload.accountPositions.values
                 try Self.validateAccountPositions(values, account: account)
                 try Self.validateResponseHeights(
                     values.map { $0.market?.updatedAtBlock },
@@ -4022,13 +4322,12 @@ final class PIIndexerClient {
             ]),
             cachePolicy: .offline(maximumAge: TimeInterval(24 * 60 * 60)),
             validateResponse: { payload, qualification in
-                try Self.validateConnectionPage(
+                let values = try Self.validateConnectionPage(
                     payload.accountTrades,
                     requestedSize: first,
                     hasPriorPage: after != nil,
                     itemIdentity: { $0.id }
                 )
-                let values = payload.accountTrades.values
                 try Self.validateAccountTrades(values, account: account)
                 try Self.validateResponseHeights(
                     values.flatMap {
@@ -4101,7 +4400,7 @@ final class PIIndexerClient {
         return result.map(\.polkamarktSignals)
     }
 
-    private enum CachePolicy {
+    enum CachePolicy {
         case none
         case offline(maximumAge: TimeInterval)
     }
@@ -4128,7 +4427,7 @@ final class PIIndexerClient {
     /// `retryingStaleCheckpoint` runs again and what the catalog snapshot
     /// backs up, so its pages neither retry nor use the page cache on their
     /// own.
-    private struct WalkStep {
+    struct WalkStep {
         /// The live checkpoint the previous page was attributed to, read
         /// immediately before this page. It serves as this page's preflight,
         /// so a walk costs two requests per page instead of three.
@@ -4139,11 +4438,12 @@ final class PIIndexerClient {
     ///   - walkStep: Set for a page of a multi-page read.
     ///   - validateAtResponseTime: Checks that depend on the current time,
     ///     given the time this response's own clock reports.
-    private func executeQualified<Payload: Decodable>(
+    func executeQualified<Payload: Decodable>(
         operationName: String,
         query: String,
         variables: [String: Any] = [:],
         cachePolicy: CachePolicy,
+        access: PIReadAccess = .everything,
         walkStep: WalkStep? = nil,
         validateAtResponseTime: ((Payload, Int) throws -> Void)? = nil,
         validateResponse: (Payload, PIReadQualification?) throws -> Void = { _, _ in }
@@ -4161,13 +4461,15 @@ final class PIIndexerClient {
             options: [.sortedKeys]
         )
         try Self.validateRequestBody(body)
-        var cacheIdentity = Data(endpoint.absoluteString.utf8)
-        cacheIdentity.append(0)
-        cacheIdentity.append(body)
-        let cacheDigest = Data(SHA256.hash(data: cacheIdentity))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let cacheKey = "\(operationName)-\(cacheDigest)"
+        let cacheKey: String?
+        if case .offline = cachePolicy {
+            var identity = Data(endpoint.absoluteString.utf8)
+            identity.append(0)
+            identity.append(body)
+            cacheKey = "\(operationName)-\(PICacheFiles.digest(identity))"
+        } else {
+            cacheKey = nil
+        }
 
         // Exactly one level retries: a health read is retried by the
         // operation it qualifies, and a page by its walk.
@@ -4183,7 +4485,7 @@ final class PIIndexerClient {
                     operationName: operationName,
                     body: body,
                     cacheKey: cacheKey,
-                    cachePolicy: cachePolicy,
+                    access: access,
                     knownPreflight: walkStep?.previousCheckpoint,
                     validateAtResponseTime: validateAtResponseTime,
                     validateResponse: validateResponse
@@ -4213,6 +4515,7 @@ final class PIIndexerClient {
                 guard
                     liveError.allowsOfflineFallback,
                     case let .offline(maximumAge) = cachePolicy,
+                    let cacheKey,
                     let entry = await cache.load(
                         key: cacheKey,
                         maximumAge: maximumAge
@@ -4224,6 +4527,7 @@ final class PIIndexerClient {
                     return try qualifiedCachedRead(
                         entry,
                         operationName: operationName,
+                        access: access,
                         validateAtResponseTime: validateAtResponseTime,
                         validateResponse: validateResponse
                     )
@@ -4235,6 +4539,7 @@ final class PIIndexerClient {
                 guard
                     Self.allowsOfflineTransportFallback(liveError),
                     case let .offline(maximumAge) = cachePolicy,
+                    let cacheKey,
                     let entry = await cache.load(
                         key: cacheKey,
                         maximumAge: maximumAge
@@ -4246,6 +4551,7 @@ final class PIIndexerClient {
                     return try qualifiedCachedRead(
                         entry,
                         operationName: operationName,
+                        access: access,
                         validateAtResponseTime: validateAtResponseTime,
                         validateResponse: validateResponse
                     )
@@ -4264,8 +4570,8 @@ final class PIIndexerClient {
     private func liveQualifiedRead<Payload: Decodable>(
         operationName: String,
         body: Data,
-        cacheKey: String,
-        cachePolicy: CachePolicy,
+        cacheKey: String?,
+        access: PIReadAccess,
         knownPreflight: PIHealth?,
         validateAtResponseTime: ((Payload, Int) throws -> Void)?,
         validateResponse: (Payload, PIReadQualification?) throws -> Void
@@ -4279,7 +4585,10 @@ final class PIIndexerClient {
             if let knownPreflight {
                 preflightHealth = knownPreflight
             } else {
-                preflightHealth = try await health(requireLive: true)
+                preflightHealth = try await health(
+                    requireLive: true,
+                    access: access
+                )
             }
         } else {
             preflightHealth = nil
@@ -4308,6 +4617,8 @@ final class PIIndexerClient {
         }
         #endif
         let (bytes, response) = try await session.bytes(for: request)
+        var bodyRead = false
+        defer { if !bodyRead { bytes.task.cancel() } }
         let http = try Self.validateHTTPResponse(
             response,
             endpoint: endpoint
@@ -4315,22 +4626,13 @@ final class PIIndexerClient {
         let clock = Self.responseClock(
             dateHeader: http.value(forHTTPHeaderField: "Date")
         )
-        lastClockSkew.record(clock.deviceSkewSeconds)
-        try Self.validateExpectedResponseLength(
-            http.expectedContentLength
-        )
-        var data = Data()
-        if http.expectedContentLength > 0 {
-            data.reserveCapacity(Int(http.expectedContentLength))
-        }
-        for try await byte in bytes {
-            guard data.count < Self.maximumResponseBytes else {
-                throw PIIndexerError.responseTooLarge
-            }
-            data.append(byte)
-        }
-        let payload = try decode(Payload.self, data: data)
+        let reader = try Self.validateExpectedResponseLength(http.expectedContentLength)
+        let data = try await reader.read(bytes)
+        bodyRead = true
+        let document = try PIResponseDocument(data)
+        let payload = try Self.decodeResponse(Payload.self, document: document)
         try validateAtResponseTime?(payload, clock.nowEpochSeconds)
+        lastClockSkew.record(clock.deviceSkewSeconds)
         var qualification: PIReadQualification?
         var checkpointAdvanced = false
         if let preflightHealth {
@@ -4339,7 +4641,10 @@ final class PIIndexerClient {
             // not have gone backwards or become another indexer. This is
             // deliberately per request; a 30-second health cache cannot
             // prove which checkpoint produced an individual page.
-            let postflightHealth = try await health(requireLive: true)
+            let postflightHealth = try await health(
+                requireLive: true,
+                access: access
+            )
             qualification = PIReadQualification(
                 health: try Self.settledResponseCheckpoint(
                     preflight: preflightHealth,
@@ -4352,9 +4657,9 @@ final class PIIndexerClient {
         // A decoded response is not cache-eligible until all operation-
         // specific identity and checkpoint bounds have passed.
         try validateResponse(payload, qualification)
-        if case .offline = cachePolicy {
+        if let cacheKey {
             await cache.save(
-                data,
+                document,
                 health: qualification?.health,
                 key: cacheKey,
                 clockSkewSeconds: clock.deviceSkewSeconds
@@ -4404,10 +4709,11 @@ final class PIIndexerClient {
     private func qualifiedCachedRead<Payload: Decodable>(
         _ entry: PIResponseCache.Entry,
         operationName: String,
+        access: PIReadAccess,
         validateAtResponseTime: ((Payload, Int) throws -> Void)? = nil,
         validateResponse: (Payload, PIReadQualification?) throws -> Void
     ) throws -> PIQualifiedRead<Payload> {
-        let payload = try decode(Payload.self, data: entry.payload)
+        let payload = try Self.decodeResponse(Payload.self, document: entry.payload)
         guard operationName != "MobileHealth" else {
             try validateAtResponseTime?(
                 payload,
@@ -4416,7 +4722,10 @@ final class PIIndexerClient {
             try validateResponse(payload, nil)
             return PIQualifiedRead(value: payload, qualification: nil)
         }
-        let qualification = try Self.cachedQualification(of: entry)
+        let qualification = try Self.cachedQualification(
+            of: entry,
+            access: access
+        )
         try validateResponse(payload, qualification)
         return PIQualifiedRead(
             value: payload,
@@ -4427,7 +4736,8 @@ final class PIIndexerClient {
     /// The checkpoint a cached entry was qualified at, checked as it was
     /// when the entry was saved.
     private static func cachedQualification(
-        of entry: PIResponseCache.Entry
+        of entry: PIResponseCache.Entry,
+        access: PIReadAccess
     ) throws -> PIReadQualification {
         guard let health = entry.health else {
             // Payload-only entries from an older app cannot prove which PI
@@ -4438,15 +4748,15 @@ final class PIIndexerClient {
         let savedAt = entry.savedAt.timeIntervalSince1970 +
             Double(entry.clockSkewSeconds ?? 0)
         guard
-            savedAt.isFinite,
             savedAt >= 0,
-            savedAt <= Double(Int.max)
+            let checkpointTime = Int(exactly: savedAt.rounded(.towardZero))
         else {
             throw PIIndexerError.invalidResponse
         }
         try validateHealth(
             health,
-            nowEpochSeconds: Int(savedAt.rounded(.towardZero))
+            nowEpochSeconds: checkpointTime,
+            access: access
         )
         return PIReadQualification(health: health, source: .cache)
     }
@@ -4566,28 +4876,23 @@ final class PIIndexerClient {
         }
     }
 
-    private func decode<Payload: Decodable>(
-        _ type: Payload.Type,
-        data: Data
-    ) throws -> Payload {
-        try Self.decodeResponse(type, from: data)
-    }
-
-    /// Admits and decodes one GraphQL response document. Every live and
-    /// cached PI response goes through here.
     static func decodeResponse<Payload: Decodable>(
         _ type: Payload.Type,
         from data: Data
     ) throws -> Payload {
-        try PIStrictJSONAdmission.validate(data)
+        try decodeResponse(type, document: PIResponseDocument(data))
+    }
+
+    /// Every live and cached PI response goes through the same decoder.
+    private static func decodeResponse<Payload: Decodable>(
+        _ type: Payload.Type,
+        document: PIResponseDocument
+    ) throws -> Payload {
         let decoder = JSONDecoder()
-        // Lets `PIQuantity` read a quantity PI sent as a JSON number from
-        // its exact text.
-        decoder.userInfo[PINumberLexemes.userInfoKey] =
-            PINumberLexemes(data: data)
+        decoder.userInfo[PINumberLexemes.userInfoKey] = document.numbers
         let envelope = try decoder.decode(
             PIGraphQLResponse<Payload>.self,
-            from: data
+            from: document.data
         )
         if let errors = envelope.errors, !errors.isEmpty {
             // Do not retain the raw GraphQL text in the thrown error: debug
@@ -4595,6 +4900,9 @@ final class PIIndexerClient {
             // PI reports a failure of its own (a database error, a timeout)
             // the same way as a query it refuses: HTTP 200 with `errors`.
             // Only when every error says "service failure" is it one.
+            if errors.allSatisfy(\.isBetweenCheckpoints) {
+                throw PIIndexerError.staleCheckpoint
+            }
             throw errors.allSatisfy(\.isServiceFailure)
                 ? PIIndexerError.serviceFailure
                 : PIIndexerError.graphQLErrors
@@ -4612,11 +4920,7 @@ final class PIIndexerClient {
     }
 
     private func validatedIdentifier(_ value: String) throws -> String {
-        guard
-            !value.isEmpty,
-            value == value.trimmingCharacters(in: .whitespacesAndNewlines),
-            value.utf8.count <= 512
-        else {
+        guard Self.isBoundedIdentifier(value) else {
             throw PIIndexerError.invalidResponse
         }
         return value
@@ -4734,7 +5038,9 @@ final class PIIndexerClient {
         var result: [Node] = []
         var cursor: String?
         var seenCursors = Set<String>()
-        var seenPages: [[Node]] = []
+        // The result already owns every row. Keep just the page boundaries
+        // for exact replay checks, including walks without an identity key.
+        var pageRanges: [Range<Int>] = []
         var seenItemIdentities = Set<String>()
         var expectedTotalCount: Int?
         var expectedQualification: PIReadQualification?
@@ -4748,16 +5054,30 @@ final class PIIndexerClient {
         func inconsistent(_ error: PIIndexerError) -> PIIndexerError {
             checkpointMoved ? .staleCheckpoint : error
         }
-        for _ in 0 ..< maximumPages {
+        /// Reads the page at `cursor`, asking again for one lost on the way.
+        func loadPage() async throws -> PIQualifiedRead<PIConnection<Node>> {
+            // PI took the first page's query. When it then refuses the very
+            // same query with a cursor, the cursor has ended: in PI's
+            // statistics mode each belongs to one block. The walk starts
+            // again, a bounded number of times.
+            func ended(_ error: Error) -> Error {
+                guard
+                    cursor != nil,
+                    expectedQualification?.health.ok == false,
+                    case PIIndexerError.graphQLErrors = error
+                else { return error }
+                return PIIndexerError.staleCheckpoint
+            }
             let previousLiveHealth =
                 expectedQualification?.source == .live
                     ? expectedQualification?.health
                     : nil
-            var loaded: PIQualifiedRead<PIConnection<Node>>?
-            while loaded == nil {
+            while true {
+                try Task.checkCancellation()
                 do {
-                    loaded = try await loader(cursor, previousLiveHealth)
+                    return try await loader(cursor, previousLiveHealth)
                 } catch let error where
+                    !Task.isCancelled &&
                     retriesLostPages &&
                     transientRetries.shouldRetry(
                         after: error,
@@ -4765,94 +5085,115 @@ final class PIIndexerClient {
                     )
                 {
                     try await retryPause(transientRetries.pause)
+                } catch {
+                    try Task.checkCancellation()
+                    throw ended(error)
                 }
             }
-            guard let read = loaded else {
-                throw PIIndexerError.invalidResponse
+        }
+        /// Checks a page's checkpoint against the walk's first and previous
+        /// pages and records it.
+        func admitQualification(
+            of read: PIQualifiedRead<PIConnection<Node>>
+        ) throws {
+            guard let qualification = read.qualification else {
+                throw PIIndexerError.missingChainIdentityCapability
             }
+            if let firstQualification {
+                try Self.validateWalkAdvance(
+                    first: firstQualification,
+                    current: qualification
+                )
+            } else {
+                firstQualification = qualification
+            }
+            if let previous = expectedQualification {
+                // Never compose one logical result from cached and live
+                // pages, from another indexer, or from a checkpoint that
+                // went backwards. Forward progress is accepted.
+                try Self.validatePageCheckpoint(
+                    previous: previous,
+                    current: qualification
+                )
+                if previous.health != qualification.health {
+                    checkpointMoved = true
+                }
+            }
+            expectedQualification = qualification
+        }
+        /// Checks a page's values against the pages before it and adds them
+        /// to the result.
+        func appendValues(of page: PIConnection<Node>) throws {
+            let (nextCount, countOverflow) = result.count.addingReportingOverflow(page.valueCount)
+            guard
+                expectedTotalCount.map({ $0 == page.totalCount }) ?? true,
+                !countOverflow,
+                page.pageInfo.hasNextPage
+                    ? nextCount < page.totalCount
+                    : nextCount == page.totalCount
+            else {
+                throw inconsistent(.invalidResponse)
+            }
+            if expectedTotalCount == nil, itemIdentity != nil {
+                // Never reserve more than the caller's bounded walk could return.
+                seenItemIdentities.reserveCapacity(min(page.totalCount, pageSize * maximumPages))
+            }
+            expectedTotalCount = page.totalCount
+            let values = page.values
+            func repeatsPage() -> Bool {
+                pageRanges.contains { range in
+                    range.count == values.count && result[range].elementsEqual(values)
+                }
+            }
+            if let itemIdentity {
+                for value in values {
+                    let id = itemIdentity(value)
+                    guard Self.isBoundedIdentifier(id, maximumBytes: Self.maximumItemIdentityBytes) else {
+                        throw PIIndexerError.invalidResponse
+                    }
+                    // A repeated page necessarily repeats an ID. Compare rows
+                    // only on a collision to distinguish replay from overlap.
+                    guard seenItemIdentities.insert(id).inserted else {
+                        throw inconsistent(repeatsPage() ? .repeatedPage : .invalidResponse)
+                    }
+                }
+            } else if repeatsPage() {
+                throw inconsistent(.repeatedPage)
+            }
+            if page.pageInfo.hasNextPage {
+                pageRanges.append(result.count ..< nextCount)
+            }
+            if result.isEmpty {
+                result = values
+            } else {
+                result.append(contentsOf: values)
+            }
+        }
+        for _ in 0 ..< maximumPages {
+            let read = try await loadPage()
+            try Task.checkCancellation()
             if read.checkpointAdvanced {
                 // PI moved while this very page was being read, so the
                 // page can already differ from the ones before it.
                 checkpointMoved = true
             }
             if requireQualification {
-                guard let qualification = read.qualification else {
-                    throw PIIndexerError.missingChainIdentityCapability
-                }
-                if let firstQualification {
-                    try Self.validateWalkAdvance(
-                        first: firstQualification,
-                        current: qualification
-                    )
-                } else {
-                    firstQualification = qualification
-                }
-                if let previous = expectedQualification {
-                    // Never compose one logical result from cached and live
-                    // pages, from another indexer, or from a checkpoint that
-                    // went backwards. Forward progress is accepted.
-                    try Self.validatePageCheckpoint(
-                        previous: previous,
-                        current: qualification
-                    )
-                    if previous.health != qualification.health {
-                        checkpointMoved = true
-                    }
-                }
-                expectedQualification = qualification
+                try admitQualification(of: read)
             }
             let page = read.value
-            let values = page.values
             guard
                 page.totalCount >= 0,
-                values.count <= pageSize,
+                page.valueCount <= pageSize,
                 (page.nodes != nil) != (page.edges != nil),
                 page.pageInfo.hasPreviousPage == (cursor != nil),
-                !page.pageInfo.hasNextPage || !values.isEmpty,
+                !page.pageInfo.hasNextPage || page.valueCount > 0,
                 Self.isBoundedCursor(page.pageInfo.startCursor),
                 Self.isBoundedCursor(page.pageInfo.endCursor)
             else {
                 throw PIIndexerError.invalidResponse
             }
-            guard
-                expectedTotalCount.map({ $0 == page.totalCount }) ?? true
-            else {
-                throw inconsistent(.invalidResponse)
-            }
-            expectedTotalCount = page.totalCount
-            if !values.isEmpty {
-                guard !seenPages.contains(values) else {
-                    throw inconsistent(.repeatedPage)
-                }
-                seenPages.append(values)
-            }
-            if let itemIdentity {
-                let identities = values.map(itemIdentity)
-                guard identities.allSatisfy({
-                    !$0.isEmpty &&
-                        $0 == $0.trimmingCharacters(
-                            in: .whitespacesAndNewlines
-                        ) &&
-                        $0.utf8.count <= 4_096
-                }) else {
-                    throw PIIndexerError.invalidResponse
-                }
-                guard identities.allSatisfy({
-                    seenItemIdentities.insert($0).inserted
-                }) else {
-                    throw inconsistent(.invalidResponse)
-                }
-            }
-            let (nextCount, countOverflow) = result.count
-                .addingReportingOverflow(values.count)
-            guard !countOverflow, nextCount <= page.totalCount else {
-                throw inconsistent(.invalidResponse)
-            }
-            result.append(contentsOf: values)
+            try appendValues(of: page)
             guard page.pageInfo.hasNextPage else {
-                guard result.count == page.totalCount else {
-                    throw inconsistent(.invalidResponse)
-                }
                 return PIQualifiedRead(
                     value: result,
                     qualification: expectedQualification
@@ -4904,6 +5245,7 @@ final class PIIndexerClient {
     private func lastGoodCatalog<Node: Codable & Equatable>(
         name: String,
         scope: String = "",
+        access: PIReadAccess = .everything,
         itemIdentity: @escaping (Node) -> String,
         validate: @escaping ([Node], PIReadQualification) throws -> Void,
         live: () async throws -> PIQualifiedRead<[Node]>
@@ -4915,7 +5257,7 @@ final class PIIndexerClient {
             if
                 let qualification = read.qualification,
                 qualification.source == .live,
-                let document = try? JSONEncoder().encode(
+                let data = try? JSONEncoder().encode(
                     CatalogSnapshotDocument(
                         data: CatalogSnapshot(
                             catalog: .init(
@@ -4924,7 +5266,8 @@ final class PIIndexerClient {
                             )
                         )
                     )
-                )
+                ),
+                let document = try? PIResponseDocument(data)
             {
                 await cache.save(
                     document,
@@ -4944,6 +5287,7 @@ final class PIIndexerClient {
         guard let saved = await savedCatalog(
             name: name,
             scope: scope,
+            access: access,
             itemIdentity: itemIdentity,
             validate: validate
         ) else {
@@ -4956,9 +5300,7 @@ final class PIIndexerClient {
         var identity = Data(endpoint.absoluteString.utf8)
         identity.append(0)
         identity.append(Data(scope.utf8))
-        let digest = Data(SHA256.hash(data: identity))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        let digest = PICacheFiles.digest(identity)
         return "\(name)-\(digest)"
     }
 
@@ -4970,6 +5312,7 @@ final class PIIndexerClient {
     private func savedCatalog<Node: Codable & Equatable>(
         name: String,
         scope: String = "",
+        access: PIReadAccess = .everything,
         itemIdentity: @escaping (Node) -> String,
         validate: @escaping ([Node], PIReadQualification) throws -> Void
     ) async -> PIQualifiedRead<[Node]>? {
@@ -4981,18 +5324,25 @@ final class PIIndexerClient {
             return nil
         }
         do {
-            let snapshot = try decode(
+            let snapshot = try Self.decodeResponse(
                 CatalogSnapshot<Node>.self,
-                data: entry.payload
+                document: entry.payload
             ).catalog
-            let qualification = try Self.cachedQualification(of: entry)
-            let identities = snapshot.nodes.map(itemIdentity)
-            guard
-                snapshot.totalCount == snapshot.nodes.count,
-                identities.allSatisfy({ !$0.isEmpty }),
-                Set(identities).count == identities.count
-            else {
+            let qualification = try Self.cachedQualification(
+                of: entry,
+                access: access
+            )
+            guard snapshot.totalCount == snapshot.nodes.count,
+                  snapshot.nodes.count <= maximumPageSize * Self.maximumCatalogPages else {
                 throw PIIndexerError.invalidResponse
+            }
+            var seen = Set<String>(minimumCapacity: snapshot.nodes.count)
+            for node in snapshot.nodes {
+                let id = itemIdentity(node)
+                guard Self.isBoundedIdentifier(id, maximumBytes: Self.maximumItemIdentityBytes),
+                      seen.insert(id).inserted else {
+                    throw PIIndexerError.invalidResponse
+                }
             }
             try validate(snapshot.nodes, qualification)
             return PIQualifiedRead(
@@ -5012,6 +5362,7 @@ final class PIIndexerClient {
     func savedAllAssets() async -> PIQualifiedRead<[PIAsset]>? {
         await savedCatalog(
             name: Self.assetsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validateAssets(values) }
         )
@@ -5022,6 +5373,7 @@ final class PIIndexerClient {
     func savedAllPoolXYKs() async -> PIQualifiedRead<[PIPoolXYK]>? {
         await savedCatalog(
             name: Self.poolsCatalogName,
+            access: .core,
             itemIdentity: { $0.id },
             validate: { values, _ in try Self.validatePools(values) }
         )

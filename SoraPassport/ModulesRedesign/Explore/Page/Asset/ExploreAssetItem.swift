@@ -59,14 +59,13 @@ struct ExploreAssetViewModel: Hashable {
         lhs.assetId == rhs.assetId &&
             lhs.symbol == rhs.symbol &&
             lhs.title == rhs.title &&
-            lhs.price == rhs.price &&
+            lhs.price == rhs.price && lhs.priceUSD == rhs.priceUSD && lhs.liquidityUSD == rhs.liquidityUSD &&
             lhs.serialNumber == rhs.serialNumber &&
             lhs.marketCap.value == rhs.marketCap.value &&
             lhs.marketCap.isLoading == rhs.marketCap.isLoading &&
             lhs.deltaPrice.isLoading == rhs.deltaPrice.isLoading &&
             lhs.icon == rhs.icon &&
-            lhs.deltaPrice.value??.attributedString.string ==
-                rhs.deltaPrice.value??.attributedString.string
+            lhs.deltaText == rhs.deltaText
     }
     
     func hash(into hasher: inout Hasher) {
@@ -74,12 +73,20 @@ struct ExploreAssetViewModel: Hashable {
         hasher.combine(symbol)
         hasher.combine(title)
         hasher.combine(price)
+        hasher.combine(priceUSD)
+        hasher.combine(liquidityUSD)
         hasher.combine(serialNumber)
         hasher.combine(marketCap.value)
         hasher.combine(marketCap.isLoading)
         hasher.combine(deltaPrice.isLoading)
         hasher.combine(icon)
-        hasher.combine(deltaPrice.value??.attributedString.string)
+        hasher.combine(deltaText)
+    }
+
+    // The price formatter supplies a text item. Hashing a snapshot does not need its font or colors.
+    private var deltaText: String? {
+        guard case let .loaded(value?) = deltaPrice else { return nil }
+        return (value as? SoramitsuTextItem)?.text ?? value.attributedString.string
     }
     
     var assetId: String?
@@ -90,6 +97,9 @@ struct ExploreAssetViewModel: Hashable {
     var marketCap: LoadingState<String> = .loading
     var icon: UIImage?
     var deltaPrice: LoadingState<SoramitsuAttributedText?> = .loading
+    /// What the token's pools hold of it, in dollars; `nil` without a price. The page ranks tokens by it.
+    var liquidityUSD: Decimal?
+    var priceUSD: Decimal?
 }
 
 final class ExploreAssetItem: ItemProtocol {
@@ -112,4 +122,28 @@ extension ExploreAssetItem: Hashable {
     public func hash(into hasher: inout Hasher) {
         return hasher.combine(assetViewModel)
     }
+}
+
+extension ExploreAssetViewModel {
+    func ranked(_ place: Int?) -> Self {
+        var row = self
+        row.serialNumber = place.map(String.init) ?? ""
+        return row
+    }
+
+    /// The row while no price is known: its symbol, and nothing that a price would be needed for.
+    var unpriced: Self {
+        var row = ranked(nil)
+        row.price = ""
+        row.priceUSD = nil
+        row.liquidityUSD = nil
+        row.deltaPrice = .error
+        row.marketCap = symbol.map { .loaded($0) } ?? .error
+        return row
+    }
+}
+
+extension Array where Element == ExploreAssetViewModel {
+    /// Whether current prices are known. They are what a rank and a value rest on.
+    var arePriced: Bool { contains { $0.liquidityUSD != nil } }
 }

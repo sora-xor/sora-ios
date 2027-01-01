@@ -19,7 +19,7 @@ import Foundation
 import SoraUIKit
 
 final class ActivitySection {
-    var id = UUID()
+    let id = UUID()
     var date: String?
     var items: [ActivitySectionItem]
     
@@ -39,13 +39,12 @@ enum ActivitySectionItem: Hashable {
 
 extension ActivitySection: Hashable {
     func hash(into hasher: inout Hasher) {
+        // Diffable snapshots keep this identifier as later pages extend the day.
         hasher.combine(id)
-        hasher.combine(date)
-        hasher.combine(items)
     }
     
     static func == (lhs: ActivitySection, rhs: ActivitySection) -> Bool {
-        lhs.id == rhs.id && lhs.date == rhs.date && lhs.items == rhs.items
+        lhs.id == rhs.id
     }
 }
 

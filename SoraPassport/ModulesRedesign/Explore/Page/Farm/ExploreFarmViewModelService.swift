@@ -38,7 +38,8 @@ final class ExploreFarmsViewModelService {
         Task {
             let farms = try? await self.demeterFarmingService.getAllFarms()
             
-            viewModels = farms?.sorted { $0.tvl > $1.tvl }.enumerated().compactMap { (index, farm) in
+            // Ended farms take no new stake: only an account's own stake leads to them.
+            viewModels = farms?.filter { !$0.isRemoved }.sorted { $0.tvl > $1.tvl }.enumerated().compactMap { (index, farm) in
                 return ExploreFarmViewModel(farmId: farm.id,
                                             title: farm.name,
                                             tvl: farm.tvlText(suffix: " TVL"),

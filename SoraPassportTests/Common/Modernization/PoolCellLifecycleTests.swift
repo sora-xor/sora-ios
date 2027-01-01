@@ -91,8 +91,135 @@ final class PoolCellLifecycleTests: XCTestCase {
         var unavailable = row(fiat: ""); unavailable.priceLoadFinished = true
         service.poolViewModels = [unavailable]; await settle()
         let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
-        XCTAssertEqual(pool.amountUpLabel.text, "")
-        XCTAssertEqual(pool.amountUpLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(pool.fiatLabel.text, "")
+        XCTAssertEqual(pool.fiatLabel.sora.loadingPlaceholder.type, .none)
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR\n2 VAL", "The pooled amounts stay, one per line")
+    }
+    func testHomePoolRowDrawsThePooledAmountsOverTheirDollarValue() async throws {
+        let service = service(rows: [row()]); let item = PoolsItem(title: "Pools", isExpand: true, service: service)
+        let cell = PoolsCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: item, context: nil); await settle()
+        let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
+        cell.frame = CGRect(x: 0, y: 0, width: 390, height: 600); cell.layoutIfNeeded()
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR\n2 VAL")
+        XCTAssertEqual(pool.amountUpLabel.accessibilityLabel, "1 XOR - 2 VAL")
+        XCTAssertEqual(pool.fiatLabel.text, "$10")
+        let amount = pool.amountUpLabel.convert(pool.amountUpLabel.bounds, to: pool)
+        let fiat = pool.fiatLabel.convert(pool.fiatLabel.bounds, to: pool)
+        XCTAssertLessThanOrEqual(amount.maxY, fiat.minY + 0.5, "The amounts above their value")
+        XCTAssertEqual(amount.maxX, fiat.maxX, accuracy: 0.5)
+        func size(_ label: UILabel) -> CGFloat {
+            let attributed = label.attributedText.flatMap { $0.length > 0 ? $0.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil }
+            let font: UIFont = attributed ?? label.font
+            return font.pointSize
+        }
+        XCTAssertGreaterThan(size(pool.amountUpLabel), size(pool.fiatLabel))
+    }
+    /// A real two-amount pool on the home's Pools card at 320 and 375 points: one amount per line,
+    /// nothing cut, the value under them, the row as tall as it needs, the layout never ambiguous.
+    func testHomePoolRowWithTwoLongAmountsFitsAtNarrowWidths() async throws {
+        for width in [CGFloat(320), 375] {
+            let long = PoolViewModel(identifier: "pool", title: "XOR-PSWAP", subtitle: "123,456.123456 XOR - 9,876,543.21 PSWAP",
+                                     fiatText: "$1,234,567.89", baseAssetImage: UIImage(systemName: "circle"),
+                                     targetAssetImage: UIImage(systemName: "square"), rewardAssetImage: UIImage(systemName: "star"),
+                                     farmedRewardAssetsImages: [UIImage(systemName: "leaf")!])
+            let service = service(rows: [long]); let item = PoolsItem(title: "Pools", isExpand: true, service: service)
+            let cell = PoolsCell(style: .default, reuseIdentifier: nil)
+            cell.set(item: item, context: nil); await settle()
+            cell.frame = CGRect(x: 0, y: 0, width: width, height: 600); cell.layoutIfNeeded()
+            let height = cell.contentView.systemLayoutSizeFitting(
+                CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel).height
+            cell.frame = CGRect(x: 0, y: 0, width: width, height: max(44, ceil(height))); cell.layoutIfNeeded()
+            let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
+            let context = "\(Int(width)) pt"
+            XCTAssertFalse(pool.hasAmbiguousLayout, context)
+            XCTAssertEqual(pool.amountUpLabel.text, "123,456.123456 XOR\n9,876,543.21 PSWAP", context)
+            assertLabelShowsAllItsText(pool.amountUpLabel, context)
+            assertLabelShowsAllItsText(pool.fiatLabel, context)
+            assertLabelShowsAllItsText(pool.titleLabel, context)
+            let amount = pool.amountUpLabel.convert(pool.amountUpLabel.bounds, to: pool)
+            let fiat = pool.fiatLabel.convert(pool.fiatLabel.bounds, to: pool)
+            XCTAssertLessThanOrEqual(amount.maxY, fiat.minY + 0.5, "The value under the amounts, \(context)")
+            XCTAssertGreaterThanOrEqual(pool.bounds.height + 0.5, amount.height + fiat.height + 16, "The row holds both lines, \(context)")
+            XCTAssertTrue(pool.bounds.contains(amount.insetBy(dx: 0.5, dy: 0.5)), context)
+            // They do not fit beside the pair on either phone: they stand under it, at the size the
+            // row chose, and the pair is whole on one line.
+            XCTAssertEqual(pool.amountFit.placement, .under, context)
+            assertLabelDrawsItsLinesAtItsOwnSize(pool.amountUpLabel, context)
+            assertLabelDrawsItsLinesAtItsOwnSize(pool.titleLabel, context)
+            XCTAssertLessThan(pool.titleLabel.bounds.height, 2 * pool.titleLabel.font.lineHeight, "the pair is on one line, \(context)")
+            let title = pool.titleLabel.convert(pool.titleLabel.bounds, to: pool)
+            XCTAssertLessThanOrEqual(title.maxY, amount.minY + 0.5, "the amounts under the pair, \(context)")
+            XCTAssertEqual(amount.minX, title.minX, accuracy: 0.5, "starting where the pair does, \(context)")
+            XCTAssertTrue(pool.bounds.insetBy(dx: -0.5, dy: -0.5).contains(fiat), context)
+            XCTAssertEqual(drawnAlignment(of: pool.amountUpLabel), drawnAlignment(of: pool.titleLabel), context)
+        }
+    }
+    /// A row handed another pool while that pool's price is still being read shows no value, not the
+    /// value of the pool it showed before. The same pool keeps its value while its price is read again.
+    func testHomePoolRowDoesNotKeepAnotherPoolsDollarValue() async throws {
+        let service = service(rows: [row("a", fiat: "$10")]); let item = PoolsItem(title: "Pools", isExpand: true, service: service)
+        let cell = PoolsCell(style: .default, reuseIdentifier: nil)
+        cell.set(item: item, context: nil); await settle()
+        let pool = try XCTUnwrap(views(MainScreenPoolView.self, in: cell).first)
+        XCTAssertEqual(pool.fiatLabel.text, "$10")
+        service.poolViewModels = [row("a", fiat: "")]; await settle()
+        XCTAssertEqual(pool.fiatLabel.text, "$10", "the same pool, its price being read again")
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR\n2 VAL")
+        service.poolViewModels = [row("b", fiat: "")]; await settle()
+        XCTAssertTrue(views(MainScreenPoolView.self, in: cell).first === pool, "the row is reused for the other pool")
+        XCTAssertEqual(pool.titleLabel.text, "XOR-VAL b")
+        XCTAssertEqual(pool.fiatLabel.text ?? "", "", "not the other pool's $10")
+        XCTAssertEqual(pool.amountUpLabel.text, "1 XOR\n2 VAL", "its own amounts")
+        var priced = row("b", fiat: "$7"); priced.priceLoadFinished = true
+        service.poolViewModels = [priced]; await settle()
+        XCTAssertEqual(pool.fiatLabel.text, "$7")
+    }
+    /// The home table measures the Pools card before it lays it out: the height it gets already holds
+    /// rows whose amounts stand under their pair, and a card of short amounts keeps them beside it.
+    func testHomePoolsCardIsMeasuredWithItsRowsFitted() async throws {
+        func card(_ rows: [PoolViewModel], width: CGFloat) async -> PoolsCell {
+            let service = service(rows: rows); let item = PoolsItem(title: "Pools", isExpand: true, service: service)
+            let cell = PoolsCell(style: .default, reuseIdentifier: nil)
+            cell.set(item: item, context: nil); await settle()
+            let height = cell.systemLayoutSizeFitting(
+                CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel).height
+            cell.frame = CGRect(x: 0, y: 0, width: width, height: ceil(height)); cell.layoutIfNeeded()
+            return cell
+        }
+        let long = PoolViewModel(identifier: "pool", title: "XOR-PSWAP", subtitle: "123,456.123456 XOR - 9,876,543.21 PSWAP",
+                                 fiatText: "$1,234,567.89", baseAssetImage: UIImage(systemName: "circle"),
+                                 targetAssetImage: UIImage(systemName: "square"), rewardAssetImage: UIImage(systemName: "star"),
+                                 farmedRewardAssetsImages: [UIImage(systemName: "leaf")!])
+        for width in [CGFloat(320), 375] {
+            let cell = await card([long, row()], width: width)
+            let pools = views(MainScreenPoolView.self, in: cell)
+            XCTAssertEqual(pools.map(\.amountFit.placement), [.under, .beside], "\(Int(width)) pt")
+            for pool in pools {
+                let context = "\(pool.titleLabel.text ?? "") at \(Int(width)) pt"
+                assertLabelDrawsItsLinesAtItsOwnSize(pool.amountUpLabel, context)
+                assertLabelDrawsItsLinesAtItsOwnSize(pool.titleLabel, context)
+                assertLabelDrawsItsLinesAtItsOwnSize(pool.fiatLabel, context)
+                for label in [pool.titleLabel, pool.amountUpLabel, pool.fiatLabel] {
+                    let frame = label.convert(label.bounds, to: pool)
+                    XCTAssertTrue(pool.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) in \(pool.bounds), \(context)")
+                }
+                XCTAssertFalse(pool.hasAmbiguousLayout, context)
+            }
+            let short = try XCTUnwrap(pools.last)
+            XCTAssertEqual(short.amountFit, RowAmountFit(placement: .beside, scale: 1, text: "1 XOR\n2 VAL"))
+            let amount = short.amountUpLabel.convert(short.amountUpLabel.bounds, to: short)
+            let title = short.titleLabel.convert(short.titleLabel.bounds, to: short)
+            XCTAssertEqual(amount.maxX, short.bounds.maxX, accuracy: 0.5, "short amounts at the trailing edge")
+            XCTAssertGreaterThanOrEqual(amount.minX, title.maxX + 7.5)
+            XCTAssertEqual(drawnAlignment(of: short.amountUpLabel), .right)
+            // The rows do not overlap: the card grew for the tall one.
+            let frames = pools.map { $0.convert($0.bounds, to: cell) }
+            XCTAssertLessThanOrEqual(frames[0].maxY, frames[1].minY + 0.5)
+            XCTAssertLessThanOrEqual(frames[1].maxY, cell.bounds.maxY)
+        }
     }
     private func detail(_ name: String, progress: Bool = false) -> DetailViewModel {
         DetailViewModel(title: name, assetAmountText: SoramitsuTextItem(text: "10 XOR", fontData: FontType.textS),

@@ -16,10 +16,6 @@
 // limitations under the License.
 
 import Foundation
-import IrohaCrypto
-import RobinHood
-import sorawallet
-import BigInt
 
 struct MarketCapInfo: Hashable {
     let assetId: String
@@ -47,19 +43,41 @@ protocol MarketCapServiceProtocol: AnyObject {
     func getMarketCap(for assetIds: [String]) async -> Set<MarketCapInfo>
 }
 
-/// The 24-hour change and the liquidity of assets.
-///
-/// The service keeps nothing of its own. Every call is worked out from the
-/// shared asset catalog (`PICatalogs.assets`), the one fiat prices come
-/// from, which does the caching, the single read for all callers and the
-/// backoff. A second cache here once kept yesterday's 24-hour change on
-/// screen for ten minutes next to today's prices: it could not tell that
-/// the catalog it had sampled was a saved one, or that a live one had
-/// replaced it since. Picking a few rows out of the catalog in memory costs
-/// nothing worth caching.
+extension PIMarketCapRequest {
+    /// Convert the catalog directly for Swift callers. If a requested row
+    /// cannot be represented, discard the entire market result.
+    func marketCap(in assets: [PIAsset]) throws -> Set<MarketCapInfo> {
+        var result = Set<MarketCapInfo>()
+        try forEachMatch(in: assets) { asset, raw in
+            let delta = Decimal(asset.priceChangeDay ?? 0)
+            guard !delta.isNaN else { throw PIIndexerError.invalidQuantity }
+            result.insert(MarketCapInfo(
+                assetId: asset.id,
+                hourDelta: delta,
+                liquidity: try Self.liquidity(from: raw)
+            ))
+        }
+        return result
+    }
+
+    private static func liquidity(from raw: String) throws -> Decimal {
+        // Decimal(string:) can silently drop significant digits beyond 38.
+        // Larger integers with enough trailing zeroes can still be exact.
+        guard var units = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")),
+              raw.utf8.count <= 38 || units.description == raw else {
+            throw PIIndexerError.invalidQuantity
+        }
+        var amount = Decimal()
+        guard NSDecimalMultiplyByPowerOf10(&amount, &units, -18, .plain) == .noError else {
+            throw PIIndexerError.invalidQuantity
+        }
+        return amount
+    }
+}
+
+/// The shared catalog owns freshness, caching and retry backoff.
 actor MarketCapService {
     static let shared = MarketCapService()
-    private let operationManager: OperationManager = OperationManager()
     private let catalog: () async throws -> [PIAsset]
 
     init(
@@ -74,60 +92,17 @@ actor MarketCapService {
 extension MarketCapService: MarketCapServiceProtocol {
 
     /// Market data for exactly the requested assets, from the catalog as it
-    /// is now. Empty when the catalog cannot be read or does not hold every
-    /// requested asset.
+    /// is now. An asset without a price is left out; empty when the catalog
+    /// cannot be read.
     func getMarketCap(for assetIds: [String]) async -> Set<MarketCapInfo> {
-        // The public production entry point is non-throwing. Fail closed before
-        // constructing an operation so empty, duplicate, or unbounded input
-        // cannot reach the full PI asset catalog.
-        guard
-            (try? PIMarketCapCatalogValidator
-                .validatedRequestedAssetIDs(assetIds)) != nil
-        else {
+        do {
+            try Task.checkCancellation()
+            let request = try PIMarketCapRequest(assetIDs: assetIds)
+            let assets = try await catalog()
+            try Task.checkCancellation()
+            return try request.marketCap(in: assets)
+        } catch {
             return []
-        }
-        return await withCheckedContinuation { continuation in
-            let queryOperation = SubqueryMarketCapInfoOperation<[AssetsInfo]>(
-                baseUrl: ConfigService.shared.config.subqueryURL,
-                assetIds: assetIds,
-                catalog: catalog
-            )
-
-            queryOperation.completionBlock = {
-                guard let response = try? queryOperation.extractNoCancellableResultData() else {
-                    continuation.resume(returning: [])
-                    return
-                }
-
-                let result = response.compactMap { info -> MarketCapInfo? in
-                    guard
-                        let bigIntLiquidity = BigUInt(info.liquidity),
-                        let liquidity = Decimal.fromSubstrateAmount(
-                            bigIntLiquidity,
-                            precision: 18
-                        )
-                    else {
-                        return nil
-                    }
-                    return MarketCapInfo(
-                        assetId: info.tokenId,
-                        hourDelta: Decimal(Double(truncating: info.hourDelta ?? 0)),
-                        liquidity: liquidity
-                    )
-                }
-                guard result.count == response.count else {
-                    // Never publish a partially converted catalog. The PI
-                    // operation already required every requested asset and an
-                    // exact integer liquidity; Decimal overflow or any KMM
-                    // bridge contradiction invalidates the whole refresh.
-                    continuation.resume(returning: [])
-                    return
-                }
-
-                continuation.resume(returning: Set(result))
-            }
-
-            operationManager.enqueue(operations: [queryOperation], in: .transient)
         }
     }
 }

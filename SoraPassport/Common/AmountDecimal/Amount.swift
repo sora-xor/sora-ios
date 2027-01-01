@@ -71,6 +71,16 @@ extension Decimal {
         value.isFinite else {
             return nil
         }
+        // Decimal(string:) can silently drop low digits once the significand
+        // exceeds 38 digits. Preserve exact exponent forms and trailing zeros.
+        if amountString.utf8.count > 38 {
+            let mantissa = amountString.prefix { $0 != "e" && $0 != "E" }
+            let zeros = CharacterSet(charactersIn: "0")
+            let digits = mantissa.filter(\.isNumber).trimmingCharacters(in: zeros)
+            guard digits == value.significand.stringWithPointSeparator.trimmingCharacters(in: zeros) else {
+                return nil
+            }
+        }
         self = value
     }
 }

@@ -21,6 +21,12 @@ import BigInt
 import RobinHood
 
 final class DemeterFarmingOperationFactory {
+    struct PoolKey: Hashable {
+        let poolAssetId: String
+        let rewardAssetId: String
+    }
+
+    static let pageSize: UInt32 = 100
     let engine: JSONRPCEngine
     
     init(engine: JSONRPCEngine) {
@@ -56,8 +62,7 @@ final class DemeterFarmingOperationFactory {
     func poolsKeysPagedOperation() throws -> JSONRPCOperation<[JSONAny], [String]> {
         let poolsKey = try StorageKeyFactory().demeterFarmingPoolsKeysPaged().toHex(includePrefix: true)
         
-        let keyPageSize: UInt32 = 100
-        let paramsArray: [JSONAny] = [ JSONAny(poolsKey), JSONAny(keyPageSize) ]
+        let paramsArray: [JSONAny] = [ JSONAny(poolsKey), JSONAny(Self.pageSize) ]
         
         return JSONRPCOperation<[JSONAny], [String]>(
             engine: engine,
@@ -65,54 +70,32 @@ final class DemeterFarmingOperationFactory {
             parameters: paramsArray)
     }
     
-    func poolsOperation(poolAssetId: String, rewardAssetId: String,
-                        runtimeOperation: BaseOperation<RuntimeCoderFactoryProtocol>) throws -> CompoundOperationWrapper<[FarmedPoolInfo]> {
-        let storageRequestFactory = StorageRequestFactory(
-            remoteFactory: StorageKeyFactory(),
-            operationManager: OperationManagerFacade.sharedManager
-        )
-        
-        let keysOperation = NMapKeyEncodingOperation(
+    func poolsOperation(
+        pairs: [PoolKey],
+        runtimeOperation: BaseOperation<RuntimeCoderFactoryProtocol>
+    ) -> CompoundOperationWrapper<[[FarmedPoolInfo]?]> {
+        let keys = NMapKeyEncodingOperation(
             path: .demeterFarmingPools,
             storageKeyFactory: StorageKeyFactory(),
             keyParams: [
-                [NMapKeyParam(value: AssetId(wrappedValue: poolAssetId))],
-                [NMapKeyParam(value: AssetId(wrappedValue: rewardAssetId))]
+                pairs.map { NMapKeyParam(value: AssetId(wrappedValue: $0.poolAssetId)) },
+                pairs.map { NMapKeyParam(value: AssetId(wrappedValue: $0.rewardAssetId)) }
             ]
         )
-        keysOperation.configurationBlock = {
+        keys.configurationBlock = { [weak keys] in
             do {
-                keysOperation.codingFactory = try runtimeOperation.extractNoCancellableResultData()
+                keys?.codingFactory = try runtimeOperation.extractNoCancellableResultData()
             } catch {
-                keysOperation.result = .failure(error)
+                keys?.result = .failure(error)
             }
         }
-        keysOperation.addDependency(runtimeOperation)
-
-        let storageOperation: CompoundOperationWrapper<[StorageResponse<[FarmedPoolInfo]>]> =
-        storageRequestFactory.queryItems(
-            engine: engine,
-            keys: { try keysOperation.extractNoCancellableResultData() },
-            factory: { try runtimeOperation.extractNoCancellableResultData() },
-            storagePath: .demeterFarmingPools
-        )
-
-        storageOperation.allOperations.forEach { $0.addDependency(keysOperation) }
-
-        let mapOperation = ClosureOperation<[FarmedPoolInfo]> {
-            try storageOperation.targetOperation.extractNoCancellableResultData().first?.value ?? []
-        }
-
-        mapOperation.addDependency(storageOperation.targetOperation)
-
-        return CompoundOperationWrapper(targetOperation: mapOperation, dependencies: [runtimeOperation, keysOperation] + storageOperation.allOperations)
+        return readValues(keys: keys, runtime: runtimeOperation, path: .demeterFarmingPools)
     }
-    
+
     func tokenInfosKeysPagedOperation() throws -> JSONRPCOperation<[JSONAny], [String]> {
         let tokenInfosKey = try StorageKeyFactory().demeterFarmingTokenInfosKeysPaged().toHex(includePrefix: true)
         
-        let keyPageSize: UInt32 = 100
-        let paramsArray: [JSONAny] = [ JSONAny(tokenInfosKey), JSONAny(keyPageSize) ]
+        let paramsArray: [JSONAny] = [ JSONAny(tokenInfosKey), JSONAny(Self.pageSize) ]
         
         return JSONRPCOperation<[JSONAny], [String]>(
             engine: engine,
@@ -120,28 +103,55 @@ final class DemeterFarmingOperationFactory {
             parameters: paramsArray)
     }
     
-    func tokenInfos(assetId: String, runtimeOperation: BaseOperation<RuntimeCoderFactoryProtocol>) throws -> CompoundOperationWrapper<FarmedTokenInfo?> {
-        let storageRequestFactory = StorageRequestFactory(
+    func tokenInfos(
+        assetIds: [String],
+        runtimeOperation: BaseOperation<RuntimeCoderFactoryProtocol>
+    ) -> CompoundOperationWrapper<[FarmedTokenInfo?]> {
+        let keys = MapKeyEncodingOperation(
+            path: .demeterFarmingTokenInfo,
+            storageKeyFactory: StorageKeyFactory(),
+            keyParams: assetIds.map { AssetId(wrappedValue: $0) }
+        )
+        keys.configurationBlock = { [weak keys] in
+            do {
+                keys?.codingFactory = try runtimeOperation.extractNoCancellableResultData()
+            } catch {
+                keys?.result = .failure(error)
+            }
+        }
+        return readValues(keys: keys, runtime: runtimeOperation, path: .demeterFarmingTokenInfo)
+    }
+
+    /// StorageRequestFactory restores request order. Require one response for
+    /// each encoded key before pairing values with asset IDs. An explicit null
+    /// (no on-chain value) is different from an omitted response.
+    private func readValues<Value: Decodable>(
+        keys: BaseOperation<[Data]>,
+        runtime: BaseOperation<RuntimeCoderFactoryProtocol>,
+        path: StorageCodingPath
+    ) -> CompoundOperationWrapper<[Value?]> {
+        keys.addDependency(runtime)
+        let factory = StorageRequestFactory(
             remoteFactory: StorageKeyFactory(),
             operationManager: OperationManagerFacade.sharedManager
         )
-        
-        let storageOperation: CompoundOperationWrapper<[StorageResponse<FarmedTokenInfo?>]> =
-        storageRequestFactory.queryItems(
+        let query: CompoundOperationWrapper<[StorageResponse<Value>]> = factory.queryItems(
             engine: engine,
-            keyParams: { [ AssetId(wrappedValue: assetId) ] },
-            factory: { return try runtimeOperation.extractNoCancellableResultData() },
-            storagePath: .demeterFarmingTokenInfo
+            keys: { try keys.extractNoCancellableResultData() },
+            factory: { try runtime.extractNoCancellableResultData() },
+            storagePath: path
         )
-        
-        storageOperation.allOperations.forEach { $0.addDependency(runtimeOperation) }
+        query.allOperations.forEach { $0.addDependency(keys) }
 
-        let mapOperation = ClosureOperation<FarmedTokenInfo?> {
-            try storageOperation.targetOperation.extractNoCancellableResultData().first?.value ?? nil
+        let values = ClosureOperation<[Value?]> {
+            let expected = try keys.extractNoCancellableResultData()
+            let responses = try query.targetOperation.extractNoCancellableResultData()
+            guard responses.lazy.map(\.key).elementsEqual(expected) else {
+                throw DemeterFarmingServiceError.unavailable
+            }
+            return responses.map(\.value)
         }
-
-        mapOperation.addDependency(storageOperation.targetOperation)
-
-        return CompoundOperationWrapper(targetOperation: mapOperation, dependencies: [runtimeOperation] + storageOperation.allOperations)
+        values.addDependency(query.targetOperation)
+        return CompoundOperationWrapper(targetOperation: values, dependencies: [runtime, keys] + query.allOperations)
     }
 }

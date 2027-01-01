@@ -25,6 +25,9 @@ final class RecentActivityItemService {
                                                                      ActivityContentViewModel(),
                                                                      ActivityContentViewModel() ]
     
+    /// Set when the last read could not tell what the recent activity is.
+    private(set) var gap: RecentActivityGap?
+
     var updateHandler: (() -> Void)?
     private var loadTask: Task<Void, Never>?
     private let assetId: String
@@ -63,15 +66,55 @@ final class RecentActivityItemService {
         let historyService = self.historyService
         let assetId = self.assetId
         loadTask = Task { @MainActor [weak self] in
-            let transactions = ((try? await historyService.getHistory(count: 100, assetId: assetId)) ?? []).prefix(3)
+            let read: Result<[Transaction], RecentActivityGap>
+            do {
+                read = .success(try await historyService.getHistory(count: 100, assetId: assetId))
+            } catch {
+                read = .failure(error as? RecentActivityGap ?? .unavailable)
+            }
             guard !Task.isCancelled, let self else { return }
-            historyViewModels = transactions.compactMap { viewModelFactory.createActivityViewModel(with: $0) }
+            switch read {
+            case let .success(transactions):
+                gap = nil
+                historyViewModels = recentRows(from: transactions)
+            case let .failure(reason):
+                // The rows of an earlier read stay; the loading rows go.
+                gap = reason
+                historyViewModels = historyViewModels.filter { !$0.txHash.isEmpty }
+            }
             updateHandler?()
         }
+    }
+
+    /// Count only visible, distinct rows. A final receipt later in this
+    /// page may still replace one of the first three pending transfers.
+    private func recentRows(from transactions: [Transaction]) -> [ActivityContentViewModel] {
+        var rows: [ActivityContentViewModel] = []
+        var positions: [String: Int] = [:]
+        for transaction in transactions {
+            let key = transaction.base.hashKey
+            if let index = positions[key] {
+                guard rows[index].status == .pending, transaction.base.status != .pending,
+                      let row = viewModelFactory.createActivityViewModel(with: transaction) else { continue }
+                rows[index] = row
+            } else {
+                guard rows.count < 3,
+                      let row = viewModelFactory.createActivityViewModel(with: transaction) else { continue }
+                if !key.isEmpty { positions[key] = rows.count }
+                rows.append(row)
+            }
+            if rows.count == 3, !rows.contains(where: { $0.status == .pending }) { break }
+        }
+        return rows
     }
 }
 
 extension RecentActivityItemService: EventVisitorProtocol {
+    func processNewTransactionCreated(event: NewTransactionCreatedEvent) {
+        guard HistoryService.containsAsset(assetId, in: event.item) else { return }
+        setup()
+    }
+
     func processNewTransaction(event: WalletNewTransactionInserted) {
         setup()
     }

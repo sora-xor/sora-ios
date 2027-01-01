@@ -74,11 +74,15 @@ final class ExplorePoolsViewModelService {
     private let progress = Progress()
     private var loading: Task<Void, Never>?
     private var pricesObserver: NSObjectProtocol?
+    private var blacklistObserver: NSObjectProtocol?
 
     deinit {
         loading?.cancel()
         if let pricesObserver {
             NotificationCenter.default.removeObserver(pricesObserver)
+        }
+        if let blacklistObserver {
+            NotificationCenter.default.removeObserver(blacklistObserver)
         }
     }
 
@@ -117,6 +121,31 @@ final class ExplorePoolsViewModelService {
                 self?.pricesChanged()
             }
         }
+        if blacklistObserver == nil {
+            blacklistObserver = NotificationCenter.default.addObserver(
+                forName: AssetBlacklistStore.didChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.blacklistChanged()
+            }
+        }
+        reload()
+    }
+
+    /// A new Polkaswap token blacklist: the pools it hides leave the list (and search) at once,
+    /// and a new round lists again the ones it no longer hides.
+    private func blacklistChanged() {
+        let listsPool = itemFactory.poolFilter()
+        var listed = viewModels.filter {
+            listsPool($0.baseAssetId ?? "", $0.targetAssetId ?? "")
+        }
+        if listed.count != viewModels.count {
+            for index in listed.indices {
+                listed[index].serialNumber = String(index + 1)
+            }
+            viewModels = listed
+        }
         reload()
     }
 
@@ -153,27 +182,35 @@ final class ExplorePoolsViewModelService {
     /// One round. `false` when there was nothing to show.
     private func loadOnce() async -> Bool {
         let fiatData = await fiatService.getFiat()
-        let pools = (try? await poolsService.getPools(with: fiatData)) ?? []
         guard !Task.isCancelled else { return true }
+        let allPools = (try? await poolsService.getPools(with: fiatData)) ?? []
+        guard !Task.isCancelled else { return true }
+        let listsPool = itemFactory.poolFilter()
+        let pools = allPools.filter { listsPool($0.baseAssetId, $0.targetAssetId) }
 
-        // The first time, the list appears with its values while the rates
-        // are still loading. A list that is already on screen is replaced in
-        // one step, so its rates do not go back to placeholders each time
-        // prices change.
-        if !progress.listIsShown {
-            viewModels = pools.enumerated().compactMap { (index, pool) in
-                return itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1))
-            }
+        // Build the titles, values and icons once. On first load show them
+        // immediately. Later refreshes replace the list with rates in place.
+        var rows = pools.enumerated().map { index, pool in
+            itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1))
         }
-
-        let result: [ExplorePoolViewModel] = (try? await pools.enumerated().concurrentMap { (index, pool) -> ExplorePoolViewModel in
-            let apy = await self.apyService.getApy(for: pool.baseAssetId, targetAssetId: pool.targetAssetId)
-            return self.itemFactory.createPoolsItem(with: pool, serialNumber: String(index + 1), apy: apy, apyLoaded: true)
-        }) ?? []
+        if !progress.listIsShown {
+            await publish(rows)
+        }
+        guard !allPools.isEmpty else { return false }
         guard !Task.isCancelled else { return true }
 
-        guard !result.isEmpty else { return false }
-        viewModels = result
+        let pairs = pools.map { APYPoolPair(baseAssetId: $0.baseAssetId, targetAssetId: $0.targetAssetId) }
+        let rates = await apyService.rates(for: pairs)
+        guard !Task.isCancelled else { return true }
+        for index in rows.indices {
+            rows[index].apy = itemFactory.apyText(rates[pairs[index]])
+        }
+        await publish(rows)
         return true
+    }
+
+    @MainActor private func publish(_ rows: [ExplorePoolViewModel]) {
+        guard !Task.isCancelled else { return }
+        viewModels = rows
     }
 }

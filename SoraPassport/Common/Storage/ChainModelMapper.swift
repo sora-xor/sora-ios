@@ -24,6 +24,7 @@ enum ChainModelMapperError: Error {
     /// required text (it logs "missing mandatory text data" and skips them), so this is
     /// only reachable for an object built in memory.
     case incompleteChain
+    case invalidAssetIdentity
 }
 
 /// Rows that are incomplete are skipped (assets, nodes) instead of crashing the app, as in
@@ -47,7 +48,9 @@ final class ChainModelMapper {
             id: id,
             symbol: symbol,
             chainId: chainId,
-            precision: UInt32(entity.precision ?? "", radix: 10) ?? 8,
+            // Saved decimals came from a node. Predefined assets keep the
+            // runtime's value, because the decimals scale the signed amount.
+            precision: WalletAssetPrecision.pinned(for: id) ?? UInt32(entity.precision ?? "", radix: 10) ?? 8,
             icon: entity.icon,
 //            priceId: entity.priceId,
 //            price: entity.price as Decimal?,
@@ -61,8 +64,8 @@ final class ChainModelMapper {
     }
 
     private func createChainAsset(from entity: CDChainAsset, parentChain: ChainModel) -> ChainAssetModel? {
-        guard let assetId = entity.assetId,
-              let assetEntity = entity.asset,
+        guard let assetId = entity.assetId, !assetId.isEmpty,
+              let assetEntity = entity.asset, assetEntity.assetId == assetId,
               let asset = createAsset(from: assetEntity, chainId: parentChain.chainId) else {
             return nil
         }
@@ -108,74 +111,60 @@ final class ChainModelMapper {
         for entity: CDChain,
         from model: ChainModel,
         context: NSManagedObjectContext
-    ) {
-        let assetEntities: [CDChainAsset] = model.assets.map { asset in
-            let assetEntity: CDChainAsset
-
-            let maybeExistingEntity = entity.assets?
-                .first { ($0 as? CDChainAsset)?.assetId == asset.assetId } as? CDChainAsset
-
-            if let existingEntity = maybeExistingEntity {
-                assetEntity = existingEntity
-            } else {
-                assetEntity = CDChainAsset(context: context)
+    ) throws {
+        // Validate the whole catalog before touching any shared metadata.
+        var incoming = [String: (link: ChainAssetModel, asset: AssetInfo)](minimumCapacity: model.assets.count)
+        for row in model.assets {
+            guard let asset = row.asset, !row.assetId.isEmpty, row.assetId == asset.assetId,
+                  incoming.updateValue((row, asset), forKey: row.assetId) == nil else {
+                throw ChainModelMapperError.invalidAssetIdentity
             }
-
-            let purchaseProviders: [String]? = asset.purchaseProviders?.map(\.rawValue)
-
-            assetEntity.assetId = asset.assetId
-            assetEntity.purchaseProviders = purchaseProviders
-            assetEntity.staking = asset.staking?.rawValue
-            assetEntity.type = asset.type.rawValue
-            updateEntityAsset(
-                for: assetEntity,
-                from: asset,
-                context: context
-            )
-
-            return assetEntity
         }
 
-        let existingAssetIds = Set(model.assets.map(\.assetId))
-
-        if let oldAssets = entity.assets as? Set<CDChainAsset> {
-            for oldAsset in oldAssets {
-                if let oldAssetId = oldAsset.assetId {
-                    if !existingAssetIds.contains(oldAssetId) {
-                        context.delete(oldAsset)
-                    }
+        // Asset IDs are unique across the store. Include rows created earlier in
+        // this transaction. A failed fetch must not cause duplicate inserts.
+        let ids = Array(incoming.keys)
+        var stored = [String: CDAssetInfo](minimumCapacity: ids.count)
+        let batchSize = 500
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let batch = Array(ids[start..<min(start + batchSize, ids.count)])
+            let request = NSFetchRequest<CDAssetInfo>(entityName: "CDAssetInfo")
+            request.predicate = NSPredicate(format: "assetId IN %@", batch)
+            request.includesPendingChanges = true
+            request.returnsObjectsAsFaults = false
+            for info in try context.fetch(request) where !info.isDeleted {
+                guard let id = info.assetId, stored.updateValue(info, forKey: id) == nil else {
+                    throw ChainModelMapperError.invalidAssetIdentity
                 }
             }
         }
 
-        entity.assets = Set(assetEntities) as NSSet
-    }
-
-    private func updateEntityAsset(
-        for entity: CDChainAsset,
-        from model: ChainAssetModel,
-        context: NSManagedObjectContext
-    ) {
-        let request = NSFetchRequest<CDAssetInfo>(entityName: "CDAssetInfo")
-        request.predicate = NSPredicate(format: "assetId = %@", model.asset.id)
-
-        let assetEntity = (try? context.fetch(request).first) ?? CDAssetInfo(context: context)
-        assetEntity.identifier = model.asset.id
-        assetEntity.assetId = model.asset.id
-//        assetEntity.chainId = model.asset.chainId
-        assetEntity.icon = model.asset.icon
-        assetEntity.precision = model.asset.precision.description
-//        assetEntity.priceId = model.asset.priceId
-//        assetEntity.price = model.asset.price as NSDecimalNumber?
-        assetEntity.symbol = model.asset.symbol
-//        assetEntity.transfersEnabled = model.asset.transfersEnabled ?? true
-//        assetEntity.type = model.type.rawValue
-//        assetEntity.currencyId = model.asset.currencyId
-        assetEntity.name = model.asset.name
-        assetEntity.visible = model.asset.visible
-//        assetEntity.existentialDeposit = model.asset.existentialDeposit
-
-        entity.asset = assetEntity
+        var links = [String: CDChainAsset](minimumCapacity: ids.count)
+        for link in entity.assets as? Set<CDChainAsset> ?? [] {
+            guard let id = link.assetId, incoming[id] != nil, links[id] == nil else {
+                context.delete(link)
+                continue
+            }
+            links[id] = link
+        }
+        for (id, row) in incoming {
+            let link = links[id] ?? CDChainAsset(context: context)
+            link.assetId = id
+            link.purchaseProviders = row.link.purchaseProviders?.map(\.rawValue)
+            link.staking = row.link.staking?.rawValue
+            link.type = row.link.type.rawValue
+            let info = stored[id] ?? CDAssetInfo(context: context)
+            info.identifier = id
+            info.assetId = id
+            info.icon = row.asset.icon
+            info.precision = row.asset.precision.description
+            info.symbol = row.asset.symbol
+            info.name = row.asset.name
+            info.visible = row.asset.visible
+            link.asset = info
+            links[id] = link
+        }
+        entity.assets = Set(links.values) as NSSet
     }
 
     private func updateEntityNodes(
@@ -473,6 +462,7 @@ extension ChainModelMapper: CoreDataMapperProtocol {
         from model: ChainModel,
         using context: NSManagedObjectContext
     ) throws {
+        try updateEntityChainAssets(for: entity, from: model, context: context)
         entity.chainId = model.chainId
         entity.parentId = model.parentId
         entity.name = model.name
@@ -486,8 +476,6 @@ extension ChainModelMapper: CoreDataMapperProtocol {
         entity.hasCrowdloans = model.hasCrowdloans
         entity.isTipRequired = model.isTipRequired
         entity.minimalAppVersion = model.iosMinAppVersion
-
-        updateEntityChainAssets(for: entity, from: model, context: context)
 
         updateEntityNodes(for: entity, from: model, context: context)
 

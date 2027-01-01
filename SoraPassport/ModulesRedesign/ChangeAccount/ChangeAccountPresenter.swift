@@ -23,6 +23,10 @@ import SSFUtils
 import UIKit
 
 final class ChangeAccountPresenter {
+    typealias RetainedRestore = (UIViewController, WalletRetainedPinGate.Scope,
+                                @escaping (Bool) -> Void,
+                                @escaping (WalletRetainedWalletRestoreFlow.Outcome) -> Void) -> Void
+    private let retainedRestore: RetainedRestore
     weak var view: ChangeAccountViewProtocol?
     
     var wireframe: ChangeAccountWireframeProtocol!
@@ -35,6 +39,7 @@ final class ChangeAccountPresenter {
     private var mode: ChangeAccountViewController.Mode = .view
     private var accounts: [AccountItem] = []
     private var accountViewModels: [AccountMenuItem] = []
+    private var capabilities: [String: WalletAccountCapability.State] = [:]
     private var capabilityGeneration = UUID()
     private var accountLoadGeneration = UUID()
     private var isSwitchingAccount = false
@@ -51,7 +56,9 @@ final class ChangeAccountPresenter {
          capabilityProbe: @escaping (AccountItem, @escaping (WalletAccountCapability.State) -> Void) -> Void = WalletAccountCapability.probe,
          retainedWallets: @escaping (Set<String>) -> [RetainedKeychainWallet] = {
              WalletRecoveryStateProbe.retainedWalletsAfterSetup(keystore: Keychain(), existingAddresses: $0)
-         }) {
+         },
+         retainedRestore: @escaping RetainedRestore = WalletRetainedWalletRestoreFlow.run) {
+        self.retainedRestore = retainedRestore
         self.capabilityProbe = capabilityProbe
         self.retainedWallets = retainedWallets
         self.accountRepository = accountRepository
@@ -87,6 +94,7 @@ final class ChangeAccountPresenter {
         accountViewModels = makeModels(from: accounts, selectedAccountAddress: address)
         let generation = UUID()
         capabilityGeneration = generation
+        capabilities = [:]
         accountViewModels.forEach { $0.capabilityBadge = WalletAccountCapability.State.checking.badge }
         
         view?.update(with: accountViewModels)
@@ -94,6 +102,7 @@ final class ChangeAccountPresenter {
             capabilityProbe(account) { [weak self] state in
                 guard let self, self.capabilityGeneration == generation,
                       self.accountViewModels.indices.contains(index) else { return }
+                self.capabilities[account.address] = state
                 self.accountViewModels[index].capabilityBadge = state.badge
                 self.view?.update(with: self.accountViewModels)
             }
@@ -244,7 +253,44 @@ extension ChangeAccountPresenter: ChangeAccountPresenterProtocol {
                 }
             }
 
+        guard !accountItemsToExport.isEmpty else {
+            explain(R.string.localizable.selectAccountImport(preferredLanguages: .currentLocale), from: view)
+            return
+        }
+        // One account without keys would fail the whole file. It is named with its reason and its
+        // checkmark goes, so the next tap exports exactly the accounts still marked.
+        let withoutKeys = accountItemsToExport.filter { Self.hasNoKeysToExport(capabilities[$0.address]) }
+        guard withoutKeys.isEmpty else {
+            let addresses = Set(withoutKeys.map(\.address))
+            for (index, account) in accounts.enumerated() where addresses.contains(account.address) {
+                accountViewModels[index].isSelected = false
+            }
+            self.view?.update(with: accountViewModels)
+            explain(R.string.localizable.exportProtectionJsonTitle(preferredLanguages: .currentLocale),
+                    message: withoutKeys.map { account in
+                        [account.username.isEmpty ? account.address : account.username,
+                         capabilities[account.address]?.reason].compactMap { $0 }.joined(separator: "\n")
+                    }.joined(separator: "\n\n"),
+                    from: view)
+            return
+        }
+
         wireframe?.showExportAccounts(accounts: accountItemsToExport, from: view)
+    }
+
+    private func explain(_ title: String, message: String? = nil, from controller: UIViewController) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: WalletUX.text("OK"), style: .default))
+        controller.present(alert, animated: true)
+    }
+
+    /// Only a finished check that found no usable keys counts. While it runs, or could not run,
+    /// the export itself decides and reports.
+    static func hasNoKeysToExport(_ state: WalletAccountCapability.State?) -> Bool {
+        switch state {
+        case .watchOnly, .missingKeys, .invalidKeys: return true
+        case .checking, .signing, .repairPending, .unavailable, nil: return false
+        }
     }
 
     private func addOrCreateAccount() {
@@ -292,7 +338,7 @@ extension ChangeAccountPresenter: ChangeAccountPresenterProtocol {
 
     private func restoreRetainedWallets(from controller: UIViewController) {
         let eventCenter = self.eventCenter
-        WalletRetainedWalletRestoreFlow.run(on: controller, scope: .afterSetup, setBusy: { busy in
+        retainedRestore(controller, .afterSetup, { busy in
             controller.view.isUserInteractionEnabled = !busy
         }) { [weak self] outcome in
             switch outcome {

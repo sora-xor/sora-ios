@@ -60,21 +60,21 @@ extension ActivityDetailsViewModelFactory: ActivityDetailsViewModelFactoryProtoc
                                            alignment: .right)
         let statusViewModel = DetailViewModel(title: R.string.localizable.walletTxDetailsStatus(preferredLanguages: .currentLocale),
                                               statusAssetImage: transactionBase.status.image,
+                                              seal: transactionBase.status.seal,
                                               assetAmountText: statusText)
         
-        let date = Date(timeIntervalSince1970: TimeInterval(Double(transactionBase.timestamp) ?? 0))
-        let dateText = SoramitsuTextItem(text: dateFormatter.string(from: date),
+        let date = transactionBase.activityDate.map { dateFormatter.string(from: $0) } ?? "—"
+        let dateText = SoramitsuTextItem(text: date,
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
         let dateViewModel = DetailViewModel(title: R.string.localizable.transactionDate(preferredLanguages: .currentLocale),
                                               assetAmountText: dateText)
         
+        guard !isHideFeeDetails, transactionBase.fee.decimalValue != 0 else { return [statusViewModel, dateViewModel] }
         let feeDecimal = Decimal.fromSubstrateAmount(BigUInt(transactionBase.fee.stringValue) ?? BigUInt(0), precision: 18) ?? Decimal(0)
-        let fee = "\(NumberFormatter.cryptoAssets.stringFromDecimal(feeDecimal) ?? "") XOR"
-        let feeReversed = "XOR \(NumberFormatter.cryptoAssets.stringFromDecimal(feeDecimal) ?? "")"
-        
-        let feeText = SoramitsuTextItem(text: localizationManager.isRightToLeft ? feeReversed : fee,
+        let amount = NumberFormatter.cryptoAssets.holdingAmountString(feeDecimal)
+        let feeText = SoramitsuTextItem(text: localizationManager.isRightToLeft ? "XOR \(amount)" : "\(amount) XOR",
                                         fontData: FontType.textS,
                                         textColor: .fgPrimary,
                                         alignment: .right)
@@ -82,19 +82,17 @@ extension ActivityDetailsViewModelFactory: ActivityDetailsViewModelFactoryProtoc
                                       assetAmountText: feeText)
         feeItem.infoHandler = tapHandler
         
-        return transactionBase.fee.decimalValue == 0 || isHideFeeDetails ? [statusViewModel, dateViewModel] : [statusViewModel, dateViewModel, feeItem]
+        return [statusViewModel, dateViewModel, feeItem]
     }
     
     func createHeaderSwapActivityDetailsViewModels(transaction: Swap,
                                                    networkFeeTapHandler: (() -> Void)?,
                                                    lpFeeTapHandler: (() -> Void)?) -> [DetailViewModel] {
-        var items = createHeaderActivityDetailsViewModels(
+        createHeaderActivityDetailsViewModels(
             transactionBase: transaction.base,
             isHideFeeDetails: false,
             tapHandler: networkFeeTapHandler
         )
-        
-        return items
     }
 }
 

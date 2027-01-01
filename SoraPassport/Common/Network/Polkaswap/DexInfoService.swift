@@ -72,9 +72,14 @@ final class DexInfoService {
     /// The DEXes known now, without waiting: the chain's list once it was read, else the
     /// genesis DEXes.
     var knownDexes: [DexInfo] {
+        readDexes ?? Self.genesisDexes
+    }
+
+    /// The chain's list, or `nil` while it has not been read.
+    private var readDexes: [DexInfo]? {
         lock.lock()
         defer { lock.unlock() }
-        return chainDexes ?? Self.genesisDexes
+        return chainDexes
     }
 
     /// The DEX whose pools are quoted in this asset, from what is known now.
@@ -113,6 +118,13 @@ final class DexInfoService {
         }
     }
 
+    /// The base assets of the chain's DEXes, by DEX id. `nil` when they could not be read:
+    /// for a caller that has to tell a failed read from a chain with only the genesis DEXes.
+    func chainBaseAssetIds() async -> [String]? {
+        _ = await dexes()
+        return readDexes?.map(\.baseAssetId)
+    }
+
     /// The DEX for a base asset: from what is known, else after one chain read. `nil`
     /// when the asset is not the base asset of any DEX.
     func dexId(forBaseAssetId assetId: String, completion: @escaping (UInt32?) -> Void) {
@@ -129,11 +141,6 @@ final class DexInfoService {
         await withCheckedContinuation { continuation in
             dexId(forBaseAssetId: assetId) { continuation.resume(returning: $0) }
         }
-    }
-
-    /// Reads the chain's DEXes in the background so later lookups need not wait.
-    func prefetch() {
-        dexes { _ in }
     }
 
     private func finishRead(with result: Result<[DexInfo], Error>) {

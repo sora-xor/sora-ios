@@ -55,7 +55,6 @@ final class SwapViewFactory {
         viewModel.view = view
         
         let containerView = BlurViewController()
-        containerView.modalPresentationStyle = .overFullScreen
         
         let navigationController = UINavigationController(rootViewController: view)
         navigationController.navigationBar.backgroundColor = .clear

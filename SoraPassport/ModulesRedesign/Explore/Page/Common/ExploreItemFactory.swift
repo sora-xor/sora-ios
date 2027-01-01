@@ -25,6 +25,8 @@ import IrohaCrypto
 final class ExploreItemFactory {
     let assetManager: AssetManagerProtocol
     let localizationManager = LocalizationManager.shared
+    /// Explore does not list tokens on the Polkaswap token blacklist.
+    var assetBlacklist: AssetBlacklistStoring = AssetBlacklistStore.shared
 
     init(assetManager: AssetManagerProtocol) {
         self.assetManager = assetManager
@@ -37,9 +39,11 @@ extension ExploreItemFactory {
         with assetId: String,
         price: Decimal?,
         deltaPrice: LoadingState<SoramitsuAttributedText?>,
-        marketCap: LoadingState<String>
+        marketCap: LoadingState<String>,
+        liquidityUSD: Decimal? = nil
     ) -> ExploreAssetViewModel? {
-        guard let assetInfo = assetManager.assetInfo(for: assetId) else { return nil }
+        guard let assetInfo = assetManager.assetInfo(for: assetId),
+              !assetBlacklist.current().hides(assetId: assetId) else { return nil }
         
         let fiatText = price.priceText()
         
@@ -50,8 +54,25 @@ extension ExploreItemFactory {
             price: fiatText,
             marketCap: marketCap,
             icon: RemoteSerializer.shared.image(with: assetInfo.icon ?? ""),
-            deltaPrice: deltaPrice
+            deltaPrice: deltaPrice,
+            liquidityUSD: liquidityUSD,
+            priceUSD: price
         )
+    }
+
+    /// One blacklist snapshot covers both tokens of every pool in a refresh.
+    func poolFilter() -> (String, String) -> Bool {
+        let blacklist = assetBlacklist.current()
+        return { base, target in
+            !blacklist.hides(assetId: base) && !blacklist.hides(assetId: target)
+        }
+    }
+
+    func apyText(_ rate: Decimal?) -> String {
+        guard let rate, rate > 0 else { return "" }
+        let percent = rate * 100
+        guard !percent.isNaN, let text = NumberFormatter.percent.stringFromDecimal(percent) else { return "" }
+        return localizationManager.isRightToLeft ? "%\(text) APY" : "\(text)% APY"
     }
 
     /// - Parameter apyLoaded: The APY read has finished. Without a rate to
@@ -65,9 +86,8 @@ extension ExploreItemFactory {
         // a price the value is unknown: the cell shows nothing there, neither
         // "$0" nor a loading placeholder that never ends.
         let tvl: String? = pool.tvlIsKnown ? "$" + pool.tvl.formatNumber() : ""
-        let apyString = localizationManager.isRightToLeft ? "%\(NumberFormatter.percent.stringFromDecimal((apy ?? .zero) * 100) ?? "") APY" : "\(NumberFormatter.percent.stringFromDecimal((apy ?? .zero) * 100) ?? "")% APY"
-        let apyText: String? = apy != nil ? apyString : (apyLoaded ? "" : nil)
-        
+        let apyText = apyLoaded || apy != nil ? self.apyText(apy) : nil
+
         let title = localizationManager.isRightToLeft ? "\(targetAssetInfo?.symbol ?? "??")-\(baseAssetInfo?.symbol ?? "??")" : "\(baseAssetInfo?.symbol ?? "??")-\(targetAssetInfo?.symbol ?? "??")"
         
         return ExplorePoolViewModel(poolId: pool.id.description,
@@ -78,6 +98,9 @@ extension ExploreItemFactory {
                                     baseAssetId: baseAssetInfo?.assetId ?? "",
                                     targetAssetId: targetAssetInfo?.assetId ?? "",
                                     baseAssetIcon: RemoteSerializer.shared.image(with: baseAssetInfo?.icon ?? ""),
-                                    targetAssetIcon:  RemoteSerializer.shared.image(with: targetAssetInfo?.icon ?? ""))
+                                    targetAssetIcon: RemoteSerializer.shared.image(with: targetAssetInfo?.icon ?? ""),
+                                    tvlUSD: pool.tvlIsKnown ? pool.tvl : nil,
+                                    baseReserves: pool.baseReserves,
+                                    targetReserves: pool.targetReserves)
     }
 }

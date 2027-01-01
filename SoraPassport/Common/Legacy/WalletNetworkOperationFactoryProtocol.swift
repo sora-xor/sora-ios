@@ -17,16 +17,23 @@ enum Sora2TransferFeeQualification {
         assetBalance: Decimal,
         exactFee: Decimal
     ) throws -> Decimal {
-        guard assetBalance >= 0 else {
+        guard assetBalance.isFinite, assetBalance >= 0 else {
             throw WalletNetworkOperationFactoryError.invalidContext
         }
-        guard exactFee > 0 else {
+        guard exactFee.isFinite, exactFee > 0 else {
             throw WalletNetworkOperationFactoryError.invalidFee
         }
         guard assetBalance > exactFee else {
             throw WalletNetworkOperationFactoryError.insufficientBalance
         }
-        return assetBalance - exactFee
+        // Decimal subtraction can silently drop a small fee while aligning
+        // exponents. At a common scale the positive difference fits exactly.
+        var balance = assetBalance
+        var fee = exactFee
+        guard NSDecimalNormalize(&balance, &fee, .plain) == .noError else {
+            throw WalletNetworkOperationFactoryError.invalidContext
+        }
+        return balance - fee
     }
 
     static func requireMaximumTransferAmount(
@@ -61,24 +68,43 @@ enum Sora2TransferFeeQualification {
         exactFee: Decimal,
         balances: [BalanceData]
     ) throws {
-        let identifiers = balances.map(\.identifier)
-        guard amount > 0,
-              exactFee > 0,
-              Set(identifiers).count == identifiers.count,
-              balances.allSatisfy({ $0.balance.decimalValue >= 0 }) else {
+        guard amount.isFinite, amount > 0, exactFee.isFinite, exactFee > 0 else {
             throw WalletNetworkOperationFactoryError.invalidContext
         }
 
-        let balancesByAsset = Dictionary(uniqueKeysWithValues: balances.map {
-            ($0.identifier, $0.balance.decimalValue)
-        })
-        var requiredByAsset: [String: Decimal] = [assetId: amount]
-        requiredByAsset[WalletAssetId.xor.rawValue, default: .zero] += exactFee
-        for requiredAssetId in requiredByAsset.keys.sorted() {
-            guard let required = requiredByAsset[requiredAssetId],
-                  required > 0,
-                  let available = balancesByAsset[requiredAssetId],
-                  available >= required else {
+        // Ordinary reads return just the sent asset and XOR. Validate all
+        // rows, including duplicates among any additional assets.
+        let xor = WalletAssetId.xor.rawValue
+        var assetBalance: Decimal?
+        var feeBalance: Decimal?
+        var otherIds = Set<String>()
+        for row in balances {
+            let value = row.balance.decimalValue
+            guard value.isFinite, value >= 0 else {
+                throw WalletNetworkOperationFactoryError.invalidContext
+            }
+            if row.identifier == assetId {
+                guard assetBalance == nil else { throw WalletNetworkOperationFactoryError.invalidContext }
+                assetBalance = value
+            } else if row.identifier == xor {
+                guard feeBalance == nil else { throw WalletNetworkOperationFactoryError.invalidContext }
+                feeBalance = value
+            } else if !otherIds.insert(row.identifier).inserted {
+                throw WalletNetworkOperationFactoryError.invalidContext
+            }
+        }
+
+        guard let assetBalance, assetBalance >= amount else {
+            throw WalletNetworkOperationFactoryError.insufficientBalance
+        }
+        if assetId == xor {
+            // Adding the fee to a near-limit amount can overflow or round down.
+            let maximum = try maximumTransferAmount(assetBalance: assetBalance, exactFee: exactFee)
+            guard amount <= maximum else {
+                throw WalletNetworkOperationFactoryError.insufficientBalance
+            }
+        } else {
+            guard let feeBalance, feeBalance >= exactFee else {
                 throw WalletNetworkOperationFactoryError.insufficientBalance
             }
         }

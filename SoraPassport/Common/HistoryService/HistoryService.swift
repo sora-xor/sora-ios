@@ -54,6 +54,14 @@ protocol HistoryServiceProtocol {
     func getPageHistory(count: Int, page: Int, assetId: String?) async throws -> HistoryPage
 }
 
+/// Why a token's recent activity came back without a row: neither means that there is none.
+enum RecentActivityGap: Error {
+    /// The history could not be read.
+    case unavailable
+    /// Newer transactions of other tokens fill the pages this read goes through.
+    case older
+}
+
 final class HistoryService {
 
     /// One page of the indexer's history, as far as the screens need it.
@@ -79,7 +87,7 @@ final class HistoryService {
         }
     }
 
-    typealias HistoryFilter = (TxHistoryItem) -> KotlinBoolean
+    typealias HistoryFilter = (TxHistoryItem) -> Bool
     /// Reads one page of this account's history from the indexer.
     typealias RemoteRead = (
         _ address: String,
@@ -88,12 +96,12 @@ final class HistoryService {
         _ filter: HistoryFilter?
     ) async throws -> RemotePage
 
-    private var address: String
+    private let address: String
     private let operationManager: OperationManager
     private let historyMapper: HistoryTransactionMapperProtocol
     private let transactionsLock = NSLock()
-    private var transactions: [Transaction] = []
-    private var localStorage: LocalTransactionStorageProtocol
+    private var transactions: [String: Transaction] = [:]
+    private let localStorage: LocalTransactionStorageProtocol
     private let readRemote: RemoteRead?
     private let readJournal: () -> [Sora2PendingSubmission]
     private let now: () -> Date
@@ -140,11 +148,21 @@ extension HistoryService: HistoryServiceProtocol {
     }
     
     
+    /// Pages Recent activity reads to find a row of its token. The indexer
+    /// reaches page N by reading pages 1 to N again, so three pages cost six
+    /// reads; twenty would cost 210 on every refresh.
+    static let recentActivityPages = 3
+
     func getHistory(count: Int, assetId: String?) async throws -> [Transaction] {
-        let remote = try await remotePage(count: count, page: 1, assetId: assetId)
-        let transactionsItems = try merged(remote, page: 1, assetId: assetId)
-        remember(transactionsItems)
-        return transactionsItems
+        // The indexer pages the account before filtering by token. Recent
+        // activity has no scroll callback to get past a page with no matches.
+        for number in 1...min(Self.recentActivityPages, PIIndexerClient.maximumHistoryPages) {
+            let page = try await getPageHistory(count: count, page: number, assetId: assetId)
+            if !page.transactions.isEmpty { return page.transactions }
+            guard page.errorMessage == nil else { throw RecentActivityGap.unavailable }
+            if page.endReached { return [] }
+        }
+        throw RecentActivityGap.older
     }
     
     @available(*, renamed: "getPageHistory(count:page:assetId:)")
@@ -161,11 +179,18 @@ extension HistoryService: HistoryServiceProtocol {
     
     
     func getPageHistory(count: Int, page: Int, assetId: String?) async throws -> HistoryPage {
+        try Task.checkCancellation()
         let remote = try await remotePage(count: count, page: page, assetId: assetId)
-        let transactionsItems = try merged(remote, page: page, assetId: assetId)
-        remember(transactionsItems)
+        try Task.checkCancellation()
+        let items = try merged(remote, page: page, assetId: assetId)
+        try Task.checkCancellation()
+        // A remembered receipt may change both the token and timestamp of a
+        // pending row. Filter and sort once, after that substitution.
+        var rows = remember(items)
+        if let assetId { rows.removeAll { !Self.containsAsset(assetId, in: $0) } }
+        rows.sort { Self.seconds($0) > Self.seconds($1) }
         return HistoryPage(
-            transactions: transactionsItems,
+            transactions: rows,
             endReached: remote.errorMessage != nil ? true : remote.endReached,
             errorMessage: remote.errorMessage,
             mayOmitIncomingTransfers: remote.mayOmitIncomingTransfers,
@@ -174,9 +199,8 @@ extension HistoryService: HistoryServiceProtocol {
     }
     
     func getTransaction(by txHash: String) -> Transaction? {
-        transactionsLock.lock()
-        defer { transactionsLock.unlock() }
-        return transactions.first { $0.base.txHash == txHash }
+        let key = TransactionBase.hashKey(txHash)
+        return transactionsLock.withLock { transactions[key] }
     }
 }
 
@@ -184,10 +208,11 @@ private extension HistoryService {
     /// Seconds since 1970 of a row. Indexer rows carry whole seconds, rows
     /// of this run a fraction as well.
     static func seconds(_ transaction: Transaction) -> TimeInterval {
-        TimeInterval(transaction.base.timestamp) ?? 0
+        guard let value = TimeInterval(transaction.base.timestamp), value.isFinite else { return 0 }
+        return value
     }
 
-    /// The rows of one page, newest first: the indexer's rows, the
+    /// The rows of one page: the indexer's rows, the
     /// transactions sent in this run that it does not list yet, and (on the
     /// first page) what the app's own journal knows about sent
     /// transactions.
@@ -197,41 +222,51 @@ private extension HistoryService {
     /// the indexer does not list (not included at all, still on its way
     /// after a restart, or not indexed yet) gets a row of its own.
     func merged(_ remote: RemotePage, page: Int, assetId: String?) throws -> [Transaction] {
-        let remoteTransactions: [Transaction] = try historyMapper.map(items: remote.items).compactMap { $0 }
-        guard page == 1 else {
-            return remoteTransactions.sorted { Self.seconds($0) > Self.seconds($1) }
+        let remoteTransactions = try historyMapper.map(items: remote.items)
+        guard page == 1 else { return remoteTransactions }
+        let localRows = localStorage.transactions[address] ?? []
+        guard assetId == nil || !localRows.isEmpty else { return remoteTransactions }
+        let listedHashes = Set(remoteTransactions.lazy.map { $0.base.hashKey })
+        let localTransactions = localRows.filter { transaction in
+            if let assetId, !Self.containsAsset(assetId, in: transaction) { return false }
+            return !listedHashes.contains(transaction.base.hashKey)
         }
-        let listedHashes = Set(remoteTransactions.map { $0.base.txHash })
-        let localTransactions = (localStorage.transactions[address] ?? [])
-            .filter { !listedHashes.contains($0.base.txHash) }
-            .filter { transaction in assetId.map { Self.containsAsset($0, in: transaction) } ?? true }
+        // Journal-only rows have no token. A token page needs the journal
+        // only when it can resolve a local row not already listed by PI.
+        guard assetId == nil || !localTransactions.isEmpty else { return remoteTransactions }
+        let journal = readJournal()
+        guard !journal.isEmpty else { return localTransactions + remoteTransactions }
+        let oldest = assetId == nil && !remote.endReached
+            ? remote.items.lazy.compactMap { TimeInterval($0.timestamp) }.filter(\.isFinite).min()
+            : nil
         let overlay = SentTransactionJournalOverlay.apply(
             address: address,
-            journal: readJournal(),
+            journal: journal,
             local: localTransactions,
             listedHashes: listedHashes,
             // The journal does not know which asset a transaction moved,
             // so a list for one asset shows no journal rows.
             listsJournalRows: assetId == nil,
-            oldestListedTimestamp: remote.items.compactMap { TimeInterval($0.timestamp) }.min(),
+            oldestListedTimestamp: oldest,
             endReached: remote.endReached,
             now: now()
         )
-        return (overlay.local + overlay.journalRows + remoteTransactions)
-            .sorted { Self.seconds($0) > Self.seconds($1) }
+        return overlay.local + overlay.journalRows + remoteTransactions
     }
 
-    /// Keeps the rows for `getTransaction(by:)`. A row that changed (a
-    /// pending one that got its result) replaces the one kept before.
-    func remember(_ items: [Transaction]) {
+    /// A later read can contain a pending local copy of a transaction already
+    /// seen on another page. Keep the row and its receipt on the same final result.
+    func remember(_ items: [Transaction]) -> [Transaction] {
+        let keys = items.map { $0.base.hashKey }
         transactionsLock.lock()
         defer { transactionsLock.unlock() }
-        for transaction in items {
-            if let index = transactions.firstIndex(where: { $0.base.txHash == transaction.base.txHash }) {
-                transactions[index] = transaction
-            } else {
-                transactions.append(transaction)
+        return zip(items, keys).map { transaction, key in
+            guard !key.isEmpty else { return transaction }
+            if transaction.base.status == .pending, let known = transactions[key], known.base.status != .pending {
+                return known
             }
+            transactions[key] = transaction
+            return transaction
         }
     }
 
@@ -263,7 +298,9 @@ private extension HistoryService {
             operationManager.enqueue(operations: [queryOperation], in: .transient)
         }
     }
+}
 
+extension HistoryService {
     /// Local rows carry decoded asset identifiers. Apply the same asset scope
     /// as the indexer, including both sides of swaps and all farm assets.
     static func containsAsset(_ assetId: String, in transaction: Transaction) -> Bool {
@@ -279,7 +316,9 @@ private extension HistoryService {
         default: return false
         }
     }
+}
 
+private extension HistoryService {
     /// The indexer rows that belong to one asset; nil for all rows.
     static func historyFilter(assetId: String?) -> HistoryFilter? {
         guard let assetId else { return nil }
@@ -287,41 +326,44 @@ private extension HistoryService {
             let callPath = KmmCallCodingPath(moduleName: item.module, callName: item.method)
             
             if callPath.isTransfer {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId)
+                return (item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId)
             }
             
             if callPath == KmmCallCodingPath.bondReferralBalance ||
                 callPath == KmmCallCodingPath.unbondReferralBalance ||
                 callPath == KmmCallCodingPath.setReferral {
-                return KotlinBoolean(value:assetId == WalletAssetId.xor.rawValue)
+                return (assetId == WalletAssetId.xor.rawValue)
             }
             
             if callPath.isSwap {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "baseAssetId" }?.paramValue == assetId ||
+                return (item.data?.first { $0.paramName == "baseAssetId" }?.paramValue == assetId ||
                                      item.data?.first { $0.paramName == "targetAssetId" }?.paramValue == assetId)
             }
             
             if callPath.isDepositLiquidity || callPath.isWithdrawLiquidity {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "baseAssetId" }?.paramValue == assetId ||
+                return (item.data?.first { $0.paramName == "baseAssetId" }?.paramValue == assetId ||
                                      item.data?.first { $0.paramName == "targetAssetId" }?.paramValue == assetId)
             }
             
             if callPath == KmmCallCodingPath.batchUtility || callPath == KmmCallCodingPath.batchAllUtility {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "input_asset_a" }?.paramValue == assetId ||
-                                     item.data?.first { $0.paramName == "input_asset_b" }?.paramValue == assetId)
+                // Older rows expose the pair on the outer call. For a nested
+                // batch, filter on the same pool call shown in its receipt.
+                let parameters = item.nestedData?.isEmpty == false ? item.liquidityCall?.data : item.data
+                let pair = parameters?.toLiquidityBatchData()
+                return pair?.baseTokenId == assetId || pair?.targetTokenId == assetId
             }
             
             if callPath.isClaimReward {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId)
+                return (item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId)
             }
             
             if callPath.isDepositFarmLiquidity || callPath.isWithdrawFarmLiquidity {
-                return KotlinBoolean(value: item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId ||
+                return (item.data?.first { $0.paramName == "assetId" }?.paramValue == assetId ||
                                      item.data?.first { $0.paramName == "baseAssetId" }?.paramValue == assetId ||
                                      item.data?.first { $0.paramName == "rewardAssetId" }?.paramValue == assetId)
             }
             
-            return KotlinBoolean(value: false)
+            return false
         }
     }
 }
@@ -379,40 +421,26 @@ enum SentTransactionJournalOverlay {
         guard !journal.isEmpty, !address.isEmpty else {
             return result
         }
-        // The same reading of the journal as everywhere else: entries of
-        // this account, valid, not listed by the indexer; an entry without
-        // a result counts as pending for a limited time only.
-        let projected = TransactionHistoryMergeManager.pendingJournalOverlay(
+        var localIndices: [String: Int] = [:]
+        for (index, row) in local.enumerated() {
+            if let key = Sora2PendingSubmissionStore.normalizedHash(row.base.txHash), localIndices[key] == nil {
+                localIndices[key] = index
+            }
+        }
+        TransactionHistoryMergeManager.forEachJournalEntry(
             address: address,
             submissions: journal,
-            visibleLocalItems: [],
-            remoteHashes: Set(listedHashes.compactMap {
-                Sora2PendingSubmissionStore.normalizedHash($0)
-                    .flatMap { try? Data(hexStringSSF: $0) }
-            }),
+            excluding: listedHashes,
             now: now
-        )
-        var entries: [String: Sora2PendingSubmission] = [:]
-        for entry in journal where entry.account == address {
-            entries[entry.extrinsicHash] = entry
-        }
-        for item in projected {
-            guard
-                let hash = Sora2PendingSubmissionStore.normalizedHash(item.txHash),
-                let entry = entries[hash]
-            else {
-                continue
-            }
+        ) { entry, hash, timestamp in
             let outcome = outcome(of: entry)
-            if let index = result.local.firstIndex(where: {
-                Sora2PendingSubmissionStore.normalizedHash($0.base.txHash) == hash
-            }) {
+            if let index = localIndices[hash] {
                 // The row of this run knows what was sent; the journal
                 // knows what became of it.
                 if outcome != .pending {
                     result.local[index].base.status = outcome.status
                 }
-                continue
+                return
             }
             // A row is for a transaction that was handed to the network
             // (or may have been) and whose fate the reconciler can find
@@ -425,21 +453,20 @@ enum SentTransactionJournalOverlay {
                 entry.recoveryContext != nil,
                 entry.state != .stagedBeforeTransport
             else {
-                continue
+                return
             }
-            let timestamp = TimeInterval(item.timestamp)
-            guard endReached || oldestListedTimestamp.map({ timestamp >= $0 }) ?? true else {
-                continue
+            guard endReached || oldestListedTimestamp.map({ TimeInterval(timestamp) >= $0 }) ?? true else {
+                return
             }
             let blockHash = entry.terminalResolution?.blockHash ?? entry.finalizedInclusion?.blockHash
             result.journalRows.append(
                 SubmittedTransaction(
                     base: TransactionBase(
-                        txHash: item.txHash,
+                        txHash: "0x\(hash)",
                         blockHash: blockHash.map { "0x\($0)" } ?? "",
                         fee: Amount(value: 0),
                         status: outcome.status,
-                        timestamp: "\(item.timestamp)"
+                        timestamp: "\(timestamp)"
                     ),
                     outcome: outcome
                 )

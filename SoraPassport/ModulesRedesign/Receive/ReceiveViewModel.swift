@@ -38,14 +38,18 @@ final class ReceiveViewModel {
     private var address: String
     private var selectedAsset: AssetInfo
     private let accountRepository: AnyDataProviderRepository<AccountItem>
-    private var appEventService = AppEventService()
+    private var accountName = ""
 
     private var currentImage: UIImage?
+    private var isCurrent: Bool {
+        SelectedWalletSettings.shared.currentAccount?.address == address
+    }
+    private var generationID: UUID?
     private var amount: AmountDecimal?
     private var qrOperation: Operation?
+    private var loadTask: Task<Void, Never>?
     private var fiatData: [PIExactFiatData] = []
     private weak var fiatService: FiatServiceProtocol?
-    private weak var assetProvider: AssetProviderProtocol?
     private weak var assetManager: AssetManagerProtocol?
     
     init(
@@ -66,7 +70,6 @@ final class ReceiveViewModel {
         self.selectedAsset = selectedAsset
         self.amount = amount
         self.fiatService = fiatService
-        self.assetProvider = assetProvider
         self.assetManager = assetManager
         
         self.accountRepository = AnyDataProviderRepository(
@@ -79,6 +82,7 @@ final class ReceiveViewModel {
     }
     
     deinit {
+        loadTask?.cancel()
         cancelQRGeneration()
     }
 }
@@ -89,51 +93,57 @@ extension ReceiveViewModel: ReceiveViewModelProtocol {
         // for them. Prices only add a fiat text to a requested amount: they
         // are read after the code has been asked for, and the item is built
         // again when they arrive.
-        Task { @MainActor [weak self] in
-            let size = UIScreen.main.bounds.width - 112
-            self?.generateQR(with: CGSize(width: size, height: size) )
+        loadTask?.cancel()
+        loadTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            self?.generateQR()
 
             guard self?.amount != nil else { return }
             let loaded = await self?.fiatService?.getFiat() ?? []
+            guard !Task.isCancelled else { return }
             self?.show(fiatData: loaded)
         }
     }
 }
 
 private extension ReceiveViewModel {
-    func generateQR(with size: CGSize) {
+    func generateQR() {
         cancelQRGeneration()
-
+        let side = UIScreen.main.bounds.width - 112
+        let size = CGSize(width: side, height: side)
+        let id = UUID()
+        generationID = id
         currentImage = nil
-
+        publishReceive()
         do {
             guard let receiveInfo = createReceiveInfo() else {
+                processOperation(image: nil)
                 return
             }
-
-            qrOperation = try qrService.generate(from: receiveInfo, qrSize: size,
-                                                 runIn: .main) { [weak self] (operationResult) in
-                                                    if let result = operationResult {
-                                                        self?.qrOperation = nil
-                                                        self?.processOperation(result: result)
-                                                    }
+            qrOperation = try qrService.generate(from: receiveInfo, qrSize: size, runIn: .main) { [weak self] result in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, generationID == id else { return }
+                    processOperation(image: try? result?.get())
+                }
             }
         } catch {
-            processOperation(result: .failure(error))
+            processOperation(image: nil)
         }
     }
-    
-    func processOperation(result: Result<UIImage, Swift.Error>) {
+
+    func processOperation(image: UIImage?) {
+        generationID = nil
+        qrOperation = nil
+        currentImage = image
+        publishReceive()
         let persistentOperation = self.accountRepository.fetchAllOperation(with: RepositoryFetchOptions())
-        
         persistentOperation.completionBlock = { [weak self] in
             guard let accounts = try? persistentOperation.extractNoCancellableResultData() else { return }
-            // On the main queue, where prices are applied too: the item is
-            // built either with the prices or before them, and in the second
-            // case their arrival builds it again.
             DispatchQueue.main.async {
-                guard let receiveItem = self?.setupReceiveItem(with: accounts, generationResult: result) else { return }
-                self?.setupItems?([ receiveItem ])
+                guard let self, let name = accounts.first(where: { $0.address == self.address })?.username,
+                      name != self.accountName else { return }
+                self.accountName = name
+                self.publishReceive()
             }
         }
         OperationManagerFacade.runtimeBuildingQueue.addOperation(persistentOperation)
@@ -143,9 +153,7 @@ private extension ReceiveViewModel {
     func show(fiatData loaded: [PIExactFiatData]) {
         guard loaded != fiatData else { return }
         fiatData = loaded
-        if let currentImage {
-            processOperation(result: .success(currentImage))
-        }
+        publishReceive()
     }
     
     func createReceiveInfo() -> ReceiveInfo? {
@@ -156,6 +164,7 @@ private extension ReceiveViewModel {
     }
     
     func cancelQRGeneration() {
+        generationID = nil
         qrOperation?.cancel()
         qrOperation = nil
     }
@@ -171,68 +180,42 @@ private extension ReceiveViewModel {
 }
 
 private extension ReceiveViewModel {
-    func setupReceiveItem(with accounts: [AccountItem], generationResult: Result<UIImage, Swift.Error>) -> ReceiveItem? {
-        let selectedAccountAddress = SelectedWalletSettings.shared.currentAccount?.address ?? ""
-        let selectedAccount = accounts.first { $0.address == selectedAccountAddress }
-        
-        switch generationResult {
-        case .success(let image):
-            
-            currentImage = image
-            
-            let receiveItem = ReceiveItem(name: selectedAccount?.username ?? "",
-                                          address: selectedAccountAddress,
-                                          qrImage: image,
-                                          sendAssetViewModel: setupSendAsset())
-            receiveItem.shareHandler = { [weak self] in
-                self?.share()
+    func publishReceive() {
+        let item = ReceiveItem(name: accountName, address: address, qrImage: currentImage, sendAssetViewModel: setupSendAsset(),
+                               isGenerating: generationID != nil)
+        if let image = currentImage {
+            item.shareHandler = { [weak self, weak image] in
+                guard let self, let image, image === currentImage, isCurrent else { return }
+                share()
             }
-            receiveItem.accountTapHandler = { [weak self] in
-                let title = NSAttributedString(string: R.string.localizable.commonCopied(preferredLanguages: .currentLocale))
-                let viewModel = AppEventViewController.ViewModel(title: title)
-                let appEventController = AppEventViewController(style: .custom(viewModel))
-                self?.appEventService.showToasterIfNeeded(viewController: appEventController)
-                UIPasteboard.general.string = selectedAccountAddress
-            }
-            return receiveItem
-        case .failure: break
         }
-        
-        return nil
+        if currentImage == nil, generationID == nil {
+            item.retryHandler = { [weak self] in
+                guard let self, isCurrent, generationID == nil, currentImage == nil else { return }
+                generateQR()
+            }
+        }
+        item.accountTapHandler = { [weak self] in
+            guard let self, isCurrent else { return }
+            UIPasteboard.general.string = address
+            view?.didCopyAddress(address)
+        }
+        setupItems?([item])
     }
-    
+
     func setupSendAsset() -> SendAssetViewModel? {
-        guard let amount = amount, let balance = assetProvider?.getBalances(with: [selectedAsset.assetId]).first else { return nil }
+        guard let amount else { return nil }
        
         return SendAssetViewModel(symbol: selectedAsset.symbol,
                                   amount: amount.stringValue,
-                                  balance: setupFullBalanceText(from: balance, fiatData: fiatData),
+                                  balance: nil,
                                   fiat: setupFiatText(from: amount.decimalValue, assetId: selectedAsset.assetId, fiatData: fiatData),
-                                  svgString: selectedAsset.icon)
-    }
-    
-    func setupFullBalanceText(from balanceData: BalanceData, fiatData: [PIExactFiatData]) -> String {
-        let balance = NumberFormatter.polkaswapBalance.stringFromDecimal(balanceData.balance.decimalValue) ?? ""
-        var fiatBalanceText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == balanceData.identifier })?.priceUsd?.decimalValue {
-            let fiatDecimal = balanceData.balance.decimalValue * usdPrice
-            fiatBalanceText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-
-        return fiatBalanceText.isEmpty ? "\(balance)" : "\(balance) (\(fiatBalanceText))"
+                                  svgString: selectedAsset.icon, assetID: selectedAsset.identifier)
     }
     
     func setupFiatText(from amount: Decimal, assetId: String, fiatData: [PIExactFiatData]) -> String {
         guard let asset = assetManager?.assetInfo(for: assetId) else { return "" }
-        
-        var fiatText = ""
-        
-        if let usdPrice = fiatData.first(where: { $0.id == asset.assetId })?.priceUsd?.decimalValue {
-            let fiatDecimal = amount * usdPrice
-            fiatText = "$" + (NumberFormatter.fiat.stringFromDecimal(fiatDecimal) ?? "")
-        }
-        
-        return fiatText
+        let price = fiatData.first { $0.id == asset.assetId }?.priceUsd?.decimalValue
+        return WalletUX.balanceFiatText(amount: amount, price: price)
     }
 }

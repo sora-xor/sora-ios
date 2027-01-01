@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import CryptoKit
+import NexusTransferCodec
 import SSFUtils
 import XCTest
 @testable import SoraPassport
@@ -12,7 +13,9 @@ final class IrohaConnectTests: XCTestCase {
         XCTAssertEqual(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: Data(complete.utf8))).readableMessage, complete)
         XCTAssertTrue(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: Data(repeating: 65, count: 4096))).canSign)
         let unreadable = [Data(), Data([0xFF]), Data("   ".utf8), Data("pay\u{202E}123".utf8),
-                          Data("pay\u{200B}123".utf8), Data("pay\0more".utf8), Data(repeating: 65, count: 4097)]
+                          Data("pay\u{200B}123".utf8), Data("pay\0more".utf8), Data(repeating: 65, count: 4097),
+                          // Decoding drops this byte-order mark: the text shown would not be the bytes signed.
+                          Data([0xEF, 0xBB, 0xBF, 0x41])]
         for bytes in unreadable {
             XCTAssertFalse(IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: bytes)).canSign)
         }
@@ -20,10 +23,33 @@ final class IrohaConnectTests: XCTestCase {
                        "Readable-looking bytes are not a decoded transaction")
     }
 
+    /// Approvals use the app's own authorization (PIN, or biometrics bound to
+    /// the enrollment approved with it), never the iPhone passcode alone.
+    func testApprovalsUseTheAppAuthorizationInsteadOfTheDevicePasscode() {
+        XCTAssertTrue((IrohaConnectAuthenticator() as AnyObject) is AuthorizationPresentable)
+    }
+
+    /// Iroha signs transactions and queries over a 32-byte digest. A raw
+    /// message of that length is refused even when it reads as text, because
+    /// its signature could approve a transaction the user never saw.
+    func testRawMessagesAsLongAsATransactionDigestAreRefused() {
+        let digestLike = Data("Verify: 8f3a91c2d4e5f60718293a4b".utf8)
+        XCTAssertEqual(digestLike.count, IrohaConnectSigningReview.transactionDigestBytes)
+        let review = IrohaConnectSigningReview(request: .raw(domain: "example.app", bytes: digestLike))
+        XCTAssertNil(review.readableMessage); XCTAssertFalse(review.canSign)
+        XCTAssertTrue(review.unavailableReason.contains("transaction fingerprint"))
+        for count in [31, 33] {
+            XCTAssertTrue(IrohaConnectSigningReview(request: .raw(domain: "example.app",
+                bytes: Data(repeating: 65, count: count))).canSign, "Only the digest length is refused")
+        }
+        XCTAssertFalse(IrohaConnectSigningReview(request: .transaction(bytes: digestLike)).isTransactionDigestLength)
+    }
+
     func testUninterpretableRequestsNeverInvokeSigner() throws {
         let requests: [IrohaConnectSigningRequest] = [
             .transaction(bytes: Data("Transfer 1 XOR".utf8)),
-            .raw(domain: "uranai.contract-call.v1", bytes: Data("Hidden\u{202E}text".utf8))
+            .raw(domain: "uranai.contract-call.v1", bytes: Data("Hidden\u{202E}text".utf8)),
+            .raw(domain: "uranai.contract-call.v1", bytes: Data("Verify: 8f3a91c2d4e5f60718293a4b".utf8))
         ]
         for request in requests {
             let fixture = try makeFixture()
@@ -52,11 +78,14 @@ final class IrohaConnectTests: XCTestCase {
             let encrypted = try IrohaConnectCrypto.encrypt(envelope: envelope, key: keys.appToWallet,
                 sid: launch.sid, direction: 0, sequence: 2)
             _ = try engine.receive(IrohaConnectWire.encodeCiphertext(sid: launch.sid, direction: 0, sequence: 2, bytes: encrypted), now: fixture.receivedAt)
-            let result = try engine.approvePendingSignature(account: account, signer: { _ in
+            XCTAssertEqual(engine.pendingRequestSequence, 2)
+            let result = try engine.approvePendingSignature(sequence: 2, account: account, signer: { _ in
                 XCTFail("An uninterpretable request must not reach private-key signing")
                 return Data()
             }, now: fixture.receivedAt)
-            let frame = try IrohaConnectWire.decodeFrame(result)
+            XCTAssertEqual(result.outcome, .unreadable)
+            XCTAssertNil(engine.pendingRequestSequence)
+            let frame = try IrohaConnectWire.decodeFrame(result.frame)
             guard case let .ciphertext(_, ciphertext) = frame.kind else { return XCTFail("Expected encrypted rejection") }
             let plain = try IrohaConnectCrypto.decrypt(ciphertext: ciphertext, key: keys.walletToApp,
                 sid: launch.sid, direction: 1, sequence: 2)
@@ -227,16 +256,26 @@ final class IrohaConnectTests: XCTestCase {
             sid: launch.sid
         )
         defer { keys.wipe() }
+        // Fixed vectors, made for an earlier Taira genesis: they do not change when the pinned one does.
+        let vector = try makeFixture(
+            networkId: "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+        )
+        var vectorKeys = try IrohaConnectCrypto.directionKeys(
+            walletPrivateKey: agreementPrivate,
+            appPublicKey: launch.appPublicKey,
+            sid: vector.sid
+        )
+        defer { vectorKeys.wipe() }
         XCTAssertEqual(
-            launch.sid.hexString,
+            vector.sid.hexString,
             "0583df9e34f3ba384fa2c3fe9037cb9f315e4ae96d24819aa5c2f5b043bd15c5"
         )
         XCTAssertEqual(
-            keys.appToWallet.hexString,
+            vectorKeys.appToWallet.hexString,
             "0e8e8c0c57d5ee3ecff8700af37712c62245e90f3f8778f960509f3ceb82cb12"
         )
         XCTAssertEqual(
-            keys.walletToApp.hexString,
+            vectorKeys.walletToApp.hexString,
             "ced6e4317ce0ed612c629fd372e6de2392669310375965a7cd95298ffa8b0217"
         )
         let requestBytes = Data("fortune request".utf8)
@@ -269,11 +308,14 @@ final class IrohaConnectTests: XCTestCase {
         )
 
         let resultFrame = try engine.approvePendingSignature(
+            sequence: 2,
             account: account,
             signer: { try signingPrivate.signature(for: $0) },
             now: fixture.receivedAt
         )
-        let decodedResultFrame = try IrohaConnectWire.decodeFrame(resultFrame)
+        XCTAssertEqual(resultFrame.outcome, .signed)
+        XCTAssertNil(engine.pendingRequestSequence)
+        let decodedResultFrame = try IrohaConnectWire.decodeFrame(resultFrame.frame)
         guard case let .ciphertext(direction, resultCiphertext) =
             decodedResultFrame.kind else {
             return XCTFail("Expected an encrypted signature result")
@@ -332,6 +374,7 @@ final class IrohaConnectTests: XCTestCase {
             ))
         )
         let expiredResultFrame = try engine.approvePendingSignature(
+            sequence: 3,
             account: account,
             signer: { _ in
                 XCTFail("An expired request must never invoke the signer")
@@ -339,8 +382,10 @@ final class IrohaConnectTests: XCTestCase {
             },
             now: fixture.receivedAt.addingTimeInterval(241)
         )
+        XCTAssertEqual(expiredResultFrame.outcome, .expired)
+        XCTAssertNil(engine.pendingRequestSequence)
         let decodedExpiredResult = try
-            IrohaConnectWire.decodeFrame(expiredResultFrame)
+            IrohaConnectWire.decodeFrame(expiredResultFrame.frame)
         guard case let .ciphertext(_, expiredResultCiphertext) =
             decodedExpiredResult.kind else {
             return XCTFail("Expected an encrypted expiration result")
@@ -439,15 +484,22 @@ final class IrohaConnectTests: XCTestCase {
         )
     }
 
-    private func makeFixture() throws -> (
+    /// The network a connection is opened for is the one transfers are signed for. A second copy of the
+    /// literal kept a genesis from before the last testnet resets, and every link of today's Taira was refused.
+    func testLaunchAcceptsTheGenesisTransfersAreSignedForAndNoEarlierOne() throws {
+        let current = try makeFixture(networkId: TairaClient.networkLiteral)
+        XCTAssertEqual(try IrohaConnectLaunch.parse(current.url, receivedAt: current.receivedAt).networkId, .taira)
+        let earlier = try makeFixture(networkId: "hash:5C3E66C94E079079FF4FC46F59810B9C4EC7B2646DD45CE937831C0FDCE20C9B#44D9")
+        XCTAssertThrowsError(try IrohaConnectLaunch.parse(earlier.url, receivedAt: earlier.receivedAt))
+    }
+
+    private func makeFixture(networkId: String = IrohaConnectLaunch.tairaNetworkId) throws -> (
         url: URL,
         sid: Data,
         appPrivate: Curve25519.KeyAgreement.PrivateKey,
         receivedAt: Date
     ) {
-        let network = try IrohaConnectNetworkLiteral(
-            IrohaConnectLaunch.tairaNetworkId
-        )
+        let network = try IrohaConnectNetworkLiteral(networkId)
         let appPrivate = try Curve25519.KeyAgreement.PrivateKey(
             rawRepresentation: Data(repeating: 0x11, count: 32)
         )
@@ -499,5 +551,131 @@ private extension Data {
 
     var hexString: String {
         map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension IrohaConnectTests {
+    private func proof(_ values: [String] = ["example.app", "https://example.app/sign-in", "Sign in to the public fixture", "2026-10-28T00:00:00Z", "public-nonce"]) -> IrohaConnectSignInProof {
+        .init(domain: values[0], uri: values[1], statement: values[2], issuedAt: values[3], nonce: values[4])
+    }
+    func testApprovalRoundTripPreservesTheEntireSignInProofAndSignature() throws {
+        let fixture = try makeFixture(), key = Data(repeating: 2, count: 32), signature = Data(repeating: 3, count: 64)
+        let permissions = IrohaConnectPermissions(methods: ["sign_raw"], events: [], resources: ["example.app"])
+        let bytes = try IrohaConnectWire.encodeApprove(sid: fixture.sid, sequence: 2, walletKey: key,
+            accountId: "public-fixture-account", permissions: permissions, proof: proof(), signature: signature)
+        let decoded = try IrohaConnectWire.decodeFrame(bytes)
+        XCTAssertEqual(decoded.sid, fixture.sid); XCTAssertEqual(decoded.sequence, 2); XCTAssertEqual(decoded.direction, 1)
+        XCTAssertEqual(decoded.kind, .control(.approve(walletPublicKey: key, accountId: "public-fixture-account",
+            permissions: permissions, proof: proof(), signature: signature)))
+    }
+    func testApprovalSignaturePreimageBindsEverySignInProofField() throws {
+        let fixture = try makeFixture(), launch = try IrohaConnectLaunch.parse(fixture.url, receivedAt: fixture.receivedAt)
+        let original = ["example.app", "https://example.app/sign-in", "Sign in to the public fixture", "2026-10-28T00:00:00Z", "public-nonce"]
+        func preimage(_ proof: IrohaConnectSignInProof?) throws -> Data {
+            try IrohaConnectWire.approvalPreimage(launch: launch, walletKey: Data(repeating: 2, count: 32),
+                accountId: "public-fixture-account", permissions: nil, proof: proof)
+        }
+        let expected = try preimage(proof(original)); XCTAssertNotEqual(expected, try preimage(nil))
+        for index in original.indices {
+            var changed = original; changed[index] += "-changed"
+            XCTAssertNotEqual(expected, try preimage(proof(changed)), "Proof field \(index) must be signed")
+        }
+    }
+    func testApprovalRejectsAnOversizedProofFieldDuringDecode() throws {
+        let fixture = try makeFixture()
+        for (index, limit) in [(0, 512), (1, 4096), (2, 8192), (3, 256), (4, 512)] {
+            var fields = ["example.app", "https://example.app/sign-in", "Statement", "2026-10-28", "nonce"]
+            fields[index] = String(repeating: "x", count: limit + 1)
+            let bytes = try IrohaConnectWire.encodeApprove(sid: fixture.sid, sequence: 1,
+                walletKey: Data(repeating: 2, count: 32), accountId: "fixture", permissions: nil,
+                proof: proof(fields), signature: Data(repeating: 3, count: 64))
+            XCTAssertThrowsError(try IrohaConnectWire.decodeFrame(bytes))
+        }
+    }
+    func testCloseFramePreservesReasonRoleCodeAndRetryPolicy() throws {
+        let fixture = try makeFixture()
+        for retryable in [false, true] {
+            let decoded = try IrohaConnectWire.decodeFrame(IrohaConnectWire.encodeClose(sid: fixture.sid,
+                sequence: 42, code: 409, reason: "Public fixture closed", retryable: retryable))
+            XCTAssertEqual(decoded.sequence, 42); XCTAssertEqual(decoded.direction, 1)
+            XCTAssertEqual(decoded.kind, .control(.close(who: 1, code: 409, reason: "Public fixture closed", retryable: retryable)))
+        }
+    }
+    func testCloseFrameRejectsAnOversizedReasonAndTruncatedPayload() throws {
+        let fixture = try makeFixture()
+        let large = IrohaConnectWire.encodeClose(sid: fixture.sid, sequence: 2, code: 400,
+            reason: String(repeating: "x", count: 4097), retryable: false)
+        XCTAssertThrowsError(try IrohaConnectWire.decodeFrame(large))
+        let valid = IrohaConnectWire.encodeClose(sid: fixture.sid, sequence: 2, code: 400, reason: "Closed", retryable: false)
+        XCTAssertThrowsError(try IrohaConnectWire.decodeFrame(Data(valid.dropLast())))
+    }
+    func testPongPreservesTheMaximumNonceWithoutNarrowing() throws {
+        let fixture = try makeFixture()
+        let decoded = try IrohaConnectWire.decodeFrame(IrohaConnectWire.encodePong(sid: fixture.sid, sequence: 3, nonce: UInt64.max))
+        XCTAssertEqual(decoded.kind, .control(.pong(UInt64.max))); XCTAssertEqual(decoded.sequence, 3)
+    }
+    func testWireRejectsFramesAboveTheProtocolSizeLimit() {
+        XCTAssertThrowsError(try IrohaConnectWire.decodeFrame(Data(repeating: 0, count: IrohaConnectFrame.maximumBytes + 1)))
+    }
+    func testNetworkLiteralRejectsInvalidLengthMarkerAndChecksum() throws {
+        for length in [0, 1, 31, 33] {
+            XCTAssertThrowsError(try IrohaConnectNetworkLiteral(bytes: Data(repeating: 1, count: length)))
+        }
+        XCTAssertThrowsError(try IrohaConnectNetworkLiteral(bytes: Data(repeating: 2, count: 32)))
+        XCTAssertThrowsError(try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId.lowercased()))
+        XCTAssertThrowsError(try IrohaConnectNetworkLiteral(String(IrohaConnectLaunch.tairaNetworkId.dropLast()) + "0"))
+        let literal = try IrohaConnectNetworkLiteral(bytes: Data(repeating: 1, count: 32))
+        XCTAssertEqual(try IrohaConnectNetworkLiteral(literal.literal), literal)
+    }
+    private func changingQuery(_ name: String, value: String?) throws -> URL {
+        var parts = URLComponents(url: try makeFixture().url, resolvingAgainstBaseURL: false)!
+        parts.queryItems = parts.queryItems?.map { $0.name == name ? URLQueryItem(name: name, value: value) : $0 }
+        return try XCTUnwrap(parts.url)
+    }
+    func testLaunchRejectsEmptyMissingAndWhitespaceQueryValues() throws {
+        for value in [nil, "", " wallet", "wallet "] as [String?] {
+            XCTAssertThrowsError(try IrohaConnectLaunch.parse(changingQuery("role", value: value)))
+        }
+        var parts = URLComponents(url: try makeFixture().url, resolvingAgainstBaseURL: false)!
+        parts.queryItems?.removeAll { $0.name == "relay" }
+        XCTAssertThrowsError(try IrohaConnectLaunch.parse(XCTUnwrap(parts.url)))
+    }
+    func testLaunchRejectsAllZeroAgreementKeysAndNonces() throws {
+        for (name, length) in [("app_pk", 32), ("nonce", 16)] {
+            XCTAssertThrowsError(try IrohaConnectLaunch.parse(changingQuery(name, value: Data(repeating: 0, count: length).base64URL)))
+        }
+    }
+    func testLaunchRejectsPaddedOrShortTokensBeforeAnyConnection() throws {
+        for name in ["token", "relay"] {
+            for value in [Data(repeating: 1, count: 32).base64EncodedString(), Data(repeating: 1, count: 31).base64URL, "a+b/"] {
+                XCTAssertThrowsError(try IrohaConnectLaunch.parse(changingQuery(name, value: value)))
+            }
+        }
+    }
+    func testLaunchRequiresAnExactTrustedHttpsOrigin() throws {
+        for node in ["http://taira.sora.org", "https://taira.sora.org/path", "https://user@taira.sora.org", "https://taira.sora.org?x=1", "https://taira.sora.org#fragment", "https://untrusted.invalid"] {
+            XCTAssertThrowsError(try IrohaConnectLaunch.parse(changingQuery("node", value: node)))
+        }
+    }
+    func testLaunchRejectsUnpinnedMinamotoBuildConfiguration() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "test.unpinned.connect"], format: .xml, options: 0)
+        try plist.write(to: directory.appendingPathComponent("Info.plist"))
+        let bundle = try XCTUnwrap(Bundle(url: directory))
+        XCTAssertThrowsError(try IrohaConnectLaunch.parse(changingQuery("node", value: "https://minamoto.sora.org"), bundle: bundle)) {
+            XCTAssertEqual($0 as? IrohaConnectError, .unsupportedNetwork)
+        }
+    }
+    func testPermissionsRejectEventsAndInvalidResourceScopes() {
+        let bad = [IrohaConnectPermissions(methods: [], events: ["transfer"], resources: nil),
+            .init(methods: ["sign_raw"], events: [], resources: nil),
+            .init(methods: ["sign_raw"], events: [], resources: []),
+            .init(methods: ["sign_transaction"], events: [], resources: ["example.app"])]
+        for permissions in bad { XCTAssertThrowsError(try permissions.validate()) }
+        for resources in [[""], [" domain"], ["domain\n"], ["same", "same"], [String(repeating: "a", count: 257)], (0...32).map { "domain-\($0)" }] {
+            XCTAssertThrowsError(try IrohaConnectPermissions(methods: ["sign_raw"], events: [], resources: resources).validate())
+        }
     }
 }

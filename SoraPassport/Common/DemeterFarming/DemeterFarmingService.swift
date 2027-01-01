@@ -32,6 +32,8 @@ protocol DemeterFarmingServiceProtocol: AnyObject {
         accountId: Data
     ) async throws -> [UserFarm]
     
+    /// Every farm on the chain, also the ended ones (`Farm.isRemoved`): an account can still have a stake
+    /// in those. A screen that offers farms leaves them out.
     func getAllFarms() async throws -> [Farm]
     func getFarm(with id: String) -> Farm?
     
@@ -43,12 +45,21 @@ protocol DemeterFarmingServiceProtocol: AnyObject {
 final class DemeterFarmingService {
     weak var poolsService: PoolsServiceInputProtocol?
     private let runtimeOperation: () -> BaseOperation<RuntimeCoderFactoryProtocol>?
-    private var operationFactory: DemeterFarmingOperationFactory
+    private let operationFactory: DemeterFarmingOperationFactory
     private let operationManager = OperationManager()
     private let fiatService: FiatServiceProtocol
     private let assetManager: AssetManagerProtocol
+    // All readers share one load. Only a completed, nonempty catalog is cached.
+    private final class CatalogRequest {
+        let task: Task<[Farm], Swift.Error>
+        var readers = 1
+
+        init(task: Task<[Farm], Swift.Error>) { self.task = task }
+    }
+
+    private let catalogLock = NSLock()
     private var farms: [Farm] = []
-    private var farmsTask: Task<Void, Swift.Error>?
+    private var loading: CatalogRequest?
     
     init(operationFactory: DemeterFarmingOperationFactory,
          fiatService: FiatServiceProtocol,
@@ -67,235 +78,265 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
     
     func getAllFarms() async throws -> [Farm] {
         try Task.checkCancellation()
-        if !farms.isEmpty {
-            return farms
-        }
-        
-        let poolsKeys = try await getPoolKeys()
-        
-        async let farmList = poolsKeys.concurrentMap { [weak self] key -> [FarmedPool]? in
-            let data = String(key.dropFirst(2))
-            let assetId = data.components(withMaxLength: 64)
-            guard assetId.count > 2 else {
-                return nil
+        let request: CatalogRequest? = catalogLock.withLock {
+            guard farms.isEmpty else { return nil }
+            if let loading {
+                loading.readers += 1
+                return loading
             }
-            let pools = try await self?.getPools(poolAssetId: "0x\(assetId[1])", rewardAssetId: "0x\(assetId[2])")
-            return pools
+            let request = CatalogRequest(task: Task { try await self.loadCatalog() })
+            loading = request
+            return request
         }
-        
-        let reducedFarms = try await farmList.reduce([], +)
-        
-        let rewardTokenInfosKeys = try await getTokenInfosKeys()
-        
-        async let rewardTokenInfos = rewardTokenInfosKeys.concurrentMap { [weak self] key in
-            let data = String(key.dropFirst(2))
-            let assetId = "0x\(data.components(withMaxLength: 64).last ?? "")"
-            let pools = try await self?.getRewardTokenInfos(with: assetId)
-            return pools
+        guard let request else { return catalogLock.withLock { farms } }
+
+        return try await withTaskCancellationHandler {
+            let result = await request.task.result
+            try Task.checkCancellation()
+            catalogLock.withLock {
+                guard loading === request else { return }
+                loading = nil
+                if case let .success(rows) = result { farms = rows }
+            }
+            return try result.get()
+        } onCancel: {
+            // An abandoned screen must not cancel another screen's read.
+            let cancel = self.catalogLock.withLock {
+                guard self.loading === request else { return false }
+                request.readers -= 1
+                guard request.readers == 0 else { return false }
+                self.loading = nil
+                return true
+            }
+            if cancel { request.task.cancel() }
         }
-        
-        let finalRewardTokenInfos = try await rewardTokenInfos
-        
-        let fiatData = await fiatService.getFiat()
-        
-        async let farms = reducedFarms.concurrentMap { [weak self] pool in
-            let baseAsset = self?.assetManager.assetInfo(for: pool.baseAssetId)
-            let poolAsset = self?.assetManager.assetInfo(for: pool.poolAssetId)
-            let rewardAsset = self?.assetManager.assetInfo(for: pool.rewardAssetId)
-            
-            let name = "\(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")"
-            let id = "\(baseAsset?.assetId ?? "")-\(poolAsset?.assetId ?? "")-\(rewardAsset?.assetId ?? "")"
-            let rewardTokenInfo = finalRewardTokenInfos.first { $0.assetId == pool.rewardAssetId }
-            let emission = self?.calculateEmmision(farmedPool: pool, rewardTokenInfo: rewardTokenInfo) ?? Decimal(0)
-            let poolInfo = await self?.poolsService?.getPool(by: pool.baseAssetId, targetAssetId: pool.poolAssetId)
-            
-            // A price that is not known leaves the value and the rate
-            // unknown; they are not shown as "$0" and "0%".
-            let knownPrice = fiatData.first { $0.id == pool.poolAssetId }?.priceUsd?.decimalValue
-            let price = knownPrice ?? Decimal(0)
-            let tvl = self?.calculateTVL(farmedPool: pool, poolInfo: poolInfo, price: price) ?? Decimal(0)
-            
-            let blockPerYear = Decimal(5256000)
-            let knownRewardAssetPrice = fiatData.first { $0.id == pool.rewardAssetId }?.priceUsd?.decimalValue
-            let rewardAssetPrice = knownRewardAssetPrice ?? Decimal(0)
-            let apr = tvl.isZero ? 0 : emission * blockPerYear * rewardAssetPrice / tvl * 100
-            let depositFee = pool.depositFee * 100
-            
-            return Farm(id: id,
-                        name: name,
-                        baseAsset: baseAsset,
-                        poolAsset: poolAsset,
-                        rewardAsset: rewardAsset,
-                        tvl: tvl,
-                        apr: apr / 100,
-                        depositFee: depositFee,
-                        tvlIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true,
-                        aprIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true &&
-                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil)
-        }
-        
-        let finalfarms = try await farms
-        try Task.checkCancellation()
-        self.farms = finalfarms
-        return finalfarms
     }
-    
+
+    private func loadCatalog() async throws -> [Farm] {
+        let keys = try await getPoolKeys()
+        let pairs = try Self.poolPairs(from: keys)
+        guard !pairs.isEmpty else { return [] }
+        let pools = try await readPools(pairs)
+        guard !pools.isEmpty else { return [] }
+
+        // The pool rows already identify every reward we need, including
+        // those outside the first page of the token storage map.
+        var seen = Set<String>()
+        let ids = pools.compactMap { seen.insert($0.rewardAssetId).inserted ? $0.rewardAssetId : nil }
+        async let rewards = readRewards(ids)
+        async let prices = fiatService.getFiat()
+        return try await makeFarms(pools, rewards: rewards, prices: prices)
+    }
+
+    private typealias PoolKey = DemeterFarmingOperationFactory.PoolKey
+
+    private static func poolPairs(from keys: [String]) throws -> [PoolKey] {
+        guard keys.count <= DemeterFarmingOperationFactory.pageSize else {
+            throw DemeterFarmingServiceError.unavailable
+        }
+        let prefix = try StorageKeyFactory().demeterFarmingPoolsKeysPaged().toHex(includePrefix: true)
+        var seen = Set<PoolKey>()
+        var pairs: [PoolKey] = []
+        // The SORA Pools storage key has two 32-byte asset IDs after its prefix.
+        for raw in keys {
+            guard raw.utf8.count == prefix.utf8.count + 128 else { throw DemeterFarmingServiceError.unavailable }
+            let key = raw.lowercased()
+            let ids = key.dropFirst(prefix.count)
+            guard key.hasPrefix(prefix), ids.count == 128, ids.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+                throw DemeterFarmingServiceError.unavailable
+            }
+            let pair = PoolKey(poolAssetId: "0x" + ids.prefix(64), rewardAssetId: "0x" + ids.suffix(64))
+            if seen.insert(pair).inserted { pairs.append(pair) }
+        }
+        return pairs
+    }
+
     func getFarm(with id: String) -> Farm? {
-        return farms.first(where: { $0.id == id })
+        catalogLock.withLock { farms.first { $0.id == id } }
     }
-    
+
     func getFarmDetails(baseAssetId: String, poolAssetId: String, rewardAssetId: String) async throws -> [Farm] {
         try Task.checkCancellation()
-        async let farmedPools = getPools(poolAssetId: poolAssetId, rewardAssetId: rewardAssetId)
-        async let rewardTokenInfos = getRewardTokenInfos(with: rewardAssetId)
-        
-        async let fiatData = self.fiatService.getFiat()
-        
-        let results = try await (farmedPools: farmedPools.filter { $0.baseAssetId == baseAssetId },
-                             rewardTokenInfos: rewardTokenInfos,
-                             fiatData: fiatData)
-        
-        async let farms = results.farmedPools.concurrentMap { [weak self] pool in
-            let baseAsset = self?.assetManager.assetInfo(for: pool.baseAssetId)
-            let poolAsset = self?.assetManager.assetInfo(for: pool.poolAssetId)
-            let rewardAsset = self?.assetManager.assetInfo(for: pool.rewardAssetId)
-            
-            let name = "\(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")"
-            let id = "\(baseAsset?.assetId ?? "")-\(poolAsset?.assetId ?? "")-\(rewardAsset?.assetId ?? "")"
-            let rewardTokenInfo = results.rewardTokenInfos
-            let emission = self?.calculateEmmision(farmedPool: pool, rewardTokenInfo: rewardTokenInfo) ?? Decimal(0)
-            let poolInfo = await self?.poolsService?.getPool(by: pool.baseAssetId, targetAssetId: pool.poolAssetId)
-            
-            // A price that is not known leaves the value and the rate
-            // unknown; they are not shown as "$0" and "0%".
-            let knownPrice = results.fiatData.first { $0.id == pool.poolAssetId }?.priceUsd?.decimalValue
-            let price = knownPrice ?? Decimal(0)
-            let tvl = self?.calculateTVL(farmedPool: pool, poolInfo: poolInfo, price: price) ?? Decimal(0)
-            
-            let blockPerYear = Decimal(5256000)
-            let knownRewardAssetPrice = results.fiatData.first { $0.id == pool.rewardAssetId }?.priceUsd?.decimalValue
-            let rewardAssetPrice = knownRewardAssetPrice ?? Decimal(0)
-            let apr = tvl.isZero ? 0 : emission * blockPerYear * rewardAssetPrice / tvl * 100
-            let depositFee = pool.depositFee * 100
-            
-            return Farm(id: id,
-                        name: name,
-                        baseAsset: baseAsset,
-                        poolAsset: poolAsset,
-                        rewardAsset: rewardAsset,
-                        tvl: tvl,
-                        apr: apr / 100,
-                        depositFee: depositFee,
-                        tvlIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true,
-                        aprIsKnown: self?.hasKnownTVL(poolInfo: poolInfo, price: knownPrice) == true &&
-                            knownRewardAssetPrice.map { !$0.isNaN && $0 >= 0 } == true && rewardTokenInfo != nil)
+        async let pools = getPools(poolAssetId: poolAssetId, rewardAssetId: rewardAssetId)
+        async let rewards = readRewards([rewardAssetId])
+        async let prices = fiatService.getFiat()
+        return try await makeFarms(
+            pools.filter { $0.baseAssetId == baseAssetId },
+            rewards: rewards,
+            prices: prices
+        )
+    }
+
+    private struct LiquidityPair: Hashable {
+        let base: String
+        let target: String
+
+        init(_ pool: FarmedPool) {
+            base = pool.baseAssetId
+            target = pool.poolAssetId
+        }
+    }
+
+    private func poolStates(for pools: [FarmedPool]) async throws -> [LiquidityPair: PoolInfo] {
+        guard let service = poolsService else { return [:] }
+        let pairs = Set(pools.map(LiquidityPair.init))
+        // Several rewards can share reserves. Bound the number of simultaneous
+        // pool-detail requests when none of them are available locally.
+        return try await withThrowingTaskGroup(of: (LiquidityPair, PoolInfo?).self) { group in
+            var states: [LiquidityPair: PoolInfo] = [:]
+            let limit = 8
+            for (index, pair) in pairs.enumerated() {
+                if index >= limit, let (key, info) = try await group.next() { states[key] = info }
+                try Task.checkCancellation()
+                group.addTask {
+                    try Task.checkCancellation()
+                    let info = await service.getPool(by: pair.base, targetAssetId: pair.target)
+                    guard info?.baseAssetId == pair.base, info?.targetAssetId == pair.target else {
+                        return (pair, nil)
+                    }
+                    return (pair, info)
+                }
+            }
+            for try await (key, info) in group { states[key] = info }
+            return states
+        }
+    }
+
+    private func makeFarms(
+        _ pools: [FarmedPool],
+        rewards: [String: FarmedRewardTokenInfo],
+        prices: [PIExactFiatData]
+    ) async throws -> [Farm] {
+        try Task.checkCancellation()
+        guard !pools.isEmpty else { return [] }
+        let states = try await poolStates(for: pools)
+        try Task.checkCancellation()
+        // PI quantities parse their decimal value on access. Convert each
+        // required price only once, keeping the first quote for each asset.
+        var needed = Set(pools.map(\.poolAssetId))
+        needed.formUnion(pools.lazy.map(\.rewardAssetId))
+        var quotes: [String: Decimal] = [:]
+        for row in prices where needed.remove(row.id) != nil {
+            if let price = row.priceUsd?.decimalValue, !price.isNaN, price > 0 { quotes[row.id] = price }
+            if needed.isEmpty { break }
         }
 
-        let result = try await farms
-        try Task.checkCancellation()
-        return result
+        return try pools.map { pool in
+            try Task.checkCancellation()
+            let baseAsset = assetManager.assetInfo(for: pool.baseAssetId)
+            let poolAsset = assetManager.assetInfo(for: pool.poolAssetId)
+            let rewardAsset = assetManager.assetInfo(for: pool.rewardAssetId)
+            let reward = rewards[pool.rewardAssetId]
+            let price = quotes[pool.poolAssetId]
+            let rewardPrice = quotes[pool.rewardAssetId]
+            let info = states[LiquidityPair(pool)]
+            let value = calculateTVL(farmedPool: pool, poolInfo: info, price: price)
+            let emission = calculateEmission(farmedPool: pool, rewardTokenInfo: reward)
+            let tvl = value ?? 0
+            let apr = tvl.isZero ? 0 : emission * Decimal(5_256_000) * (rewardPrice ?? 0) / tvl
+            return Farm(
+                id: "\(pool.baseAssetId)-\(pool.poolAssetId)-\(pool.rewardAssetId)",
+                name: "\(baseAsset?.symbol ?? "")-\(poolAsset?.symbol ?? "")",
+                baseAsset: baseAsset,
+                poolAsset: poolAsset,
+                rewardAsset: rewardAsset,
+                tvl: tvl,
+                apr: apr.isNaN ? 0 : apr,
+                depositFee: pool.depositFee * 100,
+                tvlIsKnown: value != nil,
+                aprIsKnown: value != nil && rewardPrice != nil && reward != nil && !apr.isNaN,
+                isRemoved: pool.isRemoved
+            )
+        }
     }
-    
+
     func getPoolKeys() async throws -> [String] {
-        try Task.checkCancellation()
-        let keysOperation = try operationFactory.poolsKeysPagedOperation()
-        let result: [String] = try await withCheckedThrowingContinuation { continuation in
-            keysOperation.completionBlock = { [weak keysOperation] in
-                do {
-                    guard let keysOperation else { throw DemeterFarmingServiceError.unavailable }
-                    continuation.resume(returning: try keysOperation.extractResultData(throwing: DemeterFarmingServiceError.unavailable))
-                } catch { continuation.resume(throwing: error) }
-            }
-            operationManager.enqueue(operations: [keysOperation], in: .transient)
-        }
-        try Task.checkCancellation()
-        return result
+        let keys = try operationFactory.poolsKeysPagedOperation()
+        return try await run(CompoundOperationWrapper(targetOperation: keys))
     }
-    
-    
-    func getPools(poolAssetId: String, rewardAssetId: String) async throws -> [FarmedPool] {
-        try Task.checkCancellation()
-        guard let runtimeOperation = runtimeOperation() else { throw DemeterFarmingServiceError.unavailable }
-        let poolsOperation = try operationFactory.poolsOperation(poolAssetId: poolAssetId,
-                                                                rewardAssetId: rewardAssetId,
-                                                                runtimeOperation: runtimeOperation)
-        let result: [FarmedPool] = try await withCheckedThrowingContinuation { continuation in
-            poolsOperation.targetOperation.completionBlock = {
-                do {
-                    let allFarmInfos = try poolsOperation.targetOperation.extractResultData(
-                        throwing: DemeterFarmingServiceError.unavailable
-                    ).filter { $0.isFarm && !$0.isRemoved }
-                    
-                    let farms = allFarmInfos.map { farm in
-                        return FarmedPool(
-                            baseAssetId: farm.baseAsset.value,
-                            poolAssetId: poolAssetId,
-                            rewardAssetId: rewardAssetId,
-                            multiplier: Decimal(string: farm.multiplier) ?? .zero,
-                            depositFee: Decimal.fromSubstrateAmount(farm.depositFee, precision: 18) ?? .zero,
-                            isCore: farm.isCore,
-                            isFarm: farm.isFarm,
-                            totalTokensInPool: Decimal.fromSubstrateAmount(farm.totalTokensInPool, precision: 18) ?? .zero,
-                            rewards: Decimal.fromSubstrateAmount(farm.rewards, precision: 18) ?? .zero,
-                            rewardsToBeDistributed: Decimal.fromSubstrateAmount(farm.rewardsToBeDistributed, precision: 18) ?? .zero,
-                            isRemoved: farm.isRemoved
-                        )
-                    }
-                    
-                    continuation.resume(returning: farms)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            operationManager.enqueue(operations: poolsOperation.allOperations, in: .transient)
-        }
-        try Task.checkCancellation()
-        return result
-    }
-    
-    func getTokenInfosKeys() async throws -> [String] {
-        try Task.checkCancellation()
-        let keysOperation = try operationFactory.tokenInfosKeysPagedOperation()
-        let result: [String] = try await withCheckedThrowingContinuation { continuation in
-            keysOperation.completionBlock = { [weak keysOperation] in
-                do {
-                    guard let keysOperation else { throw DemeterFarmingServiceError.unavailable }
-                    continuation.resume(returning: try keysOperation.extractResultData(throwing: DemeterFarmingServiceError.unavailable))
-                } catch { continuation.resume(throwing: error) }
-            }
-            operationManager.enqueue(operations: [keysOperation], in: .transient)
-        }
-        try Task.checkCancellation()
-        return result
-    }
-    
-    func getRewardTokenInfos(with assetId: String) async throws -> FarmedRewardTokenInfo? {
-        try Task.checkCancellation()
-        guard let runtimeOperation = runtimeOperation() else { throw DemeterFarmingServiceError.unavailable }
-        let poolsOperation = try operationFactory.tokenInfos(assetId: assetId, runtimeOperation: runtimeOperation)
-        let result: FarmedRewardTokenInfo? = try await withCheckedThrowingContinuation { continuation in
-            poolsOperation.targetOperation.completionBlock = {
-                do {
-                    guard let assetInfo = try poolsOperation.targetOperation.extractResultData(throwing: DemeterFarmingServiceError.unavailable) else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    
-                    let rewardAssetInfo = FarmedRewardTokenInfo(
-                        assetId: assetId,
-                        farmsTotalMultiplier: Decimal(string: assetInfo.farmsTotalMultiplier) ?? .zero,
-                        stakingTotalMultiplier: Decimal(string: assetInfo.stakingTotalMultiplier) ?? .zero,
-                        tokenPerBlock: Decimal.fromSubstrateAmount(assetInfo.tokenPerBlock, precision: 18) ?? .zero,
-                        farmsAllocation: Decimal.fromSubstrateAmount(assetInfo.farmsAllocation, precision: 18) ?? .zero,
-                        stakingAllocation: Decimal.fromSubstrateAmount(assetInfo.stakingAllocation, precision: 18) ?? .zero
-                    )
 
-                    continuation.resume(returning: rewardAssetInfo)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+    func getPools(poolAssetId: String, rewardAssetId: String) async throws -> [FarmedPool] {
+        try await readPools([PoolKey(poolAssetId: poolAssetId, rewardAssetId: rewardAssetId)])
+    }
+
+    private func readPools(_ pairs: [PoolKey]) async throws -> [FarmedPool] {
+        try Task.checkCancellation()
+        guard let runtime = runtimeOperation() else { throw DemeterFarmingServiceError.unavailable }
+        let rows = try await run(operationFactory.poolsOperation(pairs: pairs, runtimeOperation: runtime))
+        guard rows.count == pairs.count else { throw DemeterFarmingServiceError.unavailable }
+        var result: [FarmedPool] = []
+        for (pair, values) in zip(pairs, rows) {
+            // A farm can reopen next to its ended row. Only an open farm
+            // for this same base, pool and reward supersedes an ended one.
+            let farms = (values ?? []).filter(\.isFarm)
+            let openBases = Set(farms.lazy.filter { !$0.isRemoved }.map { $0.baseAsset.value })
+            for farm in farms where !farm.isRemoved || !openBases.contains(farm.baseAsset.value) {
+                guard let multiplier = Decimal(string: farm.multiplier),
+                      let fee = Decimal.fromSubstrateAmount(farm.depositFee, precision: 18),
+                      let tokens = Decimal.fromSubstrateAmount(farm.totalTokensInPool, precision: 18),
+                      let rewards = Decimal.fromSubstrateAmount(farm.rewards, precision: 18),
+                      let remaining = Decimal.fromSubstrateAmount(farm.rewardsToBeDistributed, precision: 18)
+                else { throw DemeterFarmingServiceError.unavailable }
+                result.append(FarmedPool(
+                    baseAssetId: farm.baseAsset.value,
+                    poolAssetId: pair.poolAssetId,
+                    rewardAssetId: pair.rewardAssetId,
+                    multiplier: multiplier,
+                    depositFee: fee,
+                    isCore: farm.isCore,
+                    isFarm: farm.isFarm,
+                    totalTokensInPool: tokens,
+                    rewards: rewards,
+                    rewardsToBeDistributed: remaining,
+                    isRemoved: farm.isRemoved
+                ))
             }
-            operationManager.enqueue(operations: poolsOperation.allOperations, in: .transient)
+        }
+        return result
+    }
+
+    func getTokenInfosKeys() async throws -> [String] {
+        let keys = try operationFactory.tokenInfosKeysPagedOperation()
+        return try await run(CompoundOperationWrapper(targetOperation: keys))
+    }
+
+    func getRewardTokenInfos(with assetId: String) async throws -> FarmedRewardTokenInfo? {
+        try await readRewards([assetId])[assetId]
+    }
+
+    private func readRewards(_ ids: [String]) async throws -> [String: FarmedRewardTokenInfo] {
+        try Task.checkCancellation()
+        guard let runtime = runtimeOperation() else { throw DemeterFarmingServiceError.unavailable }
+        let rows = try await run(operationFactory.tokenInfos(assetIds: ids, runtimeOperation: runtime))
+        guard rows.count == ids.count else { throw DemeterFarmingServiceError.unavailable }
+        var result: [String: FarmedRewardTokenInfo] = [:]
+        for (id, row) in zip(ids, rows) {
+            guard let row else { continue }
+            guard let farms = Decimal(string: row.farmsTotalMultiplier),
+                  let staking = Decimal(string: row.stakingTotalMultiplier),
+                  let perBlock = Decimal.fromSubstrateAmount(row.tokenPerBlock, precision: 18),
+                  let farmsAllocation = Decimal.fromSubstrateAmount(row.farmsAllocation, precision: 18),
+                  let stakingAllocation = Decimal.fromSubstrateAmount(row.stakingAllocation, precision: 18)
+            else { throw DemeterFarmingServiceError.unavailable }
+            result[id] = FarmedRewardTokenInfo(
+                assetId: id, farmsTotalMultiplier: farms, stakingTotalMultiplier: staking,
+                tokenPerBlock: perBlock, farmsAllocation: farmsAllocation, stakingAllocation: stakingAllocation
+            )
+        }
+        return result
+    }
+
+    private func run<Value>(_ wrapper: CompoundOperationWrapper<Value>) async throws -> Value {
+        try Task.checkCancellation()
+        let operation = wrapper.targetOperation
+        let result: Value = try await withCheckedThrowingContinuation { continuation in
+            operation.completionBlock = { [weak operation] in
+                do {
+                    guard let operation else { throw DemeterFarmingServiceError.unavailable }
+                    continuation.resume(returning: try operation.extractResultData(throwing: DemeterFarmingServiceError.unavailable))
+                } catch { continuation.resume(throwing: error) }
+            }
+            operationManager.enqueue(operations: wrapper.allOperations, in: .transient)
         }
         try Task.checkCancellation()
         return result
@@ -331,45 +372,24 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
               ) else {
             throw DemeterFarmingServiceError.unavailable
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            farmedPoolsOperation.targetOperation.completionBlock = {
-                do {
-                    let userFarms = try farmedPoolsOperation.targetOperation
-                        .extractResultData(
-                            throwing: DemeterFarmingServiceError.unavailable
-                        )
-                    let filtredUserFarms = userFarms.filter {
-                        baseAssetId == $0.baseAsset.value
-                            && targetAssetId == $0.poolAsset.value
-                            && $0.isFarm
-                    }
-                    let farms = try filtredUserFarms.map {
-                        guard let pooledTokens = Decimal.fromSubstrateAmount(
-                            $0.pooledTokens,
-                            precision: 18
-                        ), let rewards = Decimal.fromSubstrateAmount(
-                            $0.rewards,
-                            precision: 18
-                        ) else {
-                            throw DemeterFarmingServiceError.unavailable
-                        }
-
-                        return UserFarm(
-                            id: "\($0.baseAsset.value)-\($0.poolAsset.value)-\($0.rewardAsset.value)",
-                            baseAssetId: $0.baseAsset.value,
-                            poolAssetId: $0.poolAsset.value,
-                            rewardAssetId: $0.rewardAsset.value,
-                            isFarm: $0.isFarm,
-                            pooledTokens: pooledTokens,
-                            rewards: rewards
-                        )
-                    }
-                    continuation.resume(returning: farms)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        let rows = try await run(farmedPoolsOperation)
+        return try rows.compactMap { row in
+            guard row.isFarm, row.baseAsset.value == baseAssetId, row.poolAsset.value == targetAssetId else {
+                return nil
             }
-            operationManager.enqueue(operations: farmedPoolsOperation.allOperations, in: .transient)
+            guard let pooledTokens = Decimal.fromSubstrateAmount(row.pooledTokens, precision: 18),
+                  let rewards = Decimal.fromSubstrateAmount(row.rewards, precision: 18) else {
+                throw DemeterFarmingServiceError.unavailable
+            }
+            return UserFarm(
+                id: "\(baseAssetId)-\(targetAssetId)-\(row.rewardAsset.value)",
+                baseAssetId: baseAssetId,
+                poolAssetId: targetAssetId,
+                rewardAssetId: row.rewardAsset.value,
+                isFarm: row.isFarm,
+                pooledTokens: pooledTokens,
+                rewards: rewards
+            )
         }
     }
 
@@ -386,21 +406,23 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
             return
         }
 
-        farmedPoolsOperation.targetOperation.completionBlock = {
-            guard let pools = try? farmedPoolsOperation.targetOperation.extractResultData() else {
+        let operation = farmedPoolsOperation.targetOperation
+        operation.completionBlock = { [weak operation] in
+            guard let pools = try? operation?.extractResultData() else {
                 completion([])
                 return
             }
             let xorId = WalletAssetId.xor.rawValue
-            let filtredPools = pools.filter { $0.poolAsset.value == xorId && !($0.isFarm) }
-            completion(filtredPools)
+            let filteredPools = pools.filter { $0.poolAsset.value == xorId && !($0.isFarm) }
+            completion(filteredPools)
         }
 
         operationManager.enqueue(operations: farmedPoolsOperation.allOperations, in: .transient)
     }
     
-    private func calculateEmmision(farmedPool: FarmedPool, rewardTokenInfo: FarmedRewardTokenInfo?) -> Decimal {
-        guard let rewardTokenInfo else { return .zero }
+    private func calculateEmission(farmedPool: FarmedPool, rewardTokenInfo: FarmedRewardTokenInfo?) -> Decimal {
+        // An ended farm distributes nothing.
+        guard let rewardTokenInfo, !farmedPool.isRemoved else { return .zero }
         
         let tokenMultiplier = farmedPool.isFarm ? rewardTokenInfo.farmsTotalMultiplier : rewardTokenInfo.stakingTotalMultiplier
 
@@ -415,23 +437,11 @@ extension DemeterFarmingService: DemeterFarmingServiceProtocol {
         return allocation * rewardTokenInfo.tokenPerBlock * multiplier
     }
     
-    private func hasKnownTVL(poolInfo: PoolInfo?, price: Decimal?) -> Bool {
-        guard let price, !price.isNaN, price >= 0, let poolInfo,
+    private func calculateTVL(farmedPool: FarmedPool, poolInfo: PoolInfo?, price: Decimal?) -> Decimal? {
+        guard let price, let poolInfo,
               let reserves = poolInfo.targetAssetReserves, !reserves.isNaN, reserves >= 0,
-              let issuance = poolInfo.totalIssuances, !issuance.isNaN, issuance > 0 else { return false }
-        return true
-    }
-
-    private func calculateTVL(farmedPool: FarmedPool, poolInfo: PoolInfo?, price: Decimal) -> Decimal {
-        guard let poolInfo else { return .zero }
-
-        if farmedPool.isFarm {
-            guard let reserves = poolInfo.targetAssetReserves, reserves >= 0,
-                  let issuance = poolInfo.totalIssuances, issuance > 0 else { return .zero }
-            let kf = reserves / issuance
-            return kf * farmedPool.totalTokensInPool * 2 * price
-        }
-
-        return farmedPool.totalTokensInPool * price
+              let issuance = poolInfo.totalIssuances, !issuance.isNaN, issuance > 0 else { return nil }
+        let value = reserves / issuance * farmedPool.totalTokensInPool * 2 * price
+        return value.isNaN ? nil : value
     }
 }

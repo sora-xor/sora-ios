@@ -19,21 +19,15 @@ import Foundation
 import UIKit
 import SoraUIKit
 
-protocol GenerateQRViewProtocol: ControllerBackedProtocol {}
+protocol GenerateQRViewProtocol: ControllerBackedProtocol {
+    func didCopyAddress(_ address: String)
+}
+
+extension GenerateQRViewProtocol {
+    func didCopyAddress(_ address: String) {}
+}
 
 final class GenerateQRViewController: SoramitsuViewController {
-
-    private let stackView: SoramitsuStackView = {
-        let stackView = SoramitsuStackView()
-        stackView.sora.alignment = .center
-        stackView.sora.axis = .vertical
-        stackView.sora.distribution = .fill
-        stackView.spacing = 16
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.layoutMargins = UIEdgeInsets(top: 8, left: 16, bottom: 0, right: 16)
-        stackView.isLayoutMarginsRelativeArrangement = true
-        return stackView
-    }()
 
     private let scrollView: SoramitsuScrollView = {
         let scrollView = SoramitsuScrollView()
@@ -43,7 +37,7 @@ final class GenerateQRViewController: SoramitsuViewController {
         return scrollView
     }()
     
-    private lazy var switcherView: SwitcherView = SwitcherView()
+    private let switcherView = SwitcherView()
     
     private let inputSendInfoView: InputSendInfoView = {
         let view = InputSendInfoView()
@@ -53,10 +47,12 @@ final class GenerateQRViewController: SoramitsuViewController {
     
     private var receiveView: ReceiveQRView = {
         let view = ReceiveQRView()
+        view.translatesAutoresizingMaskIntoConstraints = false
         view.isHidden = true
         return view
     }()
 
+    private var mode = GenerateQRMode.receive
     var viewModel: GenerateQRViewModelProtocol
 
     init(viewModel: GenerateQRViewModelProtocol) {
@@ -75,11 +71,12 @@ final class GenerateQRViewController: SoramitsuViewController {
         setupConstraints()
         addCloseButton()
 
-        navigationItem.title = R.string.localizable.receiveTokens(preferredLanguages: .currentLocale)
+        navigationItem.title = WalletUX.format("%@ address", "SORA2")
 
         viewModel.setupReceiveView = { [weak self] viewModel in
             DispatchQueue.main.async {
                 self?.receiveView.viewModel = viewModel
+                self?.receiveView.isHidden = self?.mode == .request
             }
         }
         
@@ -97,13 +94,15 @@ final class GenerateQRViewController: SoramitsuViewController {
 
         viewModel.updateContent = { [weak self] mode in
             DispatchQueue.main.async {
+                self?.mode = mode
                 self?.receiveView.isHidden = mode == .request
+                self?.scrollView.isHidden = mode == .request
                 self?.inputSendInfoView.isHidden = mode == .receive
                 
                 if mode == .receive {
                     self?.view.endEditing(true)
                 } else {
-                    self?.inputSendInfoView.assetView.textField.becomeFirstResponder()
+                    self?.inputSendInfoView.focusAmount()
                 }
             }
         }
@@ -111,7 +110,10 @@ final class GenerateQRViewController: SoramitsuViewController {
         viewModel.showShareContent = { [weak self] sources in
             DispatchQueue.main.async {
                 let activityController = UIActivityViewController(activityItems: sources, applicationActivities: nil)
-                self?.present(activityController, animated: true, completion: nil)
+                guard let self else { return }
+                activityController.popoverPresentationController?.sourceView = self.receiveView.shareButton
+                activityController.popoverPresentationController?.sourceRect = self.receiveView.shareButton.bounds
+                self.present(activityController, animated: true)
             }
         }
         
@@ -120,47 +122,65 @@ final class GenerateQRViewController: SoramitsuViewController {
     
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        viewModel.closeHadler?()
+        var owner: UIViewController? = self
+        while let current = owner {
+            if current.isBeingDismissed || current.isMovingFromParent {
+                let close = viewModel.closeHadler
+                if let coordinator = transitionCoordinator {
+                    coordinator.animate(alongsideTransition: nil) { context in
+                        if !context.isCancelled { close?() }
+                    }
+                } else {
+                    close?()
+                }
+                return
+            }
+            owner = current.parent
+        }
     }
 
     private func setupView() {
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
 
-        view.addSubviews(scrollView)
-        scrollView.addSubview(stackView)
-        
-        stackView.addArrangedSubview(switcherView)
-        stackView.addArrangedSubview(receiveView)
-        stackView.addArrangedSubview(inputSendInfoView)
+        view.addSubviews(switcherView, scrollView, inputSendInfoView)
+        scrollView.addSubview(receiveView)
+        navigationItem.backButtonDisplayMode = .minimal
+    }
+
+    private lazy var switcherTop = switcherView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+    private lazy var cardTop = scrollView.topAnchor.constraint(equalTo: switcherView.bottomAnchor, constant: 12)
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        // Preserve the QR quiet zone and full button height on a short screen.
+        let short = WalletDisplay.canvas(for: view).size.height < 600
+        let top: CGFloat = short ? 4 : 8
+        let gap: CGFloat = short ? 4 : 12
+        if switcherTop.constant != top { switcherTop.constant = top }
+        if cardTop.constant != gap { cardTop.constant = gap }
     }
 
     private func setupConstraints() {
-        let scanQrButtonTopOffset: CGFloat = 16
-        let scanQrButtonHeight: CGFloat = 56
-        
+        // Keep both tabs reachable when the QR or the wallet address needs to scroll.
         NSLayoutConstraint.activate([
-            
-            stackView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
-            stackView.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-            
+            switcherTop,
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor,
-                                               constant: -scanQrButtonHeight - scanQrButtonTopOffset),
-            
-            inputSendInfoView.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: 24),
-            inputSendInfoView.centerXAnchor.constraint(equalTo: stackView.centerXAnchor),
-            
-            receiveView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            receiveView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-
-            switcherView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            cardTop,
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            receiveView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            receiveView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),
+            inputSendInfoView.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            inputSendInfoView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
+        WalletDisplay.pinReadable(switcherView, width: view.widthAnchor, centerX: view.centerXAnchor, margin: LayoutCanvas.pageMargin)
+        WalletDisplay.pinReadable(receiveView, inScroll: scrollView, margin: LayoutCanvas.pageMargin)
+        WalletDisplay.pinReadable(inputSendInfoView, width: view.widthAnchor, centerX: view.centerXAnchor, margin: LayoutCanvas.pageMargin)
     }
 }
 
-extension GenerateQRViewController: GenerateQRViewProtocol {}
+extension GenerateQRViewController: GenerateQRViewProtocol {
+    func didCopyAddress(_ address: String) {
+        receiveView.addressCopied(address)
+    }
+}

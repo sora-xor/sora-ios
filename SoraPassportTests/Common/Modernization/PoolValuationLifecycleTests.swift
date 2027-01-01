@@ -49,6 +49,16 @@ final class PoolValuationLifecycleTests: XCTestCase {
     XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "$13")
     XCTAssertFalse(f.subject.priceIsUnavailable)
   }
+  func testKusdPoolIsAddedToTheTotalOfThePoolsCard() async throws {
+    let f = make()
+    f.subject.setup(with: [f.pool("A"), f.pool("K", asset: .kusd)])
+    try await wait { f.fiat.count == 1 }
+    f.fiat.answer(0, f.prices + [PIExactFiatData(id: WalletAssetId.kusd.rawValue, priceUsd: try PIQuantity("1"))])
+    try await wait { f.subject.poolViewModels.first?.priceLoadFinished == true }
+    XCTAssertEqual(f.subject.moneyText, "$18")
+    XCTAssertEqual(f.subject.poolViewModels.map(\.title), ["XOR-VAL", "KUSD-VAL"])
+    XCTAssertEqual(f.subject.poolViewModels.map(\.fiatText), ["$13", "$5"])
+  }
   func testNonFavoritePoolsDoNotInflateTheVisibleTotal() async throws {
     let f = make()
     try await ready(f, pools: [f.pool("A"), f.pool("hidden", favorite: false, base: 1000)])
@@ -76,6 +86,50 @@ final class PoolValuationLifecycleTests: XCTestCase {
     XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "")
     XCTAssertTrue(f.subject.poolViewModels.first?.priceLoadFinished == true)
   }
+  func testSubCentTotalMatchesTheValueOnItsRow() async throws {
+    let f = make()
+    var tiny = f.pool("tiny", base: Decimal(string: "0.001")!)
+    tiny.targetAssetPooledByAccount = 0
+    try await ready(f, pools: [tiny])
+    XCTAssertEqual(f.subject.moneyText, "<$0.01")
+    XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, f.subject.moneyText)
+  }
+
+  func testIncompletePositionDoesNotBecomeAPartialDollarValueOrZeroTotal() async throws {
+    let f = make()
+    var incomplete = f.pool("missing")
+    incomplete.targetAssetPooledByAccount = nil
+    try await ready(f, pools: [incomplete])
+    XCTAssertTrue(f.subject.priceIsUnavailable)
+    XCTAssertEqual(f.subject.poolViewModels.first?.fiatText, "")
+    XCTAssertEqual(f.subject.poolViewModels.first?.subtitle, "2 XOR - — VAL")
+  }
+
+  func testFirstQuoteWinsEvenWhenUnavailableAndValuesStayWithTheirRows() {
+    let f = make()
+    let quotes = [PIExactFiatData(id: WalletAssetId.xor.rawValue, priceUsd: nil)] + f.prices
+    let missing = PoolValuation(pools: [f.pool("a")], fiatData: quotes)
+    XCTAssertNil(missing.positions.first?.value)
+    XCTAssertNil(missing.total)
+    let partial = PoolValuation(pools: [f.pool("a", asset: .kusd), f.pool("b"), f.pool("c", base: 4)],
+                                fiatData: f.prices)
+    XCTAssertEqual(partial.positions.map(\.value), [nil, 13, 23])
+    XCTAssertEqual(partial.total, 36)
+  }
+
+  func testOverflowCannotPublishANumericPoolOrTotal() throws {
+    let f = make()
+    let overflow = PoolValuation(pools: [f.pool("overflow", base: .greatestFiniteMagnitude)], fiatData: f.prices)
+    XCTAssertNil(overflow.positions.first?.value)
+    XCTAssertNil(overflow.total)
+    let large = Decimal.greatestFiniteMagnitude / 2
+    let quotes = [PIExactFiatData(id: WalletAssetId.xor.rawValue, priceUsd: try PIQuantity("1")), f.prices[1]]
+    let total = PoolValuation(pools: [f.pool("a", base: large), f.pool("b", base: large), f.pool("c", base: large)],
+                              fiatData: quotes)
+    XCTAssertTrue(total.positions.allSatisfy { $0.value != nil })
+    XCTAssertNil(total.total)
+  }
+
   func testMissingFiatServiceEndsPlaceholdersWithoutInventingPrices() async throws {
     let f = make()
     f.subject.fiatService = nil
@@ -248,9 +302,9 @@ private final class PoolValuationFixture {
         walletAssets: assets.assets, assetManager: assets, fiatService: fiat))
     subject.updateHandler = { [collector] in collector.record() }
   }
-  func pool(_ id: String, favorite: Bool = true, base: Decimal = 2) -> PoolInfo {
+  func pool(_ id: String, favorite: Bool = true, base: Decimal = 2, asset: WalletAssetId = .xor) -> PoolInfo {
     PoolInfo(
-      baseAssetId: WalletAssetId.xor.rawValue, targetAssetId: WalletAssetId.val.rawValue,
+      baseAssetId: asset.rawValue, targetAssetId: WalletAssetId.val.rawValue,
       poolId: id, isFavorite: favorite, accountId: "public fixture", baseAssetPooledByAccount: base,
       targetAssetPooledByAccount: 3)
   }
@@ -317,7 +371,7 @@ private final class PoolValuationMarket: MarketCapServiceProtocol {
 }
 private final class PoolValuationAssets: AssetManagerProtocol {
   static var networkAssets = [AssetInfo]()
-  let assets = [(WalletAssetId.xor, "XOR"), (.val, "VAL"), (.pswap, "PSWAP")].map {
+  let assets = [(WalletAssetId.xor, "XOR"), (.val, "VAL"), (.pswap, "PSWAP"), (.kusd, "KUSD")].map {
     AssetInfo(
       id: $0.0.rawValue, symbol: $0.1, chainId: "", precision: 18, icon: nil, displayName: $0.1,
       visible: true)

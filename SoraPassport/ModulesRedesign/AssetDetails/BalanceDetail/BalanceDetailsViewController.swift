@@ -21,13 +21,6 @@ import SoraUIKit
 
 final class BalanceDetailsViewController: SoramitsuViewController {
 
-    private let swipeView: SoramitsuView = {
-        var view = SoramitsuView()
-        view.sora.backgroundColor = .fgTertiary
-        view.sora.cornerRadius = .circle
-        return view
-    }()
-    
     private let stackView: SoramitsuStackView = {
         var view = SoramitsuStackView()
         view.sora.backgroundColor = .bgSurface
@@ -86,19 +79,23 @@ final class BalanceDetailsViewController: SoramitsuViewController {
 
     private func setupView() {
         soramitsuView.sora.backgroundColor = .custom(uiColor: .clear)
-        view.addSubviews(stackView, swipeView)
+        view.addSubview(stackView)
+    }
+
+    /// The panel with its margins, under the card's grabber. A card's height does not count the bottom safe area.
+    func fittedHeight(width: CGFloat) -> CGFloat {
+        loadViewIfNeeded()
+        let panel = stackView.systemLayoutSizeFitting(CGSize(width: width - 32, height: 0),
+                                                      withHorizontalFittingPriority: .required,
+                                                      verticalFittingPriority: .fittingSizeLevel).height
+        return 28 + panel + 16
     }
 
     private func setupConstraints() {
         NSLayoutConstraint.activate([
-            swipeView.widthAnchor.constraint(equalToConstant: 32),
-            swipeView.heightAnchor.constraint(equalToConstant: 4),
-            swipeView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            swipeView.bottomAnchor.constraint(equalTo: stackView.topAnchor, constant: -8),
-            
             stackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             stackView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stackView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
+            stackView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
     }
 }

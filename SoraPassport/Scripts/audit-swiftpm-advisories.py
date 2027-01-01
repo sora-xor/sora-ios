@@ -16,6 +16,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 LOCKFILES = (
     "SoraPassport.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+    "VendorPackages/NexusTransferCodec/Package.resolved",
     "VendorPackages/Rswift/Package.resolved",
 )
 
@@ -23,13 +24,16 @@ LOCKFILES = (
 def inventory(root):
     packages = []
     for relative in LOCKFILES:
-        document = json.loads((root / relative).read_text())
+        path = root / relative
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symbolic link: {relative}")
+        document = json.loads(path.read_text())
         pins = document.get("pins", document.get("object", {}).get("pins"))
         if not isinstance(pins, list) or not pins:
             raise ValueError(f"Missing dependency inventory: {relative}")
         for pin in pins:
             revision = pin["state"]["revision"]
-            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            if pin["state"].get("branch") or not re.fullmatch(r"[0-9a-f]{40}", revision):
                 raise ValueError(f"Non-immutable dependency revision: {relative}")
             packages.append({
                 "lockfile": relative,
@@ -105,7 +109,9 @@ def main():
             args.output.write_text(json.dumps(report, indent=2) + "\n")
         for finding in findings:
             print(f"{finding['name']} {finding['version']}: {', '.join(finding['advisories'])}")
-        print(f"Checked {len(packages)} locked source revisions; {len(findings)} affected pins.")
+        revisions = {package["revision"] for package in packages}
+        print(f"Checked {len(packages)} pins ({len(revisions)} distinct revisions); "
+              f"{len(findings)} affected pins.")
         return 1 if findings else 0
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Dependency audit incomplete: {error}", file=sys.stderr)

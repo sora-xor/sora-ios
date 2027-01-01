@@ -18,7 +18,7 @@
 import Foundation
 import UIKit
 
-protocol AccountExportViewProtocol: ControllerBackedProtocol {
+protocol AccountExportViewProtocol: ControllerBackedProtocol, AlertPresentable {
 }
 
 protocol AccountExportPresenterProtocol: AnyObject {

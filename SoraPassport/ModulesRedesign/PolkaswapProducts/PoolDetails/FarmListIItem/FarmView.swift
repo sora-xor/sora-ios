@@ -32,57 +32,11 @@ public final class FarmView: SoramitsuControl {
         return stackView
     }()
     
-    let currenciesView: SoramitsuView = {
-        let view = SoramitsuView()
-        view.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        view.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        view.sora.isUserInteractionEnabled = false
-        return view
-    }()
-    
-    let firstCurrencyImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        view.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        view.isUserInteractionEnabled = false
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
-    }()
-    
-    let secondCurrencyImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        view.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        view.isUserInteractionEnabled = false
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
-    }()
-    
-    let rewardViewContainter: SoramitsuView = {
-        let view = SoramitsuView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.sora.backgroundColor = .bgPage
-        view.sora.cornerRadius = .circle
-        view.sora.isUserInteractionEnabled = false
-        return view
-    }()
-    
-    public let rewardImageView: SoramitsuImageView = {
-        let view = SoramitsuImageView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.sora.cornerRadius = .circle
-        view.sora.borderColor = .bgPage
-        view.sora.isUserInteractionEnabled = false
-        view.sora.backgroundColor = .additionalPolkaswap
-        view.sora.loadingPlaceholder.type = .shimmer
-        view.sora.loadingPlaceholder.shimmerview.sora.cornerRadius = .circle
-        return view
-    }()
-    
+    public let rewardImageView = SoramitsuImageView()
+    private lazy var currenciesView = AssetPairIconView(reward: rewardImageView)
+    var firstCurrencyImageView: SoramitsuImageView { currenciesView.first }
+    var secondCurrencyImageView: SoramitsuImageView { currenciesView.second }
+
     let infoStackView: UIStackView = {
         let stackView = UIStackView()
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -192,11 +146,6 @@ private extension FarmView {
         
         addSubview(stackView)
         
-        currenciesView.addSubview(firstCurrencyImageView)
-        currenciesView.addSubview(secondCurrencyImageView)
-        currenciesView.addSubview(rewardViewContainter)
-        currenciesView.addSubview(rewardImageView)
-        
         infoStackView.addArrangedSubview(titleLabel)
         infoStackView.addArrangedSubview(subtitleLabel)
         
@@ -216,24 +165,6 @@ private extension FarmView {
             stackView.centerYAnchor.constraint(equalTo: centerYAnchor),
             stackView.centerXAnchor.constraint(equalTo: centerXAnchor),
             stackView.heightAnchor.constraint(equalToConstant: 40),
-            
-            firstCurrencyImageView.leadingAnchor.constraint(equalTo: currenciesView.leadingAnchor),
-            firstCurrencyImageView.centerYAnchor.constraint(equalTo: currenciesView.centerYAnchor),
-            firstCurrencyImageView.topAnchor.constraint(equalTo: currenciesView.topAnchor),
-
-            secondCurrencyImageView.leadingAnchor.constraint(equalTo: firstCurrencyImageView.leadingAnchor, constant: 24),
-            secondCurrencyImageView.trailingAnchor.constraint(equalTo: currenciesView.trailingAnchor),
-            secondCurrencyImageView.centerYAnchor.constraint(equalTo: currenciesView.centerYAnchor),
-            
-            rewardViewContainter.centerXAnchor.constraint(equalTo: rewardImageView.centerXAnchor),
-            rewardViewContainter.centerYAnchor.constraint(equalTo: rewardImageView.centerYAnchor),
-            rewardViewContainter.heightAnchor.constraint(equalToConstant: 22),
-            rewardViewContainter.widthAnchor.constraint(equalToConstant: 22),
-            
-            rewardImageView.trailingAnchor.constraint(equalTo: secondCurrencyImageView.trailingAnchor),
-            rewardImageView.bottomAnchor.constraint(equalTo: secondCurrencyImageView.bottomAnchor),
-            rewardImageView.heightAnchor.constraint(equalToConstant: 18),
-            rewardImageView.widthAnchor.constraint(equalToConstant: 18),
         ])
     }
     

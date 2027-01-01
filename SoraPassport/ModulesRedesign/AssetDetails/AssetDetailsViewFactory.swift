@@ -91,7 +91,8 @@ final class AssetDetailsViewFactory {
                                               assetInfo: assetInfo,
                                               referralFactory: referralFactory,
                                               priceInfoService: priceInfoService,
-                                              itemsFactory: itemsFactory)
+                                              itemsFactory: itemsFactory,
+                                              stats: .shared)
 
         let view = AssetDetailsViewController(viewModel: viewModel)
         viewModel.view = view

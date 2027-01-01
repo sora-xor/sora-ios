@@ -11,12 +11,23 @@ public enum InputFieldState {
         return self == .success || self == .fail
     }
 
+    var borderColor: SoramitsuColor {
+        switch self {
+        case .`default`: return .bgSurfaceVariant
+        // The caret and the keyboard say most of it; a hard dark line would say it too loudly.
+        case .focused: return .custom(uiColor: UIAccessibility.isDarkerSystemColorsEnabled ? Lit.outline : Lit.ink.withAlphaComponent(0.22))
+        case .success: return .statusSuccess
+        case .fail: return .statusError
+        case .disabled: return .fgPrimary
+        }
+    }
+
     var descriptionColor: SoramitsuColor {
         switch self {
         case .`default`, .focused: return .fgSecondary
         case .success: return .statusSuccess
         case .fail: return .statusError
-        case .disabled: return .fgTertiary
+        case .disabled: return .fgPrimary
         }
     }
 }
@@ -135,22 +146,18 @@ public final class InputFieldConfiguration<Type: InputField>: SoramitsuViewConfi
 
         if options.contains(.palette) {
             updateView()
-        } else if options.contains(.effects) {
-            applyInputChrome()
         }
     }
 
     func updateView() {
-        guard let owner else { return }
-        applyInputChrome()
-        owner.descriptionLabel.sora.textColor = state.descriptionColor
-    }
-
-    /// Fill, border and focus glow (spec §7.5). A password field gets the
-    /// focused border only: secrets never glow (spec §1.8).
-    private func applyInputChrome() {
-        guard let owner else { return }
-        NeonInputStyle.apply(to: owner.stackView, state: state, isEnabled: isEnabled, cornerRadius: 16,
-                             focusGlow: !owner.textField.isSecureTextEntry)
+        if isEnabled {
+            owner?.stackView.layer.borderColor = style.palette.color(state.borderColor).cgColor
+            owner?.stackView.backgroundColor = style.palette.color(.bgSurface)
+            owner?.descriptionLabel.sora.textColor = state.descriptionColor
+        } else {
+            owner?.stackView.layer.borderColor = style.palette.color(state.borderColor).withAlphaComponent(0.04).cgColor
+            owner?.stackView.backgroundColor = style.palette.color(.fgPrimary).withAlphaComponent(0.04)
+            owner?.descriptionLabel.sora.textColor = .custom(uiColor: style.palette.color(state.descriptionColor).withAlphaComponent(0.04))
+        }
     }
 }

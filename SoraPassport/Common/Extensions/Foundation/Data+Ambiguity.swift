@@ -26,25 +26,42 @@ import SSFUtils
 
 extension Data {
     var soraHex: String {
-        (self as NSData).toHexString()
+        toHex(includePrefix: false)
     }
 
     var soraHexWithPrefix: String {
-        let hexString = soraHex
-        return "0x\(hexString)"
+        toHex(includePrefix: true)
     }
 
     static func sora(hex: String) throws -> Data {
-        let prefix = "0x"
-        if hex.hasPrefix(prefix) {
-            let filtered = String(hex.suffix(hex.count - prefix.count))
-            return (try NSData(hexString: filtered)) as Data
-        } else {
-            return (try NSData(hexString: hex)) as Data
-        }
+        try Data(hexStringSSF: hex)
     }
 
     init(hex: String) throws {
         self = try Self.sora(hex: hex)
+    }
+
+    /// Only ASCII byte pairs are hex. Check fixed widths before allocating.
+    init?(storageHex hex: String, count: Int? = nil) {
+        func nibble(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 48...57: return byte - 48
+            case 65...70: return byte - 55
+            case 97...102: return byte - 87
+            default: return nil
+            }
+        }
+        let bytes = hex.utf8
+        let digits = bytes.dropFirst(bytes.starts(with: "0x".utf8) ? 2 : 0)
+        let length = digits.count
+        guard length > 0, length.isMultiple(of: 2), count == nil || length / 2 == count else { return nil }
+        var result = [UInt8]()
+        result.reserveCapacity(length / 2)
+        var iterator = digits.makeIterator()
+        while let high = iterator.next() {
+            guard let low = iterator.next(), let a = nibble(high), let b = nibble(low) else { return nil }
+            result.append((a << 4) | b)
+        }
+        self = Data(result)
     }
 }

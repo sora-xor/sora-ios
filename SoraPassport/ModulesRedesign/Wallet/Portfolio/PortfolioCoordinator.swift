@@ -16,6 +16,8 @@ protocol PortfolioHandoffRouting: AnyObject {
     func showReceive(from controller: UIViewController)
     func showSora2Receive(from controller: UIViewController)
     func showSwap(from controller: UIViewController, fromAssetId: String, toAssetId: String)
+    /// The bridge between SORA and Ethereum, for the selected wallet; false when it cannot open now.
+    func showBridge(from controller: UIViewController) -> Bool
     /// The selected wallet's page on a network other than SORA2; false when it cannot open
     /// (no account there, or the network is off in this build or the settings).
     func showNetwork(_ network: PortfolioNetwork, send: Bool, from controller: UIViewController) -> Bool
@@ -40,6 +42,7 @@ final class PortfolioCoordinator {
     private let router: PortfolioHandoffRouting
     private let switcher: PortfolioAccountSwitching
     private let inbox: PortfolioHandoffInbox
+    private let stats: StatsStore?
     private let asset: (String) -> (symbol: String, icon: String?)?
     private weak var detail: PortfolioDetailViewController?
 
@@ -51,19 +54,16 @@ final class PortfolioCoordinator {
     ]
 
     init(viewModel: PortfolioViewModel, router: PortfolioHandoffRouting, switcher: PortfolioAccountSwitching,
-         inbox: PortfolioHandoffInbox = .shared,
+         inbox: PortfolioHandoffInbox = .shared, stats: StatsStore? = nil,
          asset: @escaping (String) -> (symbol: String, icon: String?)?) {
         self.viewModel = viewModel
         self.router = router
         self.switcher = switcher
         self.inbox = inbox
+        self.stats = stats
         self.asset = asset
         viewModel.onRoute = { [weak self] route in self?.handle(route) }
-    }
-
-    /// The numbers changed: an open Where it lives follows them.
-    func renderDidChange() {
-        detail?.reload()
+        viewModel.onDetailChange = { [weak self] in self?.detail?.reload() }
     }
 
     private var presenter: UIViewController? {
@@ -89,20 +89,22 @@ final class PortfolioCoordinator {
         guard let presenter else { return }
         let snapshot = viewModel.snapshot
         let now = Date()
-        let all = PortfolioAggregator.summary(snapshot, scope: .allWallets)
-        var entries: [PortfolioWalletsSheet.Entry] = [
-            .init(scope: .allWallets, icon: .allWallets, title: PortfolioStrings.allWallets,
-                  subtitle: PortfolioStrings.format("%d wallets together", snapshot.wallets.count),
-                  value: PortfolioFormat.fiat(all.total),
-                  detail: all.changePercent.map { PortfolioFormat.signedPercent($0) + " " + PortfolioStrings.hours24 } ?? "")
-        ]
+        let valuation = PortfolioValuation(snapshot)
+        var entries: [PortfolioWalletsSheet.Entry] = []
+        if snapshot.wallets.count >= 2 {
+            let all = valuation.summary(for: .allWallets)
+            entries.append(.init(scope: .allWallets, icon: .allWallets, title: PortfolioStrings.allWallets,
+                                 subtitle: PortfolioStrings.format("%d wallets together", snapshot.wallets.count),
+                                 value: PortfolioPresenter.totalText(all),
+                                 detail: all.changePercent.map { PortfolioFormat.signedPercent($0) + " " + PortfolioStrings.hours24 } ?? ""))
+        }
         for wallet in snapshot.wallets.sorted(by: { $0.order < $1.order }) {
-            let summary = PortfolioAggregator.summary(snapshot, scope: .wallet(wallet.id))
+            let summary = valuation.summary(for: .wallet(wallet.id))
             let freshness = PortfolioPresenter.chip(wallet.freshness, now: now).text
             entries.append(.init(scope: .wallet(wallet.id), icon: .wallet(id: wallet.id, name: wallet.name),
                                  title: wallet.name,
                                  subtitle: PortfolioStrings.networksCount(wallet.networks.count) + " · " + freshness,
-                                 value: PortfolioFormat.fiat(summary.total),
+                                 value: PortfolioPresenter.totalText(summary),
                                  detail: summary.changePercent.map {
                                      PortfolioFormat.signedPercent($0) + " " + PortfolioStrings.hours24
                                  } ?? ""))
@@ -150,7 +152,7 @@ final class PortfolioCoordinator {
 
     func showDetail(tokenId: String, holdingId: String?) {
         guard let navigation = host?.navigationController else { return }
-        let detail = PortfolioDetailViewController(tokenId: tokenId, holdingId: holdingId) { [weak self] token, holding in
+        let detail = PortfolioDetailViewController(tokenId: tokenId, holdingId: holdingId, stats: stats.map { TokenStatsFeed(assetId: tokenId, store: $0) }) { [weak self] token, holding in
             self?.viewModel.detailModel(tokenId: token, holdingId: holding)
         }
         detail.onAction = { [weak self] action, holdingId in self?.detailAction(action, holdingId: holdingId) }
@@ -163,11 +165,12 @@ final class PortfolioCoordinator {
     }
 
     func detailAction(_ action: PortfolioActionPlan.Action, holdingId: String) {
-        guard let holding = viewModel.holding(holdingId) else { return }
         switch action {
         case .swap: showSwap(holdingId: holdingId)
         case .move: showMove(holdingId: holdingId)
         case .send:
+            guard let holding = viewModel.holding(holdingId), holding.hasTransferableBalance,
+                  viewModel.snapshot.liveNetworks.contains(holding.network) else { return }
             switch holding.network {
             case .sora2:
                 perform(.send(assetId: holding.token.id, recipient: nil, amount: nil), walletId: holding.walletId)
@@ -175,11 +178,37 @@ final class PortfolioCoordinator {
                 perform(.network(holding.network, send: true), walletId: holding.walletId)
             }
         case .receiveOnSora2:
+            guard let holding = viewModel.holding(holdingId) else { return }
             perform(.receiveOnSora2, walletId: holding.walletId)
         }
     }
 
     // MARK: Info
+
+    func showBreakdown(range: StatsRange, start: TimeInterval?, history: [String: PriceHistory]) {
+        guard let presenter else { return }
+        let rows = PortfolioChartFeed.contributions(viewModel.snapshot, scope: viewModel.state.scope,
+                                                    start: start, history: history)
+        guard !rows.isEmpty else { return }
+        let sheet = PortfolioPickerSheet(title: PortfolioStrings.text("Price changes by token"))
+        let summary = PortfolioChartFeed.Contribution.summary(rows)
+        let amount = summary.total.map(PortfolioFormat.signedFiat) ?? "—"
+        sheet.note = range.title() + " · " + amount + "\n" +
+            PortfolioStrings.text("Your tokens now, at past prices")
+        if summary.hasUnknown {
+            sheet.note = (sheet.note ?? "") + "\n" + PortfolioStrings.text("A dash means the estimate keeps this holding at its current price.")
+        }
+        sheet.options = rows.map { row in
+            let token = row.token
+            return .init(id: token.id, icon: .token(id: token.id, symbol: token.symbol, icon: token.icon),
+                         title: token.symbol, subtitle: token.name, value: row.change.map(PortfolioFormat.signedFiat) ?? "—",
+                         detail: nil)
+        }
+        sheet.onPick = { [weak self, weak sheet] id in
+            sheet?.dismiss(animated: true) { self?.showDetail(tokenId: id, holdingId: nil) }
+        }
+        sheet.present(from: presenter)
+    }
 
     func showHowWeCount() {
         guard let presenter else { return }
@@ -190,8 +219,14 @@ final class PortfolioCoordinator {
             PortfolioStrings.text("All wallets adds each wallet's own total. The rows always add up to the total.")
         ]
         var bullets: [String] = []
-        if summary.hiddenCount > 0 {
-            bullets.append(PortfolioStrings.format("%d hidden: tokens you hid in a wallet's asset list.", summary.hiddenCount))
+        let hiddenByUser = summary.hiddenCount - summary.blacklistedCount
+        if hiddenByUser > 0 {
+            bullets.append(PortfolioStrings.format("%d hidden: tokens you hid in a wallet's asset list.", hiddenByUser))
+        }
+        if summary.blacklistedCount > 0 {
+            bullets.append(PortfolioStrings.format(
+                "%d hidden by Polkaswap: tokens on the official Polkaswap blacklist. They stay in the wallet's full asset list, marked hidden.",
+                summary.blacklistedCount))
         }
         if summary.unpricedCount > 0 {
             bullets.append(PortfolioStrings.format("%d unpriced: there is no price for them, so they cannot be counted.",
@@ -237,22 +272,35 @@ final class PortfolioCoordinator {
                 return
             }
             showWalletPicker(for: action, wallets: wallets)
-        case .move:
-            pickHolding(viewModel.movableHoldings, title: PortfolioStrings.move) { [weak self] id in self?.showMove(holdingId: id) }
+        case .bridge:
+            guard let presenter else { return }
+            if !router.showBridge(from: presenter) { showMessage(HashiBridgeL10n.unreachable) }
         case .swap:
-            pickHolding(viewModel.swappableHoldings, title: PortfolioStrings.swap) { [weak self] id in self?.showSwap(holdingId: id) }
+            guard let presenter else { return }
+            guard viewModel.snapshot.swapsAvailable else {
+                showMessage(PortfolioStrings.text("Nothing here can do that right now."))
+                return
+            }
+            // Nothing here to swap from (a new wallet, or only test tokens): open Polkaswap itself, as its tab
+            // does, rather than a sheet saying nothing can be done.
+            let holdings = viewModel.swappableHoldings
+            if holdings.isEmpty {
+                router.showSwap(from: presenter, fromAssetId: WalletAssetId.xor.rawValue, toAssetId: "")
+                return
+            }
+            pickHolding(holdings, title: PortfolioStrings.swap) { [weak self] id in self?.showSwap(holdingId: id) }
         }
     }
 
     private func showWalletPicker(for action: PortfolioQuickAction, wallets: [PortfolioWallet]) {
         guard let presenter else { return }
-        let title = action == .send ? PortfolioStrings.send : PortfolioStrings.receive
-        let sheet = PortfolioPickerSheet(title: PortfolioStrings.whichWallet(for: title))
-        let snapshot = viewModel.snapshot
+        let sheet = PortfolioPickerSheet(title: action == .send ? PortfolioStrings.sendFromWhichWallet
+                                                                : PortfolioStrings.receiveToWhichWallet)
+        let valuation = PortfolioValuation(viewModel.snapshot)
         sheet.options = wallets.map { wallet in
-            let total = PortfolioAggregator.walletTotal(wallet.id, in: snapshot)
             return .init(id: wallet.id, icon: .wallet(id: wallet.id, name: wallet.name), title: wallet.name,
-                         subtitle: PortfolioFormat.shortAddress(wallet.id), value: PortfolioFormat.fiat(total), detail: nil)
+                         subtitle: PortfolioFormat.shortAddress(wallet.id),
+                         value: PortfolioPresenter.totalText(valuation.summary(for: .wallet(wallet.id))), detail: nil)
         }
         sheet.onPick = { [weak self, weak sheet] walletId in
             sheet?.dismiss(animated: true) {
@@ -271,17 +319,16 @@ final class PortfolioCoordinator {
         }
         let snapshot = viewModel.snapshot
         let sheet = PortfolioPickerSheet(title: title)
-        if holdings.isEmpty {
-            sheet.note = PortfolioStrings.text("Nothing here can do that right now.")
-        }
-        sheet.options = holdings.prefix(12).map { holding in
-            let wallet = snapshot.wallet(holding.walletId)?.name ?? ""
+        // Each row shows what can be moved or swapped now, and the dollar value of that same amount.
+        let names = Dictionary(snapshot.wallets.lazy.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        sheet.options = holdings.map { holding in
+            let wallet = names[holding.walletId] ?? ""
             return .init(id: holding.id,
                          icon: .token(id: holding.token.id, symbol: holding.token.symbol, icon: holding.token.icon),
                          title: holding.token.symbol,
                          subtitle: PortfolioStrings.networkName(holding.network) + " · " + wallet,
-                         value: PortfolioPresenter.holdingValueText(holding),
-                         detail: PortfolioFormat.amount(holding.transferable, symbol: holding.token.symbol))
+                         value: PortfolioFormat.amount(holding.transferable, symbol: holding.token.symbol),
+                         detail: PortfolioPresenter.pickerValue(holding))
         }
         sheet.onPick = { [weak sheet] id in
             sheet?.dismiss(animated: true) { open(id) }
@@ -292,13 +339,14 @@ final class PortfolioCoordinator {
     // MARK: Move and Swap
 
     func showMove(holdingId: String) {
-        guard let presenter, let holding = viewModel.holding(holdingId) else { return }
+        guard let presenter, let holding = viewModel.holding(holdingId), holding.hasTransferableBalance else { return }
         let snapshot = viewModel.snapshot
         let source = snapshot.wallet(holding.walletId)
         let sheet = PortfolioMoveSheet(title: PortfolioStrings.moveToken(holding.token.symbol))
         sheet.holding = holding
         sheet.sourceWalletName = source?.name ?? ""
-        sheet.sourceIsSelected = holding.walletId == effectiveSelectedWalletId
+        let selected = effectiveSelectedWalletId
+        sheet.sourceIsSelected = holding.walletId == selected
         sheet.destinations = snapshot.wallets
             .filter { $0.id != holding.walletId && $0.networks.contains(holding.network) }
             .sorted { $0.order < $1.order }
@@ -316,28 +364,58 @@ final class PortfolioCoordinator {
         sheet.onCopyAddress = { address in UIPasteboard.general.string = address }
         sheet.onReview = { [weak self, weak sheet] destination, amount in
             sheet?.dismiss(animated: true) {
-                guard let self else { return }
-                // The sheet already said "Switch to … and review" for another wallet.
-                if holding.network == .sora2 {
-                    self.perform(.send(assetId: holding.token.id, recipient: destination.address, amount: amount),
-                                 walletId: holding.walletId, confirmed: true)
-                } else {
-                    self.perform(.network(holding.network, send: true), walletId: holding.walletId, confirmed: true)
-                }
+                self?.reviewMove(from: holding, to: destination, amount: amount, selectedWhenShown: selected)
             }
         }
         sheet.present(from: presenter)
     }
 
+    /// The account, destination and available amount can change while the sheet is open.
+    func reviewMove(from shown: PortfolioHolding, to destination: PortfolioMoveSheet.Destination,
+                    amount: PortfolioAmountChoice?, selectedWhenShown: String?) {
+        let snapshot = viewModel.snapshot
+        guard effectiveSelectedWalletId == selectedWhenShown,
+              let current = viewModel.holding(shown.id), current.hasTransferableBalance,
+              snapshot.liveNetworks.contains(current.network),
+              current.walletId != destination.walletId, !destination.address.isEmpty,
+              let wallet = snapshot.wallet(destination.walletId), wallet.networks.contains(current.network),
+              wallet.addresses[current.network] == destination.address else {
+            showMessage(PortfolioStrings.text("Nothing here can do that right now."))
+            return
+        }
+        if current.network == .sora2 {
+            switch amount {
+            case let .exact(value):
+                guard value.isFinite, value > 0, value <= current.transferable else {
+                    showMessage(PortfolioStrings.text("More than this wallet can move."))
+                    return
+                }
+            case .max:
+                guard current.transferable == shown.transferable else {
+                    showMessage(PortfolioStrings.text("Nothing here can do that right now."))
+                    return
+                }
+            case nil: break
+            }
+            perform(.send(assetId: current.token.id, recipient: destination.address, amount: amount),
+                    walletId: current.walletId, confirmed: true)
+        } else {
+            perform(.network(current.network, send: true), walletId: current.walletId, confirmed: true)
+        }
+    }
+
     func showSwap(holdingId: String) {
         guard let presenter, let holding = viewModel.holding(holdingId) else { return }
         let snapshot = viewModel.snapshot
+        guard PortfolioReadiness.canSwap(holding, in: snapshot) else { return }
         let walletName = snapshot.wallet(holding.walletId)?.name ?? ""
         let sheet = PortfolioSwapSheet(title: PortfolioStrings.swapToken(holding.token.symbol))
         sheet.holding = holding
         sheet.walletName = walletName
-        sheet.isSelectedWallet = holding.walletId == effectiveSelectedWalletId
-        sheet.targets = Self.swapTargets.filter { $0 != holding.token.id }.compactMap { id in
+        let selected = effectiveSelectedWalletId
+        sheet.isSelectedWallet = holding.walletId == selected
+        let blacklist = AssetBlacklistStore.shared.current()
+        sheet.targets = Self.swapTargets.filter { $0 != holding.token.id && !blacklist.hides(assetId: $0) }.compactMap { id in
             if let token = snapshot.holdings.first(where: { $0.token.id == id })?.token {
                 return .init(id: id, symbol: token.symbol, icon: token.icon)
             }
@@ -347,13 +425,25 @@ final class PortfolioCoordinator {
                                                               snapshot: snapshot).checks
         sheet.onOpen = { [weak self, weak sheet] target in
             sheet?.dismiss(animated: true) {
-                self?.perform(.swap(from: holding.token.id, to: target.id), walletId: holding.walletId, confirmed: true)
+                self?.openSwap(holdingId: holdingId, targetId: target.id, selectedWhenShown: selected)
             }
         }
         sheet.onReceiveOnSora2 = { [weak self, weak sheet] in
             sheet?.dismiss(animated: true) { self?.perform(.receiveOnSora2, walletId: holding.walletId) }
         }
         sheet.present(from: presenter)
+    }
+
+    func openSwap(holdingId: String, targetId: String, selectedWhenShown: String?) {
+        let blacklist = AssetBlacklistStore.shared.current()
+        guard effectiveSelectedWalletId == selectedWhenShown, let current = viewModel.holding(holdingId),
+              PortfolioReadiness.canSwap(current, in: viewModel.snapshot),
+              Self.swapTargets.contains(targetId), current.token.id != targetId,
+              !blacklist.hides(assetId: current.token.id), !blacklist.hides(assetId: targetId) else {
+            showMessage(PortfolioStrings.text("Nothing here can do that right now."))
+            return
+        }
+        perform(.swap(from: current.token.id, to: targetId), walletId: current.walletId, confirmed: true)
     }
 
     // MARK: Hand-off

@@ -54,6 +54,12 @@ public class SoramitsuLabelConfiguration<Type: UILabel & Atom>: SoramitsuViewCon
         didSet { updateAttributedText() }
     }
 
+    /// The largest the text may grow to with the user's text size, in points; nil lets it grow as far as the
+    /// text style does.
+    public var dynamicTextMaximumPointSize: CGFloat? {
+        didSet { updateAttributedText() }
+    }
+
 	// MARK: Other
 
     public var contentInsets: SoramitsuInsets = .zero {
@@ -114,8 +120,11 @@ public class SoramitsuLabelConfiguration<Type: UILabel & Atom>: SoramitsuViewCon
         let result = NSMutableAttributedString(attributedString: text)
         text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let font = value as? UIFont else { return }
-            result.addAttribute(.font, value: UIFontMetrics(forTextStyle: dynamicTextStyle)
-                .scaledFont(for: font, compatibleWith: owner?.traitCollection), range: range)
+            let metrics = UIFontMetrics(forTextStyle: dynamicTextStyle)
+            let scaled = dynamicTextMaximumPointSize.map {
+                metrics.scaledFont(for: font, maximumPointSize: $0, compatibleWith: owner?.traitCollection)
+            } ?? metrics.scaledFont(for: font, compatibleWith: owner?.traitCollection)
+            result.addAttribute(.font, value: scaled, range: range)
         }
         return result
     }
