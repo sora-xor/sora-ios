@@ -15,7 +15,21 @@ For both versions the wallet uses only the key in the Open frame, and only if
 the frame names the link's network and `sid` is BLAKE2b-256 of
 `iroha-connect|sid|ml-kem-768|`, the network, that key and the nonce. A relay
 therefore cannot put in a key of its own, and no approval is sent before this
-check. Uranai requests `sign_transaction` then `sign_raw`, with
+check.
+
+A version 2 link must carry `s`, a pairing secret of 16 bytes as unpadded
+base64url. A version 1 link must not. The approval of a version 2 link proves
+that the wallet read this link. The wallet builds the approval preimage as for
+version 1 and takes its HMAC-SHA256 under the secret, with
+`iroha-connect|pairing|v1|` before the preimage. The result goes into the
+sign-in proof of the approval as `nonce`, with `domain`
+`iroha-connect|pairing|v1` and `-` for the other texts. The signed preimage
+then holds the BLAKE2b-256 hash of that proof as `proof`, directly before
+`relay_auth`. The secret stays in memory. No frame, log or error holds it.
+`Fixtures/Modernization/pairing_vectors.json` comes from Iroha and fixes every
+byte.
+
+Uranai requests `sign_transaction` then `sign_raw`, with
 no events and only the resource `iroha:torii:canonical-request:v1`. A
 raw-only permission cannot request Torii authentication. Separate,
 explicitly scoped text-message grants for other apps retain their own

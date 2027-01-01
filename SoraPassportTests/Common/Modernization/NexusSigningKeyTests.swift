@@ -143,8 +143,7 @@ final class NexusSigningKeyTests: XCTestCase {
         let switched = try await afterReset.apply(.secp256k1, to: taira, matching: target)
         XCTAssertNotEqual(switched.address, taira.address)
         let signer = try IrohaConnectWalletProvider(keystore: keys, store: store, selectedAccount: { account })
-        let launch = IrohaConnectLaunch(originalURL: URL(string: "iroha://connect")!,
-            sid: Data(repeating: 1, count: 32), sidText: "synthetic-session",
+        let launch = IrohaConnectLaunch(sid: Data(repeating: 1, count: 32), sidText: "synthetic-session",
             network: try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId),
             nonce: Data(repeating: 3, count: 16),
             node: TairaDeploymentBinding.canonicalToriiBaseURL, networkId: .taira,

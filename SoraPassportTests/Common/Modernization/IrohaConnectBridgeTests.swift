@@ -76,12 +76,13 @@ final class IrohaConnectBridgeTests: XCTestCase {
                 for (id, node) in [
                     (otherId, TairaClient.origin.absoluteString), (TairaClient.networkLiteral, "https://taira.sora.org:9444"),
                     (TairaClient.networkLiteral, "https://minamoto.sora.org"),
+                    (TairaClient.networkLiteral, TairaClient.origin.absoluteString + "0"),
                 ] {
                     XCTAssertThrowsError(try ConnectScreenFixture(age: 0, version: version, networkId: id, node: node, hasBridge: bridge), node)
                 }
             }
             // Without a word from a test, the constant beside the id decides.
-            XCTAssertEqual(try IrohaConnectLaunch.parse(make(version: version).launch.originalURL).hasBridge, TairaClient.hasBridge)
+            XCTAssertEqual(try IrohaConnectLaunch.parse(make(version: version).link).hasBridge, TairaClient.hasBridge)
         }
         // No bridge runs on the network with this id.
         if TairaClient.networkLiteral.hasPrefix("hash:2536F59628AD") { XCTAssertFalse(TairaClient.hasBridge) }
@@ -212,6 +213,25 @@ final class IrohaConnectBridgeTests: XCTestCase {
         try refuse(replaced(bridge[executable(bridge)]), reason: "not a supported Uranai order or bridge transfer", on: f)
         try sign(buy, title: "Review Uranai buy", on: f)
         try sign(bridge, title: "Review bridge transfer", on: f)
+    }
+
+    func testNothingIsSignedForAnEmptyNetworkIdOrOneThatTairaHadBefore() throws {
+        let f = try make()
+        try f.approve(permissions: permissions)
+        let earlier = try [
+            "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94",
+            "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        ].map { try IrohaConnectNetworkLiteral($0).bytes }.filter { $0 != f.launch.network.bytes }
+        for (own, title) in [(try transfer("payload", for: f), "Review bridge transfer"), (try transfer("kusd", for: f), "Review bridge transfer"),
+                             (try order("buy", for: f), "Review Uranai buy"), (try order("sell", for: f), "Review Uranai sale")] {
+            for id in [Data(repeating: 0, count: 32), Data(repeating: 0, count: 31) + Data([1])] + earlier {
+                var payload = own
+                payload.replaceSubrange(6 ..< 38, with: id)
+                try refuse(payload, reason: "not a supported Uranai order or bridge transfer", on: f)
+            }
+            // The same bytes with the id of the wallet's network are signed.
+            try sign(own, title: title, on: f)
+        }
     }
 
     func testNoBridgeTransferIsSignedOnANetworkWithoutTheBridge() throws {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import NexusTransferCodec
 import SSFUtils
 import XCTest
 
@@ -384,7 +385,7 @@ private final class ConnectBoundaryFixture {
       URLQueryItem(name: "network_id", value: network.literal),
       URLQueryItem(name: "app_pk", value: app.publicKey.rawRepresentation.boundaryBase64),
       URLQueryItem(name: "nonce", value: nonce.boundaryBase64),
-      URLQueryItem(name: "node", value: "https://taira.sora.org"),
+      URLQueryItem(name: "node", value: TairaClient.origin.absoluteString),
       URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "wallet"),
       URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).boundaryBase64),
       URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).boundaryBase64),

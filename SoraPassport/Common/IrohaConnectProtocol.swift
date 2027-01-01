@@ -99,11 +99,11 @@ struct IrohaConnectNetworkLiteral: Equatable {
 /// A checked wallet link. Version 1 carries the application key. Version 2, which websites show as a QR code,
 /// leaves it out, because an ML-KEM key makes the code too dense to scan well. The launch therefore holds no key
 /// for either version: the session takes it from the Open frame, once `binds(appPublicKey:)` has accepted it.
+/// Version 2 carries a pairing secret instead, and the approval proves with it that the wallet read this link.
 struct IrohaConnectLaunch: Equatable {
     // The network that the wallet's own transfers use.
     static let tairaNetworkId = TairaClient.networkLiteral
 
-    let originalURL: URL
     let sid: Data
     let sidText: String
     let network: IrohaConnectNetworkLiteral
@@ -113,6 +113,8 @@ struct IrohaConnectLaunch: Equatable {
     let token: String
     let relayToken: String
     let receivedAt: Date
+    /// Only a version 2 link has it. It stays in memory: no frame, error or log may hold it.
+    var pairingSecret: Data?
     /// The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders.
     var hasBridge = false
 
@@ -177,8 +179,9 @@ struct IrohaConnectLaunch: Equatable {
         ]
         var values: [String: String] = [:]
         for item in components.queryItems ?? [] {
-            guard requiredNames.contains(item.name) || item.name == "app_pk" else {
-                throw IrohaConnectError.invalidURI("unsupported parameter \(item.name)")
+            guard requiredNames.contains(item.name) || ["app_pk", "s"].contains(item.name) else {
+                // The name is not repeated: in a broken link, any part of it can stand there.
+                throw IrohaConnectError.invalidURI("unsupported parameter")
             }
             guard values[item.name] == nil else {
                 throw IrohaConnectError.invalidURI("duplicate parameter \(item.name)")
@@ -194,13 +197,17 @@ struct IrohaConnectLaunch: Equatable {
         guard values["role"] == "wallet" else {
             throw IrohaConnectError.invalidURI("only wallet-role requests are supported")
         }
-        switch (values["v"], values["app_pk"]) {
-        case ("1", .some), ("2", .none):
+        switch (values["v"], values["app_pk"], values["s"]) {
+        case ("1", .some, .none), ("2", .none, .some):
             break
-        case ("1", .none):
+        case ("1", _, .some):
+            throw IrohaConnectError.invalidURI("a version 1 link must not carry s")
+        case ("1", .none, .none):
             throw IrohaConnectError.invalidURI("a version 1 link must carry app_pk")
-        case ("2", .some):
+        case ("2", .some, _):
             throw IrohaConnectError.invalidURI("a version 2 link must not carry app_pk")
+        case ("2", .none, .none):
+            throw IrohaConnectError.invalidURI("a version 2 link must carry s")
         default:
             throw IrohaConnectError.invalidURI("only v=1 and v=2 links are supported")
         }
@@ -209,6 +216,9 @@ struct IrohaConnectLaunch: Equatable {
             try Data(canonicalBase64URL: $0, length: 1184, label: "app_pk")
         }
         let nonce = try Data(canonicalBase64URL: values["nonce"]!, length: 16, label: "nonce")
+        let pairingSecret = try values["s"].map {
+            try Data(canonicalBase64URL: $0, length: IrohaConnectWire.pairingSecretBytes, label: "s")
+        }
         let sid = try Data(canonicalBase64URL: values["sid"]!, length: 32, label: "sid")
         guard appPublicKey?.contains(where: { $0 != 0 }) != false,
               nonce.contains(where: { $0 != 0 }) else {
@@ -246,7 +256,6 @@ struct IrohaConnectLaunch: Equatable {
         }
 
         let launch = IrohaConnectLaunch(
-            originalURL: url,
             sid: sid,
             sidText: values["sid"]!,
             network: network,
@@ -256,6 +265,7 @@ struct IrohaConnectLaunch: Equatable {
             token: token,
             relayToken: relayToken,
             receivedAt: receivedAt,
+            pairingSecret: pairingSecret,
             hasBridge: hasBridge && resolvedNetwork == .taira
         )
         if let appPublicKey, !launch.binds(appPublicKey: appPublicKey) {
@@ -293,6 +303,13 @@ struct IrohaConnectLaunch: Equatable {
         }
         return url
     }
+}
+
+/// The generated texts would show the tokens and the pairing secret.
+extension IrohaConnectLaunch: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    var description: String { "IrohaConnectLaunch(network: \(network.literal), hasBridge: \(hasBridge))" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["network": network.literal, "hasBridge": hasBridge]) }
 }
 
 struct IrohaConnectPermissions: Equatable {
@@ -759,6 +776,21 @@ enum IrohaConnectWire {
         let bare = structure([u64(sequence), encoded])
         return Data("NRT0".utf8) + Data([0, 0]) + envelopeSchema + Data([0]) +
             u64(UInt64(bare.count)) + u64(crc64XZ(bare)) + Data([0]) + bare
+    }
+
+    static let pairingSecretBytes = 16
+    private static let pairingDomain = "iroha-connect|pairing|v1"
+
+    /// The sign-in proof in the approval of a version 2 link. Its nonce is the HMAC of the approval preimage without a
+    /// proof, so it proves that the wallet read this link. The protocol does not use the other texts here.
+    static func pairingProof(secret: Data, unprovenPreimage: Data) throws -> IrohaConnectSignInProof {
+        guard secret.count == pairingSecretBytes else { throw violation("invalid pairing secret") }
+        let tag = HMAC<SHA256>.authenticationCode(
+            for: Data("\(pairingDomain)|".utf8) + unprovenPreimage, using: SymmetricKey(data: secret)
+        )
+        return IrohaConnectSignInProof(
+            domain: pairingDomain, uri: "-", statement: "-", issuedAt: "-", nonce: Data(tag).base64URLString
+        )
     }
 
     static func approvalPreimage(

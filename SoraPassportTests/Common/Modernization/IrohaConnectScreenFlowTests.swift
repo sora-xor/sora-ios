@@ -357,6 +357,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
 @MainActor
 @available(iOS 26, macOS 26, *)
 final class ConnectScreenFixture {
+    let link: URL
     let launch: IrohaConnectLaunch
     let appPrivate: MLKEM768.PrivateKey
     let signingKey: Curve25519.Signing.PrivateKey
@@ -405,10 +406,11 @@ final class ConnectScreenFixture {
         let network = try IrohaConnectNetworkLiteral(networkId), nonce = Data((0..<16).map { UInt8($0) })
         let sid = try (Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + appPrivate.publicKey.rawRepresentation + nonce).blake2b32()
         var url = URLComponents(); url.scheme = "irohaconnect"; url.host = "connect"
-        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: node), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)].filter { version == 1 || $0.name != "app_pk" }
+        url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: node), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL), URLQueryItem(name: "s", value: Data(repeating: 0xc3, count: 16).screenBase64URL)].filter { $0.name != (version == 1 ? "s" : "app_pk") }
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         now = start
-        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), hasBridge: hasBridge, receivedAt: start.addingTimeInterval(-age))
+        link = try XCTUnwrap(url.url)
+        launch = try IrohaConnectLaunch.parse(link, hasBridge: hasBridge, receivedAt: start.addingTimeInterval(-age))
         window.rootViewController = UIViewController()
     }
     deinit { keys?.wipe(); try? FileManager.default.removeItem(at: directory) }

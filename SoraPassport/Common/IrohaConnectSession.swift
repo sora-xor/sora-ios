@@ -333,14 +333,21 @@ final class IrohaConnectSessionEngine {
         )
         var keys = negotiated
         do {
-            let preimage = try IrohaConnectWire.approvalPreimage(
-                launch: launch,
-                appPublicKey: appPublicKey,
-                walletKey: walletPublicKey,
-                accountPublicKey: account.publicKey,
-                accountId: account.connectID,
-                permissions: permissions
-            )
+            func approvalPreimage(_ proof: IrohaConnectSignInProof?) throws -> Data {
+                try IrohaConnectWire.approvalPreimage(
+                    launch: launch,
+                    appPublicKey: appPublicKey,
+                    walletKey: walletPublicKey,
+                    accountPublicKey: account.publicKey,
+                    accountId: account.connectID,
+                    permissions: permissions,
+                    proof: proof
+                )
+            }
+            let proof = try launch.pairingSecret.map {
+                try IrohaConnectWire.pairingProof(secret: $0, unprovenPreimage: approvalPreimage(nil))
+            }
+            let preimage = try approvalPreimage(proof)
             let signature = try signer(preimage)
             guard
                 signature.count == 64,
@@ -360,6 +367,7 @@ final class IrohaConnectSessionEngine {
                 accountPublicKey: account.publicKey,
                 accountId: account.connectID,
                 permissions: permissions,
+                proof: proof,
                 signature: signature
             )
             directionKeys = keys
