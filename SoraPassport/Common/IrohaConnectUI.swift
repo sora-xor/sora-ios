@@ -4,12 +4,11 @@
 import CryptoKit
 import UIKit
 
-final class IrohaConnectCoordinator {
+final class IrohaConnectCoordinator: AuthorizationAccessible {
     static let shared = IrohaConnectCoordinator()
 
     private weak var activeController: IrohaConnectViewController?
-
-    private init() {}
+    private var waiting: Timer?
 
     func canHandle(_ url: URL) -> Bool {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -22,38 +21,73 @@ final class IrohaConnectCoordinator {
     @discardableResult
     func handle(_ url: URL, in window: UIWindow?) -> Bool {
         guard canHandle(url) else { return false }
+        let receivedAt = Date()
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window else { return }
-            guard self.activeController == nil else {
-                self.activeController?.showTransientMessage(
-                    "Finish or close the current IrohaConnect request before opening another."
-                )
-                return
-            }
-            do {
-                let launch = try IrohaConnectLaunch.parse(url)
-                let provider = try IrohaConnectWalletProvider()
-                let account = try provider.context(for: launch)
-                let controller = IrohaConnectViewController(
-                    launch: launch,
-                    account: account,
-                    walletProvider: provider
-                )
-                controller.onFinish = { [weak self] in self?.activeController = nil }
-                controller.modalPresentationStyle = .fullScreen
-                self.activeController = controller
-                self.topController(from: window.rootViewController)?.present(
-                    controller,
-                    animated: true
-                )
-            } catch {
-                self.presentError(error, in: window)
-            }
+            self.open(url, receivedAt: receivedAt, in: window)
         }
         return true
     }
 
+    private func open(_ url: URL, receivedAt: Date, in window: UIWindow) {
+        waiting?.invalidate()
+        waiting = nil
+        guard activeController == nil else {
+            activeController?.showTransientMessage(
+                "Finish or close the current IrohaConnect request before opening another."
+            )
+            return
+        }
+        guard !isOccupied(window) else {
+            // The link waits. It opens when the wallet is done, unless a newer one or its own end comes first.
+            guard Date().timeIntervalSince(receivedAt) < IrohaConnectSessionEngine.approvalLifetime else { return }
+            waiting = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self, weak window] _ in
+                guard let self, let window else { return }
+                self.open(url, receivedAt: receivedAt, in: window)
+            }
+            return
+        }
+        do {
+            let launch = try IrohaConnectLaunch.parse(url, receivedAt: receivedAt)
+            let provider = try IrohaConnectWalletProvider()
+            let account = try provider.context(for: launch)
+            let controller = IrohaConnectViewController(
+                launch: launch,
+                account: account,
+                walletProvider: provider
+            )
+            controller.onFinish = { [weak self] in self?.activeController = nil }
+            controller.modalPresentationStyle = .fullScreen
+            activeController = controller
+            topController(from: window.rootViewController)?.present(
+                controller,
+                animated: true
+            )
+        } catch {
+            presentError(error, in: window)
+        }
+    }
+
+    /// Whether the wallet asks for the PIN, sends something or works on a page that must stay open.
+    func isOccupied(_ window: UIWindow) -> Bool {
+        func mustStay(_ page: UIViewController) -> Bool {
+            page.isModalInPresentation || page.children.contains(where: mustStay)
+        }
+        let isSending = window.windowScene?.windows.contains {
+            !$0.isHidden && $0.rootViewController is ActivityIndicatorViewController
+        } == true
+        if isAuthorizing || isSending { return true }
+        var page = window.rootViewController
+        while let current = page {
+            if mustStay(current) { return true }
+            page = current.presentedViewController
+        }
+        return false
+    }
+
     func applicationDidEnterBackground() {
+        waiting?.invalidate()
+        waiting = nil
         activeController?.applicationDidEnterBackground()
     }
 
@@ -120,6 +154,8 @@ final class IrohaConnectViewController: UIViewController {
     private var authentication: AuthenticationAttempt?
     private let now: () -> Date
     private var expiryTimer: Timer?
+    private let reviewTime: TimeInterval
+    private var reviewTimer: Timer?
     private var action: Action = .none
     private var connectedApp: IrohaConnectAppMetadata?
     private var didStart = false
@@ -141,13 +177,15 @@ final class IrohaConnectViewController: UIViewController {
         signer: ((Data, IrohaConnectWalletContext) throws -> Data)? = nil,
         registration: @escaping (IrohaConnectLaunch, Data) async throws -> IrohaConnectRegistration = IrohaConnectRegistration.read,
         offchain: ((Data?, Data?) throws -> Data)? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        reviewTime: TimeInterval = 1
     ) {
         self.launch = launch
         self.account = account
         self.walletProvider = walletProvider
         self.authenticator = authenticator
         self.now = now
+        self.reviewTime = reviewTime
         self.socketFactory = socketFactory
         self.readRegistration = registration
         self.offchain = offchain ?? { try walletProvider.offchain($0, context: account, network: launch.network.bytes, registered: $1) }
@@ -161,6 +199,7 @@ final class IrohaConnectViewController: UIViewController {
 
     deinit {
         expiryTimer?.invalidate()
+        reviewTimer?.invalidate()
         socket?.cancel()
     }
 
@@ -169,6 +208,9 @@ final class IrohaConnectViewController: UIViewController {
         super.viewDidLoad()
         buildInterface()
         showConnecting()
+        for name in [UIApplication.didBecomeActiveNotification, UIWindow.didBecomeKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(cameToFront), name: name, object: nil)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -418,6 +460,7 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     @objc private func primaryTapped() {
+        guard primaryButton.isEnabled else { return }
         switch action {
         case .approve:
             authenticateAndApprove()
@@ -599,9 +642,28 @@ final class IrohaConnectViewController: UIViewController {
         }
         self.action = action
         primaryButton.configuration?.title = WalletUX.text(title)
-        primaryButton.isEnabled = action != .none
         secondaryButton.isEnabled = true
         closeButton.isEnabled = true
+        enablePrimaryAfterReview()
+    }
+
+    /// An approval is possible once the request has been in front for `reviewTime`.
+    private func enablePrimaryAfterReview() {
+        reviewTimer?.invalidate()
+        let isApproval = action == .approve || action == .sign
+        primaryButton.isEnabled = action != .none && (!isApproval || reviewTime <= 0)
+        guard isApproval, reviewTime > 0 else { return }
+        let timer = Timer(timeInterval: reviewTime, repeats: false) { [weak self] _ in
+            guard let self, self.authentication == nil else { return }
+            self.primaryButton.isEnabled = true
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        reviewTimer = timer
+    }
+
+    /// The time starts again when something else was in front, such as another app or the wallet's own lock.
+    @objc private func cameToFront() {
+        if primaryButton.isEnabled || reviewTimer?.isValid == true { enablePrimaryAfterReview() }
     }
 
     private func showCompletion(_ reason: String) {

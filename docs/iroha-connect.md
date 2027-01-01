@@ -29,6 +29,11 @@ then holds the BLAKE2b-256 hash of that proof as `proof`, directly before
 `Fixtures/Modernization/pairing_vectors.json` comes from Iroha and fixes every
 byte.
 
+"Connect" and "Sign" are enabled once the request has been in front for a
+second. A second link does not replace an open request. A link that arrives
+while the wallet sends something, asks for the PIN or shows a page that must
+stay open waits until that is done, for two minutes at most.
+
 Uranai requests `sign_transaction` then `sign_raw`, with
 no events and only the resource `iroha:torii:canonical-request:v1`. A
 raw-only permission cannot request Torii authentication. Separate,

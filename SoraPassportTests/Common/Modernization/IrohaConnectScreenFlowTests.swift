@@ -37,6 +37,69 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
     func testAuthenticationStartsOnlyAfterTheApproveButtonIsTapped() throws { let f = try make(); try f.open(); XCTAssertTrue(f.auth.completions.isEmpty); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); XCTAssertEqual(f.auth.completions.count, 1); XCTAssertTrue(f.signatures.isEmpty); XCTAssertFalse(try f.button("Authenticate & connect").isEnabled) }
     func testAuthenticationCancellationAllowsAReviewRetryWithoutSigning() throws { let f = try make(); try f.open(); try f.button("Authenticate & connect").sendActions(for: .touchUpInside); f.auth.finish(.failure(IrohaConnectError.authenticationFailed)); XCTAssertTrue(f.text.contains("Nothing was approved")); XCTAssertTrue(try f.button("Authenticate & connect").isEnabled); XCTAssertTrue(f.signatures.isEmpty) }
     func testSuccessfulApprovalReturnsARealAccountBoundProof() throws { let f = try make(); try f.approve(); XCTAssertEqual(f.signatures.count, 1); XCTAssertTrue(f.text.contains("Connected securely")); XCTAssertFalse(try f.button("Waiting for a request…").isEnabled); let frame = try IrohaConnectWire.decodeFrame(try XCTUnwrap(f.socket.sent.first)); guard case let .control(.approve(_, account, _, _, signature)) = frame.kind else { return XCTFail("Expected approval proof") }; XCTAssertEqual(account, f.account.connectID); XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: f.signatures[0])) }
+    func testConnectAndSignCountOnlyOnceTheRequestHasBeenInFrontForAMoment() async throws {
+        let f = try ConnectScreenFixture(age: 0, reviewTime: 0.3)
+        fixtures.append(f); f.screen.loadViewIfNeeded(); f.screen.viewDidAppear(false)
+        func checkWait(_ title: String) async throws {
+            let button = try f.button(title)
+            XCTAssertFalse(button.isEnabled, title)
+            button.sendActions(for: .touchUpInside)
+            XCTAssertTrue(f.auth.completions.isEmpty, title)
+            await wait { button.isEnabled }
+            // Another app or the wallet's own lock was in front: the time starts again.
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+            XCTAssertFalse(button.isEnabled, title)
+            button.sendActions(for: .touchUpInside)
+            XCTAssertTrue(f.auth.completions.isEmpty, title)
+            await wait { button.isEnabled }
+        }
+        try f.open()
+        try await checkWait("Authenticate & connect")
+        try f.button("Authenticate & connect").sendActions(for: .touchUpInside)
+        // The notice that the app is active again comes back from Face ID, too. It enables nothing.
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertFalse(try f.button("Authenticate & connect").isEnabled)
+        f.auth.finish(.success(()))
+        guard case let .control(.approve(walletKey, _, _, _, _)) = try IrohaConnectWire.decodeFrame(XCTUnwrap(f.socket.sent.first)).kind
+        else { return XCTFail("Expected an approval") }
+        f.keys = IrohaConnectCrypto.directionKeys(sessionKey: try f.appPrivate.decapsulate(walletKey), sid: f.launch.sid)
+        try f.request()
+        // Declining never waits.
+        XCTAssertTrue(try f.button("Decline signature").isEnabled)
+        try await checkWait("Sign message")
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        f.auth.finish(.success(()))
+        await wait { f.socket.sent.count == 2 }
+        try f.checkSigned(frameCount: 2)
+    }
+    func testALinkWaitsWhileTheWalletSendsOrAPageMustStayOpen() async throws {
+        let coordinator = IrohaConnectCoordinator()
+        let window = try XCTUnwrap(UIWindow.makeSoraSceneWindow())
+        let root = UINavigationController(rootViewController: UIViewController()), page = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        XCTAssertFalse(coordinator.isOccupied(window))
+
+        let wireframe = ConfirmWireframe()
+        wireframe.showActivityIndicator()
+        XCTAssertTrue(coordinator.isOccupied(window))
+        wireframe.hideActivityIndicator()
+        XCTAssertFalse(coordinator.isOccupied(window))
+
+        root.present(UINavigationController(rootViewController: page), animated: false)
+        XCTAssertFalse(coordinator.isOccupied(window))
+        page.isModalInPresentation = true
+        XCTAssertTrue(coordinator.isOccupied(window))
+
+        // The link opens nothing above the page. Once the page can be left, it opens, and the tests' wallet says that it has no account.
+        XCTAssertTrue(coordinator.handle(try ConnectScreenFixture(age: 0, version: 2).link, in: window))
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertNil(page.presentedViewController)
+        page.isModalInPresentation = false
+        await wait { page.presentedViewController != nil }
+        coordinator.applicationDidEnterBackground()
+    }
     func testTheShortLinkOfAQRCodeConnectsAndReturnsASignature() throws { let f = try make(version: 2); try f.approve(); XCTAssertTrue(f.text.contains("Connected securely")); try f.request(); XCTAssertTrue(f.text.contains("Review me")) }
     func testARelayThatPutsInItsOwnKeyIsBlockedBeforeAnyReview() throws {
         for version in 1 ... 2 {
@@ -391,11 +454,13 @@ final class ConnectScreenFixture {
                 self.signatures.append(input)
                 if self.rejectSigning { throw IrohaConnectError.authenticationFailed }
                 return try self.offchainKey.signature(for: input)
-            }, now: { [unowned self] in self.now }
+            }, now: { [unowned self] in self.now }, reviewTime: reviewTime
         )
     }()
-    init(age: TimeInterval, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
+    private let reviewTime: TimeInterval
+    init(age: TimeInterval, reviewTime: TimeInterval = 0, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
          node: String = TairaClient.origin.absoluteString, hasBridge: Bool = TairaClient.hasBridge) throws {
+        self.reviewTime = reviewTime
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appPrivate = try MLKEM768.PrivateKey.generate()
