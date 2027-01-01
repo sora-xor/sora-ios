@@ -55,8 +55,7 @@ enum EthereumHex {
     }
 
     static func string(_ data: Data, prefix: Bool = true) -> String {
-        let digits = data.map { String(format: "%02x", $0) }.joined()
-        return prefix ? "0x" + digits : digits
+        prefix ? data.soraHexWithPrefix : data.soraHex
     }
 
     /// A JSON-RPC quantity: `0x` and the value without leading zeros (`0x0` for zero).

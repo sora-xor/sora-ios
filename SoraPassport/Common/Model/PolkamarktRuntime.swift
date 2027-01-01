@@ -50,43 +50,46 @@ enum PolkamarktRuntimeContract {
         var hasher = SHA256()
         hasher.update(data: Data("0x".utf8))
         let chunkSize = 32 * 1_024
-        var buffer = [UInt8]()
-        buffer.reserveCapacity(chunkSize * 2)
-        var offset = metadata.startIndex
-        while offset < metadata.endIndex {
-            let end = metadata.index(
-                offset,
-                offsetBy: chunkSize,
-                limitedBy: metadata.endIndex
-            ) ?? metadata.endIndex
-            buffer.removeAll(keepingCapacity: true)
-            for byte in metadata[offset ..< end] {
-                buffer.append(digits[Int(byte >> 4)])
-                buffer.append(digits[Int(byte & 0x0f)])
+        metadata.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            var buffer = [UInt8](repeating: 0, count: min(bytes.count, chunkSize) * 2)
+            for start in stride(from: 0, to: bytes.count, by: chunkSize) {
+                let end = min(start + chunkSize, bytes.count)
+                var offset = 0
+                for byte in bytes[start ..< end] {
+                    buffer[offset] = digits[Int(byte >> 4)]
+                    buffer[offset + 1] = digits[Int(byte & 0x0f)]
+                    offset += 2
+                }
+                hasher.update(data: buffer.prefix(offset))
             }
-            hasher.update(data: buffer)
-            offset = end
         }
-        hasher.update(data: Data("\n".utf8))
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return finalizeMetadataSHA256(&hasher)
     }
 
+    /// A canonical wire value already contains the exact bytes of the reviewed
+    /// hex line up to the final newline. Reject any other spelling before hashing.
     static func wireMetadataSHA256(_ metadataHex: String) -> String? {
-        guard
-            metadataHex.hasPrefix("0x"),
-            metadataHex == metadataHex.lowercased(),
-            metadataHex.count > 2,
-            metadataHex.count.isMultiple(of: 2),
-            metadataHex.dropFirst(2).unicodeScalars.allSatisfy({
-                (48 ... 57).contains($0.value) ||
-                    (97 ... 102).contains($0.value)
-            }),
-            let metadata = try? Data(hexStringSSF: metadataHex),
-            !metadata.isEmpty
-        else {
-            return nil
+        var hex = metadataHex
+        return hex.withUTF8 { bytes in
+            guard
+                bytes.count >= 4,
+                bytes.count.isMultiple(of: 2),
+                bytes.starts(with: "0x".utf8),
+                bytes.dropFirst(2).allSatisfy({
+                    (48 ... 57).contains($0) || (97 ... 102).contains($0)
+                })
+            else {
+                return nil
+            }
+            var hasher = SHA256()
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(bytes))
+            return finalizeMetadataSHA256(&hasher)
         }
-        return rawMetadataSHA256(metadata)
+    }
+
+    private static func finalizeMetadataSHA256(_ hasher: inout SHA256) -> String {
+        hasher.update(data: Data("\n".utf8))
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func matchesReviewedSigningIdentity(

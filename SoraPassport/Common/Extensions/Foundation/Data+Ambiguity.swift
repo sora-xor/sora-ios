@@ -26,22 +26,15 @@ import SSFUtils
 
 extension Data {
     var soraHex: String {
-        (self as NSData).toHexString()
+        toHex(includePrefix: false)
     }
 
     var soraHexWithPrefix: String {
-        let hexString = soraHex
-        return "0x\(hexString)"
+        toHex(includePrefix: true)
     }
 
     static func sora(hex: String) throws -> Data {
-        let prefix = "0x"
-        if hex.hasPrefix(prefix) {
-            let filtered = String(hex.suffix(hex.count - prefix.count))
-            return (try NSData(hexString: filtered)) as Data
-        } else {
-            return (try NSData(hexString: hex)) as Data
-        }
+        try Data(hexStringSSF: hex)
     }
 
     init(hex: String) throws {

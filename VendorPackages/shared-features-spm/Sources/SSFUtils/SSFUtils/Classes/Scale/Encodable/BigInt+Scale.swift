@@ -53,38 +53,32 @@ extension BigUInt: ScaleEncodable {
 
 extension BigUInt: ScaleDecodable {
     public init(scaleDecoder: ScaleDecoding) throws {
-        let byte = try scaleDecoder.read(count: 1)
-        let byteValue = UInt8(littleEndian: byte.withUnsafeBytes { $0.load(as: UInt8.self) })
-        let mode: UInt8 = byteValue & 0b11
-
-        if mode == 0b00 {
-            let data = try scaleDecoder.read(count: 1)
-            self = BigUInt(data) >> 2
+        // read(count:) peeks without advancing. Commit only after the entire fixed-width value is available.
+        guard let header = try scaleDecoder.read(count: 1).first else {
+            throw ScaleDecoderError.outOfBounds
+        }
+        switch header & 0b11 {
+        case 0:
+            self = BigUInt(header >> 2)
             try scaleDecoder.confirm(count: 1)
-        } else if mode == 0b01 {
+        case 1:
             let data = try scaleDecoder.read(count: 2)
-            self = BigUInt(Data(data.reversed())) >> 2
+            guard data.count == 2 else { throw ScaleDecoderError.outOfBounds }
+            let value = data.withUnsafeBytes { $0.loadUnaligned(as: UInt16.self) }
+            self = BigUInt(UInt16(littleEndian: value) >> 2)
             try scaleDecoder.confirm(count: 2)
-        } else if mode == 0b10 {
+        case 2:
             let data = try scaleDecoder.read(count: 4)
-            self = BigUInt(Data(data.reversed())) >> 2
+            guard data.count == 4 else { throw ScaleDecoderError.outOfBounds }
+            let value = data.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+            self = BigUInt(UInt32(littleEndian: value) >> 2)
             try scaleDecoder.confirm(count: 4)
-        } else {
-            let header = try scaleDecoder.read(count: 1)
-            let headerValue = UInt8(
-                littleEndian: header
-                    .withUnsafeBytes { $0.load(as: UInt8.self) }
-            )
-            let count = (headerValue >> 2) + 4
+        default:
+            let count = Int(header >> 2) + 4
             try scaleDecoder.confirm(count: 1)
-
-            guard count > 0 else {
-                throw ScaleCompactIntError.unexpectedZeroBytes
-            }
-
-            let data = try scaleDecoder.read(count: Int(count))
+            let data = try scaleDecoder.read(count: count)
             self = BigUInt(Data(data.reversed()))
-            try scaleDecoder.confirm(count: Int(count))
+            try scaleDecoder.confirm(count: count)
         }
     }
 }

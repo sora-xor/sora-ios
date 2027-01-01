@@ -56,6 +56,28 @@ final class HashiBridgeVectorTests: XCTestCase {
         sora = try HashiBridgeFixture.object("sora")
     }
 
+    // MARK: Hex encoding
+
+    func testHexOutputPreservesPrefixesAndSliceBoundaries() {
+        let bytes = Data([0xfe, 0x00, 0x0a, 0xbc, 0xff, 0xee])
+        for (data, digits) in [(Data(), ""), (bytes[1..<1], ""), (bytes[1..<5], "000abcff")] {
+            XCTAssertEqual(data.soraHex, digits)
+            XCTAssertEqual(data.soraHexWithPrefix, "0x" + digits)
+            XCTAssertEqual(EthereumHex.string(data, prefix: false), digits)
+            XCTAssertEqual(EthereumHex.string(data), "0x" + digits)
+        }
+    }
+
+    func testHexOutputMatchesEveryByteAcrossBridgeAndTransferCalls() throws {
+        let bytes = Data(UInt8.min...UInt8.max)
+        let expected = "0x" + (bytes as NSData).toHexString()
+        XCTAssertEqual(EthereumHex.string(bytes), expected)
+        let array = try JSONEncoder().encode(bytes.map { String($0) })
+        XCTAssertEqual(try JSONDecoder().decode(SoraPassport.ArrayCodable.self, from: array).wrappedValue, expected)
+        let asset = try JSONEncoder().encode(["code": bytes])
+        XCTAssertEqual(try JSONDecoder().decode(AssetId.self, from: asset).value, expected)
+    }
+
     // MARK: Ethereum account
 
     func testKeyDerivationMatchesMetaMaskDefaultAccount() throws {

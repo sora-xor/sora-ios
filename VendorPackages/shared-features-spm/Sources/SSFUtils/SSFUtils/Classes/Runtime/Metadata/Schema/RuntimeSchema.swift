@@ -32,6 +32,7 @@ public extension Schema {
         // MARK: - Private properties
 
         private let schema: Schema?
+        private let idsAreOffsets: Bool
         private var resolvedTypes: [String: TypeMetadata?] = [:]
 
         enum CodingKeys: String, CodingKey {
@@ -43,6 +44,7 @@ public extension Schema {
 
         public init(schema: Schema?) throws {
             self.schema = schema
+            idsAreOffsets = Self.hasOrderedIDs(schema)
             try mapSchemaToDictionary()
         }
 
@@ -50,6 +52,7 @@ public extension Schema {
             let container = try decoder.container(keyedBy: CodingKeys.self)
 
             schema = try container.decode(Schema.self, forKey: .schema)
+            idsAreOffsets = Self.hasOrderedIDs(schema)
             resolvedTypes = try container.decode(
                 [String: TypeMetadata?].self,
                 forKey: .resolvedTypes
@@ -98,6 +101,13 @@ public extension Schema {
                 throw Error.wrongData
             }
 
+            if idsAreOffsets {
+                guard let offset = Int(exactly: index), schema.types.indices.contains(offset) else {
+                    throw Error.keyNotFound
+                }
+                return schema.types[offset].type
+            }
+
             guard let type = schema.types.first(where: { $0.id == index })?.type else {
                 throw Error.keyNotFound
             }
@@ -119,6 +129,12 @@ public extension Schema {
         }
 
         // MARK: - Private methods
+
+        // Check once before resolving references. Sparse or duplicate IDs must retain first-match lookup.
+        private static func hasOrderedIDs(_ schema: Schema?) -> Bool {
+            guard let schema else { return false }
+            return schema.types.enumerated().allSatisfy { $0.element.id == BigUInt($0.offset) }
+        }
 
         private func mapSchemaToDictionary() throws {
             guard let items = schema?.types else {

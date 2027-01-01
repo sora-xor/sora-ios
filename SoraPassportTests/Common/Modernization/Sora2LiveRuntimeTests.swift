@@ -131,6 +131,44 @@ final class Sora2LiveRuntimeTests: XCTestCase {
         )
     }
 
+    func testWireMetadataSHA256HashesCanonicalHexWithOneTrailingNewline() {
+        XCTAssertEqual(
+            PolkamarktRuntimeContract.wireMetadataSHA256("0x00"),
+            "be82d8a882482d7ac53f706ae6a7ab0dfcc3dc71cd28056e40a65a33bc1953ca"
+        )
+        XCTAssertEqual(
+            PolkamarktRuntimeContract.wireMetadataSHA256("0x0001ff"),
+            "bde6b601a905c15fa0884f9dd238315410fa7048a20e275b9dd6fd1225320097"
+        )
+    }
+
+    func testWireMetadataSHA256RejectsNoncanonicalHex() {
+        for input in [
+            "", "0x", "0x0", "0xabc", "00", "0001", "0X00", "0x0x00",
+            "0xAF", "0xaF", "0xg0", "0x0:", "0x 0", "0x00\r\n", "0x00\0a",
+            "0x０１", "0x١٢", "0xé", "0xa\u{301}b", "0x00💡"
+        ] {
+            XCTAssertNil(PolkamarktRuntimeContract.wireMetadataSHA256(input), input.debugDescription)
+        }
+    }
+
+    func testRawMetadataSHA256HandlesEmptyDataAndSlicesAcrossChunkBoundary() {
+        XCTAssertEqual(
+            PolkamarktRuntimeContract.rawMetadataSHA256(Data()),
+            "d0a00c80ae48701de756e7a5a5a59eabb25c71cd60b9cee5a193e895b25b163f"
+        )
+        let chunkSize = 32 * 1_024
+        let data = Data((0 ..< (chunkSize + 3)).map { UInt8(truncatingIfNeeded: $0) })
+        for count in [1, chunkSize - 1, chunkSize, chunkSize + 1] {
+            let slice = data[1 ..< (1 + count)]
+            XCTAssertEqual(
+                PolkamarktRuntimeContract.rawMetadataSHA256(slice),
+                PolkamarktRuntimeContract.wireMetadataSHA256(slice.toHex(includePrefix: true)),
+                "Slice length \(count)"
+            )
+        }
+    }
+
     func testMetadataDeclaresItsRuntimeVersion() throws {
         let decoded = try RuntimeMetadata(
             scaleDecoder: try ScaleDecoder(data: try fixtureMetadata())

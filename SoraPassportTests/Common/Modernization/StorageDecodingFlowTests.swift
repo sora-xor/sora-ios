@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import BigInt
 import Foundation
+import IrohaCrypto
 import RobinHood
 import SSFUtils
 import XCTest
@@ -148,6 +149,40 @@ final class StorageDecodingFlowTests: XCTestCase {
 
 }
 private enum LocalStorageFailure: Swift.Error { case offline }
+
+extension StorageDecodingFlowTests {
+    func testSSFHexDecodesEmptyMixedCaseAndSlicedStorageBytes() throws {
+        XCTAssertEqual(try Data(hexStringSSF: ""), Data())
+        XCTAssertEqual(try Data(hexStringSSF: "0x"), Data())
+        XCTAssertEqual(try Data(hexStringSSF: "0x00aBFf"), Data([0, 0xab, 0xff]))
+
+        let payload = Data([0xff] + Array(UInt8.min...UInt8.max)).dropFirst()
+        let wrapped = "[" + payload.toHex() + "]"
+        XCTAssertEqual(try Data(hexStringSSF: String(wrapped.dropFirst().dropLast())), payload)
+        XCTAssertEqual(try Data(hexStringSSF: payload.toHex(includePrefix: true)), payload)
+    }
+
+    func testSSFHexPreservesIrohaUnicodeDigitDecoding() throws {
+        for digits in ["١٢", "１2", "a١", "𝟜"] {
+            let expected = try NSData(hexString: digits) as Data
+            XCTAssertEqual(try Data(hexStringSSF: digits), expected)
+            XCTAssertEqual(try Data(hexStringSSF: "0x" + digits), expected)
+        }
+    }
+
+    func testSSFHexPreservesIrohaErrorsForOddLengthsAndInvalidCharacters() {
+        for digits in ["f", "ggg", "0Xff", "gf", "fg", "aa 0", "00\0f", "é0", "💡", "١"] {
+            var expected: NSError?
+            XCTAssertThrowsError(try NSData(hexString: digits)) { expected = $0 as NSError }
+            for input in [digits, "0x" + digits] {
+                XCTAssertThrowsError(try Data(hexStringSSF: input)) { actual in
+                    XCTAssertEqual(actual as NSError, expected, input)
+                }
+            }
+        }
+        XCTAssertThrowsError(try Data(hexStringSSF: "0x0xff"))
+    }
+}
 
 extension StorageDecodingFlowTests {
     private func remoteFactory() -> StorageRequestFactory {
@@ -489,5 +524,95 @@ final class StorageBatchLifecycleTests: XCTestCase {
         queue.isSuspended = false
         queue.waitUntilAllOperationsAreFinished()
         XCTAssertNil(parent.result)
+    }
+}
+
+extension StorageDecodingFlowTests {
+    private func primitiveItem(_ id: BigUInt, _ primitive: TypeMetadata.Def.Primitive) throws -> SchemaItem {
+        let encoder = ScaleEncoder()
+        try id.encode(scaleEncoder: encoder)
+        try [String]().encode(scaleEncoder: encoder) // empty path
+        try [TypeMetadata.Param]().encode(scaleEncoder: encoder)
+        try TypeMetadata.Def.primitive(primitive).encode(scaleEncoder: encoder)
+        try [String]().encode(scaleEncoder: encoder) // empty docs
+        return try SchemaItem(scaleDecoder: ScaleDecoder(data: encoder.encode()))
+    }
+
+    func testSchemaLookupPreservesDenseAndDuplicateIDsAcrossCodable() throws {
+        let huge = BigUInt(1) << 128
+        let dense = try Schema(types: [primitiveItem(0, .u8), primitiveItem(1, .u32)])
+        // A naive index lookup would return the second occurrence at offset 1.
+        let sparse = try Schema(types: [primitiveItem(1, .u32), primitiveItem(1, .u8), primitiveItem(huge, .bool)])
+        for schema in [dense, sparse] {
+            let original = try Schema.Resolver(schema: schema)
+            let encoded = try JSONEncoder().encode(original)
+            let decoded = try JSONDecoder().decode(Schema.Resolver.self, from: encoded)
+            XCTAssertEqual(original, decoded)
+            for resolver in [original, decoded] {
+                XCTAssertEqual(try resolver.typeName(for: 1), "u32")
+                if schema.types.count == 2 {
+                    XCTAssertEqual(try resolver.typeName(for: 0), "u8")
+                    XCTAssertThrowsError(try resolver.typeMetadata(for: huge)) {
+                        XCTAssertEqual($0 as? Schema.Resolver.Error, .keyNotFound)
+                    }
+                } else {
+                    XCTAssertEqual(try resolver.typeName(for: huge), "bool")
+                    XCTAssertThrowsError(try resolver.typeMetadata(for: 0)) {
+                        XCTAssertEqual($0 as? Schema.Resolver.Error, .keyNotFound)
+                    }
+                }
+            }
+        }
+    }
+
+    func testSchemaLookupPreservesMissingAndNilErrors() throws {
+        let empty = try Schema.Resolver(schema: Schema(types: []))
+        XCTAssertThrowsError(try empty.typeMetadata(for: 0)) {
+            XCTAssertEqual($0 as? Schema.Resolver.Error, .keyNotFound)
+        }
+        XCTAssertThrowsError(try empty.typeMetadata(for: nil)) {
+            XCTAssertEqual($0 as? Schema.Resolver.Error, .wrongData)
+        }
+        let missing = try Schema.Resolver(schema: nil)
+        XCTAssertThrowsError(try missing.typeMetadata(for: nil)) {
+            XCTAssertEqual($0 as? Schema.Resolver.Error, .schemaNotProvided)
+        }
+    }
+}
+
+extension StorageDecodingFlowTests {
+    func testCompactIntegerWidthsAndCursor() throws {
+        let vectors: [([UInt8], BigUInt)] = [
+            ([0], 0), ([0xfc], 63), ([0x01, 0x01], 64), ([0xfd, 0xff], 16_383),
+            ([0x02, 0x00, 0x01, 0x00], 16_384), ([0xfe, 0xff, 0xff, 0xff], (BigUInt(1) << 30) - 1),
+            ([0x03, 0, 0, 0, 0x40], BigUInt(1) << 30),
+            ([0xff] + [UInt8](repeating: 0xff, count: 67), (BigUInt(1) << 536) - 1),
+            // The original decoder also accepts zero in wider modes.
+            ([1, 0], 0), ([2, 0, 0, 0], 0), ([3, 0, 0, 0, 0], 0)
+        ]
+        let decoder = try ScaleDecoder(data: Data(vectors.flatMap { $0.0 }))
+        for (wire, value) in vectors {
+            let previous = decoder.remained
+            XCTAssertEqual(try BigUInt(scaleDecoder: decoder), value)
+            XCTAssertEqual(decoder.remained, previous - wire.count)
+        }
+        XCTAssertEqual(decoder.remained, 0)
+    }
+
+    func testTruncatedCompactIntegersPreserveCursor() throws {
+        let vectors: [[UInt8]] = [
+            [0], [1, 1], [2, 0, 1, 0], [3, 0, 0, 0, 0x40],
+            [0xff] + [UInt8](repeating: 0xff, count: 67)
+        ]
+        for wire in vectors {
+            for length in wire.indices {
+                let decoder = try ScaleDecoder(data: Data(wire.prefix(length)))
+                XCTAssertThrowsError(try BigUInt(scaleDecoder: decoder)) {
+                    XCTAssertEqual($0 as? ScaleDecoderError, .outOfBounds)
+                }
+                let consumed = length > 0 && wire[0] & 3 == 3 ? 1 : 0
+                XCTAssertEqual(decoder.remained, length - consumed)
+            }
+        }
     }
 }
