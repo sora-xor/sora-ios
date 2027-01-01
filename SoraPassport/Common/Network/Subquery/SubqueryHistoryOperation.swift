@@ -17,6 +17,7 @@
 
 import Foundation
 import RobinHood
+import SSFUtils
 import sorawallet
 
 typealias PIHistoryBlockHashResolver =
@@ -33,6 +34,7 @@ enum PIHistoryCheckpointValidator {
         indexedCheckpointHash: String? = nil,
         canonicalBlockHash: @escaping PIHistoryBlockHashResolver
     ) async throws {
+        try Task.checkCancellation()
         guard
             !expectedAddress.isEmpty,
             expectedAddress.utf8.count <= 512,
@@ -91,29 +93,24 @@ enum PIHistoryCheckpointValidator {
         let checkpoints = expectedHashesByHeight.sorted {
             $0.key < $1.key
         }
-        for start in stride(
-            from: 0,
-            to: checkpoints.count,
-            by: maximumConcurrentRPCChecks
-        ) {
-            let end = min(
-                start + maximumConcurrentRPCChecks,
-                checkpoints.count
-            )
-            let batch = checkpoints[start ..< end]
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                for (height, expectedHash) in batch {
-                    group.addTask {
-                        guard
-                            let actual = try await canonicalBlockHash(height),
-                            Self.normalizedBlockHash(actual) ==
-                                expectedHash
-                        else {
-                            throw PIIndexerError.invalidChainIdentity
-                        }
+        // A slow height occupies one slot. Refill each other slot as soon
+        // as its check succeeds, and stop scheduling on the first failure.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (index, checkpoint) in checkpoints.enumerated() {
+                if index >= maximumConcurrentRPCChecks {
+                    try await group.next()
+                }
+                try Task.checkCancellation()
+                group.addTask {
+                    try Task.checkCancellation()
+                    guard let actual = try await canonicalBlockHash(checkpoint.key),
+                          Self.normalizedBlockHash(actual) == checkpoint.value else {
+                        throw PIIndexerError.invalidChainIdentity
                     }
                 }
-                try await group.waitForAll()
+            }
+            while try await group.next() != nil {
+                try Task.checkCancellation()
             }
         }
     }
@@ -494,30 +491,33 @@ actor PIValidatedHistoryCache {
     }
 }
 
-private enum PISoraHistoryBlockResolver {
+enum PISoraHistoryBlockResolver {
     static func canonicalBlockHash(
-        at height: Int
+        at height: Int,
+        engine: JSONRPCEngine? = ChainRegistryFacade.sharedRegistry
+            .getConnection(for: Chain.sora.genesisHash())
     ) async throws -> String? {
-        guard
-            height >= 0,
-            let engine = ChainRegistryFacade.sharedRegistry
-                .getConnection(for: Chain.sora.genesisHash())
-        else {
+        guard height >= 0, let engine else {
             throw PIIndexerError.invalidChainIdentity
         }
-        return try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<String?, Swift.Error>) in
-            do {
-                _ = try engine.callMethod(
-                    RPCMethod.getBlockHash,
-                    params: [height]
-                ) { (result: Result<String?, Swift.Error>) in
-                    continuation.resume(with: result)
-                }
-            } catch {
-                continuation.resume(throwing: error)
-            }
+        try Task.checkCancellation()
+        // A cancelled iterator wakes even if the node never replies. The
+        // request ID is available before we wait, including for inline replies.
+        let (replies, reply) = AsyncStream<Result<String?, Swift.Error>>.makeStream(
+            bufferingPolicy: .bufferingOldest(1)
+        )
+        let requestID = try engine.callMethod(RPCMethod.getBlockHash, params: [height]) {
+            (result: Result<String?, Swift.Error>) in
+            reply.yield(result)
+            reply.finish()
         }
+        var iterator = replies.makeAsyncIterator()
+        guard let result = await iterator.next() else {
+            engine.cancelForIdentifier(requestID)
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
+        return try result.get()
     }
 }
 

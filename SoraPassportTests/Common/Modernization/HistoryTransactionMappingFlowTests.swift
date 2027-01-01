@@ -319,6 +319,115 @@ final class HistoryTransactionMappingFlowTests: XCTestCase {
 final class HistoryPageValidationTests: XCTestCase {
   private typealias Validator = PIHistoryCheckpointValidator
 
+  private actor CheckpointCalls {
+    private(set) var heights: [Int] = []
+    private(set) var peak = 0
+    private var active = 0
+
+    func record(_ height: Int, until gate: TestGate?, started: XCTestExpectation?) async {
+      heights.append(height)
+      active += 1
+      peak = max(peak, active)
+      started?.fulfill()
+      await gate?.passed()
+      active -= 1
+    }
+  }
+
+  private func history(_ heights: [Int], hash: String) throws -> [PIHistoryElement] {
+    try heights.enumerated().map { index, height in
+      PIHistoryElement(
+        id: "row-\(index)", type: "TRANSFER", timestamp: 1, blockHash: hash, blockHeight: height,
+        module: "assets", method: "transfer", address: "owner", networkFee: try PIQuantity("1"),
+        execution: .object(["success": .bool(true)]), data: nil, dataFrom: nil, dataTo: nil,
+        dataAssets: nil, callNames: nil, calls: nil)
+    }
+  }
+
+  func testCheckpointChecksRefillFreeSlotsAndValidateEachDistinctHeightOnce() async throws {
+    let hash = "0x" + String(repeating: "1", count: 64)
+    let rows = try history(Array(1...23) + [3, 9], hash: hash)
+    let calls = CheckpointCalls()
+    let slow = TestGate()
+    let first = expectation(description: "Seven slow heights started")
+    first.expectedFulfillmentCount = 7
+    let last = expectation(description: "The eighth slot reaches the indexed checkpoint")
+    let check = Task {
+      try await Validator.validate(rows, expectedAddress: "owner", finalizedCheckpoint: 24,
+                                   indexedCheckpointHash: hash) { height in
+        await calls.record(height, until: height <= 7 ? slow : nil,
+                           started: height <= 7 ? first : (height == 24 ? last : nil))
+        return hash
+      }
+    }
+    await fulfillment(of: [first, last], timeout: 5)
+    slow.open()
+    try await check.value
+    let heights = await calls.heights
+    let peak = await calls.peak
+    XCTAssertEqual(heights.sorted(), Array(1...24))
+    XCTAssertLessThanOrEqual(peak, 8)
+  }
+
+  func testCancellationStopsCheckpointRefillsEvenIfTheResolverReturnsSuccess() async throws {
+    let hash = "0x" + String(repeating: "1", count: 64)
+    let rows = try history(Array(1...24), hash: hash)
+    let calls = CheckpointCalls()
+    let gate = TestGate()
+    let started = expectation(description: "All eight slots occupied")
+    started.expectedFulfillmentCount = 8
+    let check = Task {
+      try await Validator.validate(rows, expectedAddress: "owner", finalizedCheckpoint: 24) { height in
+        await calls.record(height, until: gate, started: height <= 8 ? started : nil)
+        return hash
+      }
+    }
+    await fulfillment(of: [started], timeout: 5)
+    check.cancel()
+    gate.open()
+    do {
+      try await check.value
+      XCTFail("Cancelled history passed validation")
+    } catch is CancellationError {}
+    let heights = await calls.heights
+    XCTAssertEqual(heights.sorted(), Array(1...8))
+  }
+
+  func testMismatchAtRefilledHeightCancelsOutstandingBlockRequest() async throws {
+    let hash = "0x" + String(repeating: "1", count: 64)
+    let rows = try history(Array(1...9), hash: hash)
+    let session = PIStubIndexerProtocol.session()
+    defer { session.invalidateAndCancel(); PIStubIndexerProtocol.uninstall() }
+    let engine = Sora2BoundedHTTPJSONRPCEngine(
+      nodeURL: try XCTUnwrap(URL(string: "https://rpc.test/")), session: session)
+    defer { engine.disconnectIfNeeded() }
+    let started = TestGate()
+    let stopped = expectation(description: "The unfinished block hash request was cancelled")
+    PIStubIndexerProtocol.install { _ in
+      .init(body: "{", holdOpen: { started.open() }, onStop: { stopped.fulfill() })
+    }
+    let check = Task {
+      try await Validator.validate(rows, expectedAddress: "owner", finalizedCheckpoint: 9) { height in
+        if height == 1 {
+          return try await PISoraHistoryBlockResolver.canonicalBlockHash(at: height, engine: engine)
+        }
+        if height == 9 {
+          await started.passed()
+          return "0x" + String(repeating: "2", count: 64)
+        }
+        return hash
+      }
+    }
+    await fulfillment(of: [stopped], timeout: 5)
+    started.open()
+    session.invalidateAndCancel()
+    do {
+      try await check.value
+      XCTFail("An invalid block hash qualified the page")
+    } catch PIIndexerError.invalidChainIdentity {}
+    XCTAssertEqual(PIStubIndexerProtocol.requests.count, 1)
+  }
+
   func testCanonicalHistoryIdentifiersKeepSyntheticEventsSeparateFromPendingHashes() {
     let digits = String(repeating: "aB", count: 32)
     let canonical = "0x" + digits.lowercased()
