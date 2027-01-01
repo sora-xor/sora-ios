@@ -99,19 +99,29 @@ final class WalletNetworkOperationFactory {
         accountId: String,
         assetIds: [String]
     ) -> CompoundOperationWrapper<[String: Result<OrmlAccountStorage, Error>]> {
+        createTokenStorageOperation(publicKey: accountId.accountId, assetIds: assetIds)
+    }
+
+    /// A balance read has already decoded the address for the expected network.
+    /// Reuse those same bytes for every key, including the native account's.
+    func createTokenStorageOperation(
+        publicKey: Data?,
+        assetIds: [String]
+    ) -> CompoundOperationWrapper<[String: Result<OrmlAccountStorage, Error>]> {
         var outcomes: [String: Result<OrmlAccountStorage, Error>] = [:]
+        guard let publicKey, publicKey.count == 32 else {
+            for id in assetIds { outcomes[id] = .failure(WalletNetworkOperationFactoryError.invalidContext) }
+            return .createWithResult(outcomes)
+        }
         // Two spellings of one id (upper and lower case) are one key and get the same outcome.
-        var assetsByKey: [String: [String]] = [:]
-        let address: AccountAddress = accountId
+        var assetsByKey = [String: [String]](minimumCapacity: assetIds.count)
+        let keyFactory = StorageKeyFactory()
         for assetId in assetIds {
             do {
-                guard let publicKey = address.accountId else {
-                    throw WalletNetworkOperationFactoryError.invalidContext
-                }
                 guard let asset = TokenStorageChanges.hash(assetId, prefixRequired: false) else {
                     throw WalletNetworkOperationFactoryError.invalidAsset
                 }
-                let key = try StorageKeyFactory().accountsKey(account: publicKey, asset: asset)
+                let key = try keyFactory.accountsKey(account: publicKey, asset: asset)
                     .toHex(includePrefix: true)
                 assetsByKey[key, default: []].append(assetId)
             } catch {
@@ -143,19 +153,23 @@ final class WalletNetworkOperationFactory {
             )
             // One change set of one block, and in it only keys that were asked for, each once.
             guard answer.count == 1, let set = answer.first, let changes = set.changes,
+                  changes.count <= assetsByKey.count,
                   let block = set.block, TokenStorageChanges.hash(block, prefixRequired: true) != nil else {
                 return all(.failure(notUnderstood))
             }
-            var stored: [String: Result<OrmlAccountStorage, Error>] = [:]
+            var stored = [String: Result<OrmlAccountStorage, Error>](minimumCapacity: changes.count)
             for change in changes {
-                guard change.count == 2, case let .text(key) = change[0],
-                      assetsByKey[key.lowercased()] != nil, stored[key.lowercased()] == nil else {
+                guard change.count == 2, case let .text(rawKey) = change[0] else {
+                    return all(.failure(notUnderstood))
+                }
+                let key = rawKey.lowercased()
+                guard assetsByKey[key] != nil, stored[key] == nil else {
                     return all(.failure(notUnderstood))
                 }
                 switch change[1] {
-                case let .text(hex): stored[key.lowercased()] = .success(OrmlAccountStorage(hex: hex))
-                case .null: stored[key.lowercased()] = .success(OrmlAccountStorage(hex: nil))
-                case .other: stored[key.lowercased()] = .failure(notUnderstood)
+                case let .text(hex): stored[key] = .success(OrmlAccountStorage(hex: hex))
+                case .null: stored[key] = .success(OrmlAccountStorage(hex: nil))
+                case .other: stored[key] = .failure(notUnderstood)
                 }
             }
             for (key, assets) in assetsByKey {

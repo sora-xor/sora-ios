@@ -65,33 +65,32 @@ extension WalletNetworkFacade {
     func fetchBalanceInfoForAssets(_ assets: [WalletAsset], markingUnavailable: Bool = false)
         -> CompoundOperationWrapper<[BalanceData]?> {
         guard !assets.isEmpty else { return .createWithResult([]) }
-        //swiftlint:disable force_cast
-        let factory = nodeOperationFactory as! WalletNetworkOperationFactory
-        //swiftlint:enable force_cast
+        guard let factory = nodeOperationFactory as? WalletNetworkOperationFactory else {
+            return .createWithError(WalletNetworkOperationFactoryError.invalidContext)
+        }
         do {
-
             let accountId = try SS58AddressFactory().accountId(
                 fromAddress: address,
                 type: networkType
             )
-
-            let accountInfoOperation: CompoundOperationWrapper<JSON?> = createAccountInfoStorageFetchOperation(accountId)
-
-            // Every token's storage in one request. XOR is the account record above, and the
-            // placeholder the asset manager appends to a visible list is not on the chain.
+            guard accountId.count == 32 else { throw WalletNetworkOperationFactoryError.invalidContext }
+            // Only XOR uses System.Account, the active era and the staking ledger.
+            // The visible-list placeholder never needs a storage request.
             let placeholder = WalletAsset.dummyAsset.identifier
-            let tokenStorage = factory.createTokenStorageOperation(
-                accountId: address,
-                assetIds: assets.map(\.identifier).filter { $0 != WalletAssetId.xor.rawValue && $0 != placeholder }
-            )
-            let dependencies = tokenStorage.allOperations
-            
-            let eraOperation = factory.createActiveEraOperation()
-            let stackingInfoOperation = factory.createStackingIngoOperation(accountId: accountId)
-            
+            var needsXor = false
+            var tokenIds: [String] = []
+            tokenIds.reserveCapacity(assets.count)
+            for asset in assets where asset.identifier != placeholder {
+                if asset.identifier == WalletAssetId.xor.rawValue { needsXor = true }
+                else { tokenIds.append(asset.identifier) }
+            }
+            let accountInfoOperation = needsXor ? createAccountInfoStorageFetchOperation(accountId) : nil
+            let eraOperation = needsXor ? factory.createActiveEraOperation() : nil
+            let stakingOperation = needsXor ? factory.createStackingIngoOperation(accountId: accountId) : nil
+            let tokenStorage = tokenIds.isEmpty ? nil :
+                factory.createTokenStorageOperation(publicKey: accountId, assetIds: tokenIds)
             let mappingOperation = ClosureOperation<[BalanceData]?> {
-
-                let tokens = (try? tokenStorage.targetOperation.extractNoCancellableResultData()) ?? [:]
+                let tokens = (try? tokenStorage?.targetOperation.extractNoCancellableResultData()) ?? [:]
                 let result = try assets.map { asset -> BalanceData in
                     if asset.identifier == placeholder {
                         // As it always was: an entry with no balance, in its place in the list.
@@ -99,6 +98,7 @@ extension WalletNetworkFacade {
                     }
                     let reading: WalletBalanceReading
                     if asset.identifier == WalletAssetId.xor.rawValue {
+                        guard let accountInfoOperation else { throw WalletNetworkOperationFactoryError.invalidContext }
                         // No answer for the account at all (offline, node
                         // or runtime not ready) fails the whole read, so the
                         // balances shown so far stay as they are.
@@ -128,8 +128,9 @@ extension WalletNetworkFacade {
                     }
                     
                     if asset.identifier == WalletAssetId.xor.rawValue,
+                       let eraOperation, let stakingOperation,
                        let eraInfo = try? eraOperation.targetOperation.extractNoCancellableResultData(),
-                       let stackingInfo = try? stackingInfoOperation.extractNoCancellableResultData().underlyingValue {
+                       let stackingInfo = try? stakingOperation.extractNoCancellableResultData().underlyingValue {
                         do {
                             context = try context.byChangingStakingInfo(stackingInfo, activeEra: eraInfo, precision: asset.precision)
                         } catch {
@@ -146,17 +147,12 @@ extension WalletNetworkFacade {
 
                 return markingUnavailable ? result : result.filter { !$0.isUnavailable }
             }
-            let infoDependencies = accountInfoOperation.allOperations
-            infoDependencies.forEach { operation in
-                mappingOperation.addDependency(operation)
-            }
-            
-            (dependencies + eraOperation.allOperations + [stackingInfoOperation]).forEach { operation in
-                mappingOperation.addDependency(operation)
-            }
-
-            return CompoundOperationWrapper(targetOperation: mappingOperation,
-                                            dependencies: dependencies + infoDependencies + eraOperation.allOperations + [stackingInfoOperation])
+            var dependencies = tokenStorage?.allOperations ?? []
+            if let accountInfoOperation { dependencies += accountInfoOperation.allOperations }
+            if let eraOperation { dependencies += eraOperation.allOperations }
+            if let stakingOperation { dependencies.append(stakingOperation) }
+            dependencies.forEach { mappingOperation.addDependency($0) }
+            return CompoundOperationWrapper(targetOperation: mappingOperation, dependencies: dependencies)
         } catch {
             return CompoundOperationWrapper<[BalanceData]?>
                 .createWithError(error)

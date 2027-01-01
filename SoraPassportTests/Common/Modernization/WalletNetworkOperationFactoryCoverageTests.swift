@@ -1157,6 +1157,17 @@ extension WalletNetworkOperationFactoryCoverageTests {
         do { _ = try await run(CompoundOperationWrapper(targetOperation: operation)); XCTFail("Malformed receiver cannot produce a fee") }
         catch { XCTAssertTrue(service.builders.isEmpty); XCTAssertEqual(service.submitCount, 0) }
     }
+    func testTokenStorageRejectsShortOrOverlongAccountBytesBeforeSendingRPC() async throws {
+        let engine = FactoryReadEngine(), (factory, _) = try make(engine: engine)
+        for length in [0, 31, 33] {
+            let key = Data(repeating: 1, count: length)
+            let outcomes = try await run(factory.createTokenStorageOperation(publicKey: key, assetIds: [val, token6]))
+            for id in [val, token6] {
+                guard case .failure? = outcomes[id] else { return XCTFail("Unusable account accepted") }
+            }
+        }
+        XCTAssertTrue(engine.methods.isEmpty)
+    }
     func testTokenStorageRejectsInvalidAccountTextWithoutCrashingOrSendingRPC() async throws {
         let engine = FactoryReadEngine(), (factory, _) = try make(engine: engine)
         for address in ["", "not an ss58 address", "0x03"] {

@@ -106,6 +106,20 @@ final class WalletFacadeBalanceFlowTests: XCTestCase {
     let tokenKeys = Set([try f.key(f.xor), try f.key(f.val), try f.key(f.pswap)])
     XCTAssertTrue(f.engine.storageReads.allSatisfy { !tokenKeys.contains($0) })
   }
+  func testTokenOnlyReadDoesNotRequestTheNativeAccountOrStakingLedger() async throws {
+    let f = try FacadeBalanceFixture()
+    let rows = try await read(f, [f.val, f.pswap], mark: true)
+    equal(rows.map(\.identifier), [f.val, f.pswap])
+    equal(f.engine.requests, [SoraPassport.RPCMethod.queryStorageAt])
+    equal(f.engine.tokenRequests, [[try f.key(f.val), try f.key(f.pswap)].sorted()])
+    XCTAssertTrue(f.engine.storageReads.isEmpty)
+  }
+  func testPlaceholderAloneNeedsNoStorageRequests() async throws {
+    let f = try FacadeBalanceFixture()
+    let rows = try await run(f.facade.fetchBalanceInfoForAssets([WalletAsset.dummyAsset]))
+    equal(rows?.map(\.identifier), [WalletAsset.dummyAsset.identifier])
+    XCTAssertTrue(f.engine.requests.isEmpty)
+  }
   func testThePlaceholderOfAVisibleListIsNotReadFromTheChainAndKeepsItsPlace() async throws {
     let f = try FacadeBalanceFixture()
     // What the real asset manager does for a visible fee asset.
