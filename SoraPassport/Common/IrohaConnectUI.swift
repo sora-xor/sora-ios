@@ -753,7 +753,21 @@ final class IrohaConnectViewController: UIViewController {
         if sendClose, let response = engine.close(reason: reason) { socket?.send(response) }
         expiryTimer?.invalidate()
         socket?.cancel()
-        dismiss(animated: true) { [onFinish] in onFinish?() }
+        leave()
+    }
+
+    /// Closes this page with everything on top of it, such as the PIN page, whose question has to end first.
+    private func leave() {
+        // UIKit ignores a page that is told to close while it, or one on top of it, is still opening or closing.
+        let isMoving = sequence(first: self as UIViewController, next: { $0.presentedViewController })
+            .contains { $0.isBeingPresented || $0.isBeingDismissed }
+        guard !isMoving else {
+            Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { _ in self.leave() }
+            return
+        }
+        authenticator.cancel {
+            (self.presentingViewController ?? self).dismiss(animated: true) { [onFinish = self.onFinish] in onFinish?() }
+        }
     }
 
     private var networkName: String {

@@ -195,6 +195,39 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
             XCTAssertEqual(alert.message == "Your connection link was not opened in time, so please open it again.", isExpired)
         }
     }
+    func testLeavingTheWalletDuringThePinQuestionClosesBothPages() async throws {
+        enum Moment: CaseIterable { case pinOpens, pinAsks, appClosedTheConnection, noticeOnTop }
+        for moment in Moment.allCases {
+            let authenticator = IrohaConnectAuthenticator(), home = UIViewController()
+            let f = try ConnectScreenFixture(age: 0, authenticator: authenticator)
+            fixtures.append(f)
+            let (coordinator, window) = try startingWallet(home, home: home)
+            // The real PIN page opens in the key window.
+            let keyWindow = UIApplication.shared.keyWindow
+            window.makeKey()
+            defer { authenticator.cancel {}; window.isHidden = true; keyWindow?.makeKey() }
+            coordinator.present(f.screen, in: window)
+            await wait { f.socket.connects == 1 && !f.screen.isBeingPresented }
+            try f.open()
+            if moment == .noticeOnTop {
+                f.screen.present(UIAlertController(title: "Notice", message: nil, preferredStyle: .alert), animated: false)
+            } else {
+                try f.button("Authenticate & connect").sendActions(for: .touchUpInside)
+                await wait { coordinator.isAuthorizing }
+            }
+            XCTAssertNotNil(f.screen.presentedViewController, "\(moment)")
+            if moment != .pinOpens { await wait { f.screen.presentedViewController?.isBeingPresented == false } }
+            if moment == .appClosedTheConnection { f.socket.onClosed?("App finished") }
+
+            coordinator.applicationDidEnterBackground()
+            await wait { !coordinator.isAuthorizing }
+            await wait { f.screen.presentedViewController == nil }
+            await wait { home.presentedViewController == nil }
+            await wait { !coordinator.isOccupied(window) }
+            XCTAssertFalse(coordinator.isAuthorizing, "\(moment)")
+            XCTAssertTrue(f.signatures.isEmpty, "\(moment)")
+        }
+    }
     private func startingWallet(_ start: UIViewController, home: UIViewController) throws -> (IrohaConnectCoordinator, UIWindow) {
         let window = try XCTUnwrap(UIWindow.makeSoraSceneWindow())
         window.rootViewController = start
@@ -540,7 +573,7 @@ final class ConnectScreenFixture {
     lazy var screen: IrohaConnectViewController = {
         let provider = try! IrohaConnectWalletProvider(store: WalletNetworkStore(baseURL: directory), selectedAccount: { nil })
         return IrohaConnectViewController(
-            launch: launch, account: account, walletProvider: provider, authenticator: auth,
+            launch: launch, account: account, walletProvider: provider, authenticator: authenticator ?? auth,
             socketFactory: { [unowned self] url, proto in
                 self.transportURL = url
                 self.transportProtocol = proto
@@ -559,9 +592,11 @@ final class ConnectScreenFixture {
         )
     }()
     private let reviewTime: TimeInterval
-    init(age: TimeInterval, reviewTime: TimeInterval = 0, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
+    private let authenticator: IrohaConnectAuthenticating?
+    init(age: TimeInterval, reviewTime: TimeInterval = 0, authenticator: IrohaConnectAuthenticating? = nil, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
          node: String = TairaClient.origin.absoluteString, hasBridge: Bool = TairaClient.hasBridge) throws {
         self.reviewTime = reviewTime
+        self.authenticator = authenticator
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appPrivate = try MLKEM768.PrivateKey.generate()
@@ -615,6 +650,7 @@ final class ConnectScreenFixture {
 final class ConnectScreenAuth: IrohaConnectAuthenticating {
     var completions: [(Result<Void, Error>) -> Void] = []; var reasons: [String] = []
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void) { reasons.append(reason); completions.append(completion) }
+    func cancel(then done: @escaping () -> Void) { done() }
     func finish(_ result: Result<Void, Error>) { completions.removeFirst()(result) }
     func takeCompletion() throws -> (Result<Void, Error>) -> Void {
         XCTAssertEqual(completions.count, 1)

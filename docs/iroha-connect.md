@@ -35,7 +35,8 @@ above the main page, or above the page with the other networks when SORA2
 cannot be reached. A link that arrives while the wallet starts, asks for the
 PIN, sends something, still shows a closed connection or shows a page that
 must stay open waits until that is done, for two minutes at most. The wallet
-does not keep a waiting link when it goes to the background. After a link was
+does not keep a waiting link when it goes to the background. An open request
+ends then as well, also while the wallet asks for the PIN. After a link was
 dropped, the wallet says so the next time it is in front and free. The
 welcome and recovery pages have no open wallet, so a link is refused there at
 once.

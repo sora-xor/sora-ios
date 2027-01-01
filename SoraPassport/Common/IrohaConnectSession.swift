@@ -645,6 +645,8 @@ final class IrohaConnectSessionEngine {
 
 protocol IrohaConnectAuthenticating: AnyObject {
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void)
+    /// Ends an open question without an approval and calls `done` once its page is gone.
+    func cancel(then done: @escaping () -> Void)
 }
 
 /// Approves a dApp connection or signature with the app PIN, or with Face ID
@@ -652,12 +654,20 @@ protocol IrohaConnectAuthenticating: AnyObject {
 /// iPhone passcode alone is not enough: whoever has seen it could otherwise
 /// approve signatures on a stolen phone.
 final class IrohaConnectAuthenticator: IrohaConnectAuthenticating, AuthorizationPresentable {
+    private var question: Task<Void, Never>?
+
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void) {
-        Task { @MainActor in
+        question = Task { @MainActor in
+            guard !Task.isCancelled else { return completion(.failure(IrohaConnectError.authenticationFailed)) }
             self.authorize(animated: true, cancellable: true, inView: nil) { authorized in
                 completion(authorized ? .success(()) : .failure(IrohaConnectError.authenticationFailed))
             }
         }
+    }
+
+    func cancel(then done: @escaping () -> Void) {
+        question?.cancel()
+        removeExistingAuthViewIfPresented(completion: done)
     }
 }
 
