@@ -22,6 +22,6 @@ let package = Package(
         .testTarget(name: "NexusTransferCodecTests", dependencies: ["NexusTransferCodec", "NexusSigningRegistration"],
                     resources: [.copy("transfer.json"), .copy("transfer-ml-dsa.json"), .copy("taira-transfers.json"),
                                 .copy("account-ids.json"), .copy("faucet-prepared.json"), .copy("faucet-prepared-existing.json"), .copy("iroha-signatures.json"),
-                                .copy("bridge-transfer.json")])
+                                .copy("bridge-transfer.json"), .copy("uranai-orders.json")])
     ]
 )

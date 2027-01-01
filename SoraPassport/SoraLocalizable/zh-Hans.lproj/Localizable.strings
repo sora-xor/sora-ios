@@ -952,5 +952,5 @@
 "Transfer limit" = "转账上限";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "超过 1,000 %@。跨链桥最初的单笔上限就是这个数额，在 SORA 议会提高之前会拒绝更大的转账。";
 "Verify the amount, destination network, recipient and fee before signing." = "签名前请核对数量、目标网络、接收人和费用。";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "此交易已过期、无效或不是受支持的跨链桥转账。未签署任何内容。";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "此交易已过期、无效或不是受支持的 Uranai 订单或跨链桥转账。未签署任何内容。";
 "Bridge route revision" = "跨链桥路由修订号";

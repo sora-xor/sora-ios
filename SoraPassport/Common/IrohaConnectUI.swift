@@ -643,7 +643,6 @@ final class IrohaConnectViewController: UIViewController {
     }
 
     private var networkName: String {
-        if launch.isBridge { return "SORA Taira Testnet · " + launch.node.absoluteString }
         switch launch.networkId {
         case .taira: return "SORA Taira Testnet"
         case .minamoto: return "SORA Minamoto"
@@ -658,7 +657,8 @@ final class IrohaConnectViewController: UIViewController {
             labels.append(WalletUX.format("Message signatures for %@", permissions.resources?.joined(separator: ", ") ?? WalletUX.text("No domains")))
         }
         if permissions.methods.contains("sign_transaction") {
-            labels.append(WalletUX.text(launch.isBridge ? "Request approval for bridge transfers" : "Uranai buy and sell approvals"))
+            labels.append(WalletUX.text("Uranai buy and sell approvals"))
+            if launch.hasBridge { labels.append(WalletUX.text("Request approval for bridge transfers")) }
         }
         return labels.isEmpty ? WalletUX.text("Connect only (no signing)") : labels.joined(separator: "; ")
     }

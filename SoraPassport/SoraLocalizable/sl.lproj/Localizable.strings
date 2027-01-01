@@ -950,5 +950,5 @@
 "Transfer limit" = "Omejitev prenosa";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "To je več kot 1.000 %@. Most začne s to omejitvijo na prenos in zavrača višje zneske, dokler je parlament SORA ne zviša.";
 "Verify the amount, destination network, recipient and fee before signing." = "Pred podpisom preverite znesek, ciljno omrežje, prejemnika in pristojbino.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Ta transakcija je potekla, ni veljavna ali ni podprt prenos prek mostu. Nič ni bilo podpisano.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Ta transakcija je potekla, ni veljavna ali ni podprto naročilo Uranai ali prenos prek mostu. Nič ni bilo podpisano.";
 "Bridge route revision" = "Različica poti mostu";

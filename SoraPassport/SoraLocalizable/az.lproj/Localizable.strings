@@ -950,5 +950,5 @@
 "Transfer limit" = "Köçürmə limiti";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Bu, 1.000 %@ həddindən çoxdur. Körpü bir köçürmə üçün bu limitlə başlayır və SORA Parlamenti onu artırana qədər daha çoxunu rədd edir.";
 "Verify the amount, destination network, recipient and fee before signing." = "İmzalamadan əvvəl məbləği, təyinat şəbəkəsini, alıcını və haqqı yoxlayın.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Bu əməliyyatın vaxtı bitib, etibarsızdır və ya dəstəklənən körpü köçürməsi deyil. Heç nə imzalanmayıb.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Bu əməliyyatın vaxtı bitib, etibarsızdır və ya dəstəklənən Uranai sifarişi və ya körpü köçürməsi deyil. Heç nə imzalanmayıb.";
 "Bridge route revision" = "Körpü marşrutunun versiyası";

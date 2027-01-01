@@ -950,5 +950,5 @@
 "Transfer limit" = "Siirtoraja";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Tämä on enemmän kuin 1 000 %@. Silta aloittaa tällä siirtokohtaisella rajalla ja hylkää suuremmat siirrot, kunnes SORA-parlamentti nostaa rajaa.";
 "Verify the amount, destination network, recipient and fee before signing." = "Tarkista määrä, kohdeverkko, vastaanottaja ja maksu ennen allekirjoittamista.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu siltasiirto. Mitään ei ole allekirjoitettu.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu Uranai-toimeksianto tai siltasiirto. Mitään ei ole allekirjoitettu.";
 "Bridge route revision" = "Siltareitin versio";

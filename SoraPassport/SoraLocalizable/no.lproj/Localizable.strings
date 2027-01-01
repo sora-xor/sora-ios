@@ -947,5 +947,5 @@
 "Transfer limit" = "Overføringsgrense";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Dette er mer enn 1 000 %@. Broen starter med denne grensen per overføring og avviser større beløp til SORA-parlamentet hever den.";
 "Verify the amount, destination network, recipient and fee before signing." = "Kontroller beløpet, målnettverket, mottakeren og gebyret før du signerer.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Denne transaksjonen er utløpt, ugyldig eller ikke en støttet overføring over broen. Ingenting er signert.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Denne transaksjonen er utløpt, ugyldig eller ikke en støttet Uranai-ordre eller overføring over broen. Ingenting er signert.";
 "Bridge route revision" = "Revisjon av broruten";

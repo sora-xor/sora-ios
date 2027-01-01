@@ -394,7 +394,7 @@ final class ConnectScreenFixture {
         )
     }()
     init(age: TimeInterval, version: Int = 1, networkId: String = IrohaConnectLaunch.tairaNetworkId,
-         node: String = "https://taira.sora.org", bridgeNetworkId: String? = nil) throws {
+         node: String = TairaClient.origin.absoluteString, hasBridge: Bool = TairaClient.hasBridge) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ConnectScreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appPrivate = try MLKEM768.PrivateKey.generate()
@@ -408,7 +408,7 @@ final class ConnectScreenFixture {
         url.queryItems = [URLQueryItem(name: "sid", value: sid.screenBase64URL), URLQueryItem(name: "network_id", value: network.literal), URLQueryItem(name: "app_pk", value: appPrivate.publicKey.rawRepresentation.screenBase64URL), URLQueryItem(name: "nonce", value: nonce.screenBase64URL), URLQueryItem(name: "node", value: node), URLQueryItem(name: "v", value: String(version)), URLQueryItem(name: "role", value: "wallet"), URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).screenBase64URL), URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).screenBase64URL)].filter { version == 1 || $0.name != "app_pk" }
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         now = start
-        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), bridgeNetworkId: bridgeNetworkId, receivedAt: start.addingTimeInterval(-age))
+        launch = try IrohaConnectLaunch.parse(XCTUnwrap(url.url), hasBridge: hasBridge, receivedAt: start.addingTimeInterval(-age))
         window.rootViewController = UIViewController()
     }
     deinit { keys?.wipe(); try? FileManager.default.removeItem(at: directory) }

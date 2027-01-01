@@ -950,5 +950,5 @@
 "Transfer limit" = "Overboekingslimiet";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Dit is meer dan 1.000 %@. De bridge begint met deze limiet per overboeking en weigert hogere bedragen totdat het SORA-parlement de limiet verhoogt.";
 "Verify the amount, destination network, recipient and fee before signing." = "Controleer het bedrag, het doelnetwerk, de ontvanger en de kosten voordat je ondertekent.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Deze transactie is verlopen, ongeldig of geen ondersteunde bridge-overboeking. Er is niets ondertekend.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Deze transactie is verlopen, ongeldig of geen ondersteunde Uranai-order of bridge-overboeking. Er is niets ondertekend.";
 "Bridge route revision" = "Revisie van de bridge-route";

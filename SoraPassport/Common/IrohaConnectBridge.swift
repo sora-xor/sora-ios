@@ -4,16 +4,6 @@
 import Foundation
 import NexusTransferCodec
 
-/// The Taira network that the TONSWAP bridge locks XOR and KUSD on. Only Connect uses it, with the wallet's Taira
-/// account, and the wallet signs bridge transfers there and nothing else. Uranai, balances and payments stay on the
-/// other network.
-enum IrohaConnectBridgeLedger {
-    static let node = "https://taira.sora.org:9445"
-
-    /// The id of that network, `hash:<64 hex>#<4 hex>`. Nil until it is founded; links for it are refused until then.
-    static let networkId: String? = nil
-}
-
 extension ConnectBridgeTransfer {
     var destination: String {
         switch target {

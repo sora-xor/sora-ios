@@ -1297,5 +1297,5 @@
 "Transfer limit" = "Transfer limit";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it.";
 "Verify the amount, destination network, recipient and fee before signing." = "Verify the amount, destination network, recipient and fee before signing.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed.";
 "Bridge route revision" = "Bridge route revision";

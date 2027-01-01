@@ -1214,5 +1214,5 @@
 "Transfer limit" = "送金上限";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "1,000 %@を超えています。ブリッジの1回あたりの上限は当初この額で、SORA議会が引き上げるまで、超える送金は拒否されます。";
 "Verify the amount, destination network, recipient and fee before signing." = "署名する前に、数量、送金先ネットワーク、受取人、手数料を確認してください。";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "この取引は期限切れか無効、または対応していないブリッジ送金です。何も署名されていません。";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "この取引は期限切れか無効であるか、対応しているUranaiの注文やブリッジ送金ではありません。何も署名されていません。";
 "Bridge route revision" = "ブリッジルートのリビジョン";

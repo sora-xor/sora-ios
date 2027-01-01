@@ -113,8 +113,8 @@ struct IrohaConnectLaunch: Equatable {
     let token: String
     let relayToken: String
     let receivedAt: Date
-    /// The network of the TONSWAP bridge: the wallet signs bridge transfers there and nothing else.
-    var isBridge = false
+    /// The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders.
+    var hasBridge = false
 
     /// Whether the sid is the hash of the network, this key and the nonce. No other key has that hash, so a relay
     /// cannot put in one of its own.
@@ -151,7 +151,7 @@ struct IrohaConnectLaunch: Equatable {
     static func parse(
         _ url: URL,
         bundle: Bundle = .main,
-        bridgeNetworkId: String? = IrohaConnectBridgeLedger.networkId,
+        hasBridge: Bool = TairaClient.hasBridge,
         receivedAt: Date = Date()
     ) throws -> IrohaConnectLaunch {
         guard url.absoluteString == url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -220,13 +220,8 @@ struct IrohaConnectLaunch: Equatable {
 
         let resolvedNetwork: NetworkId
         let expectedNetworkLiteral: String
-        // The id decides, not the address: the bridge's network may take over the plain address later.
-        let isBridge = network.literal == bridgeNetworkId
         switch node.absoluteString {
-        case IrohaConnectBridgeLedger.node where isBridge:
-            resolvedNetwork = .taira
-            expectedNetworkLiteral = network.literal
-        case "https://taira.sora.org":
+        case TairaClient.origin.absoluteString:
             resolvedNetwork = .taira
             expectedNetworkLiteral = tairaNetworkId
         case "https://minamoto.sora.org":
@@ -261,7 +256,7 @@ struct IrohaConnectLaunch: Equatable {
             token: token,
             relayToken: relayToken,
             receivedAt: receivedAt,
-            isBridge: isBridge
+            hasBridge: hasBridge && resolvedNetwork == .taira
         )
         if let appPublicKey, !launch.binds(appPublicKey: appPublicKey) {
             throw IrohaConnectError.invalidURI("sid does not bind the advertised session")
@@ -285,7 +280,7 @@ struct IrohaConnectLaunch: Equatable {
             components.scheme == "https",
             components.user == nil,
             components.password == nil,
-            components.port == nil || value == IrohaConnectBridgeLedger.node,
+            components.port == nil || value == TairaClient.origin.absoluteString,
             components.path.isEmpty,
             components.query == nil,
             components.fragment == nil,
@@ -395,29 +390,27 @@ struct IrohaConnectSigningReview {
     let order: ConnectOrder?
     let bridgeTransfer: ConnectBridgeTransfer?
     let toriiMessage: String?
-    private let isBridge: Bool
+    private let hasBridge: Bool
 
     init(request: IrohaConnectSigningRequest, launch: IrohaConnectLaunch, key: Data, now: Date) {
-        self.init(request: request, key: key, network: launch.network.bytes, isBridge: launch.isBridge, now: now)
+        self.init(request: request, key: key, network: launch.network.bytes, hasBridge: launch.hasBridge, now: now)
     }
 
-    /// The bridge's network signs bridge transfers only, and the other network everything but them.
-    init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), isBridge: Bool = false, now: Date = Date()) {
+    /// A transaction must be exactly one Uranai order or, where the network has the bridge, exactly one bridge transfer.
+    init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), hasBridge: Bool = false, now: Date = Date()) {
         self.request = request
-        self.isBridge = isBridge
+        self.hasBridge = hasBridge
         let time = UInt64(exactly: (now.timeIntervalSince1970 * 1000).rounded(.down))
-        if isBridge {
-            order = nil
-            toriiMessage = nil
-            if case let .transaction(bytes) = request, let time {
-                bridgeTransfer = try? ConnectBridgeTransfer(payload: bytes, controllerKey: key, network: network, now: time)
-            } else { bridgeTransfer = nil }
-            return
-        }
-        bridgeTransfer = nil
         if case let .transaction(bytes) = request, let time {
-            order = try? ConnectOrder(payload: bytes, controllerKey: key, network: network, now: time)
-        } else { order = nil }
+            // Each reader accepts only whole transactions of its own kind, so a mixture of the two has no review.
+            let order = try? ConnectOrder(payload: bytes, controllerKey: key, network: network, now: time)
+            let transfer = hasBridge ? try? ConnectBridgeTransfer(payload: bytes, controllerKey: key, network: network, now: time) : nil
+            self.order = transfer == nil ? order : nil
+            bridgeTransfer = order == nil ? transfer : nil
+        } else {
+            order = nil
+            bridgeTransfer = nil
+        }
         if case let .raw(domain, bytes) = request, domain == IrohaConnectPermissions.torii, let time {
             toriiMessage = Self.canonicalRequest(bytes, network: network, now: time)
         } else { toriiMessage = nil }
@@ -454,7 +447,7 @@ struct IrohaConnectSigningReview {
     }
 
     var readableMessage: String? {
-        guard !isBridge, case let .raw(domain, bytes) = request else { return nil }
+        guard case let .raw(domain, bytes) = request else { return nil }
         if domain == IrohaConnectPermissions.torii { return toriiMessage }
         guard !bytes.isEmpty, bytes.count <= Self.maximumMessageBytes,
               !isTransactionDigestLength,
@@ -473,8 +466,8 @@ struct IrohaConnectSigningReview {
     var canSign: Bool { transactionDigest != nil || readableMessage != nil }
     var unavailableReason: String {
         switch request {
-        case .transaction where isBridge:
-            return "This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed."
+        case .transaction where hasBridge:
+            return "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed."
         case .transaction:
             return "This transaction is expired, invalid or outside the supported Uranai buy and sell flows. Nothing has been signed."
         case .raw where isTransactionDigestLength:

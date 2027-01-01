@@ -947,5 +947,5 @@
 "Transfer limit" = "Limite di trasferimento";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Sono più di 1.000 %@. Il bridge parte con questo limite per trasferimento e rifiuta importi superiori finché il Parlamento SORA non lo aumenta.";
 "Verify the amount, destination network, recipient and fee before signing." = "Verifica importo, rete di destinazione, destinatario e commissione prima di firmare.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Questa transazione è scaduta, non è valida o non è un trasferimento tramite bridge supportato. Non è stato firmato nulla.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Questa transazione è scaduta, non è valida o non è un ordine Uranai né un trasferimento tramite bridge supportato. Non è stato firmato nulla.";
 "Bridge route revision" = "Revisione della rotta del bridge";

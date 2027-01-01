@@ -950,5 +950,5 @@
 "Transfer limit" = "Had pemindahan";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Ini lebih daripada 1,000 %@. Jambatan bermula dengan had itu untuk satu pemindahan dan menolak jumlah yang lebih besar sehingga Parlimen SORA menaikkannya.";
 "Verify the amount, destination network, recipient and fee before signing." = "Semak amaun, rangkaian destinasi, penerima dan yuran sebelum menandatangani.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Transaksi ini telah tamat tempoh, tidak sah atau bukan pemindahan jambatan yang disokong. Tiada apa-apa ditandatangani.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Transaksi ini telah tamat tempoh, tidak sah atau bukan pesanan Uranai atau pemindahan jambatan yang disokong. Tiada apa-apa ditandatangani.";
 "Bridge route revision" = "Semakan laluan jambatan";

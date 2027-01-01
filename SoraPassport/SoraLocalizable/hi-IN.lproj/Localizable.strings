@@ -950,5 +950,5 @@
 "Transfer limit" = "ट्रांसफ़र सीमा";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "यह 1,000 %@ से अधिक है। ब्रिज एक ट्रांसफ़र के लिए इसी सीमा से शुरू होता है और SORA संसद के इसे बढ़ाने तक इससे अधिक राशि को अस्वीकार करता है।";
 "Verify the amount, destination network, recipient and fee before signing." = "हस्ताक्षर करने से पहले राशि, गंतव्य नेटवर्क, प्राप्तकर्ता और शुल्क जाँचें।";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "यह लेन-देन समाप्त हो चुका है, अमान्य है या समर्थित ब्रिज ट्रांसफ़र नहीं है। कुछ भी हस्ताक्षरित नहीं हुआ है।";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "यह लेन-देन समाप्त हो चुका है, अमान्य है या समर्थित Uranai ऑर्डर या ब्रिज ट्रांसफ़र नहीं है। कुछ भी हस्ताक्षरित नहीं हुआ है।";
 "Bridge route revision" = "ब्रिज रूट का संशोधन";

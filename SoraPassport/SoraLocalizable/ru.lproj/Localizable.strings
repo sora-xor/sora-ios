@@ -950,5 +950,5 @@
 "Transfer limit" = "Лимит перевода";
 "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Это больше 1 000 %@. Сначала мост принимает за один перевод не больше этого лимита и отклоняет остальное, пока парламент SORA его не повысит.";
 "Verify the amount, destination network, recipient and fee before signing." = "Перед подписанием проверьте сумму, сеть назначения, получателя и комиссию.";
-"This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed." = "Срок действия этой транзакции истёк, она недействительна или не является поддерживаемым переводом через мост. Ничего не подписано.";
+"This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Срок действия этой транзакции истёк, она недействительна или не является поддерживаемым ордером Uranai или переводом через мост. Ничего не подписано.";
 "Bridge route revision" = "Ревизия маршрута моста";

@@ -257,9 +257,6 @@ final class IrohaConnectSessionEngine {
                 throw closeWithViolation("first frame is not the bound Open request")
             }
             try permissions?.validate()
-            guard !launch.isBridge || permissions?.methods.contains("sign_raw") != true else {
-                throw closeWithViolation("the bridge network signs transactions only")
-            }
             if let metadata {
                 try validate(metadata: metadata)
             }

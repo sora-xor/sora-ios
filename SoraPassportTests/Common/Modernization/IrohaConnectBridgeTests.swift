@@ -7,22 +7,26 @@ import SoraFoundation
 import XCTest
 @testable import SoraPassport
 
-/// The bridge's network is not founded, so these tests give it an id that no network has.
+/// The wallet's network has no bridge yet, so these tests turn it on for the link that they open.
 @MainActor
 @available(iOS 26, macOS 26, *)
 final class IrohaConnectBridgeTests: XCTestCase {
-    private let testId = "hash:" + String(repeating: "1", count: 64) + "#4667"
     private var language = "en"
     private var fixtures: [ConnectScreenFixture] = []
     private var vector: [String: Any] = [:]
+    private var orders: [String: Any] = [:]
 
     override func setUpWithError() throws {
         language = LocalizationManager.shared.selectedLocalization
         LocalizationManager.shared.selectedLocalization = "en"
         // Written by the encoder of the TONSWAP website. The codec's own tests read the same file.
         let root = (0 ..< 4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-        let file = root.appendingPathComponent("VendorPackages/NexusTransferCodec/Tests/NexusTransferCodecTests/bridge-transfer.json")
-        vector = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let directory = root.appendingPathComponent("VendorPackages/NexusTransferCodec/Tests/NexusTransferCodecTests")
+        func read(_ name: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent(name))) as? [String: Any])
+        }
+        vector = try read("bridge-transfer.json")
+        orders = try read("uranai-orders.json")
     }
 
     override func tearDown() {
@@ -33,10 +37,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
     }
 
     private func make(version: Int = 2, bridge: Bool = true) throws -> ConnectScreenFixture {
-        let f = bridge
-            ? try ConnectScreenFixture(age: 0, version: version, networkId: testId,
-                                       node: IrohaConnectBridgeLedger.node, bridgeNetworkId: testId)
-            : try ConnectScreenFixture(age: 0, version: version, bridgeNetworkId: testId)
+        let f = try ConnectScreenFixture(age: 0, version: version, hasBridge: bridge)
         fixtures.append(f)
         f.screen.loadViewIfNeeded()
         f.screen.viewDidAppear(false)
@@ -45,6 +46,13 @@ final class IrohaConnectBridgeTests: XCTestCase {
 
     /// What the bridge page asks for.
     private let permissions = IrohaConnectPermissions(methods: ["sign_transaction"], events: [], resources: nil)
+
+    /// An order of the test wallet on the network of its session.
+    private func order(_ name: String, for f: ConnectScreenFixture) throws -> Data {
+        var payload = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(orders[name] as? String)))
+        payload.replaceSubrange(6 ..< 38, with: f.launch.network.bytes)
+        return payload
+    }
 
     /// A transfer of the fixture file, from the account of the test wallet and on the network of its session.
     private func transfer(_ name: String, of route: String? = nil, for f: ConnectScreenFixture) throws -> Data {
@@ -57,37 +65,33 @@ final class IrohaConnectBridgeTests: XCTestCase {
         return payload
     }
 
-    func testLinksForTheBridgeNetworkAreRefusedUntilItsIdIsSet() throws {
-        XCTAssertNil(IrohaConnectBridgeLedger.networkId)
+    func testALinkNamesTheNetworkAndTheAddressOfTheWalletAndNothingElse() throws {
+        let otherId = "hash:" + String(repeating: "1", count: 64) + "#4667" // No network has it.
         for version in 1 ... 2 {
-            let launch = try make(version: version).launch
-            XCTAssertTrue(launch.isBridge)
-            XCTAssertEqual(launch.networkId, .taira)
-            XCTAssertEqual(launch.webSocketURL.absoluteString,
-                           "wss://taira.sora.org:9445/v1/connect/ws?sid=\(launch.sidText)&role=wallet")
-            // The released wallet has no id for it, so it refuses the same link.
-            XCTAssertThrowsError(try IrohaConnectLaunch.parse(launch.originalURL)) {
-                XCTAssertEqual($0 as? IrohaConnectError, .unsupportedNetwork)
+            for bridge in [false, true] {
+                let launch = try make(version: version, bridge: bridge).launch
+                XCTAssertEqual(launch.hasBridge, bridge)
+                XCTAssertEqual(launch.networkId, .taira)
+                XCTAssertEqual(launch.node, TairaClient.origin)
+                for (id, node) in [
+                    (otherId, TairaClient.origin.absoluteString), (TairaClient.networkLiteral, "https://taira.sora.org:9444"),
+                    (TairaClient.networkLiteral, "https://minamoto.sora.org"),
+                ] {
+                    XCTAssertThrowsError(try ConnectScreenFixture(age: 0, version: version, networkId: id, node: node, hasBridge: bridge), node)
+                }
             }
-            // Neither network answers at the address of the other one, or at the address of the first bridge.
-            for (id, node) in [
-                (testId, "https://taira.sora.org"), (testId, "https://taira.sora.org:9444"),
-                (IrohaConnectLaunch.tairaNetworkId, IrohaConnectBridgeLedger.node),
-            ] {
-                XCTAssertThrowsError(try ConnectScreenFixture(age: 0, version: version, networkId: id, node: node, bridgeNetworkId: testId), node)
-                XCTAssertThrowsError(try ConnectScreenFixture(age: 0, version: version, networkId: id, node: node), node)
-            }
-            XCTAssertFalse(try make(version: version, bridge: false).launch.isBridge)
+            // Without a word from a test, the constant beside the id decides.
+            XCTAssertEqual(try IrohaConnectLaunch.parse(make(version: version).launch.originalURL).hasBridge, TairaClient.hasBridge)
         }
+        // No bridge runs on the network with this id.
+        if TairaClient.networkLiteral.hasPrefix("hash:2536F59628AD") { XCTAssertFalse(TairaClient.hasBridge) }
     }
 
     func testEveryRouteIsReviewedAndSignedAfterPairingFromBothLinks() throws {
         for version in 1 ... 2 {
             let f = try make(version: version)
-            XCTAssertTrue(f.text.contains("SORA Taira Testnet · https://taira.sora.org:9445"))
             try f.open(permissions: permissions)
-            XCTAssertTrue(f.visibleText.contains("Request approval for bridge transfers"))
-            XCTAssertFalse(f.visibleText.contains("Uranai"))
+            XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals; Request approval for bridge transfers"))
             f.socket.sent.removeAll()
             try f.button("Authenticate & connect").sendActions(for: .touchUpInside)
             f.auth.finish(.success(()))
@@ -137,7 +141,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         changed[250] ^= 1
         for payload in [changed, Data(good.dropLast()), good + Data([0]), try transfer("otherRoute", for: f), try transfer("masterchain", for: f)] {
             try f.send(.signRequest(.transaction(bytes: payload)))
-            XCTAssertTrue(f.visibleText.contains("not a supported bridge transfer"))
+            XCTAssertTrue(f.visibleText.contains("not a supported Uranai order or bridge transfer"))
             XCTAssertFalse(try f.button("Cannot sign this request").isEnabled)
             try f.button("Decline signature").sendActions(for: .touchUpInside)
             guard case .signError = try f.lastPayload() else { return XCTFail("Expected an error") }
@@ -145,31 +149,82 @@ final class IrohaConnectBridgeTests: XCTestCase {
         XCTAssertEqual(f.signatures.count, 1) // The approval of the connection
     }
 
-    func testEachNetworkSignsOnlyItsOwnKindOfRequest() throws {
-        // A bridge transfer on the present Taira, also when it names that network.
-        let taira = try make(bridge: false)
-        try taira.approve(permissions: permissions)
-        let bridge = try make()
-        for payload in [try transfer("payload", for: taira), try transfer("payload", for: bridge)] {
-            try taira.send(.signRequest(.transaction(bytes: payload)))
-            XCTAssertTrue(taira.visibleText.contains("outside the supported Uranai buy and sell flows"))
-            XCTAssertFalse(try taira.button("Cannot sign this request").isEnabled)
-            try taira.button("Decline signature").sendActions(for: .touchUpInside)
-        }
-        XCTAssertEqual(taira.signatures.count, 1)
+    /// Signs the request on the screen and checks the signature against the bytes that the app sent.
+    private func sign(_ payload: Data, title: String, on f: ConnectScreenFixture) throws {
+        try f.send(.signRequest(.transaction(bytes: payload)))
+        let titles = ["Review Uranai buy", "Review Uranai sale", "Review bridge transfer"].filter { f.visibleText.contains($0) }
+        XCTAssertEqual(titles, [title])
+        try f.button("Sign transaction").sendActions(for: .touchUpInside)
+        f.auth.finish(.success(()))
+        guard case let .signResult(signature) = try f.lastPayload() else { return XCTFail("Missing signature: \(title)") }
+        var digest = Blake2b.hash256(payload)
+        digest[31] |= 1
+        XCTAssertTrue(f.signingKey.publicKey.isValidSignature(signature, for: digest), title)
+    }
 
-        // Orders and messages are never read on the bridge's network.
-        let network = bridge.launch.network.bytes
-        let message = Data("iroha.app.request.network.v1\0".utf8) + network +
-            Data("POST\n/v1/fees/quote\n\n\(String(repeating: "ac", count: 32))\n1800000000000\nnonce".utf8)
-        for request in [IrohaConnectSigningRequest.raw(domain: IrohaConnectPermissions.torii, bytes: message),
-                        .raw(domain: "example.app", bytes: Data("Review me".utf8))] {
-            XCTAssertTrue(IrohaConnectSigningReview(request: request, key: bridge.account.publicKey, network: network, now: bridge.now).canSign)
-            XCTAssertFalse(IrohaConnectSigningReview(request: request, launch: bridge.launch, key: bridge.account.publicKey, now: bridge.now).canSign)
+    private func refuse(_ payload: Data, reason: String, on f: ConnectScreenFixture) throws {
+        let count = f.signatures.count
+        try f.send(.signRequest(.transaction(bytes: payload)))
+        XCTAssertTrue(f.visibleText.contains("Cannot review request"))
+        XCTAssertTrue(f.visibleText.contains(reason), f.visibleText)
+        XCTAssertFalse(try f.button("Cannot sign this request").isEnabled)
+        try f.button("Decline signature").sendActions(for: .touchUpInside)
+        guard case .signError = try f.lastPayload() else { return XCTFail("Expected an error") }
+        XCTAssertEqual(f.signatures.count, count)
+    }
+
+    func testOneNetworkSignsOrdersAndBridgeTransfersAndTheTitleSaysWhichOneItIs() throws {
+        // What Uranai asks for. The bridge page asks for transactions only.
+        let all = IrohaConnectPermissions(methods: ["sign_transaction", "sign_raw"], events: [], resources: [IrohaConnectPermissions.torii])
+        for permissions in [permissions, all] {
+            let f = try make()
+            try f.approve(permissions: permissions)
+            try sign(order("buy", for: f), title: "Review Uranai buy", on: f)
+            try sign(transfer("payload", for: f), title: "Review bridge transfer", on: f)
+            try sign(order("sell", for: f), title: "Review Uranai sale", on: f)
+            try sign(transfer("payload", of: "solana", for: f), title: "Review bridge transfer", on: f)
         }
-        try bridge.open(permissions: .init(methods: ["sign_transaction", "sign_raw"], events: [], resources: [IrohaConnectPermissions.torii]))
-        XCTAssertTrue(bridge.text.contains("Request blocked"))
-        XCTAssertTrue(bridge.signatures.isEmpty)
+    }
+
+    /// The codec's own tests try every mixture. This one shows that the screen offers no signature for it.
+    func testAMixtureOfAnOrderAndABridgeTransferCannotBeSigned() throws {
+        func field(_ bytes: Data) -> Data {
+            (bytes.count < 128 ? Data([UInt8(bytes.count)]) : Data([UInt8(bytes.count & 127 | 128), UInt8(bytes.count >> 7)])) + bytes
+        }
+        func little<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        /// The executable is the fourth field, after the network, the account and the creation time.
+        func executable(_ payload: Data) -> Range<Int> {
+            let start = 1 + 37 + 1 + 58 + 1 + 8
+            return start + 2 ..< start + 2 + Int(payload[start] & 127) + Int(payload[start + 1]) << 7
+        }
+        let f = try make()
+        try f.approve(permissions: permissions)
+        let buy = try order("buy", for: f), bridge = try transfer("payload", for: f)
+        func replaced(_ value: Data) -> Data { buy[..<106] + field(value) + buy[executable(buy).upperBound...] }
+        XCTAssertEqual(replaced(buy[executable(buy)]), buy)
+        // A batch: its tag, its length in two bytes, the number of its items and the items.
+        let items = buy[executable(buy)].dropFirst(4 + 2 + 8)
+        // A list: its tag, its length in two bytes, the number of its instructions and the one instruction.
+        let record = field(little(UInt32(0)) + Data(bridge[executable(bridge)].dropFirst(4 + 2 + 8)))
+        for mixture in [record + items, Data(items) + record] {
+            try refuse(replaced(little(UInt32(4)) + field(little(UInt64(3)) + mixture)), reason: "not a supported Uranai order or bridge transfer", on: f)
+        }
+        try refuse(replaced(bridge[executable(bridge)]), reason: "not a supported Uranai order or bridge transfer", on: f)
+        try sign(buy, title: "Review Uranai buy", on: f)
+        try sign(bridge, title: "Review bridge transfer", on: f)
+    }
+
+    func testNoBridgeTransferIsSignedOnANetworkWithoutTheBridge() throws {
+        let f = try make(bridge: false)
+        try f.open(permissions: permissions)
+        XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals"))
+        XCTAssertFalse(f.visibleText.contains("bridge"))
+        let g = try make(bridge: false)
+        try g.approve(permissions: permissions)
+        for name in ["payload", "kusd"] {
+            try refuse(transfer(name, for: g), reason: "outside the supported Uranai buy and sell flows", on: g)
+        }
+        try sign(order("buy", for: g), title: "Review Uranai buy", on: g)
     }
 
     func testTheNewTextsAreInEveryLanguageOfTheApp() throws {
@@ -177,7 +232,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         let keys = ["Request approval for bridge transfers", "Review bridge transfer", "Approve this bridge transfer?", "To network",
                     "Amount", "Recipient", "Maximum fee", "Transfer limit", limit, "Bridge route revision",
                     "Verify the amount, destination network, recipient and fee before signing.",
-                    "This transaction is expired, invalid or not a supported bridge transfer. Nothing has been signed."]
+                    "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed."]
         let languages = Bundle.main.localizations.filter { $0 != "Base" }
         XCTAssertGreaterThanOrEqual(languages.count, 28)
         for language in languages {
