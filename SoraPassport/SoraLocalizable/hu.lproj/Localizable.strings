@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Ez a tranzakció lejárt, érvénytelen vagy nem támogatott Uranai-megbízás vagy hídutalás. Semmi sem lett aláírva.";
 "Bridge route revision" = "A hídútvonal verziója";
 "Your connection link was not opened in time, so please open it again." = "A kapcsolódási hivatkozás nem nyílt meg időben, kérjük, nyisd meg újra.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Ennek a fióknak még nincs Connect aláírókulcsa a Taira hálózaton, ezért semmi sem lett aláírva.";
+"This wallet cannot register the Connect signing key on Taira." = "Ez a tárca nem tudja regisztrálni a Connect aláírókulcsot a Taira hálózaton.";

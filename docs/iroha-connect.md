@@ -55,7 +55,8 @@ must be registered separately on Taira using `SetAccountSigningKeyV1`.
 Connect never installs or replaces a registration. Each approved request
 reads the public key and generation from
 `GET /v1/accounts/{account_id}/signing-key` without following redirects.
-Missing, unreadable or mismatched registrations prevent signing.
+Missing, unreadable or mismatched registrations prevent signing. If Taira has
+no key for the account, the wallet says so and that it cannot register one.
 
 The wallet reviews network-bound POST authentication for
 `/v1/contracts/view`, `/v1/contracts/call`,

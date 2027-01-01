@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Giao dịch này đã hết hạn, không hợp lệ hoặc không phải là lệnh Uranai hoặc giao dịch chuyển qua cầu được hỗ trợ. Chưa có gì được ký.";
 "Bridge route revision" = "Phiên bản tuyến cầu";
 "Your connection link was not opened in time, so please open it again." = "Liên kết kết nối của bạn không được mở kịp thời, vui lòng mở lại.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Tài khoản này chưa có khóa ký Connect trên Taira nên chưa có gì được ký.";
+"This wallet cannot register the Connect signing key on Taira." = "Ví này không thể đăng ký khóa ký Connect trên Taira.";

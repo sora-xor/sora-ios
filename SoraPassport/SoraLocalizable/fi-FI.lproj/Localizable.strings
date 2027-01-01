@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu Uranai-toimeksianto tai siltasiirto. Mitään ei ole allekirjoitettu.";
 "Bridge route revision" = "Siltareitin versio";
 "Your connection link was not opened in time, so please open it again." = "Yhteyslinkkiä ei avattu ajoissa, joten avaa se uudelleen.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Tällä tilillä ei ole vielä Connect-allekirjoitusavainta Tairassa, joten mitään ei allekirjoitettu.";
+"This wallet cannot register the Connect signing key on Taira." = "Tämä lompakko ei voi rekisteröidä Connect-allekirjoitusavainta Tairaan.";

@@ -872,6 +872,21 @@ extension IrohaConnectTests {
             XCTAssertEqual($0 as? IrohaConnectError, .unsupportedNetwork)
         }
     }
+    func testOnlyTairaItselfCanSayThatTheSigningKeyIsMissing() throws {
+        let controller = Data(repeating: 1, count: 32), key = String(repeating: "AB", count: 32)
+        func read(_ status: Int, _ body: String) throws -> IrohaConnectRegistration {
+            try IrohaConnectRegistration.decode(status: status, body: Data(body.utf8), controller: controller)
+        }
+        let missing = #"{"code":"account_signing_key_not_found","message":"the account has no active off-chain signing key"}"#
+        XCTAssertThrowsError(try read(404, missing)) { XCTAssertEqual($0 as? IrohaConnectError, .signingKeyMissing) }
+        for (status, body) in [(404, "{}"), (404, "not found"), (503, missing), (302, ""), (200, missing)] {
+            XCTAssertThrowsError(try read(status, body)) { XCTAssertNotEqual($0 as? IrohaConnectError, .signingKeyMissing) }
+        }
+        let found = try read(200, #"{"public_key":"ed0120\#(key)","generation":3}"#)
+        XCTAssertEqual(found.publicKey, Data(repeating: 0xab, count: 32))
+        XCTAssertEqual(found.generation, 3)
+    }
+
     func testScopedBuyAndToriiGrant() throws {
         let grant = IrohaConnectPermissions(methods: ["sign_transaction", "sign_raw"], events: [],
                                             resources: [IrohaConnectPermissions.torii])

@@ -13,6 +13,7 @@ enum IrohaConnectError: LocalizedError, Equatable {
     case authenticationFailed
     case walletUnavailable
     case requiresEd25519
+    case signingKeyMissing
     case connectionFailed
 
     var errorDescription: String? {
@@ -29,6 +30,8 @@ enum IrohaConnectError: LocalizedError, Equatable {
             return "Wallet authentication was not completed."
         case .requiresEd25519:
             return WalletUX.text("Iroha Connect requires Ed25519. Open Taira, choose Signing key, then switch to Ed25519 before connecting.")
+        case .signingKeyMissing:
+            return WalletUX.text("This account has no Connect signing key on Taira yet, so nothing was signed.")
         case .walletUnavailable:
             return "A verified SORA 3 signing account is not available."
         case .connectionFailed:
@@ -1353,14 +1356,24 @@ struct IrohaConnectRegistration {
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == url else {
-            throw IrohaConnectError.protocolViolation("Register the displayed Connect signing key on Taira before signing requests.")
+        guard let status = (response as? HTTPURLResponse)?.statusCode, response.url == url else {
+            throw IrohaConnectError.connectionFailed
         }
         var body = Data()
         for try await byte in stream {
             guard body.count < 4096 else { throw IrohaConnectError.connectionFailed }
             body.append(byte)
         }
+        return try decode(status: status, body: body, controller: controller)
+    }
+
+    static func decode(status: Int, body: Data, controller: Data) throws -> Self {
+        struct Refusal: Decodable { let code: String }
+        if status == 404, let refusal = try? JSONDecoder().decode(Refusal.self, from: body),
+           refusal.code == "account_signing_key_not_found" {
+            throw IrohaConnectError.signingKeyMissing
+        }
+        guard status == 200 else { throw IrohaConnectError.connectionFailed }
         struct Entry: Decodable { let public_key: String; let generation: UInt32 }
         let entry = try JSONDecoder().decode(Entry.self, from: body)
         guard entry.public_key.utf8.count == 70, entry.public_key.hasPrefix("ed0120"),

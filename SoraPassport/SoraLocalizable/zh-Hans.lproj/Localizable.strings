@@ -955,3 +955,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "此交易已过期、无效或不是受支持的 Uranai 订单或跨链桥转账。未签署任何内容。";
 "Bridge route revision" = "跨链桥路由修订号";
 "Your connection link was not opened in time, so please open it again." = "连接链接未能及时打开，请重新打开。";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "此账户在 Taira 上还没有 Connect 签名密钥，因此未签署任何内容。";
+"This wallet cannot register the Connect signing key on Taira." = "此钱包无法在 Taira 上注册 Connect 签名密钥。";

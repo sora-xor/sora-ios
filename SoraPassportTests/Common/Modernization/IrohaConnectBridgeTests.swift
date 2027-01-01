@@ -252,7 +252,9 @@ final class IrohaConnectBridgeTests: XCTestCase {
         let keys = ["Request approval for bridge transfers", "Review bridge transfer", "Approve this bridge transfer?", "To network",
                     "Amount", "Recipient", "Maximum fee", "Transfer limit", limit, "Bridge route revision",
                     "Verify the amount, destination network, recipient and fee before signing.",
-                    "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed."]
+                    "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed.",
+                    "This account has no Connect signing key on Taira yet, so nothing was signed.",
+                    "This wallet cannot register the Connect signing key on Taira."]
         let languages = Bundle.main.localizations.filter { $0 != "Base" }
         XCTAssertGreaterThanOrEqual(languages.count, 28)
         for language in languages {

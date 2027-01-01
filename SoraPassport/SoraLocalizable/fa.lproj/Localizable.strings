@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "این تراکنش منقضی شده، نامعتبر است یا سفارش Uranai یا انتقال از طریق پل پشتیبانی‌شده نیست. چیزی امضا نشده است.";
 "Bridge route revision" = "نسخهٔ مسیر پل";
 "Your connection link was not opened in time, so please open it again." = "پیوند اتصال شما به‌موقع باز نشد؛ لطفاً دوباره آن را باز کنید.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "این حساب هنوز کلید امضای Connect در Taira ندارد، بنابراین چیزی امضا نشد.";
+"This wallet cannot register the Connect signing key on Taira." = "این کیف پول نمی‌تواند کلید امضای Connect را در Taira ثبت کند.";

@@ -561,7 +561,8 @@ final class IrohaConnectViewController: UIViewController {
                         let registrationKey = try self.offchain(nil, nil)
                         let literal = "ed0120" + registrationKey.map { String(format: "%02X", $0) }.joined()
                         self.registrationDetails = self.account.connectID + "\n\n" +
-                            WalletUX.text("Connect signing key (requires registration)") + "\n" + literal
+                            WalletUX.text("Connect signing key (requires registration)") + "\n" + literal + "\n\n" +
+                            WalletUX.text("This wallet cannot register the Connect signing key on Taira.")
                     }
                     self.expiryTimer?.invalidate()
                     self.expiryTimer = nil

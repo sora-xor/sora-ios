@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Ta transakcija je potekla, ni veljavna ali ni podprto naročilo Uranai ali prenos prek mostu. Nič ni bilo podpisano.";
 "Bridge route revision" = "Različica poti mostu";
 "Your connection link was not opened in time, so please open it again." = "Povezava za vzpostavitev povezave se ni odprla pravočasno, zato jo odpri znova.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Ta račun v omrežju Taira še nima podpisnega ključa Connect, zato ni bilo nič podpisano.";
+"This wallet cannot register the Connect signing key on Taira." = "Ta denarnica ne more registrirati podpisnega ključa Connect v omrežju Taira.";

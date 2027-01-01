@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Transaksi ini telah tamat tempoh, tidak sah atau bukan pesanan Uranai atau pemindahan jambatan yang disokong. Tiada apa-apa ditandatangani.";
 "Bridge route revision" = "Semakan laluan jambatan";
 "Your connection link was not opened in time, so please open it again." = "Pautan sambungan anda tidak dibuka tepat pada masanya, jadi sila buka semula.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Akaun ini belum mempunyai kunci penandatanganan Connect di Taira, jadi tiada apa-apa ditandatangani.";
+"This wallet cannot register the Connect signing key on Taira." = "Dompet ini tidak dapat mendaftarkan kunci penandatanganan Connect di Taira.";

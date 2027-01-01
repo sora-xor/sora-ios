@@ -953,3 +953,5 @@
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Aquesta transacció ha caducat, no és vàlida o no és una ordre d’Uranai ni una transferència pel pont compatible. No s’ha signat res.";
 "Bridge route revision" = "Revisió de la ruta del pont";
 "Your connection link was not opened in time, so please open it again." = "L’enllaç de connexió no s’ha obert a temps; torna’l a obrir.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Aquest compte encara no té cap clau de signatura de Connect a Taira, així que no s’ha signat res.";
+"This wallet cannot register the Connect signing key on Taira." = "Aquesta cartera no pot registrar la clau de signatura de Connect a Taira.";

@@ -274,6 +274,21 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         XCTAssertFalse(unapproved.visibleText.contains("ed0120"))
     }
 
+    func testAMissingSigningKeyIsSaidPlainlyAndOffersNoSetup() async throws {
+        let f = try make()
+        try f.approve()
+        try f.request()
+        f.registrationError = IrohaConnectError.signingKeyMissing
+        try f.button("Sign message").sendActions(for: .touchUpInside)
+        f.auth.finish(.success(()))
+        await wait { f.text.contains("Request blocked") }
+        XCTAssertTrue(f.visibleText.contains("This account has no Connect signing key on Taira yet, so nothing was signed."))
+        XCTAssertTrue(f.visibleText.contains("This wallet cannot register the Connect signing key on Taira."))
+        XCTAssertEqual(f.signatures.count, 1)
+        let buttons = f.descendants(f.screen.view).compactMap { $0 as? UIButton }.filter { !$0.isHidden }
+        XCTAssertEqual(buttons.compactMap { $0.configuration?.title ?? $0.title(for: .normal) }, ["Done"])
+    }
+
     func testRemoteCloseShowsTheProvidedReason() throws { let f = try make(); f.socket.onClosed?("App finished"); XCTAssertTrue(f.text.contains("Connection closed")); XCTAssertTrue(f.text.contains("App finished")); XCTAssertTrue(try f.button("Done").isEnabled) }
     func testLateSocketOpenCannotReplaceTerminalState() throws { let f = try make(); f.socket.onClosed?("Finished"); f.socket.onOpen?(); XCTAssertTrue(f.text.contains("Connection closed")) }
     func testLateIncomingFrameCannotReopenClosedSession() throws { let f = try make(); f.socket.onClosed?("Finished"); try f.open(); XCTAssertTrue(f.text.contains("Connection closed")); XCTAssertTrue(f.signatures.isEmpty) }
@@ -559,6 +574,7 @@ final class ConnectScreenFixture {
     let appPrivate: MLKEM768.PrivateKey
     let signingKey: Curve25519.Signing.PrivateKey
     let offchainKey = Curve25519.Signing.PrivateKey()
+    var registrationError: Error?
     var registration: IrohaConnectRegistration { .init(publicKey: offchainKey.publicKey.rawRepresentation, generation: 1) }
     let account: IrohaConnectWalletContext
     let socket = ConnectScreenSocket()
@@ -582,7 +598,10 @@ final class ConnectScreenFixture {
                 self.signatures.append(bytes)
                 if self.rejectSigning { throw IrohaConnectError.authenticationFailed }
                 return try self.signingKey.signature(for: bytes)
-            }, registration: { [unowned self] _, _ in self.registration },
+            }, registration: { [unowned self] _, _ in
+                if let registrationError = self.registrationError { throw registrationError }
+                return self.registration
+            },
             offchain: { [unowned self] input, _ in
                 guard let input else { return self.registration.publicKey }
                 self.signatures.append(input)
