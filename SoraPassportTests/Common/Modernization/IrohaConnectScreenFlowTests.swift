@@ -168,6 +168,33 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertNil(home.presentedViewController)
     }
+    func testALinkOpensOnceTheClosedConnectionIsLeft() async throws {
+        let link = try ConnectScreenFixture(age: 0, version: 2).link
+        for isExpired in [false, true] {
+            let f = try make(start: false), home = UIViewController()
+            let (coordinator, window) = try startingWallet(home, home: home)
+            defer { window.isHidden = true }
+            coordinator.present(f.screen, in: window)
+            await wait { f.socket.connects == 1 && !f.screen.isBeingPresented }
+            // An open connection refuses the link and says so.
+            coordinator.open(link, receivedAt: Date(), in: window)
+            XCTAssertTrue(f.text.contains("Finish or close the current IrohaConnect request"))
+            f.socket.onClosed?("App finished")
+            XCTAssertTrue(f.text.contains("Connection closed"))
+            let receivedAt = isExpired ? Date(timeIntervalSinceNow: -IrohaConnectSessionEngine.approvalLifetime) : Date()
+            coordinator.open(link, receivedAt: receivedAt, in: window)
+            try await Task.sleep(nanoseconds: 700_000_000)
+            XCTAssertTrue(home.presentedViewController === f.screen)
+            XCTAssertNil(f.screen.presentedViewController)
+            try f.button("Done").sendActions(for: .touchUpInside)
+            await wait { f.screen.presentingViewController == nil }
+            await wait { home.presentedViewController is UIAlertController }
+            let alert = try XCTUnwrap(home.presentedViewController as? UIAlertController)
+            // The link opens, and the tests' wallet says that it has no account. One that came too late is reported.
+            XCTAssertEqual(alert.title, isExpired ? nil : "IrohaConnect request blocked")
+            XCTAssertEqual(alert.message == "Your connection link was not opened in time, so please open it again.", isExpired)
+        }
+    }
     private func startingWallet(_ start: UIViewController, home: UIViewController) throws -> (IrohaConnectCoordinator, UIWindow) {
         let window = try XCTUnwrap(UIWindow.makeSoraSceneWindow())
         window.rootViewController = start

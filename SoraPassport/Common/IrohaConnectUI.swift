@@ -40,8 +40,8 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
 
     func open(_ url: URL, receivedAt: Date, in window: UIWindow) {
         stopWaiting()
-        guard activeController == nil else {
-            activeController?.showTransientMessage(
+        if let activeController, !activeController.isTerminal {
+            activeController.showTransientMessage(
                 "Finish or close the current IrohaConnect request before opening another."
             )
             return
@@ -67,16 +67,17 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
                 account: account,
                 walletProvider: provider
             )
-            controller.onFinish = { [weak self] in self?.activeController = nil }
-            controller.modalPresentationStyle = .fullScreen
-            activeController = controller
-            topController(from: window.rootViewController)?.present(
-                controller,
-                animated: true
-            )
+            present(controller, in: window)
         } catch {
             presentError(error, in: window)
         }
+    }
+
+    func present(_ controller: IrohaConnectViewController, in window: UIWindow) {
+        controller.onFinish = { [weak self] in self?.activeController = nil }
+        controller.modalPresentationStyle = .fullScreen
+        activeController = controller
+        topController(from: window.rootViewController)?.present(controller, animated: true)
     }
 
     private func wait(in window: UIWindow, then next: @escaping (IrohaConnectCoordinator, UIWindow) -> Void) {
@@ -114,8 +115,8 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
         }
     }
 
-    /// Whether the wallet is starting, asks for the PIN, sends something, changes its page or works on one that must
-    /// stay open.
+    /// Whether the wallet is starting, asks for the PIN, sends something, still shows a connection, changes its page or
+    /// works on one that must stay open.
     func isOccupied(_ window: UIWindow) -> Bool {
         guard let root = window.rootViewController, isWalletPage(root) || isWithoutWallet(root) else { return true }
         func mustStay(_ page: UIViewController) -> Bool {
@@ -124,7 +125,7 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
         let isSending = window.windowScene?.windows.contains {
             !$0.isHidden && $0.rootViewController is ActivityIndicatorViewController
         } == true
-        if isAuthorizing || isSending { return true }
+        if isAuthorizing || isSending || activeController != nil { return true }
         var page: UIViewController? = root
         while let current = page {
             if current.isBeingPresented || current.isBeingDismissed || mustStay(current) { return true }
@@ -210,7 +211,8 @@ final class IrohaConnectViewController: UIViewController {
     private var connectedApp: IrohaConnectAppMetadata?
     private var didStart = false
     private var didFinish = false
-    private var isTerminal = false
+    /// The connection is over. The page stays until the person leaves it.
+    private(set) var isTerminal = false
     // A first-time client may disconnect immediately after account lookup.
     // Keep only the authenticated public registration details until dismissal.
     private var registrationDetails: String?
