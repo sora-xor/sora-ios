@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Před podpisem ověřte částku, cílovou síť, příjemce a poplatek.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Platnost této transakce vypršela, transakce je neplatná nebo nejde o podporovaný příkaz Uranai ani převod přes most. Nic nebylo podepsáno.";
 "Bridge route revision" = "Revize trasy mostu";
+"Your connection link was not opened in time, so please open it again." = "Odkaz pro připojení se neotevřel včas, otevřete ho prosím znovu.";

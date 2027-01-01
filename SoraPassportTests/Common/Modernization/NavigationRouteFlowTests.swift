@@ -1138,9 +1138,10 @@ private final class RouteStackNavigationController: UINavigationController {
 
 @MainActor
 final class IrohaCoordinatorRoutingCoverageTests: RootActionFixtureTests {
+    private let coordinator = IrohaConnectCoordinator(isWalletPage: { _ in true })
     private var malformedLaunch: URL { URL(string: "iroha://connect?v=1")! }
     private func expectBlocked(from host: UIViewController) async throws {
-        XCTAssertTrue(IrohaConnectCoordinator.shared.handle(malformedLaunch, in: window))
+        XCTAssertTrue(coordinator.handle(malformedLaunch, in: window))
         await wait { host.presentedViewController is UIAlertController }
         let alert = try XCTUnwrap(host.presentedViewController as? UIAlertController)
         XCTAssertEqual(alert.title, "IrohaConnect request blocked")
@@ -1151,14 +1152,14 @@ final class IrohaCoordinatorRoutingCoverageTests: RootActionFixtureTests {
     func testUnrecognizedLinksNeverPresentAConnectionOrError() async {
         let host = UIViewController(); mount(host)
         for value in ["https://connect?v=1", "iroha://unrelated?v=1", "wallet://connect?v=1"] {
-            XCTAssertFalse(IrohaConnectCoordinator.shared.handle(URL(string: value)!, in: window))
+            XCTAssertFalse(coordinator.handle(URL(string: value)!, in: window))
         }
         await settle()
         XCTAssertNil(host.presentedViewController)
     }
     func testAcceptedSchemeWithoutAWindowDoesNotStartPresentation() async {
         let host = UIViewController(); mount(host)
-        XCTAssertTrue(IrohaConnectCoordinator.shared.handle(malformedLaunch, in: nil))
+        XCTAssertTrue(coordinator.handle(malformedLaunch, in: nil))
         await settle()
         XCTAssertNil(host.presentedViewController)
     }
@@ -1191,7 +1192,7 @@ final class IrohaCoordinatorRoutingCoverageTests: RootActionFixtureTests {
     }
     func testBackgroundWithNoActiveConnectionDoesNotPresentAnError() async {
         let host = UIViewController(); mount(host)
-        IrohaConnectCoordinator.shared.applicationDidEnterBackground()
+        coordinator.applicationDidEnterBackground()
         await settle(); XCTAssertNil(host.presentedViewController)
     }
 }

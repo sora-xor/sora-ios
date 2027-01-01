@@ -30,9 +30,14 @@ then holds the BLAKE2b-256 hash of that proof as `proof`, directly before
 byte.
 
 "Connect" and "Sign" are enabled once the request has been in front for a
-second. A second link does not replace an open request. A link that arrives
-while the wallet sends something, asks for the PIN or shows a page that must
-stay open waits until that is done, for two minutes at most.
+second. A second link does not replace an open request. A request opens only
+above the main page, or above the page with the other networks when SORA2
+cannot be reached. A link that arrives while the wallet starts, asks for the
+PIN, sends something or shows a page that must stay open waits until that is
+done, for two minutes at most. The wallet does not keep a waiting link when it
+goes to the background. After a link was dropped, the wallet says so the next
+time it is in front and free. The welcome and recovery pages have no open
+wallet, so a link is refused there at once.
 
 Uranai requests `sign_transaction` then `sign_raw`, with
 no events and only the resource `iroha:torii:canonical-request:v1`. A

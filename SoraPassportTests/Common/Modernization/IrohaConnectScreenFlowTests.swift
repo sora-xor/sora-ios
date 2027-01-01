@@ -73,7 +73,7 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         try f.checkSigned(frameCount: 2)
     }
     func testALinkWaitsWhileTheWalletSendsOrAPageMustStayOpen() async throws {
-        let coordinator = IrohaConnectCoordinator()
+        let coordinator = IrohaConnectCoordinator(isWalletPage: { _ in true })
         let window = try XCTUnwrap(UIWindow.makeSoraSceneWindow())
         let root = UINavigationController(rootViewController: UIViewController()), page = UIViewController()
         window.rootViewController = root
@@ -87,8 +87,9 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         wireframe.hideActivityIndicator()
         XCTAssertFalse(coordinator.isOccupied(window))
 
+        // A link also waits while the page is still opening.
         root.present(UINavigationController(rootViewController: page), animated: false)
-        XCTAssertFalse(coordinator.isOccupied(window))
+        await wait { !coordinator.isOccupied(window) }
         page.isModalInPresentation = true
         XCTAssertTrue(coordinator.isOccupied(window))
 
@@ -99,6 +100,79 @@ final class IrohaConnectScreenFlowTests: XCTestCase {
         page.isModalInPresentation = false
         await wait { page.presentedViewController != nil }
         coordinator.applicationDidEnterBackground()
+    }
+    func testOnlyTheWalletsOwnPagesAreFreeForARequest() {
+        let coordinator = IrohaConnectCoordinator(), window = UIWindow(frame: UIScreen.main.bounds)
+        func isOccupied(_ root: UIViewController?) -> Bool { window.rootViewController = root; return coordinator.isOccupied(window) }
+        let opening = WalletOpeningViewController(makeWallet: { throw WalletOpeningError.connectionNotReady }, refresh: {},
+            makeNodes: { nil }, recheckWallet: {}, opened: { _ in })
+        let pages = UINavigationController(rootViewController: opening)
+        // The opening picture, the PIN at the start and the page that opens the wallet are roots of their own.
+        XCTAssertTrue(isOccupied(nil))
+        XCTAssertTrue(isOccupied(SplashViewController()))
+        XCTAssertTrue(isOccupied(UIViewController()))
+        XCTAssertTrue(isOccupied(pages))
+        // Taira can be used without SORA2.
+        pages.setViewControllers([opening, NexusPortfolioViewController(assetsProvider: nil)], animated: false)
+        XCTAssertFalse(isOccupied(pages))
+        XCTAssertFalse(isOccupied(MainTabBarViewController()))
+        window.rootViewController = nil
+    }
+    func testALinkThatStartsTheWalletOpensAboveTheMainPage() async throws {
+        let start = UIViewController(), home = UIViewController()
+        let (coordinator, window) = try startingWallet(start, home: home)
+        defer { window.isHidden = true }
+        XCTAssertTrue(coordinator.handle(try ConnectScreenFixture(age: 0, version: 2).link, in: window))
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertNil(start.presentedViewController)
+        window.rootViewController = home
+        // The tests' wallet has no account, and the wallet says so above the main page.
+        await wait { home.presentedViewController != nil }
+        XCTAssertEqual((home.presentedViewController as? UIAlertController)?.title, "IrohaConnect request blocked")
+    }
+    func testAWalletPageWithoutAWalletRefusesALinkAtOnce() async throws {
+        let welcome = WelcomeBackgroundViewController()
+        let (coordinator, window) = try startingWallet(welcome, home: UIViewController())
+        defer { window.isHidden = true }
+        XCTAssertTrue(coordinator.handle(try ConnectScreenFixture(age: 0, version: 2).link, in: window))
+        await wait { welcome.presentedViewController != nil }
+        XCTAssertEqual((welcome.presentedViewController as? UIAlertController)?.message,
+                       IrohaConnectError.walletUnavailable.localizedDescription)
+    }
+    func testTheWalletSaysThatAWaitingLinkWasDropped() async throws {
+        let text = "Your connection link was not opened in time, so please open it again."
+        let link = try ConnectScreenFixture(age: 0, version: 2).link
+        for isBackground in [false, true] {
+            let start = UIViewController(), home = UIViewController()
+            let (coordinator, window) = try startingWallet(start, home: home)
+            defer { window.isHidden = true }
+            if isBackground {
+                coordinator.open(link, receivedAt: Date(), in: window)
+                coordinator.applicationDidEnterBackground()
+            } else {
+                coordinator.open(link, receivedAt: Date(timeIntervalSinceNow: -IrohaConnectSessionEngine.approvalLifetime), in: window)
+            }
+            try await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertNil(start.presentedViewController)
+            window.rootViewController = home
+            await wait { home.presentedViewController != nil }
+            let notice = try XCTUnwrap(home.presentedViewController as? UIAlertController)
+            XCTAssertEqual(notice.message, text)
+            XCTAssertNil(notice.title)
+        }
+        // Without a waiting link there is nothing to say.
+        let home = UIViewController()
+        let (coordinator, window) = try startingWallet(home, home: home)
+        defer { window.isHidden = true }
+        coordinator.applicationDidEnterBackground()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(home.presentedViewController)
+    }
+    private func startingWallet(_ start: UIViewController, home: UIViewController) throws -> (IrohaConnectCoordinator, UIWindow) {
+        let window = try XCTUnwrap(UIWindow.makeSoraSceneWindow())
+        window.rootViewController = start
+        window.isHidden = false
+        return (IrohaConnectCoordinator(isWalletPage: { $0 === home }), window)
     }
     func testTheShortLinkOfAQRCodeConnectsAndReturnsASignature() throws { let f = try make(version: 2); try f.approve(); XCTAssertTrue(f.text.contains("Connected securely")); try f.request(); XCTAssertTrue(f.text.contains("Review me")) }
     func testARelayThatPutsInItsOwnKeyIsBlockedBeforeAnyReview() throws {

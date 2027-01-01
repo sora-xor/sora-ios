@@ -949,3 +949,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Kontroller beløpet, målnettverket, mottakeren og gebyret før du signerer.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Denne transaksjonen er utløpt, ugyldig eller ikke en støttet Uranai-ordre eller overføring over broen. Ingenting er signert.";
 "Bridge route revision" = "Revisjon av broruten";
+"Your connection link was not opened in time, so please open it again." = "Tilkoblingslenken ble ikke åpnet i tide, så åpne den på nytt.";

@@ -954,3 +954,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "签名前请核对数量、目标网络、接收人和费用。";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "此交易已过期、无效或不是受支持的 Uranai 订单或跨链桥转账。未签署任何内容。";
 "Bridge route revision" = "跨链桥路由修订号";
+"Your connection link was not opened in time, so please open it again." = "连接链接未能及时打开，请重新打开。";

@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Пре потписивања проверите износ, одредишну мрежу, примаоца и накнаду.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Ова трансакција је истекла, неважећа је или није подржан Uranai налог ни пренос преко моста. Ништа није потписано.";
 "Bridge route revision" = "Ревизија руте моста";
+"Your connection link was not opened in time, so please open it again." = "Веза за повезивање није отворена на време, зато је отвори поново.";

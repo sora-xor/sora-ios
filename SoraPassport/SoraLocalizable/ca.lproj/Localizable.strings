@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Comprova l’import, la xarxa de destinació, el destinatari i la comissió abans de signar.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Aquesta transacció ha caducat, no és vàlida o no és una ordre d’Uranai ni una transferència pel pont compatible. No s’ha signat res.";
 "Bridge route revision" = "Revisió de la ruta del pont";
+"Your connection link was not opened in time, so please open it again." = "L’enllaç de connexió no s’ha obert a temps; torna’l a obrir.";

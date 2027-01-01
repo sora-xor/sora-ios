@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "İmzalamadan önce tutarı, hedef ağı, alıcıyı ve ücreti kontrol edin.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Bu işlemin süresi dolmuş, geçersiz veya desteklenen bir Uranai emri veya köprü transferi değil. Hiçbir şey imzalanmadı.";
 "Bridge route revision" = "Köprü rotası revizyonu";
+"Your connection link was not opened in time, so please open it again." = "Bağlantı linkiniz zamanında açılmadı, lütfen yeniden açın.";

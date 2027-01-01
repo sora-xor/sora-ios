@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "יש לבדוק את הסכום, רשת היעד, הנמען והעמלה לפני החתימה.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "תוקפה של עסקה זו פג, היא אינה תקינה או שאינה הוראת Uranai או העברה דרך הגשר שנתמכות. דבר לא נחתם.";
 "Bridge route revision" = "גרסת נתיב הגשר";
+"Your connection link was not opened in time, so please open it again." = "קישור החיבור לא נפתח בזמן, יש לפתוח אותו שוב.";

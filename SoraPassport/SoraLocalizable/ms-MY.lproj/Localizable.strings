@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Semak amaun, rangkaian destinasi, penerima dan yuran sebelum menandatangani.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Transaksi ini telah tamat tempoh, tidak sah atau bukan pesanan Uranai atau pemindahan jambatan yang disokong. Tiada apa-apa ditandatangani.";
 "Bridge route revision" = "Semakan laluan jambatan";
+"Your connection link was not opened in time, so please open it again." = "Pautan sambungan anda tidak dibuka tepat pada masanya, jadi sila buka semula.";

@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Controleer het bedrag, het doelnetwerk, de ontvanger en de kosten voordat je ondertekent.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Deze transactie is verlopen, ongeldig of geen ondersteunde Uranai-order of bridge-overboeking. Er is niets ondertekend.";
 "Bridge route revision" = "Revisie van de bridge-route";
+"Your connection link was not opened in time, so please open it again." = "Je verbindingslink is niet op tijd geopend, dus open hem opnieuw.";

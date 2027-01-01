@@ -7,8 +7,17 @@ import UIKit
 final class IrohaConnectCoordinator: AuthorizationAccessible {
     static let shared = IrohaConnectCoordinator()
 
+    private let isWalletPage: (UIViewController) -> Bool
     private weak var activeController: IrohaConnectViewController?
+    private weak var waitingWindow: UIWindow?
     private var waiting: Timer?
+
+    /// A request opens above the wallet's main page. Without SORA2 that is the page with the other networks.
+    init(isWalletPage: @escaping (UIViewController) -> Bool = {
+        $0 is MainTabBarViewController || $0.children.contains { $0 is NexusPortfolioViewController }
+    }) {
+        self.isWalletPage = isWalletPage
+    }
 
     func canHandle(_ url: URL) -> Bool {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -29,9 +38,8 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
         return true
     }
 
-    private func open(_ url: URL, receivedAt: Date, in window: UIWindow) {
-        waiting?.invalidate()
-        waiting = nil
+    func open(_ url: URL, receivedAt: Date, in window: UIWindow) {
+        stopWaiting()
         guard activeController == nil else {
             activeController?.showTransientMessage(
                 "Finish or close the current IrohaConnect request before opening another."
@@ -40,15 +48,18 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
         }
         guard !isOccupied(window) else {
             // The link waits. It opens when the wallet is done, unless a newer one or its own end comes first.
-            guard Date().timeIntervalSince(receivedAt) < IrohaConnectSessionEngine.approvalLifetime else { return }
-            waiting = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self, weak window] _ in
-                guard let self, let window else { return }
-                self.open(url, receivedAt: receivedAt, in: window)
+            if Date().timeIntervalSince(receivedAt) < IrohaConnectSessionEngine.approvalLifetime {
+                wait(in: window) { $0.open(url, receivedAt: receivedAt, in: $1) }
+            } else {
+                reportMissedLink(in: window)
             }
             return
         }
         do {
             let launch = try IrohaConnectLaunch.parse(url, receivedAt: receivedAt)
+            guard let root = window.rootViewController, isWalletPage(root) else {
+                throw IrohaConnectError.walletUnavailable
+            }
             let provider = try IrohaConnectWalletProvider()
             let account = try provider.context(for: launch)
             let controller = IrohaConnectViewController(
@@ -68,8 +79,45 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
         }
     }
 
-    /// Whether the wallet asks for the PIN, sends something or works on a page that must stay open.
+    private func wait(in window: UIWindow, then next: @escaping (IrohaConnectCoordinator, UIWindow) -> Void) {
+        waitingWindow = window
+        waiting = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self, weak window] _ in
+            guard let self, let window else { return }
+            next(self, window)
+        }
+    }
+
+    private func stopWaiting() {
+        waiting?.invalidate()
+        waiting = nil
+    }
+
+    /// The link is no longer kept. The wallet says so as soon as it is in front and free.
+    private func reportMissedLink(in window: UIWindow) {
+        stopWaiting()
+        guard UIApplication.shared.applicationState != .background, !isOccupied(window) else {
+            return wait(in: window) { $0.reportMissedLink(in: $1) }
+        }
+        let alert = UIAlertController(
+            title: nil,
+            message: WalletUX.text("Your connection link was not opened in time, so please open it again."),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: WalletUX.text("OK"), style: .default))
+        topController(from: window.rootViewController)?.present(alert, animated: true)
+    }
+
+    /// The welcome and recovery pages have no open wallet, and none comes by itself. A link is refused there at once.
+    private func isWithoutWallet(_ root: UIViewController) -> Bool {
+        root is WelcomeBackgroundViewController || root.children.contains {
+            $0 is WalletWelcomeBackViewController || $0 is WalletRecoveryViewController
+        }
+    }
+
+    /// Whether the wallet is starting, asks for the PIN, sends something, changes its page or works on one that must
+    /// stay open.
     func isOccupied(_ window: UIWindow) -> Bool {
+        guard let root = window.rootViewController, isWalletPage(root) || isWithoutWallet(root) else { return true }
         func mustStay(_ page: UIViewController) -> Bool {
             page.isModalInPresentation || page.children.contains(where: mustStay)
         }
@@ -77,17 +125,19 @@ final class IrohaConnectCoordinator: AuthorizationAccessible {
             !$0.isHidden && $0.rootViewController is ActivityIndicatorViewController
         } == true
         if isAuthorizing || isSending { return true }
-        var page = window.rootViewController
+        var page: UIViewController? = root
         while let current = page {
-            if mustStay(current) { return true }
+            if current.isBeingPresented || current.isBeingDismissed || mustStay(current) { return true }
             page = current.presentedViewController
         }
         return false
     }
 
     func applicationDidEnterBackground() {
-        waiting?.invalidate()
-        waiting = nil
+        if waiting != nil {
+            stopWaiting()
+            if let waitingWindow { wait(in: waitingWindow) { $0.reportMissedLink(in: $1) } }
+        }
         activeController?.applicationDidEnterBackground()
     }
 

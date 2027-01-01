@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Tarkista määrä, kohdeverkko, vastaanottaja ja maksu ennen allekirjoittamista.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu Uranai-toimeksianto tai siltasiirto. Mitään ei ole allekirjoitettu.";
 "Bridge route revision" = "Siltareitin versio";
+"Your connection link was not opened in time, so please open it again." = "Yhteyslinkkiä ei avattu ajoissa, joten avaa se uudelleen.";

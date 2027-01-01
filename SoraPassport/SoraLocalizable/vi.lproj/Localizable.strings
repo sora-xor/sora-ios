@@ -952,3 +952,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Kiểm tra số lượng, mạng đích, người nhận và phí trước khi ký.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Giao dịch này đã hết hạn, không hợp lệ hoặc không phải là lệnh Uranai hoặc giao dịch chuyển qua cầu được hỗ trợ. Chưa có gì được ký.";
 "Bridge route revision" = "Phiên bản tuyến cầu";
+"Your connection link was not opened in time, so please open it again." = "Liên kết kết nối của bạn không được mở kịp thời, vui lòng mở lại.";

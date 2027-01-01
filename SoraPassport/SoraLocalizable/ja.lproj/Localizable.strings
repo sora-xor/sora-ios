@@ -1216,3 +1216,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "署名する前に、数量、送金先ネットワーク、受取人、手数料を確認してください。";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "この取引は期限切れか無効であるか、対応しているUranaiの注文やブリッジ送金ではありません。何も署名されていません。";
 "Bridge route revision" = "ブリッジルートのリビジョン";
+"Your connection link was not opened in time, so please open it again." = "接続リンクを時間内に開けませんでした。もう一度リンクを開いてください。";

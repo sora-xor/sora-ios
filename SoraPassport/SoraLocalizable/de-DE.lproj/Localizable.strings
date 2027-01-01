@@ -949,3 +949,4 @@
 "Verify the amount, destination network, recipient and fee before signing." = "Prüfe vor dem Signieren Betrag, Zielnetzwerk, Empfänger und Gebühr.";
 "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed." = "Diese Transaktion ist abgelaufen, ungültig oder keine unterstützte Uranai-Order oder Brücken-Überweisung. Es wurde nichts signiert.";
 "Bridge route revision" = "Revision der Brückenroute";
+"Your connection link was not opened in time, so please open it again." = "Dein Verbindungslink wurde nicht rechtzeitig geöffnet, bitte öffne ihn erneut.";
