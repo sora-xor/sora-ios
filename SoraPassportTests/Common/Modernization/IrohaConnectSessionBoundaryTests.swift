@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import NexusTransferCodec
 import SSFUtils
 import XCTest
 
 @testable import SoraPassport
 
+@available(iOS 26, macOS 26, *)
 final class IrohaConnectSessionBoundaryTests: XCTestCase {
   private func make(
     open: Bool = true, connected: Bool = false, metadata: IrohaConnectAppMetadata? = nil,
@@ -68,7 +70,7 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
     let f = try make()
     XCTAssertThrowsError(
       try f.engine.approve(
-        account: f.account, agreementPrivateKey: f.agreementSeed,
+        account: f.account,
         signer: { _ in Data(repeating: 0, count: 64) }, now: f.now))
     XCTAssertNil(f.engine.approvedAccount)
     XCTAssertNil(f.engine.pendingRequest)
@@ -309,11 +311,11 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
       throw ConnectBoundaryError.offline
     }
     XCTAssertThrowsError(try f.engine.approvePendingSignature(
-      sequence: 2, account: f.account, signer: sign, now: f.now)) { error in
+      sequence: 2, account: f.account, registration: .init(publicKey: Data(repeating: 6, count: 32), generation: 1), signer: sign, now: f.now)) { error in
       XCTAssertTrue(error is ConnectBoundaryError)
     }
     XCTAssertThrowsError(try f.engine.approvePendingSignature(
-      sequence: 2, account: f.account, signer: sign, now: f.now))
+      sequence: 2, account: f.account, registration: .init(publicKey: Data(repeating: 6, count: 32), generation: 1), signer: sign, now: f.now))
     XCTAssertEqual(calls, 1)
     XCTAssertTrue(f.engine.isClosed)
   }
@@ -343,7 +345,7 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
     _ = try f.request()
     XCTAssertThrowsError(
       try f.engine.approvePendingSignature(
-        sequence: 2, account: f.account, signer: { _ in Data(repeating: 0, count: 64) }, now: f.now))
+        sequence: 2, account: f.account, registration: .init(publicKey: Data(repeating: 6, count: 32), generation: 1), signer: { _ in Data(repeating: 0, count: 64) }, now: f.now))
     XCTAssertTrue(f.engine.isClosed)
     XCTAssertNil(f.engine.pendingRequest)
   }
@@ -362,18 +364,18 @@ final class IrohaConnectSessionBoundaryTests: XCTestCase {
   }
 }
 private enum ConnectBoundaryError: Error { case offline }
+@available(iOS 26, macOS 26, *)
 private final class ConnectBoundaryFixture {
   let now = Date(timeIntervalSince1970: 1_800_000_000), launch: IrohaConnectLaunch,
     engine: IrohaConnectSessionEngine, signingKey: Curve25519.Signing.PrivateKey,
-    account: IrohaConnectWalletContext, agreementSeed = Data(repeating: 0x33, count: 32)
+    account: IrohaConnectWalletContext, app: MLKEM768.PrivateKey
   var keys: IrohaConnectDirectionKeys?
   init() throws {
     let network = try IrohaConnectNetworkLiteral(IrohaConnectLaunch.tairaNetworkId)
-    let app = try Curve25519.KeyAgreement.PrivateKey(
-      rawRepresentation: Data(repeating: 0x11, count: 32))
+    app = try MLKEM768.PrivateKey.generate()
     let nonce = Data((0..<16).map(UInt8.init))
     let sid = try
-      (Data("iroha-connect|sid|".utf8) + network.bytes + app.publicKey.rawRepresentation + nonce)
+      (Data("iroha-connect|sid|ml-kem-768|".utf8) + network.bytes + app.publicKey.rawRepresentation + nonce)
       .blake2b32()
     var u = URLComponents()
     u.scheme = "irohaconnect"
@@ -383,7 +385,7 @@ private final class ConnectBoundaryFixture {
       URLQueryItem(name: "network_id", value: network.literal),
       URLQueryItem(name: "app_pk", value: app.publicKey.rawRepresentation.boundaryBase64),
       URLQueryItem(name: "nonce", value: nonce.boundaryBase64),
-      URLQueryItem(name: "node", value: "https://taira.sora.org"),
+      URLQueryItem(name: "node", value: TairaClient.origin.absoluteString),
       URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "wallet"),
       URLQueryItem(name: "token", value: Data(repeating: 0xa1, count: 32).boundaryBase64),
       URLQueryItem(name: "relay", value: Data(repeating: 0xb2, count: 32).boundaryBase64),
@@ -404,16 +406,16 @@ private final class ConnectBoundaryFixture {
   ) throws -> IrohaConnectSessionResult {
     try engine.receive(
       IrohaConnectWire.encodeOpenForTesting(
-        sid: launch.sid, appPublicKey: launch.appPublicKey, network: launch.network,
+        sid: launch.sid, appPublicKey: app.publicKey.rawRepresentation, network: launch.network,
         metadata: metadata, permissions: permissions), now: now ?? self.now)
   }
   func approve() throws {
-    _ = try engine.approve(
-      account: account, agreementPrivateKey: agreementSeed,
+    let frame = try engine.approve(
+      account: account,
       signer: { try self.signingKey.signature(for: $0) }, now: now)
-    keys = try IrohaConnectCrypto.directionKeys(
-      walletPrivateKey: Curve25519.KeyAgreement.PrivateKey(rawRepresentation: agreementSeed),
-      appPublicKey: launch.appPublicKey, sid: launch.sid)
+    guard case let .control(.approve(ciphertext, _, _, _, _)) = try IrohaConnectWire.decodeFrame(frame).kind
+    else { return XCTFail("Expected approval") }
+    keys = IrohaConnectCrypto.directionKeys(sessionKey: try app.decapsulate(ciphertext), sid: launch.sid)
   }
   func request(sequence: UInt64 = 2) throws -> IrohaConnectSessionResult {
     try receive(
@@ -520,6 +522,7 @@ final class IrohaConnectTransportBoundaryTests: XCTestCase {
     }
 }
 
+@available(iOS 26, macOS 26, *)
 extension IrohaConnectSessionBoundaryTests {
     func testServerEventSequenceRejectsReplayAndGapsIndependentlyOfAppFrames() throws {
         for sequence: UInt64 in [0, 2, UInt64.max] {

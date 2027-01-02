@@ -942,3 +942,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Проверьте детали перевода перед продолжением. Не отправляйте средства повторно.";
 "Transfer complete. No further action needed." = "Перевод завершён. Больше ничего делать не нужно.";
 "Clear filters" = "Сбросить фильтры";
+"Request approval for SCCP transfers" = "Запросить подтверждение переводов через SCCP";
+"Review SCCP transfer" = "Проверьте перевод через SCCP";
+"Approve this SCCP transfer?" = "Подтвердить этот перевод через SCCP?";
+"To network" = "В сеть";
+"Maximum fee" = "Максимальная комиссия";
+"Transfer limit" = "Лимит перевода";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Это больше 1 000 %@. Сначала SCCP принимает за один перевод не больше этого лимита и отклоняет остальное, пока парламент SORA его не повысит.";
+"Verify the amount, destination network, recipient and fee before signing." = "Перед подписанием проверьте сумму, сеть назначения, получателя и комиссию.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Срок действия этой транзакции истёк, она недействительна или не является поддерживаемым ордером Uranai или переводом через SCCP. Ничего не подписано.";
+"SCCP route revision" = "Ревизия маршрута SCCP";
+"Your connection link was not opened in time, so please open it again." = "Ссылка для подключения не открылась вовремя, откройте её ещё раз.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "У этого аккаунта ещё нет ключа подписи Connect в сети Taira, поэтому ничего не подписано.";
+"This wallet cannot register the Connect signing key on Taira." = "Этот кошелёк не может зарегистрировать ключ подписи Connect в сети Taira.";

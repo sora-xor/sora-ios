@@ -13,6 +13,12 @@ struct IrohaConnectWalletContext: Equatable {
     let networkId: NetworkId
     let accountId: String
     let publicKey: Data
+
+    // accountId is the saved address, which signing checks against the derived key.
+    // Connect names the account that this key itself commits to.
+    var connectID: String {
+        (try? ConnectIdentity.taira(ConnectIdentity.controller(publicKey))) ?? ""
+    }
 }
 
 final class IrohaConnectWalletProvider {
@@ -79,6 +85,27 @@ final class IrohaConnectWalletProvider {
         guard !message.isEmpty else {
             throw IrohaConnectError.protocolViolation("empty signing message")
         }
+        return try withAccount(expected) { algorithm, seed in
+            try algorithm.sign(message, seed: seed, publicKey: expected.publicKey)
+        }
+    }
+
+    func offchain(_ message: Data?, context expected: IrohaConnectWalletContext,
+                  network: Data, registered: Data? = nil) throws -> Data {
+        try withAccount(expected) { algorithm, seed in
+            guard algorithm == .ed25519 else { throw IrohaConnectError.requiresEd25519 }
+            let key = try IrohaConnectRegistration.derive(seed: seed, network: network)
+            let publicKey = key.publicKey.rawRepresentation
+            guard let message else { return publicKey }
+            guard publicKey == registered, publicKey != expected.publicKey else {
+                throw IrohaConnectError.protocolViolation("The registered signing key does not match this wallet.")
+            }
+            return try key.signature(for: message)
+        }
+    }
+
+    private func withAccount(_ expected: IrohaConnectWalletContext,
+                             perform: (NexusKeyAlgorithm, Data) throws -> Data) throws -> Data {
         guard
             let selected = selectedAccount(),
             selected.address == expected.walletId,
@@ -115,7 +142,7 @@ final class IrohaConnectWalletProvider {
         else {
             throw IrohaConnectError.walletUnavailable
         }
-        return try algorithm.sign(message, seed: derived.privateKey, publicKey: expected.publicKey)
+        return try perform(algorithm, derived.privateKey)
     }
 }
 
@@ -153,7 +180,8 @@ final class IrohaConnectSessionEngine {
 
     private enum State {
         case awaitingOpen
-        case awaitingApproval(IrohaConnectAppMetadata?, IrohaConnectPermissions?)
+        /// The application key comes from the Open frame, after the launch has accepted it.
+        case awaitingApproval(appPublicKey: Data, IrohaConnectAppMetadata?, IrohaConnectPermissions?)
         case connected(IrohaConnectAppMetadata?, IrohaConnectPermissions?)
         case closed
     }
@@ -223,8 +251,8 @@ final class IrohaConnectSessionEngine {
             guard
                 frame.sequence == 1,
                 case let .control(.open(appPublicKey, metadata, network, permissions)) = frame.kind,
-                appPublicKey == launch.appPublicKey,
-                network == launch.network
+                network == launch.network,
+                launch.binds(appPublicKey: appPublicKey)
             else {
                 throw closeWithViolation("first frame is not the bound Open request")
             }
@@ -233,7 +261,7 @@ final class IrohaConnectSessionEngine {
                 try validate(metadata: metadata)
             }
             expectedAppSequence = 2
-            state = .awaitingApproval(metadata, permissions)
+            state = .awaitingApproval(appPublicKey: appPublicKey, metadata, permissions)
             return IrohaConnectSessionResult(
                 event: .open(metadata: metadata, permissions: permissions),
                 outbound: []
@@ -290,36 +318,36 @@ final class IrohaConnectSessionEngine {
 
     func approve(
         account: IrohaConnectWalletContext,
-        agreementPrivateKey: Data? = nil,
         signer: (Data) throws -> Data,
         now: Date = Date()
     ) throws -> Data {
         try requireActive(now)
-        guard case let .awaitingApproval(metadata, permissions) = state else {
+        guard case let .awaitingApproval(appPublicKey, metadata, permissions) = state else {
             throw closeWithViolation("session is not awaiting approval")
         }
         guard account.networkId == launch.networkId, account.publicKey.count == 32 else {
             throw closeWithViolation("wallet account does not match this network")
         }
-        let agreementKey: Curve25519.KeyAgreement.PrivateKey
-        if let agreementPrivateKey {
-            agreementKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: agreementPrivateKey)
-        } else {
-            agreementKey = Curve25519.KeyAgreement.PrivateKey()
-        }
-        let walletPublicKey = agreementKey.publicKey.rawRepresentation
-        var keys = try IrohaConnectCrypto.directionKeys(
-            walletPrivateKey: agreementKey,
-            appPublicKey: launch.appPublicKey,
-            sid: launch.sid
+        let (walletPublicKey, negotiated) = try IrohaConnectCrypto.encapsulate(
+            appPublicKey: appPublicKey, sid: launch.sid
         )
+        var keys = negotiated
         do {
-            let preimage = try IrohaConnectWire.approvalPreimage(
-                launch: launch,
-                walletKey: walletPublicKey,
-                accountId: account.accountId,
-                permissions: permissions
-            )
+            func approvalPreimage(_ proof: IrohaConnectSignInProof?) throws -> Data {
+                try IrohaConnectWire.approvalPreimage(
+                    launch: launch,
+                    appPublicKey: appPublicKey,
+                    walletKey: walletPublicKey,
+                    accountPublicKey: account.publicKey,
+                    accountId: account.connectID,
+                    permissions: permissions,
+                    proof: proof
+                )
+            }
+            let proof = try launch.pairingSecret.map {
+                try IrohaConnectWire.pairingProof(secret: $0, unprovenPreimage: approvalPreimage(nil))
+            }
+            let preimage = try approvalPreimage(proof)
             let signature = try signer(preimage)
             guard
                 signature.count == 64,
@@ -336,8 +364,10 @@ final class IrohaConnectSessionEngine {
                 sid: launch.sid,
                 sequence: try takeWalletSequence(),
                 walletKey: walletPublicKey,
-                accountId: account.accountId,
+                accountPublicKey: account.publicKey,
+                accountId: account.connectID,
                 permissions: permissions,
+                proof: proof,
                 signature: signature
             )
             directionKeys = keys
@@ -371,6 +401,7 @@ final class IrohaConnectSessionEngine {
     func approvePendingSignature(
         sequence: UInt64,
         account: IrohaConnectWalletContext,
+        registration: IrohaConnectRegistration? = nil,
         signer: (Data) throws -> Data,
         now: Date = Date()
     ) throws -> IrohaConnectSignatureResponse {
@@ -383,20 +414,30 @@ final class IrohaConnectSessionEngine {
         guard pending.isFresh(at: now) else { return try expiredSignature() }
 
         let request = pending.request
-        let review = IrohaConnectSigningReview(request: request)
+        let review = IrohaConnectSigningReview(request: request, launch: launch, key: account.publicKey, now: now)
         guard review.canSign else {
             return try IrohaConnectSignatureResponse(
                 frame: encryptedOutbound(.signError(code: "UNREADABLE_REQUEST", message: review.unavailableReason)),
                 outcome: .unreadable
             )
         }
-        let signature = try signer(request.bytes)
+        let input: Data, verificationKey: Data
+        switch request {
+        case .transaction:
+            guard let digest = review.transactionDigest, registration == nil else { throw closeWithViolation("invalid order") }
+            input = digest
+            verificationKey = account.publicKey
+        case let .raw(domain, bytes):
+            guard let registration else { throw closeWithViolation("missing registered signing key") }
+            input = try registration.signingInput(network: launch.network.bytes, controller: account.publicKey,
+                                                  domain: domain, bytes: bytes)
+            verificationKey = registration.publicKey
+        }
+        let signature = try signer(input)
         guard
             signature.count == 64,
-            let signingKey = try? Curve25519.Signing.PublicKey(
-                rawRepresentation: account.publicKey
-            ),
-            signingKey.isValidSignature(signature, for: request.bytes)
+            let signingKey = try? Curve25519.Signing.PublicKey(rawRepresentation: verificationKey),
+            signingKey.isValidSignature(signature, for: input)
         else {
             throw closeWithViolation(
                 "signature does not match the approved Ed25519 account"
@@ -604,6 +645,8 @@ final class IrohaConnectSessionEngine {
 
 protocol IrohaConnectAuthenticating: AnyObject {
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void)
+    /// Ends an open question without an approval and calls `done` once its page is gone.
+    func cancel(then done: @escaping () -> Void)
 }
 
 /// Approves a dApp connection or signature with the app PIN, or with Face ID
@@ -611,12 +654,20 @@ protocol IrohaConnectAuthenticating: AnyObject {
 /// iPhone passcode alone is not enough: whoever has seen it could otherwise
 /// approve signatures on a stolen phone.
 final class IrohaConnectAuthenticator: IrohaConnectAuthenticating, AuthorizationPresentable {
+    private var question: Task<Void, Never>?
+
     func authenticate(reason: String, completion: @escaping (Result<Void, Error>) -> Void) {
-        Task { @MainActor in
+        question = Task { @MainActor in
+            guard !Task.isCancelled else { return completion(.failure(IrohaConnectError.authenticationFailed)) }
             self.authorize(animated: true, cancellable: true, inView: nil) { authorized in
                 completion(authorized ? .success(()) : .failure(IrohaConnectError.authenticationFailed))
             }
         }
+    }
+
+    func cancel(then done: @escaping () -> Void) {
+        question?.cancel()
+        removeExistingAuthViewIfPresented(completion: done)
     }
 }
 

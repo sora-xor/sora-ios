@@ -939,3 +939,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Sjekk overføringsdetaljene før du fortsetter. Ikke send på nytt.";
 "Transfer complete. No further action needed." = "Overføringen er fullført. Du trenger ikke gjøre mer.";
 "Clear filters" = "Fjern filtre";
+"Request approval for SCCP transfers" = "Be om godkjenning av SCCP-overføringer";
+"Review SCCP transfer" = "Se gjennom SCCP-overføringen";
+"Approve this SCCP transfer?" = "Godkjenn denne SCCP-overføringen?";
+"To network" = "Til nettverk";
+"Maximum fee" = "Høyeste gebyr";
+"Transfer limit" = "Overføringsgrense";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Dette er mer enn 1 000 %@. SCCP starter med denne grensen per overføring og avviser større beløp til SORA-parlamentet hever den.";
+"Verify the amount, destination network, recipient and fee before signing." = "Kontroller beløpet, målnettverket, mottakeren og gebyret før du signerer.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Denne transaksjonen er utløpt, ugyldig eller ikke en støttet Uranai-ordre eller SCCP-overføring. Ingenting er signert.";
+"SCCP route revision" = "Revisjon av SCCP-ruten";
+"Your connection link was not opened in time, so please open it again." = "Tilkoblingslenken ble ikke åpnet i tide, så åpne den på nytt.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Denne kontoen har ennå ingen Connect-signeringsnøkkel på Taira, så ingenting ble signert.";
+"This wallet cannot register the Connect signing key on Taira." = "Denne lommeboken kan ikke registrere Connect-signeringsnøkkelen på Taira.";

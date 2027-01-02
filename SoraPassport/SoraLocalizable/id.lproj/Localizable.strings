@@ -942,3 +942,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Periksa detail transfer sebelum melanjutkan. Jangan kirim ulang.";
 "Transfer complete. No further action needed." = "Transfer selesai. Tidak perlu tindakan lagi.";
 "Clear filters" = "Hapus filter";
+"Request approval for SCCP transfers" = "Minta persetujuan untuk transfer SCCP";
+"Review SCCP transfer" = "Tinjau transfer SCCP";
+"Approve this SCCP transfer?" = "Setujui transfer SCCP ini?";
+"To network" = "Ke jaringan";
+"Maximum fee" = "Biaya maksimum";
+"Transfer limit" = "Batas transfer";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Ini lebih dari 1.000 %@. SCCP dimulai dengan batas itu untuk satu transfer dan menolak jumlah yang lebih besar sampai Parlemen SORA menaikkannya.";
+"Verify the amount, destination network, recipient and fee before signing." = "Periksa jumlah, jaringan tujuan, penerima, dan biaya sebelum menandatangani.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Transaksi ini kedaluwarsa, tidak valid, atau bukan order Uranai atau transfer SCCP yang didukung. Tidak ada yang ditandatangani.";
+"SCCP route revision" = "Revisi rute SCCP";
+"Your connection link was not opened in time, so please open it again." = "Tautan koneksi Anda tidak terbuka tepat waktu, jadi silakan buka lagi.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Akun ini belum memiliki kunci penandatanganan Connect di Taira, jadi tidak ada yang ditandatangani.";
+"This wallet cannot register the Connect signing key on Taira." = "Dompet ini tidak dapat mendaftarkan kunci penandatanganan Connect di Taira.";

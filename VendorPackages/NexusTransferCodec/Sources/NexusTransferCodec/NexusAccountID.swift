@@ -22,7 +22,7 @@ public struct NexusAccountID: Hashable, Sendable {
     }
 
     public static let size = 50
-    private static let personalization = Data("iroha:acct:id:v1".utf8)
+    static let personalization = Data("iroha:acct:id:v1".utf8)
 
     public let bytes: Data
 

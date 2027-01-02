@@ -942,3 +942,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Tarkista siirron tiedot ennen jatkamista. Älä lähetä uudelleen.";
 "Transfer complete. No further action needed." = "Siirto on valmis. Sinun ei tarvitse tehdä muuta.";
 "Clear filters" = "Tyhjennä suodattimet";
+"Request approval for SCCP transfers" = "Pyydä hyväksyntää SCCP-siirroille";
+"Review SCCP transfer" = "Tarkista SCCP-siirto";
+"Approve this SCCP transfer?" = "Hyväksytäänkö tämä SCCP-siirto?";
+"To network" = "Verkkoon";
+"Maximum fee" = "Enimmäismaksu";
+"Transfer limit" = "Siirtoraja";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Tämä on enemmän kuin 1 000 %@. SCCP aloittaa tällä siirtokohtaisella rajalla ja hylkää suuremmat siirrot, kunnes SORA-parlamentti nostaa rajaa.";
+"Verify the amount, destination network, recipient and fee before signing." = "Tarkista määrä, kohdeverkko, vastaanottaja ja maksu ennen allekirjoittamista.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Tämä tapahtuma on vanhentunut, virheellinen tai muu kuin tuettu Uranai-toimeksianto tai SCCP-siirto. Mitään ei ole allekirjoitettu.";
+"SCCP route revision" = "SCCP-reitin versio";
+"Your connection link was not opened in time, so please open it again." = "Yhteyslinkkiä ei avattu ajoissa, joten avaa se uudelleen.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Tällä tilillä ei ole vielä Connect-allekirjoitusavainta Tairassa, joten mitään ei allekirjoitettu.";
+"This wallet cannot register the Connect signing key on Taira." = "Tämä lompakko ei voi rekisteröidä Connect-allekirjoitusavainta Tairaan.";

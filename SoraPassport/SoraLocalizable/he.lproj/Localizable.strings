@@ -942,3 +942,16 @@
 "Check the transfer details before taking further action. Do not send again." = "יש לבדוק את פרטי ההעברה לפני שממשיכים. אין לשלוח שוב.";
 "Transfer complete. No further action needed." = "ההעברה הושלמה. אין צורך בפעולה נוספת.";
 "Clear filters" = "ניקוי מסננים";
+"Request approval for SCCP transfers" = "בקשת אישור להעברות SCCP";
+"Review SCCP transfer" = "בדיקת העברת SCCP";
+"Approve this SCCP transfer?" = "לאשר העברת SCCP זו?";
+"To network" = "לרשת";
+"Maximum fee" = "עמלה מרבית";
+"Transfer limit" = "מגבלת העברה";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "זה יותר מ-1,000 %@. SCCP מתחיל במגבלה זו להעברה אחת ודוחה סכומים גבוהים יותר עד שהפרלמנט של SORA יעלה אותה.";
+"Verify the amount, destination network, recipient and fee before signing." = "יש לבדוק את הסכום, רשת היעד, הנמען והעמלה לפני החתימה.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "תוקפה של עסקה זו פג, היא אינה תקינה או שאינה הוראת Uranai או העברת SCCP שנתמכות. דבר לא נחתם.";
+"SCCP route revision" = "גרסת נתיב SCCP";
+"Your connection link was not opened in time, so please open it again." = "קישור החיבור לא נפתח בזמן, יש לפתוח אותו שוב.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "לחשבון זה עדיין אין מפתח חתימה של Connect ב-Taira, ולכן דבר לא נחתם.";
+"This wallet cannot register the Connect signing key on Taira." = "ארנק זה אינו יכול לרשום את מפתח החתימה של Connect ב-Taira.";

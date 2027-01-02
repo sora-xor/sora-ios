@@ -944,3 +944,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Revisa los detalles de la transferencia antes de continuar. No vuelvas a enviar los fondos.";
 "Transfer complete. No further action needed." = "Transferencia completada. No tienes que hacer nada más.";
 "Clear filters" = "Borrar filtros";
+"Request approval for SCCP transfers" = "Solicitar autorización para transferencias SCCP";
+"Review SCCP transfer" = "Revisar transferencia SCCP";
+"Approve this SCCP transfer?" = "¿Autorizar esta transferencia SCCP?";
+"To network" = "A la red";
+"Maximum fee" = "Comisión máxima";
+"Transfer limit" = "Límite de transferencia";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "Esto supera los 1.000 %@. SCCP empieza con ese límite por transferencia y rechaza cantidades mayores hasta que el Parlamento de SORA lo aumente.";
+"Verify the amount, destination network, recipient and fee before signing." = "Comprueba la cantidad, la red de destino, el destinatario y la comisión antes de firmar.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Esta transacción ha caducado, no es válida o no es una orden de Uranai ni una transferencia SCCP compatible. No se ha firmado nada.";
+"SCCP route revision" = "Revisión de la ruta SCCP";
+"Your connection link was not opened in time, so please open it again." = "Tu enlace de conexión no se abrió a tiempo; ábrelo de nuevo.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Esta cuenta aún no tiene una clave de firma de Connect en Taira, así que no se ha firmado nada.";
+"This wallet cannot register the Connect signing key on Taira." = "Esta billetera no puede registrar la clave de firma de Connect en Taira.";

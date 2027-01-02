@@ -944,3 +944,16 @@
 "Check the transfer details before taking further action. Do not send again." = "请先核对转账详情。请勿重复发送。";
 "Transfer complete. No further action needed." = "转账完成，无需进一步操作。";
 "Clear filters" = "清除筛选条件";
+"Request approval for SCCP transfers" = "请求批准 SCCP 转账";
+"Review SCCP transfer" = "审核 SCCP 转账";
+"Approve this SCCP transfer?" = "批准这笔 SCCP 转账吗？";
+"To network" = "目标网络";
+"Maximum fee" = "最高费用";
+"Transfer limit" = "转账上限";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "超过 1,000 %@。SCCP 最初的单笔上限就是这个数额，在 SORA 议会提高之前会拒绝更大的转账。";
+"Verify the amount, destination network, recipient and fee before signing." = "签名前请核对数量、目标网络、接收人和费用。";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "此交易已过期、无效或不是受支持的 Uranai 订单或 SCCP 转账。未签署任何内容。";
+"SCCP route revision" = "SCCP 路由修订号";
+"Your connection link was not opened in time, so please open it again." = "连接链接未能及时打开，请重新打开。";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "此账户在 Taira 上还没有 Connect 签名密钥，因此未签署任何内容。";
+"This wallet cannot register the Connect signing key on Taira." = "此钱包无法在 Taira 上注册 Connect 签名密钥。";

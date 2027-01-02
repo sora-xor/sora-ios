@@ -8,6 +8,9 @@ public final class TairaClient {
     public static let origin = URL(string: "https://taira.sora.org")!
     public static let networkLiteral = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5"
     public static let networkBytes = Data(hexadecimal: "2536f59628ad89451c8b54a43ad37d59c7a002381d38041a682624624ffaee5b")!
+    /// Whether SCCP locks XOR and KUSD on the network above. Connect refuses every SCCP transfer while
+    /// this is false. It belongs to the id: set it with the id and the address of a network that has SCCP.
+    public static let hasBridge = false
     public static let xorDefinition = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
     public enum Failure: Error { case invalidResponse, quoteExpired, rejected(Int), wrongNetwork }
     public typealias Transport = (URLRequest, Int) async throws -> Data

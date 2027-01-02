@@ -942,3 +942,16 @@
 "Check the transfer details before taking further action. Do not send again." = "Než budete pokračovat, zkontrolujte podrobnosti převodu. Neposílejte prostředky znovu.";
 "Transfer complete. No further action needed." = "Převod je dokončen. Nic dalšího nemusíte dělat.";
 "Clear filters" = "Zrušit filtry";
+"Request approval for SCCP transfers" = "Žádat o schválení převodů SCCP";
+"Review SCCP transfer" = "Kontrola převodu SCCP";
+"Approve this SCCP transfer?" = "Schválit tento převod SCCP?";
+"To network" = "Do sítě";
+"Maximum fee" = "Maximální poplatek";
+"Transfer limit" = "Limit převodu";
+"This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it." = "To je více než 1 000 %@. SCCP začíná s tímto limitem na jeden převod a vyšší částky odmítá, dokud limit nezvýší parlament SORA.";
+"Verify the amount, destination network, recipient and fee before signing." = "Před podpisem ověřte částku, cílovou síť, příjemce a poplatek.";
+"This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed." = "Platnost této transakce vypršela, transakce je neplatná nebo nejde o podporovaný příkaz Uranai ani převod SCCP. Nic nebylo podepsáno.";
+"SCCP route revision" = "Revize trasy SCCP";
+"Your connection link was not opened in time, so please open it again." = "Odkaz pro připojení se neotevřel včas, otevřete ho prosím znovu.";
+"This account has no Connect signing key on Taira yet, so nothing was signed." = "Tento účet zatím nemá na síti Taira podpisový klíč Connect, takže nebylo nic podepsáno.";
+"This wallet cannot register the Connect signing key on Taira." = "Tato peněženka nemůže podpisový klíč Connect na síti Taira zaregistrovat.";
