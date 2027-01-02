@@ -31,7 +31,7 @@ extension ConnectBridgeTransfer {
             "\(WalletUX.text("Maximum fee")): \(maximumFee) XOR",
         ]
         if isAboveFirstLimit {
-            let notice = WalletUX.format("This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it.", symbol)
+            let notice = WalletUX.format("This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it.", symbol)
             lines.append("\n\(WalletUX.text("Transfer limit")): \(notice)")
         }
         return lines.joined(separator: "\n")

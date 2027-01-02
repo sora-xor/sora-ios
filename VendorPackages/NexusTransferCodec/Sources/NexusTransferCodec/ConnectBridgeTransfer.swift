@@ -16,7 +16,7 @@ public struct ConnectBridgeTransfer: Equatable {
     public let routeRevision: UInt32
     /// More than the network first takes in one transfer. Its Parliament can change that, so this only informs.
     public let isAboveFirstLimit: Bool
-    /// The bridge page gives every transfer a random one, so that two equal transfers stay two transactions.
+    /// The SCCP page gives every transfer a random one, so that two equal transfers stay two transactions.
     public let nonce: UInt32?
     public let signingDigest: Data
 
@@ -37,7 +37,7 @@ public struct ConnectBridgeTransfer: Equatable {
         let message = try Archive(Archive(instruction[1]).vec()).frame(Self.schema).fields(4)
 
         // The testnet routes by their `SccpNetworkV1` tag, with the token each locks. Every other tag is refused.
-        // The bridge counts in 10^-9, in as many bits as the token of that network can hold.
+        // SCCP counts in 10^-9, in as many bits as the token of that network can hold.
         let recipientBytes: Int, largestAmount: String
         switch try message[0].uint(4) {
         case 69: (target, symbol) = (.ton, "XOR")
@@ -62,7 +62,7 @@ public struct ConnectBridgeTransfer: Equatable {
         var bytes = try Archive(message[3]).vec()
         try require(bytes.count == recipientBytes)
         if target == .ton {
-            try require(bytes.prefix(4).allSatisfy { $0 == 0 }) // The bridge pays only accounts of workchain 0.
+            try require(bytes.prefix(4).allSatisfy { $0 == 0 }) // SCCP pays only accounts of workchain 0.
             bytes = Data(bytes.dropFirst(4))
         }
         try require(bytes.contains { $0 != 0 })

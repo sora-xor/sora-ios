@@ -7,7 +7,7 @@ import SoraFoundation
 import XCTest
 @testable import SoraPassport
 
-/// The wallet's network has no bridge yet, so these tests turn it on for the link that they open.
+/// The wallet's network has no SCCP yet, so these tests turn it on for the link that they open.
 @MainActor
 @available(iOS 26, macOS 26, *)
 final class IrohaConnectBridgeTests: XCTestCase {
@@ -44,7 +44,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         return f
     }
 
-    /// What the bridge page asks for.
+    /// What the SCCP page asks for.
     private let permissions = IrohaConnectPermissions(methods: ["sign_transaction"], events: [], resources: nil)
 
     /// An order of the test wallet on the network of its session.
@@ -84,7 +84,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
             // Without a word from a test, the constant beside the id decides.
             XCTAssertEqual(try IrohaConnectLaunch.parse(make(version: version).link).hasBridge, TairaClient.hasBridge)
         }
-        // No bridge runs on the network with this id.
+        // No SCCP runs on the network with this id.
         if TairaClient.networkLiteral.hasPrefix("hash:2536F59628AD") { XCTAssertFalse(TairaClient.hasBridge) }
     }
 
@@ -92,7 +92,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         for version in 1 ... 2 {
             let f = try make(version: version)
             try f.open(permissions: permissions)
-            XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals; Request approval for bridge transfers"))
+            XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals; Request approval for SCCP transfers"))
             f.socket.sent.removeAll()
             try f.button("Authenticate & connect").sendActions(for: .touchUpInside)
             f.auth.finish(.success(()))
@@ -109,10 +109,10 @@ final class IrohaConnectBridgeTests: XCTestCase {
                 let payload = try transfer(name, of: route, for: f)
                 let recipient = route.flatMap { (vector[$0] as? [String: Any])?["recipient"] as? String } ?? ton
                 try f.send(.signRequest(.transaction(bytes: payload)))
-                XCTAssertTrue(f.visibleText.contains("Review bridge transfer"))
+                XCTAssertTrue(f.visibleText.contains("Review SCCP transfer"))
                 XCTAssertTrue(f.visibleText.contains("Amount: \(amount)\nTo network: \(network)\nRecipient: \(recipient)\nMaximum fee: 0.25 XOR"), f.visibleText)
                 XCTAssertFalse(f.visibleText.contains("Transfer limit"))
-                XCTAssertTrue(f.text.contains("Bridge route revision: 3"))
+                XCTAssertTrue(f.text.contains("SCCP route revision: 3"))
                 let count = f.signatures.count
                 try f.button("Sign transaction").sendActions(for: .touchUpInside)
                 XCTAssertEqual(f.signatures.count, count)
@@ -142,7 +142,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         changed[250] ^= 1
         for payload in [changed, Data(good.dropLast()), good + Data([0]), try transfer("otherRoute", for: f), try transfer("masterchain", for: f)] {
             try f.send(.signRequest(.transaction(bytes: payload)))
-            XCTAssertTrue(f.visibleText.contains("not a supported Uranai order or bridge transfer"))
+            XCTAssertTrue(f.visibleText.contains("not a supported Uranai order or SCCP transfer"))
             XCTAssertFalse(try f.button("Cannot sign this request").isEnabled)
             try f.button("Decline signature").sendActions(for: .touchUpInside)
             guard case .signError = try f.lastPayload() else { return XCTFail("Expected an error") }
@@ -153,7 +153,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
     /// Signs the request on the screen and checks the signature against the bytes that the app sent.
     private func sign(_ payload: Data, title: String, on f: ConnectScreenFixture) throws {
         try f.send(.signRequest(.transaction(bytes: payload)))
-        let titles = ["Review Uranai buy", "Review Uranai sale", "Review bridge transfer"].filter { f.visibleText.contains($0) }
+        let titles = ["Review Uranai buy", "Review Uranai sale", "Review SCCP transfer"].filter { f.visibleText.contains($0) }
         XCTAssertEqual(titles, [title])
         try f.button("Sign transaction").sendActions(for: .touchUpInside)
         f.auth.finish(.success(()))
@@ -175,15 +175,15 @@ final class IrohaConnectBridgeTests: XCTestCase {
     }
 
     func testOneNetworkSignsOrdersAndBridgeTransfersAndTheTitleSaysWhichOneItIs() throws {
-        // What Uranai asks for. The bridge page asks for transactions only.
+        // What Uranai asks for. The SCCP page asks for transactions only.
         let all = IrohaConnectPermissions(methods: ["sign_transaction", "sign_raw"], events: [], resources: [IrohaConnectPermissions.torii])
         for permissions in [permissions, all] {
             let f = try make()
             try f.approve(permissions: permissions)
             try sign(order("buy", for: f), title: "Review Uranai buy", on: f)
-            try sign(transfer("payload", for: f), title: "Review bridge transfer", on: f)
+            try sign(transfer("payload", for: f), title: "Review SCCP transfer", on: f)
             try sign(order("sell", for: f), title: "Review Uranai sale", on: f)
-            try sign(transfer("payload", of: "solana", for: f), title: "Review bridge transfer", on: f)
+            try sign(transfer("payload", of: "solana", for: f), title: "Review SCCP transfer", on: f)
         }
     }
 
@@ -208,11 +208,11 @@ final class IrohaConnectBridgeTests: XCTestCase {
         // A list: its tag, its length in two bytes, the number of its instructions and the one instruction.
         let record = field(little(UInt32(0)) + Data(bridge[executable(bridge)].dropFirst(4 + 2 + 8)))
         for mixture in [record + items, Data(items) + record] {
-            try refuse(replaced(little(UInt32(4)) + field(little(UInt64(3)) + mixture)), reason: "not a supported Uranai order or bridge transfer", on: f)
+            try refuse(replaced(little(UInt32(4)) + field(little(UInt64(3)) + mixture)), reason: "not a supported Uranai order or SCCP transfer", on: f)
         }
-        try refuse(replaced(bridge[executable(bridge)]), reason: "not a supported Uranai order or bridge transfer", on: f)
+        try refuse(replaced(bridge[executable(bridge)]), reason: "not a supported Uranai order or SCCP transfer", on: f)
         try sign(buy, title: "Review Uranai buy", on: f)
-        try sign(bridge, title: "Review bridge transfer", on: f)
+        try sign(bridge, title: "Review SCCP transfer", on: f)
     }
 
     func testNothingIsSignedForAnEmptyNetworkIdOrOneThatTairaHadBefore() throws {
@@ -222,12 +222,12 @@ final class IrohaConnectBridgeTests: XCTestCase {
             "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94",
             "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
         ].map { try IrohaConnectNetworkLiteral($0).bytes }.filter { $0 != f.launch.network.bytes }
-        for (own, title) in [(try transfer("payload", for: f), "Review bridge transfer"), (try transfer("kusd", for: f), "Review bridge transfer"),
+        for (own, title) in [(try transfer("payload", for: f), "Review SCCP transfer"), (try transfer("kusd", for: f), "Review SCCP transfer"),
                              (try order("buy", for: f), "Review Uranai buy"), (try order("sell", for: f), "Review Uranai sale")] {
             for id in [Data(repeating: 0, count: 32), Data(repeating: 0, count: 31) + Data([1])] + earlier {
                 var payload = own
                 payload.replaceSubrange(6 ..< 38, with: id)
-                try refuse(payload, reason: "not a supported Uranai order or bridge transfer", on: f)
+                try refuse(payload, reason: "not a supported Uranai order or SCCP transfer", on: f)
             }
             // The same bytes with the id of the wallet's network are signed.
             try sign(own, title: title, on: f)
@@ -238,7 +238,7 @@ final class IrohaConnectBridgeTests: XCTestCase {
         let f = try make(bridge: false)
         try f.open(permissions: permissions)
         XCTAssertTrue(f.visibleText.contains("Uranai buy and sell approvals"))
-        XCTAssertFalse(f.visibleText.contains("bridge"))
+        XCTAssertFalse(f.visibleText.contains("SCCP"))
         let g = try make(bridge: false)
         try g.approve(permissions: permissions)
         for name in ["payload", "kusd"] {
@@ -248,21 +248,26 @@ final class IrohaConnectBridgeTests: XCTestCase {
     }
 
     func testTheNewTextsAreInEveryLanguageOfTheApp() throws {
-        let limit = "This is more than 1,000 %@. The bridge starts with that limit for one transfer and refuses more until the SORA Parliament raises it."
-        let keys = ["Request approval for bridge transfers", "Review bridge transfer", "Approve this bridge transfer?", "To network",
-                    "Amount", "Recipient", "Maximum fee", "Transfer limit", limit, "Bridge route revision",
+        let limit = "This is more than 1,000 %@. SCCP starts with that limit for one transfer and refuses more until the SORA Parliament raises it."
+        let keys = ["Request approval for SCCP transfers", "Review SCCP transfer", "Approve this SCCP transfer?", "To network",
+                    "Amount", "Recipient", "Maximum fee", "Transfer limit", limit, "SCCP route revision",
                     "Verify the amount, destination network, recipient and fee before signing.",
-                    "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed.",
+                    "This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed.",
                     "This account has no Connect signing key on Taira yet, so nothing was signed.",
                     "This wallet cannot register the Connect signing key on Taira."]
         let languages = Bundle.main.localizations.filter { $0 != "Base" }
         XCTAssertGreaterThanOrEqual(languages.count, 28)
+        // The word for bridge in the languages of the app. The app calls it SCCP.
+        let word = #"bridge|brücke|puente|köprü|körpü|jembatan|jambatan|silta|ブリッジ|桥|橋|جسر|גשר|ब्रिज|(?<!yêu )cầu"#
+            + #"|(?<!\p{L})(мост|híd|(bro(en|ruten)?|brug|ponte?|mostu?|پل)(?!\p{L}))"#
         for language in languages {
             for key in keys {
                 let text = WalletUX.text(key, language: language)
                 // The app shows English text in Akkadian and Egyptian wherever they have none.
                 XCTAssertEqual(text == key, ["en", "akk", "egy-Egyp"].contains(language), "\(language): \(key)")
                 XCTAssertEqual(text.components(separatedBy: "%@").count, key.components(separatedBy: "%@").count, "\(language): \(key)")
+                XCTAssertEqual(text.contains("SCCP"), key.contains("SCCP"), "\(language): \(text)")
+                XCTAssertNil(text.range(of: word, options: [.regularExpression, .caseInsensitive]), "\(language): \(text)")
             }
         }
     }

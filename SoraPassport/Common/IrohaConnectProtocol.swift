@@ -118,7 +118,7 @@ struct IrohaConnectLaunch: Equatable {
     let receivedAt: Date
     /// Only a version 2 link has it. It stays in memory: no frame, error or log may hold it.
     var pairingSecret: Data?
-    /// The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders.
+    /// SCCP locks XOR and KUSD here, so the wallet signs SCCP transfers as well as Uranai orders.
     var hasBridge = false
 
     /// Whether the sid is the hash of the network, this key and the nonce. No other key has that hash, so a relay
@@ -416,7 +416,7 @@ struct IrohaConnectSigningReview {
         self.init(request: request, key: key, network: launch.network.bytes, hasBridge: launch.hasBridge, now: now)
     }
 
-    /// A transaction must be exactly one Uranai order or, where the network has the bridge, exactly one bridge transfer.
+    /// A transaction must be exactly one Uranai order or, where the network has SCCP, exactly one SCCP transfer.
     init(request: IrohaConnectSigningRequest, key: Data = Data(), network: Data = Data(), hasBridge: Bool = false, now: Date = Date()) {
         self.request = request
         self.hasBridge = hasBridge
@@ -487,7 +487,7 @@ struct IrohaConnectSigningReview {
     var unavailableReason: String {
         switch request {
         case .transaction where hasBridge:
-            return "This transaction is expired, invalid or not a supported Uranai order or bridge transfer. Nothing has been signed."
+            return "This transaction is expired, invalid or not a supported Uranai order or SCCP transfer. Nothing has been signed."
         case .transaction:
             return "This transaction is expired, invalid or outside the supported Uranai buy and sell flows. Nothing has been signed."
         case .raw where isTransactionDigestLength:

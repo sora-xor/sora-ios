@@ -474,8 +474,8 @@ final class IrohaConnectViewController: UIViewController {
                 : "Verify the contract, market, outcome index, shares, minimum proceeds and fee before signing.")
             setAction(.sign, title: WalletUX.text("Sign transaction"))
         } else if let transfer = review.bridgeTransfer {
-            titleLabel.text = WalletUX.text("Review bridge transfer")
-            statusLabel.text = WalletUX.text("Approve this bridge transfer?")
+            titleLabel.text = WalletUX.text("Review SCCP transfer")
+            statusLabel.text = WalletUX.text("Approve this SCCP transfer?")
             detailView.text = accountDetails + "\n\n" + transfer.review
             securityLabel.text = WalletUX.text("Verify the amount, destination network, recipient and fee before signing.")
             setAction(.sign, title: WalletUX.text("Sign transaction"))
@@ -492,7 +492,7 @@ final class IrohaConnectViewController: UIViewController {
             securityLabel.text = WalletUX.text("Nothing has been signed. Decline this request and return to the app.")
             setAction(.none, title: WalletUX.text("Cannot sign this request"))
         }
-        let revision = review.bridgeTransfer.map { ["\(WalletUX.text("Bridge route revision")): \($0.routeRevision)"] } ?? []
+        let revision = review.bridgeTransfer.map { ["\(WalletUX.text("SCCP route revision")): \($0.routeRevision)"] } ?? []
         diagnosticView.text = (revision + requestDetails(request.bytes)).joined(separator: "\n")
         diagnosticView.isHidden = true
         detailsButton.isHidden = false
@@ -787,7 +787,7 @@ final class IrohaConnectViewController: UIViewController {
         }
         if permissions.methods.contains("sign_transaction") {
             labels.append(WalletUX.text("Uranai buy and sell approvals"))
-            if launch.hasBridge { labels.append(WalletUX.text("Request approval for bridge transfers")) }
+            if launch.hasBridge { labels.append(WalletUX.text("Request approval for SCCP transfers")) }
         }
         return labels.isEmpty ? WalletUX.text("Connect only (no signing)") : labels.joined(separator: "; ")
     }

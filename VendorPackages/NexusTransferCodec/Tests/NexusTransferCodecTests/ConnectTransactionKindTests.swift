@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 @testable import NexusTransferCodec
 
-/// On a network with the bridge the wallet reads a transaction both as an Uranai order and as a bridge transfer.
+/// On a network with SCCP the wallet reads a transaction both as an Uranai order and as an SCCP transfer.
 /// Exactly one of the two may accept it, and neither may accept a mixture.
 final class ConnectTransactionKindTests: XCTestCase {
     private let now: UInt64 = 1_800_000_000_000
@@ -43,7 +43,7 @@ final class ConnectTransactionKindTests: XCTestCase {
     }
     private func join(_ fields: [Data]) -> Data { fields.reduce(Data()) { $0 + field($1) } }
 
-    /// Whether the two readers accept it: as an order, and as a bridge transfer.
+    /// Whether the two readers accept it: as an order, and as an SCCP transfer.
     private func readings(_ payload: Data) -> [Bool] {
         [(try? ConnectOrder(payload: payload, controllerKey: key, network: network, now: now)) != nil,
          (try? ConnectBridgeTransfer(payload: payload, controllerKey: key, network: network, now: now)) != nil]

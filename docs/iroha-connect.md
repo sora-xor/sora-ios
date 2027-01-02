@@ -91,22 +91,22 @@ canonical batch binding before requesting approval.
 Orders preserve the full positive signed 512-bit range for shares and
 minimum proceeds. A purchase still caps the XOR input at 2^53 − 1.
 
-## Bridge transfers
+## SCCP transfers
 
-The TONSWAP bridge will lock XOR and KUSD on the next Taira network, which is not
+SCCP will lock XOR and KUSD on the next Taira network, which is not
 founded yet. `TairaClient.hasBridge` in
 `VendorPackages/NexusTransferCodec/Sources/NexusTransferCodec/TairaClient.swift` says
-whether the wallet's network has the bridge. It is `false`, and the wallet refuses every
-bridge transfer. Set it to `true` together with the id and the address of the new network,
+whether the wallet's network has SCCP. It is `false`, and the wallet refuses every
+SCCP transfer. Set it to `true` together with the id and the address of the new network,
 which stand next to it. Connect has no id or address of its own, so nothing else changes.
 
-With the bridge the wallet signs Uranai orders and bridge transfers on the same network.
+With SCCP the wallet signs Uranai orders and SCCP transfers on the same network.
 Each has its own reader, which accepts only a whole transaction of its kind: an order is
 a batch of instructions and calls, and a transfer a list with one instruction. Anything
 that is not exactly one of the two is refused, a mixture too. The title of the review
 says which one it is.
 
-A bridge transfer is a transaction with exactly one `RecordSccpMessage`. The route's
+An SCCP transfer is a transaction with exactly one `RecordSccpMessage`. The route's
 tag decides the token and the destination, so no request can show another one:
 
 | Tag | Token | Destination | Recipient |
@@ -119,7 +119,7 @@ tag decides the token and the destination, so no request can show another one:
 The wallet decodes the bytes that it signs and shows the amount, token, destination,
 recipient and largest fee. It refuses every other tag, a second instruction, metadata,
 a sponsor, a wrong checksum, any missing or extra byte, an amount that the
-destination cannot count in 10^-9 and a recipient that the bridge cannot pay. The first
+destination cannot count in 10^-9 and a recipient that SCCP cannot pay. The first
 limit of 1,000 for one transfer is only mentioned, because the SORA Parliament can change it.
 `bridge-transfer.json` in the codec's tests holds transfers from the website's own encoder with
 a made-up network id.
